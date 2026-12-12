@@ -247,6 +247,7 @@ class App(
         self.contents_var.listeners.append(lambda: self.book is not None and self.contents_row())  # su fila
         self.echoes_var = qtk.Var(False)  # ecos en el informe: muchos avisos de estilo, solo si se piden
         self.hyphenate_var = qtk.Var(False)  # guiones blandos: el Kindle apenas parte palabras en español
+        self.indent_all_var = qtk.Var(False)  # sangría también tras título y separador (casilla del editor)
         self.whole_words_var = qtk.Var(False)  # PDF maquetado sin palabras partidas al final de línea
         self.pdf_size_var = qtk.Var("A5")  # tamaño de PDF que sale primero en «PDF ▾»
 

@@ -493,6 +493,7 @@ class TextEditor(
         sheet.unknown = set(app.unknown)
         sheet.dark = bool(app.dark)
         sheet.box_style = app.box_style_var.get()
+        self.sync_indent_all()
         # «Todo el libro» (Opciones → Editor): [(inicio, fin)] del capítulo de cada paso de deshacer y de rehacer, en
         # orden; cada capítulo sigue con su deshacer de Qt (book_step)
         self.book_undo, self.book_redo, self._batch_undo = [], [], None

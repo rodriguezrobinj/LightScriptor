@@ -103,6 +103,15 @@ div.logo img { width: 54%; }
 @media amzn-kf8 { h1, h2 { line-height: 1.2; page-break-inside: auto; } }
 @media amzn-mobi { h1 { font-size: xx-large; } h2 { font-size: x-large; } }
 """
+AFTER_BREAK = next(rule for rule in BASE_CSS.splitlines(keepends=True) if rule.startswith("h1 + p,"))
+
+
+def indent_everywhere(css):
+    """«Sangría en todos los párrafos» (como pide APA): también el primero tras un título, separador o ilustración,
+    y en el estilo Moderno. Centrados, recuadros, notas y tablas llevan clase propia y siguen sin ella."""
+    return css.replace(AFTER_BREAK, "") + "p { text-indent: 1.5em; }\n"
+
+
 # Lo que el editor escribe con clases propias (versalitas, recuadro, centrar, listas): un EPUB de entrada no trae sus
 # reglas, y con su aspecto original el escritor fiel las añade solo si un texto cambiado las usa
 MARKUP_CSS = "".join(rule.strip() + "\n" for rule in re.findall(r"[^{}]+\{[^}]*\}", BASE_CSS)

@@ -234,3 +234,37 @@ def test_css_panel_reload_flushes_active_websheet_before_loading():
         ed.web_on = False
         ed.win.done(0)
         window.close()
+
+
+def test_indent_all_box_is_a_book_option_saved_in_the_review():
+    """«Sangría en todos» de la cinta (Formato → Sangría y saltos): opción del libro, no del párrafo. Marcada va a
+    write_epub y a la revisión, y otro editor la enseña marcada; la hoja no cambia. Un EPUB de entrada conserva su
+    CSS: la casilla no se puede usar."""
+    import json
+    from lnc.ventana import app
+    from lnc.util import sidefiles
+    from tests.helpers import editor_book, editor_dump
+
+    root, window = visible_window()
+    editor_book(window)
+    ed = window.edit_text()
+    root.update()
+    lines = editor_dump(ed)
+    assert ed.indent_all_box.isEnabled() and not ed.indent_all_box.isChecked()
+    ed.indent_all_box.click()
+    saved = json.loads(sidefiles.path(window.pdf, ".lnepub.json").read_text(encoding="utf-8"))
+    assert window.indent_all_var.get() and window.write_options()["indent_all"] and saved["indent_all"], saved
+    assert editor_dump(ed) == lines
+    assert ed.win.close()
+    again = window.edit_text()
+    root.update()
+    assert again.indent_all_box.isChecked()
+    assert again.win.close()
+    src = sigil_epub(TMP / "Sigil sangria.epub")
+    window.pdf = src
+    window.show_book(convert.analyze(src))
+    k = window.book.candidates[0]
+    epub_editor = app.TextEditor(window, str(k), *window.section_bounds(k))
+    assert not epub_editor.indent_all_box.isEnabled()
+    assert epub_editor.win.close()
+    window.close()

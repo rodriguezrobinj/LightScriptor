@@ -191,6 +191,21 @@ def test_epub_styles_and_print_typography():
         assert f'<p class="brk">{separator}</p>' in text, (style, separator)
 
 
+def test_epub_indent_all_paragraphs():
+    """«Sangría en todos» (editor): también el primer párrafo tras un título, separador o ilustración, y en el estilo
+    Moderno, que no sangra. Centrados, recuadros, notas y tablas siguen sin sangría: su regla con clase gana a «p»."""
+    for style in ("Clásico", "Moderno"):
+        out = TMP / f"sangria-{style}.epub"
+        convert.write_epub(styled_book(), [(0, "Capítulo 3: La Guarida")], out, style=style, indent_all=True)
+        css = epub_file(out, "OEBPS/style.css")
+        assert "h1 + p" not in css and css.rindex("p { text-indent: 1.5em; }") > css.index(convert.STYLES[style]), css
+        for rule in ("p.center { text-indent: 0;", "div.marco p { text-indent: 0;", ".nota p { text-indent: 0;"):
+            assert rule in css, (style, rule)
+    plain = TMP / "sangria-no.epub"
+    convert.write_epub(styled_book(), [(0, "Capítulo 3: La Guarida")], plain)
+    assert convert.epub_render.AFTER_BREAK in epub_file(plain, "OEBPS/style.css")
+
+
 def test_epub_landmarks_guide_and_contents_page():
     """Puntos de referencia del lector (portada, índice, inicio de la lectura), <guide> para Kindle y
     una página "Contenido" tras la portada con enlaces a capítulos y subtítulos."""
