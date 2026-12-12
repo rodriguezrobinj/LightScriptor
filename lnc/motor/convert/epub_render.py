@@ -22,7 +22,7 @@ h1, h2, h3, h4, h5, h6, li, blockquote { overflow-wrap: break-word; word-wrap: b
 h1, h2 { -webkit-hyphens: none; hyphens: none; page-break-after: avoid; }
 h1 .num, h1 .name { display: block; }
 h2 { text-align: left; font-size: 1.15em; margin: 1.5em 0 1em; }  /* bajo un título centrado, se distingue de él */
-p.brk { text-indent: 0; text-align: center; margin: 1em 0; }
+p.brk { text-indent: 0; text-align: center; margin: 1em 0; white-space: nowrap; overflow: hidden; overflow-wrap: normal; word-wrap: normal; }
 hr.brk { border: 0; border-top: 1px solid #999999; width: 33%; margin: 1.2em auto; }
 div.brk-gap { height: 1.5em; }
 div.brk-img { text-align: center; margin: 1em 0; }
@@ -247,6 +247,31 @@ def _stamp(part, k):
     return re.sub(r'^(\s*(?:<span [^>]*></span>)?<[A-Za-z][\w:]*)', rf'\1 data-lnc="{k}"', part, count=1)
 
 
+MAX_SEP_EM = 15.0  # ancho máximo aproximado de un separador de texto en em (cabe en 1 línea en móvil)
+MIN_SEP_FONT = 0.35  # tope inferior de escala para que los símbolos sigan siendo legibles
+_SEP_BREAK = re.compile(r"<br\s*/?>|[\r\n]+", re.I)
+_SEP_SPACE = frozenset(" \t\u00a0\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a")
+_SEP_NARROW = frozenset("_-~*·•.#|!,:;'\"`^")
+
+
+def _single_line_separator(content):
+    """Quita saltos de línea y <br/> de un separador de texto para que nunca ocupe más de una línea."""
+    return _SEP_BREAK.sub(" ", content).strip()
+
+
+def _separator_font_size(content, style=""):
+    """Tamaño CSS (p. ej. '0.45em') para que un separador largo quepa en una línea en pantallas estrechas, o ''."""
+    plain = html.unescape(TAGS.sub("", content)).strip()
+    if not plain:
+        return ""
+    em = sum(0.3 if c in _SEP_SPACE else 0.55 if c in _SEP_NARROW else 0.65 if ord(c) < 128 else 1.0 for c in plain)
+    base = 1.2 if style == "Novela ligera" else 1.0  # STYLES["Novela ligera"] pone p.brk a 1.2em
+    if em * base <= MAX_SEP_EM:
+        return ""
+    scale = max(MIN_SEP_FONT, min(1.0, MAX_SEP_EM / em))
+    return f"{scale:.2f}".rstrip("0").rstrip(".") + "em"
+
+
 def _separator(block, index, style, choice, images, icon=""):
     """XHTML de un separador de escena según la opción elegida (SEPARATOR_CHOICES). Con "Imagen del original" usa
     el adorno dibujado o el texto que traía (una raya <hr> sigue siéndolo); si no trae nada, el del estilo. "Icono del
@@ -254,6 +279,11 @@ def _separator(block, index, style, choice, images, icon=""):
     (el SVG de la imagen elegida)."""
     if is_rule(block):  # una raya <hr> no es un separador: ninguna opción la cambia
         return "<hr/>"
+
+    def _brk(content):
+        size = _separator_font_size(content, style)
+        return f'<p class="brk" style="font-size: {size}">{content}</p>' if size else f'<p class="brk">{content}</p>'
+
     choice = separator_choice(choice)
     if choice == "Icono propio":
         if icon:
@@ -269,15 +299,15 @@ def _separator(block, index, style, choice, images, icon=""):
             src = f"img/b{index:05d}.{ext}"
             images[src] = block.image
             return f'<div class="brk-img"><img src="{src}" alt="* * *"/></div>'
-        if block.html:
-            return f'<p class="brk">{block.html}</p>'
+        if block.html and (clean := _single_line_separator(block.html)):
+            return _brk(clean)
         choice = "Según el estilo"
     if choice == "Línea":
         return '<hr class="brk"/>'
     if choice == "Espacio en blanco":
         return '<div class="brk-gap"></div>'
-    symbol = SEPARATORS.get(style, "* * *") if choice == "Según el estilo" else html.escape(choice)
-    return f'<p class="brk">{symbol}</p>'
+    symbol = SEPARATORS.get(style, "* * *") if choice == "Según el estilo" else _single_line_separator(html.escape(choice))
+    return _brk(symbol or SEPARATORS.get(style, "* * *"))
 
 
 

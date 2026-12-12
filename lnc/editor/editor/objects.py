@@ -18,6 +18,7 @@ PICTURE_FILES = (".jpg", ".jpeg", ".png", ".webp")  # archivos copiados en el Ex
 
 def _symbol(text, color, height=28, width=420):
     """Imagen con el texto de un separador ("* * *", "☆"): en la hoja va como un objeto que no se edita."""
+    text = " ".join(text.splitlines()).strip() or text
     font = QFont("Segoe UI", 14)
     # «◇» × 42 (Oukoku 4): letra menor hasta caber; la imagen encogida perdía los trazos finos
     while QFontMetrics(font).horizontalAdvance(text) + 8 > width and font.pointSizeF() > 4:

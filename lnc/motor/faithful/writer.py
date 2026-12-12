@@ -227,7 +227,11 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             symbol = (html.escape(separator, quote=False)
                       if separator not in (ORIGINAL, "Imagen del original", "Según el estilo", "", "Icono propio",
                                            "Icono del original") else b.html or "* * *")
-            return f'<p style="text-align: center; text-indent: 0; margin: 1em 0">{symbol}</p>'
+            symbol = convert._single_line_separator(symbol) or "* * *"
+            size = convert._separator_font_size(symbol, style)
+            font = f"; font-size: {size}" if size else ""
+            return (f'<p style="text-align: center; text-indent: 0; margin: 1em 0; '
+                    f'white-space: nowrap; overflow: hidden; overflow-wrap: normal; word-wrap: normal{font}">{symbol}</p>')
 
         def render(k, b, base, notes, own, table):
             """XHTML del bloque en el archivo base; own: ocupa su propio elemento del original."""

@@ -1093,3 +1093,68 @@ def test_check_epub_validates_html_and_unmanifested_xhtml():
         z.writestr("OEBPS/extra.xhtml", '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>huérfano</p></body></html>')
     probs2 = convert.check_epub(p2)
     assert any("OEBPS/extra.xhtml no está en el manifiesto" in pr for pr in probs2), probs2
+
+
+def test_long_separators_stay_on_one_line():
+    """Un separador largo del PDF (77 guiones bajos o 42 rombos) o escrito con saltos de línea nunca pasa de una
+    línea en el EPUB, ni siquiera en pantalla estrecha de móvil, y no rompe la lectura fiel de vuelta."""
+    doc = pymupdf.open()
+    add_page(doc, 1, [
+        (120, 90, "Capitulo 1: Estado", 24, "helv"),
+        (72, 140, line("Como le indico la diosa, penso en Estado en su mente.", 52), 12, "cour"),
+        (72, 160, "_" * 77, 10, "cour"),
+        (72, 185, line("Nombre: Takumi Iruma. Raza humana. Edad: quince.", 52), 12, "cour"),
+        (72, 210, "◇" * 42, 10, "helv"),
+        (72, 235, line("Despues del segundo separador sigue la escena normal.", 52), 12, "cour"),
+        (240, 260, "* * *", 12, "cour"),
+        (72, 285, line("Y tras un separador corto continua el capitulo.", 52), 12, "cour"),
+    ])
+    pdf = TMP / "separadores-largos.pdf"
+    doc.save(pdf)
+    doc.close()
+
+    book = convert.analyze(pdf)
+    # También probamos el caso extremo de 42 rombos si la fuente del PDF no tuviera ese glifo
+    if not any("◇" in b.html for b in book.blocks if b.kind == "break"):
+        book.blocks.insert(-1, convert.Block("break", 1, "◇" * 42))
+    out = TMP / "separadores-largos.epub"
+    chapters = [(k, convert._plain(book.blocks[k])) for k in book.candidates]
+    convert.write_epub(book, chapters, out, separator="Imagen del original", contents=False)
+
+    css = epub_file(out, "OEBPS/style.css")
+    sec = epub_text(out)
+    assert re.search(r"p\.brk \{[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*overflow-wrap: normal", css), css
+    assert '<p class="brk">* * *</p>' in sec, sec  # los cortos siguen igual, sin tamaño en línea
+    assert re.search(r'<p class="brk" style="font-size: 0\.\d+em">_{77}</p>', sec), sec
+    assert re.search(r'<p class="brk" style="font-size: 0\.\d+em">◇{42}</p>', sec), sec
+    assert convert.check_epub(out) == [], convert.check_epub(out)
+
+    # En MuPDF a ancho de móvil (300 pt), cada separador ocupa exactamente 1 línea y cabe dentro de la página
+    rendered = pymupdf.open(out)
+    rendered.layout(rect=pymupdf.Rect(0, 0, 300, 560), fontsize=12)
+    lines = [(ln["bbox"], "".join(s["text"] for s in ln["spans"]))
+             for pg in rendered for bl in pg.get_text("dict")["blocks"]
+             for ln in bl.get("lines", [])]
+    rendered.close()
+    u_lines = [(box, txt) for box, txt in lines if "___" in txt]
+    d_lines = [(box, txt) for box, txt in lines if "◇◇◇" in txt]
+    assert len(u_lines) == 1 and 0 <= u_lines[0][0][0] < u_lines[0][0][2] <= 300, u_lines
+    assert len(d_lines) == 1 and 0 <= d_lines[0][0][0] < d_lines[0][0][2] <= 300, d_lines
+
+    # Saltos explícitos (<br/> o \n) dentro de un separador también se reducen a una línea
+    multiline = convert._separator(convert.Block("break", 1, "* * *<br/>* * *"), 0, "Clásico",
+                                   "Imagen del original", {})
+    custom = convert._separator(convert.Block("break", 1, "* * *"), 0, "Clásico",
+                                "✦\n" + "_" * 60, {})
+    assert "<br" not in multiline and "\n" not in multiline, multiline
+    assert "\n" not in custom and "font-size:" in custom, custom
+
+    # Ida y vuelta fiel: los separadores siguen leyéndose como break y un separador largo cambiado va en 1 línea
+    again = convert.analyze(out)
+    assert sum(1 for b in again.blocks if b.kind == "break") >= 3
+    faithful_out = TMP / "separadores-largos-fiel.epub"
+    convert.write_epub(again, [(c, again.blocks[c].title) for c in again.candidates], faithful_out,
+                       style=convert.ORIGINAL, separator="_" * 70, contents=False)
+    fbody = epub_text(faithful_out)
+    assert "white-space: nowrap" in fbody and "font-size:" in fbody, fbody
+    assert convert.check_epub(faithful_out) == [], convert.check_epub(faithful_out)

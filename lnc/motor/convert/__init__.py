@@ -65,6 +65,8 @@ from .epub_render import (
     _section_kind,
     _sentences,
     _separator,
+    _separator_font_size,
+    _single_line_separator,
     _stamp,
     _title_page,
     _xhtml,
