@@ -46,11 +46,12 @@ ENGINES = {
     # Ollama y LM Studio hablan la API de OpenAI en local: la clave sobra, la URL y el modelo los pone el usuario
     "Compatible con OpenAI (Ollama, LM Studio…)": {"kind": "openai", "base": "http://localhost:11434/v1", "model": "",
                                                    "custom": True},
-    # Pasarelas que reparten entre modelos gratis de varios proveedores; cada usuario instala y arranca la suya
+    # Pasarelas que reparten entre modelos gratis de varios proveedores; cada usuario instala y arranca la suya.
+    # Sin su clave responden 401: se pide antes de mandar nada
     "FreeLLMAPI (pasarela local)": {"kind": "openai", "base": "http://127.0.0.1:3001/v1", "model": "auto",
-                                    "gateway": True},
+                                    "key": True, "gateway": True},
     "OmniRoute (pasarela local)": {"kind": "openai", "base": "http://127.0.0.1:20128/v1", "model": "auto",
-                                   "gateway": True},
+                                   "key": True, "gateway": True},
 }
 GATEWAY_TIP = " Comprueba que la pasarela esté arrancada en tu equipo."
 LANGS = {"auto": "Detectar", "es": "Español", "en": "Inglés", "ja": "Japonés", "zh": "Chino", "ko": "Coreano",
