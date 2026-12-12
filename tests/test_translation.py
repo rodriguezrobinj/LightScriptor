@@ -166,8 +166,8 @@ def test_translate_google_deepl_and_errors():
 
 
 def test_translate_local_gateways():
-    """FreeLLMAPI y OmniRoute: API de OpenAI en su puerto de 127.0.0.1, modelo «auto» y clave opcional. Apagadas, el
-    aviso pide arrancarlas en vez de culpar solo a la conexión."""
+    """FreeLLMAPI y OmniRoute: API de OpenAI en su puerto de 127.0.0.1, modelo «auto» y su clave, que se pide antes de
+    mandar nada. Apagadas, el aviso pide arrancarlas en vez de culpar solo a la conexión."""
     import urllib.error
     from lnc.motor import translate
 
@@ -176,19 +176,25 @@ def test_translate_local_gateways():
     translate._sleep = lambda s: None
     try:
         for name, port in (("FreeLLMAPI (pasarela local)", 3001), ("OmniRoute (pasarela local)", 20128)):
+            posts.clear()
             translate._post = lambda url, headers, body: posts.append((url, headers, body)) or {
                 "choices": [{"message": {"content": '{"1": "Hola"}'}}]}
-            assert translate.translate(name, ["Hello"], "en", "es") == ["Hola"]
+            try:
+                translate.translate(name, ["Hello"], "en", "es")
+                raise AssertionError("debía fallar")
+            except translate.TranslateError as e:
+                assert f"Falta la clave de {name}" in str(e) and not posts, e
+            assert translate.translate(name, ["Hello"], "en", "es", api_key="k") == ["Hola"]
             url, headers, body = posts[-1]
             assert url == f"http://127.0.0.1:{port}/v1/chat/completions" and body["model"] == "auto", (url, body)
-            assert "Authorization" not in headers, headers
+            assert headers == {"Authorization": "Bearer k"}, headers
 
             def refused(url, headers, body):
                 raise urllib.error.URLError(ConnectionRefusedError("rechazada"))
 
             translate._post = refused
             try:
-                translate.translate(name, ["Hello"], "en", "es")
+                translate.translate(name, ["Hello"], "en", "es", api_key="k")
                 raise AssertionError("debía fallar")
             except translate.TranslateError as e:
                 assert "pasarela esté arrancada" in str(e), e
