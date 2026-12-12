@@ -75,6 +75,81 @@ def summarize_selection_edges(rects, bmap, selected, options, rows, cols, colors
     return states, bool(samples["inner_h"]), bool(samples["inner_v"])
 
 
+def selection_edge_activity(rects, bmap, selected, options, rows, cols, colors=None, style=""):
+    """Estado de activación de cada botón de borde y trazo/grosor/color representativo de la selección.
+    Devuelve (active_dict, (style, width, explicit_color, effective_color))."""
+    colors = convert.table_colors(options) if colors is None else colors
+    t_style = style or next((o for o in options if o in convert.TABLE_STYLES), "")
+    base_col = colors.get("borde") or ("#00219b" if t_style == "juego" else "#888888")
+    empty_active = {k: False for k in ("top", "bottom", "left", "right", "inner_h", "inner_v", "outer", "all")}
+    if not selected:
+        return empty_active, ("solid", 1, "", base_col)
+
+    occ = {}
+    for r, c, rs, cs in rects:
+        for rr in range(r, r + rs):
+            for cc in range(c, c + cs):
+                occ[rr, cc] = (r, c, rs, cs)
+
+    def neighbors_of(r, c, rs, cs, side):
+        if side == "top":
+            return {occ[r - 1, cc] for cc in range(c, c + cs) if (r - 1, cc) in occ}
+        if side == "bottom":
+            return {occ[r + rs, cc] for cc in range(c, c + cs) if (r + rs, cc) in occ}
+        if side == "left":
+            return {occ[rr, c - 1] for rr in range(r, r + rs) if (rr, c - 1) in occ}
+        return {occ[rr, c + cs] for rr in range(r, r + rs) if (rr, c + cs) in occ}
+
+    samples = {edge: [] for edge in EDGE_LABELS}
+    override_visible = []
+    any_visible = []
+    for r, c, rs, cs in rects:
+        if (r, c) not in selected:
+            continue
+        first_r, last_r = r == 0, r + rs == rows
+        first_c, last_c = c == 0, c + cs == cols
+        own = bmap.get((r, c)) or {}
+        for side in convert.BORDER_SIDES:
+            nbs = neighbors_of(r, c, rs, cs, side)
+            has_in = any((nr, nc) in selected for nr, nc, _, _ in nbs)
+            has_out = not nbs or any((nr, nc) not in selected for nr, nc, _, _ in nbs)
+            ov = own.get(side)
+            eff = convert.effective_cell_border(
+                options, side, first_r, last_r, first_c, last_c, ov, colors, t_style
+            )
+            bw, bs, bc = eff
+            vis = bw > 0 and bs != "none"
+            if has_out:
+                samples[side].append(vis)
+            if has_in:
+                samples["inner_h" if side in ("top", "bottom") else "inner_v"].append(vis)
+            if vis:
+                explicit_col = (ov.get("color") or "").lower() if isinstance(ov, dict) else ""
+                item = (bs, max(1, min(10, int(bw))), explicit_col, (bc or base_col).lower())
+                any_visible.append(item)
+                if isinstance(ov, dict) and ov:
+                    override_visible.append(item)
+
+    active = {}
+    for edge in ("top", "bottom", "left", "right", "inner_h", "inner_v"):
+        vals = samples[edge]
+        active[edge] = bool(vals) and all(vals)
+    active["outer"] = all(active[k] for k in ("top", "bottom", "left", "right"))
+    all_keys = ["top", "bottom", "left", "right"]
+    if samples["inner_h"]:
+        all_keys.append("inner_h")
+    if samples["inner_v"]:
+        all_keys.append("inner_v")
+    active["all"] = all(active[k] for k in all_keys)
+
+    pool = override_visible or any_visible
+    if pool:
+        brush = max(set(pool), key=pool.count)
+    else:
+        brush = ("solid", 1, "", base_col.lower())
+    return active, brush
+
+
 def edge_matches_spec(states, edge, spec, options, colors=None, style=""):
     """True si todos los lados afectados por edge ya tienen exactamente el borde que produciría spec."""
     if not spec or spec.get("style") == "none":
@@ -240,19 +315,21 @@ class BorderPreviewWidget(QWidget):
                 continue
             col = QColor(bc) if bc and QColor(bc).isValid() else QColor("#555555")
             if bs == "double":
-                pen = QPen(col, 1, Qt.PenStyle.SolidLine)
+                line_w = 1.0 if bw <= 4 else min(2.2, bw / 3.5)
+                off = max(1.3, min(3.2, bw * 0.42))
+                pen = QPen(col, line_w, Qt.PenStyle.SolidLine)
                 p.setPen(pen)
-                for off in (-1.3, 1.3):
+                for delta in (-off, off):
                     if horizontal:
-                        p.drawLine(line.translated(0, off))
+                        p.drawLine(line.translated(0, delta))
                     else:
-                        p.drawLine(line.translated(off, 0))
+                        p.drawLine(line.translated(delta, 0))
             else:
                 qt_st = {
                     "dotted": Qt.PenStyle.DotLine,
                     "dashed": Qt.PenStyle.DashLine,
                 }.get(bs, Qt.PenStyle.SolidLine)
-                pen = QPen(col, max(1.0, min(3.5, float(bw))), qt_st)
+                pen = QPen(col, max(1.0, min(6.0, float(bw))), qt_st)
                 p.setPen(pen)
                 p.drawLine(line)
         p.end()

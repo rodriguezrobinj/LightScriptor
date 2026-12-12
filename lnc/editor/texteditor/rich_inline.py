@@ -5,6 +5,8 @@ que nunca enseña código HTML al editar y conserva negrita, cursiva, colores, s
 libro sin pérdida.
 """
 
+import contextlib
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QTextCharFormat, QTextCursor, QTextDocument, QTextFormat
 from PySide6.QtWidgets import QTextEdit
@@ -314,3 +316,98 @@ class RichInlineEdit(QTextEdit):
                 self.commit_requested.emit("prev")
                 return
         super().keyPressEvent(event)
+
+
+class DialogHistory:
+    """Historial local de deshacer/rehacer de un diálogo modal; se pierde al cerrar el diálogo."""
+
+    def __init__(self, snapshot, restore, on_change=None, *, key=None, limit=100):
+        self._snapshot = snapshot
+        self._restore = restore
+        self._on_change = on_change
+        self._key = key or (lambda s: s)
+        self._limit = limit
+        self._undo = []
+        self._redo = []
+        self._current = None
+        self._depth = 0
+
+    def reset(self):
+        self._undo.clear()
+        self._redo.clear()
+        self._current = self._snapshot()
+        self._notify()
+
+    def pause(self):
+        self._depth += 1
+
+    def resume(self, record=False):
+        self._depth = max(0, self._depth - 1)
+        if record and self._depth == 0:
+            self.record()
+
+    @contextlib.contextmanager
+    def group(self, record=True):
+        """Agrupa varios cambios en un único paso del historial (pausa al entrar, guarda al salir)."""
+        self.pause()
+        try:
+            yield
+        finally:
+            self.resume(record=record)
+
+    @property
+    def paused(self):
+        return self._depth > 0
+
+    def can_undo(self):
+        return bool(self._undo)
+
+    def can_redo(self):
+        return bool(self._redo)
+
+    @property
+    def current(self):
+        return self._current
+
+    def record(self, state=None):
+        if self._depth > 0 or self._current is None:
+            return False
+        now = self._snapshot() if state is None else state
+        if self._key(now) == self._key(self._current):
+            self._current = now
+            return False
+        self._undo.append(self._current)
+        if len(self._undo) > self._limit:
+            del self._undo[0]
+        self._redo.clear()
+        self._current = now
+        self._notify()
+        return True
+
+    def undo(self):
+        if not self._undo:
+            return False
+        self._redo.append(self._current)
+        self._current = self._undo.pop()
+        self._apply(self._current)
+        return True
+
+    def redo(self):
+        if not self._redo:
+            return False
+        self._undo.append(self._current)
+        self._current = self._redo.pop()
+        self._apply(self._current)
+        return True
+
+    def _apply(self, state):
+        self._depth += 1
+        try:
+            self._restore(state)
+        finally:
+            self._depth -= 1
+        self._notify()
+
+    def _notify(self):
+        if self._on_change is not None:
+            self._on_change(self.can_undo(), self.can_redo())

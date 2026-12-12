@@ -258,8 +258,8 @@ _BORDER_SIDE_CODE = {"top": "t", "bottom": "b", "left": "l", "right": "r"}
 _CODE_BORDER_SIDE = {v: k for k, v in _BORDER_SIDE_CODE.items()}
 _BORDER_STYLE_CODE = {"none": "0", "solid": "s", "double": "d", "dotted": "p", "dashed": "g", "": "k"}
 _CODE_BORDER_STYLE = {v: k for k, v in _BORDER_STYLE_CODE.items()}
-_SIDE_BORDER_RE = re.compile(r"([tblr])(?:(0)|([sdpgk])([1-4])?([0-9a-f]{6})?)")
-_SIDE_BORDER_TOKEN = r"[tblr](?:0|[sdpgk][1-4]?(?:[0-9a-f]{6})?)"
+_SIDE_BORDER_RE = re.compile(r"([tblr])(?:(0)|([sdpgk])(10|[1-9])?([0-9a-f]{6})?)")
+_SIDE_BORDER_TOKEN = r"[tblr](?:0|[sdpgk](?:10|[1-9])?(?:[0-9a-f]{6})?)"
 CELL_BORDERS = re.compile(rf"bordes(?:-(?:_|{_SIDE_BORDER_TOKEN}(?:_{_SIDE_BORDER_TOKEN})*))+")
 TABLE_OPTIONS = (*TABLE_ALIGNS, *TABLE_BORDERS, *TABLE_STYLES, *TABLE_BORDER_STYLES, *TABLE_POS)
 COL_WIDTHS = re.compile(r"anchos(?:-\d{1,3})+")  # ancho de cada columna en %, arrastrando su borde: «anchos-30-70»
@@ -392,7 +392,7 @@ def encode_cell_border(spec):
             w = int(entry.get("width") or 0)
         except (TypeError, ValueError):
             w = 0
-        w = w if 1 <= w <= 4 else 0
+        w = w if 1 <= w <= 10 else 0
         raw_col = (entry.get("color") or "").lstrip("#").lower()
         col = raw_col if len(raw_col) == 6 and all(ch in "0123456789abcdef" for ch in raw_col) else ""
         if st or w or col:
