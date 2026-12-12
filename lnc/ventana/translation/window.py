@@ -238,7 +238,10 @@ def show(owner):
              "openai": "La IA traduce varios capítulos a la vez viendo el capítulo entero, el glosario y la ficha de "
                        "personajes de «Glosario y estilo…», y repasa sola lo dudoso. Se paga por uso con tu clave.",
              "custom": "Modelo en tu equipo (Ollama, LM Studio): gratis y privado, lento sin una buena tarjeta "
-                       "gráfica. Escribe la URL de su API y el nombre del modelo."}
+                       "gráfica. Escribe la URL de su API y el nombre del modelo.",
+             "gateway": "Pasarela en tu equipo que reparte el trabajo entre modelos gratis de varios proveedores. "
+                        "Arráncala antes de traducir y pon la clave que te da. Con «auto» el modelo puede cambiar "
+                        "entre lotes: para un libro entero, mejor elegir uno con «Buscar modelos»."}
 
     def remember():
         """Guarda en las preferencias lo escrito para el motor elegido; la clave, cifrada."""
@@ -263,7 +266,8 @@ def show(owner):
         api_key.setText(translate.unprotect(prefs["keys"].get(name, "")))
         base.setText(prefs.get("base") or info.get("base", ""))
         api_key.setPlaceholderText("Opcional" if info.get("custom") else "Clave API")
-        hint.setText(hints["custom" if info.get("custom") else "openai" if "model" in info else info["kind"]])
+        hint.setText(hints["custom" if info.get("custom") else "gateway" if info.get("gateway")
+                           else "openai" if "model" in info else info["kind"]])
         missing = info.get("key") and not api_key.text().strip()
         summary.setText(f"Motor: {name}" + (f" · {model.currentText().strip()}" if "model" in info else "")
                         + (" · falta la clave" if missing else ""))
