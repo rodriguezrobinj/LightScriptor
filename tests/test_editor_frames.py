@@ -592,3 +592,37 @@ def test_frame_above_and_below_table_keeps_spacing_in_sheet():
         assert t.format().bottomMargin() == editor.FRAME_PAD + editor.SPACE
     assert sheet2.changed_blocks() == []
 
+
+def test_dark_mode_sheet_paints_frames_matching_epub_design():
+    """En modo oscuro, la hoja Qt pinta los recuadros (juego, carta, nota) con el mismo diseño final que el EPUB."""
+    from PySide6.QtGui import QTextCharFormat
+
+    def render_dark(line_text):
+        sheet = visual_sheet([(0, line_text)])
+        sheet.dark = True
+        sheet.set_content([(0, line_text)], {})
+        sheet.resize(500, 180)
+        sheet.show()
+        sheet.settle_shown()
+        img = sheet.viewport().grab().toImage()
+        fmts = [QTextCharFormat(r.format) for r in sheet.document().firstBlock().layout().formats()]
+        sheet.close()
+        return img, fmts
+
+    # Pantalla de juego: fondo negro puro (#000000), brillo azul exterior y tinta blanca (#ffffff)
+    img_j, fmts_j = render_dark("<marco juego>Nombre: Kaito")
+    assert any(img_j.pixelColor(250, y).name() == "#000000" for y in range(img_j.height()))
+    assert any(img_j.pixelColor(250, y).blue() > img_j.pixelColor(250, y).red() + 25 for y in range(img_j.height()))
+    assert any(f.foreground().color().name() == "#ffffff" for f in fmts_j), fmts_j
+
+    # Carta: fondo crema (#fbf6e9), borde dorado-arena (#b9a77f) y tinta oscura (#3a3226)
+    img_c, fmts_c = render_dark("<marco carta>Querido amigo:")
+    assert any(img_c.pixelColor(250, y).name() == "#fbf6e9" for y in range(img_c.height()))
+    assert any(f.foreground().color().name() == "#3a3226" for f in fmts_c), fmts_c
+
+    # Nota del traductor: fondo gris claro (#f2f2f2), barra izquierda (#8a8a8a) y tinta oscura (#333333)
+    img_n, fmts_n = render_dark("<marco nota>NT: aclaración.")
+    assert any(img_n.pixelColor(250, y).name() == "#f2f2f2" for y in range(img_n.height()))
+    assert any(img_n.pixelColor(51, y).name() == "#8a8a8a" for y in range(img_n.height()))
+    assert any(f.foreground().color().name() == "#333333" for f in fmts_n), fmts_n
+

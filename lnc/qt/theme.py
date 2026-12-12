@@ -320,10 +320,10 @@ FRAMES = {
     },
     True: {
         "": {"border": "#555555"},
-        "juego": {"bg": DARK["sheet"], "glow": "#00219b"},
-        "carta": {"border": "#555555"},
-        "nota": {"border": "#555555"},
-        "cita": {"border": "#555555"},
+        "juego": {"bg": "#000000", "glow": "#00219b", "ink": "#ffffff"},
+        "carta": {"bg": "#fbf6e9", "border": "#b9a77f", "ink": "#3a3226"},
+        "nota": {"bg": "#f2f2f2", "border": "#8a8a8a", "ink": "#333333"},
+        "cita": {"border": "#999999"},
     },
 }
 

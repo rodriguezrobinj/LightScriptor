@@ -45,6 +45,7 @@ RAW_CELLS = _USER + 23     # mapa de celdas de RAW_TABLE para actualizar texto e
 CELL_BG = _USER + 24       # celda de tabla nativa: color de fondo propio ('#rrggbb')
 IMG_ALIGN = _USER + 25     # párrafo de imagen: 'left', 'right', 'justify' o '' (centrada)
 CELL_BORDER = _USER + 26   # celda de tabla nativa: bordes propios por lado (convert.encode_cell_border)
+TABLE_GLOW = _USER + 27    # tabla (nativa o RAW_TABLE): JSON con sombras box-shadow y border-radius para la hoja
 LINK_COLOR = "#2a62c8"  # enlaces en la hoja, como en Word; TextEditor pone el azul del tema
 NOTE = convert.NOTE_MARK  # la de convert: con «[Arco 2]» dentro se pintaba solo hasta su «]»
 THUMB = 160  # alto de las miniaturas de ilustración en la hoja, en píxeles

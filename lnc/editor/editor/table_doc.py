@@ -5,16 +5,18 @@ siendo un párrafo. Una fila tapada entera por celdas altas no tiene párrafo: s
 encima. La cabecera y los bordes son de la tabla (su formato, TABLE_ROW); la alineación y las celdas unidas (a lo
 ancho y a lo alto), de cada fila."""
 
+import json
 import re
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QTextBlockFormat, QTextCharFormat, QTextCursor,
                            QTextDocumentFragment, QTextFormat, QTextFrameFormat, QTextLength, QTextTableFormat)
 
 from lnc.motor import convert
 
 from .document import _insert_marked, _plain_lines, source_of
-from .formats import (CANON, CELL_BG, CELL_BORDER, FRAMED, FRAME_PAD, ORIGINAL, SOURCE, SPACE, TABLE_PAD, TABLE_ROW)
+from .formats import (CANON, CELL_BG, CELL_BORDER, FRAMED, FRAME_PAD, ORIGINAL, SOURCE, SPACE, TABLE_GLOW, TABLE_PAD,
+                      TABLE_ROW, css_color)
 
 BORDER = QColor("#888888")
 HEAD_TINT = QColor(128, 128, 128, 40)  # la cabecera, como el gris de table.tabla th, en los dos temas
@@ -89,6 +91,132 @@ def column_widths(table):
         cw = parse_raw_table(raw_table_line(table))["col_widths"]
         return cw if len(cw) == cols and sum(cw) > 0 else [100 / cols] * cols
     return convert.col_widths(table_options(table)[1], cols) or [100 / cols] * cols
+
+
+_SHADOW_TOK = re.compile(r"rgba?\([^)]*\)|[^\s]+", re.I)
+_LEN_TOK = re.compile(r"^(-?\d+(?:\.\d+)?)(px|pt|em|rem)?$", re.I)
+
+
+def _split_css_commas(value):
+    """Divide una lista CSS por comas fuera de paréntesis (p. ej. varias sombras con rgba(...))."""
+    parts, buf, depth = [], [], 0
+    for ch in value or "":
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth > 0:
+            depth -= 1
+        elif ch == "," and depth == 0:
+            if chunk := "".join(buf).strip():
+                parts.append(chunk)
+            buf = []
+            continue
+        buf.append(ch)
+    if chunk := "".join(buf).strip():
+        parts.append(chunk)
+    return parts
+
+
+def _css_len_px(token):
+    m = _LEN_TOK.fullmatch(token or "")
+    if not m:
+        return None
+    num, unit = float(m[1]), (m[2] or "px").lower()
+    if unit == "pt":
+        return num * 1.33
+    if unit in ("em", "rem"):
+        return num * 16.0
+    return num
+
+
+def parse_box_shadow(value):
+    """CSS box-shadow -> lista de [dx, dy, blur, spread, '#aarrggbb'] de sombras exteriores válidas."""
+    raw = (value or "").strip()
+    if not raw or raw.lower() == "none":
+        return []
+    out = []
+    for layer in _split_css_commas(raw):
+        tokens = _SHADOW_TOK.findall(layer)
+        if not tokens or any(t.lower() == "inset" for t in tokens):
+            continue
+        nums, col = [], None
+        for tok in tokens:
+            px = _css_len_px(tok)
+            if px is not None:
+                nums.append(px)
+            else:
+                cand = css_color(tok)
+                if cand.isValid() and cand.alpha() > 0:
+                    col = cand
+        if col is None:
+            continue
+        dx = nums[0] if len(nums) > 0 else 0.0
+        dy = nums[1] if len(nums) > 1 else 0.0
+        blur = max(0.0, nums[2]) if len(nums) > 2 else 0.0
+        spread = nums[3] if len(nums) > 3 else 0.0
+        if blur > 0 or spread > 0 or dx != 0 or dy != 0:
+            out.append([dx, dy, blur, spread, col.name(QColor.NameFormat.HexArgb)])
+    return out
+
+
+def parse_border_radius(value):
+    """Primer radio en píxeles de una declaración CSS border-radius (0 si no hay)."""
+    for tok in (value or "").replace("/", " ").split():
+        px = _css_len_px(tok)
+        if px is not None and px > 0:
+            return min(24.0, px)
+    return 0.0
+
+
+def encode_table_glow(shadows, radius=0.0):
+    """Serializa sombras y radio de tabla para guardarlos en TABLE_GLOW ('' si no hay brillo)."""
+    if not shadows:
+        return ""
+    return json.dumps({"shadows": shadows, "radius": float(radius or 0.0)})
+
+
+def table_glow(table):
+    """([(dx, dy, blur, spread, QColor)], radius) de la tabla, o ([], 0.0) si no tiene brillo."""
+    raw = table.format().property(TABLE_GLOW) if table is not None else ""
+    if not raw:
+        return [], 0.0
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return [], 0.0
+    shadows = []
+    for item in data.get("shadows") or ():
+        if len(item) == 5:
+            col = QColor(item[4])
+            if col.isValid() and col.alpha() > 0:
+                shadows.append((float(item[0]), float(item[1]), float(item[2]), float(item[3]), col))
+    return shadows, float(data.get("radius") or 0.0)
+
+
+def table_outer_rect(table):
+    """Rectángulo exterior real (en coordenadas del documento) de los bordes pintados de una QTextTable."""
+    rows, cols = table.rows(), table.columns()
+    if rows <= 0 or cols <= 0:
+        return table.document().documentLayout().frameBoundingRect(table)
+    pad = table.format().cellPadding()
+    top = left = float("inf")
+    bottom = right = float("-inf")
+    for c in range(cols):
+        cell_t = table.cellAt(0, c)
+        if (box := cell_box(cell_t)) is not None:
+            top = min(top, box.top() - pad - cell_t.format().toTableCellFormat().topBorder())
+        cell_b = table.cellAt(rows - 1, c)
+        if (box := cell_box(cell_b)) is not None:
+            bottom = max(bottom, box.bottom() + pad + cell_b.format().toTableCellFormat().bottomBorder())
+    for r in range(rows):
+        cell_l = table.cellAt(r, 0)
+        if (box := cell_box(cell_l)) is not None:
+            left = min(left, box.left() - pad - cell_l.format().toTableCellFormat().leftBorder())
+        cell_r = table.cellAt(r, cols - 1)
+        if (box := cell_box(cell_r)) is not None:
+            right = max(right, box.right() + pad + cell_r.format().toTableCellFormat().rightBorder())
+    if top < bottom and left < right:
+        return QRectF(left, top, right - left, bottom - top)
+    return table.document().documentLayout().frameBoundingRect(table)
 
 
 def cell_box(cell):
@@ -390,6 +518,12 @@ def style_table(table):
     else:
         fmt.setAlignment(Qt.AlignmentFlag.AlignLeft)
     fmt.setColumnWidthConstraints([QTextLength(QTextLength.Type.PercentageLength, w) for w in column_widths(table)])
+    glow_val = tcolors.get("brillo")
+    if glow_val and glow_val != "none" and QColor(glow_val).isValid():
+        glow_col = QColor(glow_val).name(QColor.NameFormat.HexArgb)
+        fmt.setProperty(TABLE_GLOW, encode_table_glow([[0.0, 0.0, 10.0, 1.0, glow_col]], 0.0))
+    else:
+        fmt.clearProperty(TABLE_GLOW)
     table.setFormat(fmt)
     border_col = QColor(tcolors["borde"]) if "borde" in tcolors else (GAME_BORDER if game else BORDER)
     border_brush = QBrush(border_col)

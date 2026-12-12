@@ -20,7 +20,7 @@ from PySide6.QtGui import (
 from lnc.motor import convert
 
 from .document import _insert_marked, _plain_lines
-from .formats import CANON, ORIGINAL, RAW_CELLS, RAW_TABLE, SOURCE, SPACE, TABLE_PAD, _style
+from .formats import CANON, ORIGINAL, RAW_CELLS, RAW_TABLE, SOURCE, SPACE, TABLE_GLOW, TABLE_PAD, _style, css_color
 
 _ALIGN_MAP = {
     "left": Qt.AlignmentFlag.AlignLeft, "start": Qt.AlignmentFlag.AlignLeft,
@@ -268,12 +268,23 @@ def build_raw_table(cursor, k, line, color=None, remember=False):
         w_pct = max(10.0, min(100.0, float(m[1])))
     fmt.setWidth(QTextLength(QTextLength.Type.PercentageLength, w_pct))
     margin = t_style.get("margin", "")
-    if w_pct < 100 and "auto" in margin:
-        parts = margin.split()
-        if len(parts) == 2 or (len(parts) == 4 and parts[1] == "auto" and parts[3] == "auto"):
+    m_left = t_style.get("margin-left", "").strip().lower()
+    m_right = t_style.get("margin-right", "").strip().lower()
+    if w_pct < 100:
+        if m_left == "auto" and m_right == "auto":
             fmt.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        elif len(parts) == 4 and parts[3] == "auto":
+        elif m_left == "auto":
             fmt.setAlignment(Qt.AlignmentFlag.AlignRight)
+        elif "auto" in margin:
+            parts = margin.split()
+            if len(parts) == 2 or (len(parts) == 4 and parts[1] == "auto" and parts[3] == "auto"):
+                fmt.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            elif len(parts) == 4 and parts[3] == "auto":
+                fmt.setAlignment(Qt.AlignmentFlag.AlignRight)
+    from .table_doc import encode_table_glow, parse_border_radius, parse_box_shadow
+    shadows = parse_box_shadow(t_style.get("box-shadow", ""))
+    if shadows:
+        fmt.setProperty(TABLE_GLOW, encode_table_glow(shadows, parse_border_radius(t_style.get("border-radius", ""))))
     if len(parser.col_widths) == num_cols and sum(parser.col_widths) > 0:
         fmt.setColumnWidthConstraints([QTextLength(QTextLength.Type.PercentageLength, w) for w in parser.col_widths])
     else:
@@ -491,8 +502,14 @@ def raw_table_info(table):
     if w_pct < 100:
         options.append(f"ancho-{w_pct}")
         margin = t_style.get("margin", "")
+        m_left = t_style.get("margin-left", "").strip().lower()
+        m_right = t_style.get("margin-right", "").strip().lower()
         parts = margin.split()
-        if "auto" in parts:
+        if m_left == "auto" and m_right == "auto":
+            options.append("pos-centro")
+        elif m_left == "auto":
+            options.append("pos-derecha")
+        elif "auto" in parts:
             if len(parts) == 2 or (len(parts) == 4 and parts[1] == "auto" and parts[3] == "auto"):
                 options.append("pos-centro")
             elif len(parts) == 4 and parts[3] == "auto":
@@ -513,6 +530,13 @@ def raw_table_info(table):
             options.append(convert.NO_GLOW)
         elif m := _HEX_RE.search(bs):
             options.append("brillo-" + m[0].lstrip("#").lower())
+        else:
+            from .table_doc import parse_box_shadow
+            parsed_bs = parse_box_shadow(bs)
+            if parsed_bs:
+                col = css_color(parsed_bs[0][4])
+                if col.isValid():
+                    options.append("brillo-" + col.name().lstrip("#").lower())
 
     # Detectar borde dominante (color y estilo) y lados ocultos
     b_styles, b_colors = [], []
