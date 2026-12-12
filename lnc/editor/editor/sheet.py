@@ -2,6 +2,7 @@
 
 import collections
 import difflib
+import math
 from pathlib import Path
 
 import re
@@ -12,11 +13,13 @@ from PySide6.QtGui import (
     QFont,
     QImage,
     QPainter,
+    QPainterPath,
     QPalette,
     QPen,
     QTextCursor,
     QTextDocument,
     QTextOption,
+    QTextTable,
     QKeySequence,
 )
 from PySide6.QtWidgets import QApplication, QTextEdit, QToolTip
@@ -63,7 +66,68 @@ from .sheet_links import LinkMixin
 from .sheet_look import Look, REPAINT_BATCH
 from .sheet_painter import PainterMixin
 from .sheet_tables import TableMixin
-from .table_doc import cell_box, table_of
+from .table_doc import cell_box, table_glow, table_of, table_outer_rect
+
+
+def _glow_obscured(rect, radius, area_f):
+    """True si el área sucia queda entera dentro del interior recortado de rect (p. ej. parpadeo del cursor)."""
+    pad = float(radius or 0.0) + 1.0
+    inner = rect.adjusted(pad, pad, -pad, -pad)
+    return inner.isValid() and inner.contains(area_f)
+
+
+def paint_glow(painter, rect, color, radius=0.0, blur=10.0, spread=1.0, offset_x=0.0, offset_y=0.0):
+    """Pinta un resplandor difuminado exterior estilo CSS box-shadow alrededor de rect sin teñir su interior."""
+    col = QColor(color)
+    if not col.isValid() or col.alpha() <= 0:
+        return
+    blur = max(0.0, min(40.0, float(blur)))
+    spread = max(-10.0, min(20.0, float(spread)))
+    reach = math.ceil(max(0.0, spread) + blur * 1.15)
+    if reach <= 0 and offset_x == 0 and offset_y == 0:
+        return
+    base_a = col.alphaF()
+    r, g, b = col.red(), col.green(), col.blue()
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setPen(Qt.PenStyle.NoPen)
+    clip_pad = reach + max(abs(offset_x), abs(offset_y)) + 4
+    outer_clip = QPainterPath()
+    outer_clip.addRect(rect.adjusted(-clip_pad, -clip_pad, clip_pad, clip_pad))
+    inner_cut = QPainterPath()
+    if radius > 0:
+        inner_cut.addRoundedRect(rect, radius, radius)
+    else:
+        inner_cut.addRect(rect)
+    painter.setClipPath(outer_clip.subtracted(inner_cut), Qt.ClipOperation.IntersectClip)
+
+    base_rect = rect.translated(offset_x, offset_y)
+    if blur <= 0.5:
+        if spread > 0 or offset_x != 0 or offset_y != 0:
+            exp = max(0.0, spread)
+            painter.setBrush(col)
+            rad = radius + exp * 0.5 if radius > 0 else 0.0
+            painter.drawRoundedRect(base_rect.adjusted(-exp, -exp, exp, exp), rad, rad)
+        painter.restore()
+        return
+
+    sigma = blur / 2.0
+    inv = 1.0 / (sigma * math.sqrt(2.0))
+    cum = 0.0
+    for d in range(reach, 0, -1):
+        target = base_a * 0.5 * math.erfc((d - spread) * inv)
+        if target <= cum + 0.002:
+            continue
+        layer_a = min(1.0, (target - cum) / max(1e-6, 1.0 - cum))
+        alpha_int = round(layer_a * 255)
+        if alpha_int <= 0:
+            continue
+        actual_a = alpha_int / 255.0
+        cum = cum + actual_a * (1.0 - cum)
+        painter.setBrush(QColor(r, g, b, alpha_int))
+        rad = radius + d * 0.5 if radius > 0 else min(d * 0.45, blur * 0.45)
+        painter.drawRoundedRect(base_rect.adjusted(-d, -d, d, d), rad, rad)
+    painter.restore()
 
 
 class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin, LinkMixin, PainterMixin,
@@ -330,6 +394,7 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         dx, dy = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
         under = QPainter(self.viewport())
         self.paint_frames(under, doc, dx, dy, event.rect(), under=True)
+        self.paint_table_glows(under, doc, dx, dy, event.rect())
         under.end()
         if self.look.changes and self.bars:  # «Mostrar cambios»: el párrafo cambiado, de fondo verde claro (GitHub)
             under = QPainter(self.viewport())
@@ -418,20 +483,15 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
             if border in ("simple", "redondeado") and "borde" not in chosen:
                 style["border"] = palette[""]["border"]
             rect = QRectF(margin + 2 - dx, top - dy, width - 2 * margin - 4, bottom - top)
-            radius = {"redondeado": 6, "simple": 0}.get(border, {"juego": 5, "carta": 3}.get(actual, 0))
+            radius = {"redondeado": 8, "simple": 0}.get(border, {"juego": 5, "carta": 3}.get(actual, 0))
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, under or bool(radius))
             if under:
                 # brillo: el de la Pantalla de juego (sin-borde lo quita) o el elegido, en cualquier tipo
                 glow = chosen.get("brillo")  # "none": «sin brillo»
-                if glow != "none" and (glow or (actual == "juego" and border != "sin-borde")):
-                    painter.setPen(Qt.PenStyle.NoPen)
-                    for spread, alpha in ((9, 14), (7, 22), (5, 34), (3, 52), (2, 72), (1, 105)):
-                        glow = QColor(style["glow"])
-                        glow.setAlpha(alpha)
-                        painter.setBrush(glow)
-                        painter.drawRoundedRect(rect.adjusted(-spread, -spread, spread, spread),
-                                                radius + spread * 0.5, radius + spread * 0.5)
+                if (glow != "none" and (glow or (actual == "juego" and border != "sin-borde"))
+                        and not _glow_obscured(rect, radius, QRectF(area))):
+                    paint_glow(painter, rect, style["glow"], radius=radius, blur=10.0, spread=1.0)
                 if "bg" in style:
                     painter.setPen(Qt.PenStyle.NoPen)
                     painter.setBrush(QColor(style["bg"]))
@@ -475,6 +535,24 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
             block = block.next()
         if top is not None:
             draw(top, bottom if not block.isValid() else max(bottom, area.bottom() + dy + 10), kind, border)
+
+    def paint_table_glows(self, painter, doc, dx, dy, area):
+        """Resplandor difuminado exterior (box-shadow / brillo) de cada tabla visible en la hoja."""
+        area_f = QRectF(area)
+        for frame in doc.rootFrame().childFrames():
+            if not isinstance(frame, QTextTable):
+                continue
+            shadows, radius = table_glow(frame)
+            if not shadows:
+                continue
+            rect = table_outer_rect(frame).translated(-dx, -dy)
+            if _glow_obscured(rect, radius, area_f):
+                continue
+            max_reach = max(max(0.0, sp) + bl * 1.2 + max(abs(ox), abs(oy)) for ox, oy, bl, sp, _ in shadows)
+            if not rect.adjusted(-max_reach - 2, -max_reach - 2, max_reach + 2, max_reach + 2).intersects(area_f):
+                continue
+            for ox, oy, bl, sp, col in reversed(shadows):
+                paint_glow(painter, rect, col, radius=radius, blur=bl, spread=sp, offset_x=ox, offset_y=oy)
 
     quiet = False  # la próxima carga (set_content o use) es de paso, por Reemplazar todo: sin maquetarla
 
