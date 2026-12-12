@@ -659,3 +659,87 @@ def test_frame_dialog_rich_editor_hides_html_preserves_colors_and_breaks():
     finally:
         ed.win.done(0)
         window.close()
+
+
+def test_frame_dialog_ephemeral_undo_redo_history():
+    """«Editar recuadro» tiene su propio historial de deshacer/rehacer (botones y Ctrl+Z/Ctrl+Y) que se descarta
+    al cerrar el diálogo."""
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtTest import QTest
+
+    B = convert.Block
+    root, window, ed = editor_on([
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Nombre: Kaito", align="frame:juego"),
+    ], [0], dark=True)
+    try:
+        ed.sheet.setTextCursor(QTextCursor(_block_with(ed.sheet.document(), "Nombre: Kaito")))
+        root.update()
+        seen = {}
+
+        def drive_first():
+            dlg = ed.frame_window
+            p = dlg.parts
+            try:
+                assert not p["undo_btn"].isEnabled() and not p["redo_btn"].isEnabled()
+                p["kind"].setCurrentIndex(p["kind"].findData("carta"))
+                assert p["undo_btn"].isEnabled() and not p["redo_btn"].isEnabled()
+                p["pick"]("fondo", "#ffeedd")
+                p["text"].set_markup_lines(["Querida Elena:"])
+                p["bold"]()
+                assert p["read"]() == ["<b>Querida Elena:</b>"]
+
+                # Deshacer negrita, texto, color y tipo con Ctrl+Z / undo
+                QTest.keyClick(dlg, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+                assert p["read"]() == ["Querida Elena:"], p["read"]()
+                p["undo"]()
+                assert p["read"]() == ["Nombre: Kaito"], p["read"]()
+                p["undo"]()
+                assert "#ffeedd" not in p["colors"]["fondo"].toolTip()
+                p["undo"]()
+                assert p["kind"].currentData() == "juego"
+                assert not p["undo_btn"].isEnabled() and p["redo_btn"].isEnabled()
+
+                # Rehacer tipo y color con Ctrl+Y y botón redo
+                QTest.keyClick(dlg, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+                assert p["kind"].currentData() == "carta"
+                p["redo"]()
+                assert "#ffeedd" in p["colors"]["fondo"].toolTip()
+                dlg.accept()
+            except Exception as exc:
+                seen["err1"] = exc
+                dlg.reject()
+
+        QTimer.singleShot(40, drive_first)
+        ed.frame_dialog()
+        assert "err1" not in seen, seen.get("err1")
+        assert "<marco carta fondo-ffeedd>Nombre: Kaito" in ed.sheet.content()
+
+        # Al volver a abrir el diálogo, el historial efímero empieza vacío
+        ed.sheet.setTextCursor(QTextCursor(_block_with(ed.sheet.document(), "Nombre: Kaito")))
+
+        def drive_second():
+            dlg = ed.frame_window
+            p = dlg.parts
+            try:
+                assert not p["undo_btn"].isEnabled() and not p["redo_btn"].isEnabled()
+                assert p["kind"].currentData() == "carta"
+                # Editar texto y cambiar el tipo enseguida (antes de 350 ms) guarda dos pasos distintos de deshacer
+                p["text"].set_markup_lines(["Texto rápido"])
+                p["kind"].setCurrentIndex(p["kind"].findData("nota"))
+                p["undo"]()
+                assert p["kind"].currentData() == "carta" and p["read"]() == ["Texto rápido"], p["read"]()
+                p["undo"]()
+                assert p["read"]() == ["Nombre: Kaito"], p["read"]()
+                dlg.reject()
+            except Exception as exc:
+                seen["err2"] = exc
+                dlg.reject()
+
+        QTimer.singleShot(40, drive_second)
+        ed.frame_dialog()
+        assert "err2" not in seen, seen.get("err2")
+    finally:
+        ed.win.done(0)
+        window.close()

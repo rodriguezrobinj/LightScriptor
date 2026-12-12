@@ -983,6 +983,176 @@ def test_individual_table_borders_markup_sheet_dialog_raw_and_epub():
         root.destroy()
 
 
+def test_table_borders_up_to_10px_reopen_state_cell_bg_history_and_sheet_glow():
+    """Trazo hasta 10 px, estado activo de botones de borde y color de celda al reabrir, historial efímero
+    de deshacer/rehacer en «Editar tabla» y brillo difuminado de tablas en la hoja Qt."""
+    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtTest import QTest
+    from lnc.editor.texteditor import tables
+
+    # 1. Codificación/decodificación de grosores 1..10 px (incluyendo color que empieza por «10» sin grosor)
+    row_spec = [
+        {"top": {"style": "solid", "width": 10, "color": "#d96b18"},
+         "bottom": {"style": "dashed", "width": 8, "color": "#112233"}},
+        {"left": {"style": "solid", "color": "#102233"},
+         "right": {"style": "double", "width": 10}},
+    ]
+    opts = convert.cell_borders_options(row_spec)
+    assert opts == ["bordes-ts10d96b18_bg8112233-ls102233_rd10"], opts
+    dec = convert.cell_borders(opts, 2)
+    assert dec[0]["top"] == {"style": "solid", "width": 10, "color": "#d96b18"}
+    assert dec[0]["bottom"] == {"style": "dashed", "width": 8, "color": "#112233"}
+    assert dec[1]["left"] == {"style": "solid", "width": 0, "color": "#102233"}
+    assert dec[1]["right"] == {"style": "double", "width": 10, "color": ""}
+
+    # 2. Diálogo «Editar tabla»: 1..10 px, botones de borde activos, color de celda, historial efímero y reapertura
+    blocks = [
+        convert.Block("heading", 1, "Capítulo 1"),
+        convert.Block("p", 1, "Resistencias del Anillo", align="table-head:unir-2 fondos-3b2e13 borde-c5a059"),
+        convert.Block("p", 1, "Fuego +45 % | Hielo +60 %", align="table:fondos-5c1a1a-1a325c borde-c5a059"),
+        convert.Block("p", 1, "Veneno +80 % | Sombra +30 %", align="table:fondos-1a4a2a-3a1a5c borde-c5a059"),
+    ]
+    root, _win, ed = helpers.editor_on(blocks, [0], dark=True)
+    try:
+        tbl = editor.table_of(ed.sheet.document().findBlockByNumber(1))
+        assert tbl is not None
+        ed.sheet.setTextCursor(tbl.cellAt(0, 0).firstCursorPosition())
+        seen = {}
+
+        def first_open():
+            dlg = ed.table_window
+            p = dlg.parts
+            try:
+                # Anchos de 1 a 10 px
+                widths = [p["cell_border_width"].itemData(i) for i in range(p["cell_border_width"].count())]
+                assert widths == list(range(1, 11)), widths
+                # Historial empieza vacío
+                assert not p["undo_btn"].isEnabled() and not p["redo_btn"].isEnabled()
+                # Color de celda refleja el de la celda seleccionada (0,0 -> #3b2e13; 1,0 -> #5c1a1a)
+                assert "#3b2e13" in p["cell_bg"].toolTip(), p["cell_bg"].toolTip()
+                p["table"].setCurrentCell(1, 0)
+                assert "#5c1a1a" in p["cell_bg"].toolTip(), p["cell_bg"].toolTip()
+                p["table"].setCurrentCell(0, 0)
+                assert "#3b2e13" in p["cell_bg"].toolTip()
+
+                # Botones de borde muestran bordes activos
+                p["props_tabs"].setCurrentIndex(1)
+                p["set_border_scope"](1)
+                for k in ("top", "bottom", "left", "right", "outer", "all"):
+                    assert p["border_edge_btns"][k].isChecked(), k
+
+                # Aplicar borde de 8 px naranja al exterior y probar deshacer/rehacer local (incl. Ctrl+Z/Ctrl+Y)
+                p["cell_border_style"].setCurrentIndex(p["cell_border_style"].findData("solid"))
+                p["cell_border_width"].setCurrentIndex(p["cell_border_width"].findData(8))
+                p["pick_cell_border_color"]("#d96b18")
+                p["apply_cell_border"]("outer")
+                assert p["undo_btn"].isEnabled() and not p["redo_btn"].isEnabled()
+                assert p["read_cell_borders"]()[0][0]["top"] == {"style": "solid", "width": 8, "color": "#d96b18"}
+
+                # Quitar borde superior -> botón Arriba y Exterior pasan a inactivos
+                p["apply_cell_border"]("top", {"style": "none"})
+                assert not p["border_edge_btns"]["top"].isChecked()
+                assert not p["border_edge_btns"]["outer"].isChecked()
+                assert p["border_edge_btns"]["bottom"].isChecked()
+
+                # Deshacer con Ctrl+Z recupera el borde superior de 8 px; rehacer con Ctrl+Y lo vuelve a quitar
+                QTest.keyClick(dlg, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+                assert p["border_edge_btns"]["top"].isChecked()
+                assert p["redo_btn"].isEnabled()
+                QTest.keyClick(dlg, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+                assert not p["border_edge_btns"]["top"].isChecked()
+                # Deshacer una vez para guardar con los 4 bordes exteriores a 8 px naranja
+                p["undo"]()
+                assert p["border_edge_btns"]["outer"].isChecked()
+                dlg.accept()
+            except Exception as exc:
+                seen["err1"] = exc
+                dlg.reject()
+
+        QTimer.singleShot(60, first_open)
+        tables.show(ed, ed.sheet.table_at(), start_tab=1, start_border_scope=1)
+        assert "err1" not in seen, seen.get("err1")
+
+        # Reabrir el diálogo: debe recordar 8 px naranja en los controles, botones activos e historial vacío
+        t_after = editor.table_of(ed.sheet.document().findBlockByNumber(1))
+        ed.sheet.setTextCursor(t_after.cellAt(0, 0).firstCursorPosition())
+
+        def second_open():
+            dlg = ed.table_window
+            p = dlg.parts
+            try:
+                assert not p["undo_btn"].isEnabled() and not p["redo_btn"].isEnabled()
+                assert p["cell_border_style"].currentData() == "solid"
+                assert p["cell_border_width"].currentData() == 8
+                assert "#d96b18" in p["cell_border_color"].toolTip(), p["cell_border_color"].toolTip()
+                for k in ("top", "bottom", "left", "right", "outer", "all"):
+                    assert p["border_edge_btns"][k].isChecked(), k
+                # Modo inspector antes de tocar el pincel: (2,0) no comparte borde con (0,0) y muestra 1 px
+                p["table"].clearSelection()
+                p["table"].setCurrentCell(2, 0)
+                assert p["cell_border_width"].currentData() == 1, p["cell_border_width"].currentData()
+                # En cuanto el usuario configura un pincel propio, moverse a otra celda (incluso con 8 px) lo conserva
+                p["cell_border_style"].setCurrentIndex(p["cell_border_style"].findData("dashed"))
+                p["cell_border_width"].setCurrentIndex(p["cell_border_width"].findData(4))
+                p["pick_cell_border_color"]("#228833")
+                p["table"].clearSelection()
+                p["table"].setCurrentCell(1, 0)
+                assert p["cell_border_style"].currentData() == "dashed"
+                assert p["cell_border_width"].currentData() == 4
+                assert "#228833" in p["cell_border_color"].toolTip(), p["cell_border_color"].toolTip()
+                p["table"].clearSelection()
+                p["table"].setCurrentCell(2, 1)
+                p["apply_cell_border"]("bottom")
+                assert p["read_cell_borders"]()[2][1]["bottom"] == {"style": "dashed", "width": 4, "color": "#228833"}
+                # Restablecer devuelve el pincel al modo inspector
+                p["apply_cell_border"]("reset")
+                assert p["cell_border_width"].currentData() == 1, p["cell_border_width"].currentData()
+                dlg.reject()
+            except Exception as exc:
+                seen["err2"] = exc
+                dlg.reject()
+
+        QTimer.singleShot(60, second_open)
+        tables.show(ed, ed.sheet.table_at(), start_tab=1, start_border_scope=1)
+        assert "err2" not in seen, seen.get("err2")
+
+        # 3. RAW_TABLE conserva grosores de hasta 10 px al guardar y reabrir
+        raw_10 = (
+            '<table class="lnc-word" style="border-collapse: collapse; width: 80%; margin: 0.8em auto; '
+            'box-shadow: 0 0 12px 2px #004fff">'
+            '<tbody><tr>'
+            '<td style="padding: 4px; background-color: #001248; color: #ffffff; border: 10px solid #004fff">A</td>'
+            '<td style="padding: 4px; background-color: #000000; color: #ffffff; border: 1px solid #004fff">B</td>'
+            '</tr></tbody>'
+        )
+        ed.sheet.set_content([(0, "# Capítulo 1"), (1, raw_10)], {})
+        rt = editor.table_of(ed.sheet.document().findBlockByNumber(1))
+        assert editor.table_cell_borders(rt)[0][0]["top"]["width"] == 10
+
+        # 4. Hoja Qt pinta el brillo difuminado exterior en tablas nativas y en tablas HTML (RAW_TABLE)
+        for sample in (
+            [(0, "Antes"), (1, "<tabla cabecera juego ancho-80 pos-centro borde-doble borde-004fff brillo-004fff>A | B"),
+             (2, "<tabla juego>Nombre | Kaito"), (3, "Después")],
+            [(0, "Antes"), (1, raw_10), (2, "Después")],
+        ):
+            sheet = helpers.visual_sheet(sample)
+            sheet.dark = True
+            sheet.resize(620, 420)
+            sheet.show()
+            sheet.settle_shown()
+            img = sheet.viewport().grab().toImage()
+            t_node = editor.table_of(sheet.document().findBlockByNumber(1))
+            rect = editor.table_outer_rect(t_node)
+            mid_x = int(rect.center().x())
+            above_y = max(2, int(rect.top()) - 5)
+            glow_px = [img.pixelColor(mid_x, y) for y in range(max(0, above_y - 3), int(rect.top()) - 1)]
+            sheet.close()
+            assert any(c.blue() > c.red() + 25 for c in glow_px), [(c.red(), c.green(), c.blue()) for c in glow_px]
+    finally:
+        ed.win.done(0)
+        root.destroy()
+
+
 
 
 

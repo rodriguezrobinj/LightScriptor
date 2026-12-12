@@ -635,7 +635,7 @@ def raw_table_cell_borders(table):
                 if exp_off or bs != ebs or bw != ebw or norm_bc != ebc.lower():
                     overrides[side] = {
                         "style": bs if bs in ("solid", "double", "dotted", "dashed") else "solid",
-                        "width": bw if 1 <= bw <= 4 else 1,
+                        "width": min(10, bw) if bw >= 1 else 1,
                         "color": norm_bc if QColor(norm_bc).isValid() else "",
                     }
             row_out.append(overrides)

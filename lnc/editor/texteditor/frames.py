@@ -1,8 +1,8 @@
 """«Recuadro…» del editor: tipo, borde, colores, alineación, texto con formato y vista previa en vivo."""
 
 import shiboken6
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QColorDialog,
@@ -146,23 +146,31 @@ def show(ed, found=None):
 
     def wrap_text(tag):
         """Negrita o cursiva visual en la selección (o en el párrafo del cursor); si ya la lleva, la quita."""
-        if tag == "b":
-            text_edit.toggle_bold(line_fallback=True)
-        elif tag == "i":
-            text_edit.toggle_italic(line_fallback=True)
+        flush_text()
+        with history.group():
+            if tag == "b":
+                text_edit.toggle_bold(line_fallback=True)
+            elif tag == "i":
+                text_edit.toggle_italic(line_fallback=True)
+            text_commit.stop()
 
     def apply_template(name):
-        chosen = TEMPLATES.get(name)
-        if not chosen:
+        picked_tpl = TEMPLATES.get(name)
+        if not picked_tpl:
             return
-        kind_code, sample = chosen
-        kind_box.setCurrentIndex(max(0, kind_box.findData(kind_code)))
-        current = tuple(read_lines())
-        if not current or current in sample_texts:
-            text_edit.set_markup_lines(sample)
+        flush_text()
+        kind_code, sample = picked_tpl
+        with history.group():
+            kind_box.setCurrentIndex(max(0, kind_box.findData(kind_code)))
+            current = tuple(read_lines())
+            if not current or current in sample_texts:
+                text_edit.set_markup_lines(sample)
+            text_commit.stop()
 
     def align_clicked(n):
+        flush_text()
         state["side"] = ALIGNS[n][1]
+        history.record()
         if shiboken6.isValid(redraw):
             redraw.start()
 
@@ -222,11 +230,102 @@ def show(ed, found=None):
 
     redraw = QTimer(win, singleShot=True, interval=0)
     redraw.timeout.connect(render)
+    text_commit = QTimer(win, singleShot=True, interval=350)
+
+    def take_snapshot():
+        return (
+            cur_kind(),
+            border_box.currentData() or "",
+            dict(chosen),
+            state["side"],
+            text_edit.markup_lines(keep_empty=True),
+            text_edit.textCursor().position(),
+        )
+
+    def restore_snapshot(snap):
+        kind_val, border_val, colors_val, side_val, markup_lines, cur_pos = snap
+        text_commit.stop()
+        kind_box.blockSignals(True)
+        kind_box.setCurrentIndex(max(0, kind_box.findData(kind_val)))
+        kind_box.blockSignals(False)
+        border_box.blockSignals(True)
+        border_box.setCurrentIndex(max(0, border_box.findData(border_val)))
+        border_box.blockSignals(False)
+        chosen.clear()
+        chosen.update(colors_val)
+        for cname in color_buttons:
+            paint_button(cname)
+        state["side"] = side_val
+        aligns.setExclusive(False)
+        for idx_a, (_, code_a) in enumerate(ALIGNS):
+            aligns.button(idx_a).setChecked(side_val is not None and code_a == side_val)
+        aligns.setExclusive(True)
+        if text_edit.markup_lines(keep_empty=True) != markup_lines:
+            text_edit.blockSignals(True)
+            text_edit.set_markup_lines(markup_lines)
+            cur = text_edit.textCursor()
+            cur.setPosition(min(cur_pos, max(0, text_edit.document().characterCount() - 1)))
+            text_edit.setTextCursor(cur)
+            text_edit.blockSignals(False)
+        can_apply()
+        if shiboken6.isValid(redraw):
+            redraw.start()
+
+    undo_btn = _button(theme.ICONS["undo"], lambda: do_undo())
+    redo_btn = _button(theme.ICONS["redo"], lambda: do_redo())
+    for hbtn, htip in ((undo_btn, "Deshacer el último cambio en este editor (Ctrl+Z)"),
+                       (redo_btn, "Rehacer el cambio deshecho en este editor (Ctrl+Y)")):
+        hbtn.setFixedSize(28, 28)
+        hbtn.setStyleSheet("padding: 0;")
+        hbtn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        hbtn.setToolTip(htip)
+
+    def sync_history_buttons(can_u, can_r):
+        if shiboken6.isValid(undo_btn):
+            undo_btn.setEnabled(can_u)
+        if shiboken6.isValid(redo_btn):
+            redo_btn.setEnabled(can_r)
+
+    history = rich_inline.DialogHistory(take_snapshot, restore_snapshot, sync_history_buttons, key=lambda s: s[:5])
+
+    def flush_text():
+        if shiboken6.isValid(text_commit) and text_commit.isActive():
+            text_commit.stop()
+            history.record()
+
+    def flush_text_before_combo():
+        """Si cambia Tipo o Borde con texto pendiente (sin FocusOut), guarda primero el texto con el valor anterior."""
+        if shiboken6.isValid(text_commit) and text_commit.isActive():
+            text_commit.stop()
+            prev = history.current
+            if prev is not None:
+                history.record((*prev[:4], text_edit.markup_lines(keep_empty=True), text_edit.textCursor().position()))
+
+    def do_undo():
+        flush_text()
+        return history.undo()
+
+    def do_redo():
+        flush_text()
+        return history.redo()
+
+    text_commit.timeout.connect(history.record)
+
+    def on_text_changed():
+        if not history.paused and shiboken6.isValid(text_commit):
+            text_commit.start()
+        if shiboken6.isValid(redraw):
+            redraw.start()
+
     template.currentTextChanged.connect(apply_template)
-    kind_box.currentIndexChanged.connect(lambda _: shiboken6.isValid(redraw) and redraw.start())
-    border_box.currentIndexChanged.connect(lambda _: shiboken6.isValid(redraw) and redraw.start())
+    kind_box.currentIndexChanged.connect(
+        lambda _: (flush_text_before_combo(), history.record(), shiboken6.isValid(redraw) and redraw.start())
+    )
+    border_box.currentIndexChanged.connect(
+        lambda _: (flush_text_before_combo(), history.record(), shiboken6.isValid(redraw) and redraw.start())
+    )
     aligns.idClicked.connect(align_clicked)
-    text_edit.textChanged.connect(lambda: shiboken6.isValid(redraw) and redraw.start())
+    text_edit.textChanged.connect(on_text_changed)
 
     # Colores: cada botón abre la paleta guardada (la de todos los libros), los de partida y «Más colores…»
     color_buttons = {}
@@ -241,6 +340,7 @@ def show(ed, found=None):
     def pick(name, color):
         """Elige el color de name («fondo», «borde», «texto», «brillo»); None vuelve al del tipo y "none" (solo
         el brillo) lo quita, también el de las letras de la Pantalla de juego."""
+        flush_text()
         if color == "none":
             chosen[name] = "none"
         elif color:
@@ -249,6 +349,7 @@ def show(ed, found=None):
         else:
             chosen.pop(name, None)
         paint_button(name)
+        history.record()
         if shiboken6.isValid(redraw):
             redraw.start()
 
@@ -342,12 +443,13 @@ def show(ed, found=None):
         line.setFixedHeight(1)
         return line
 
-    # Barra superior en tarjeta: plantilla, tipo y borde alineados
+    # Barra superior en tarjeta: plantilla, tipo, borde y deshacer/rehacer local del diálogo
     header = QFrame(objectName="card")
     header.setLayout(_row(
         _label("Plantilla", "muted"), template, vsep(),
         _label("Tipo", "muted"), kind_box, vsep(),
         _label("Borde", "muted"), border_box, 1,
+        undo_btn, redo_btn,
         spacing=10, margins=(12, 10, 12, 10),
     ))
 
@@ -424,12 +526,36 @@ def show(ed, found=None):
         drop_btn = None
         column.addLayout(_row(1, cancel, ok, spacing=8))
 
+    class _HistoryKeys(QObject):
+        def eventFilter(self, obj, ev):
+            t = ev.type()
+            if obj is text_edit and t == QEvent.Type.FocusOut:
+                flush_text()
+                return False
+            if t == QEvent.Type.KeyPress:
+                mods = ev.modifiers()
+                ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+                shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+                if ev.matches(QKeySequence.StandardKey.Redo) or (ctrl and shift and ev.key() == Qt.Key.Key_Z):
+                    do_redo()
+                    return True
+                if ev.matches(QKeySequence.StandardKey.Undo):
+                    do_undo()
+                    return True
+            return False
+
+    history_keys = _HistoryKeys(win)
+    win.installEventFilter(history_keys)
+    text_edit.installEventFilter(history_keys)
+
     win.parts = {
         "template": template, "kind": kind_box, "border": border_box, "aligns": aligns,
         "text": text_edit, "read": read_lines, "bold": lambda: wrap_text("b"), "italic": lambda: wrap_text("i"),
         "preview": preview, "render": render, "ok": ok, "cancel": cancel, "remove": drop_btn,
         "colors": color_buttons, "pick": pick, "color_menu": color_menu,
+        "undo": do_undo, "redo": do_redo, "undo_btn": undo_btn, "redo_btn": redo_btn,
     }
+    history.reset()
     render()
     ed.frame_window = win
     if win.exec():
