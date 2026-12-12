@@ -167,7 +167,8 @@ def test_translate_google_deepl_and_errors():
 
 def test_translate_local_gateways():
     """FreeLLMAPI y OmniRoute: API de OpenAI en su puerto de 127.0.0.1, modelo «auto» y su clave, que se pide antes de
-    mandar nada. Apagadas, el aviso pide arrancarlas en vez de culpar solo a la conexión."""
+    mandar nada. Apagadas, el aviso pide arrancarlas en vez de culpar solo a la conexión; con la clave mal, no."""
+    import io
     import urllib.error
     from lnc.motor import translate
 
@@ -198,6 +199,16 @@ def test_translate_local_gateways():
                 raise AssertionError("debía fallar")
             except translate.TranslateError as e:
                 assert "pasarela esté arrancada" in str(e), e
+
+            def wrong_key(url, headers, body):
+                raise urllib.error.HTTPError(url, 401, "x", {}, io.BytesIO(b""))
+
+            translate._post = wrong_key
+            try:  # arrancada y con la clave mal: solo se habla de la clave
+                translate.translate(name, ["Hello"], "en", "es", api_key="mala")
+                raise AssertionError("debía fallar")
+            except translate.TranslateError as e:
+                assert "la clave no es válida" in str(e) and "arrancada" not in str(e), e
     finally:
         translate._post, translate._sleep = saved
 
