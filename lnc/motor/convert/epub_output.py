@@ -19,7 +19,6 @@ from .epub_render import (
     BOX_STYLES,
     CONTAINER,
     NOTE_STYLES,
-    STATUS,
     STYLES,
     _accessibility,
     indent_everywhere,
@@ -271,8 +270,9 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                 elif listed[at]:
                     css = ""
                 else:
-                    css = ("status" if STATUS.fullmatch(_plain(b)) else "right" if b.align == "right"
-                           else "center" if b.align else "")
+                    # Sin «ventana de estado» adivinada por los corchetes («【Nivel】 5»): la hoja no la enseñaba y
+                    # partía una misma ventana en líneas con recuadro y sin él. La de verdad es un recuadro
+                    css = "right" if b.align == "right" else "center" if b.align else ""
                 attr = f' class="{css}"' if css else ""
                 body = paragraph(b, framed[at])
                 item = "li" if listed[at] else "p"

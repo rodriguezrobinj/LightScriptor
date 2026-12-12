@@ -78,9 +78,6 @@ table.tabla.cebra tr.par td { background-color: rgba(128, 128, 128, 0.07); }
 table.tabla.juego { background-color: #000000; color: #ffffff; }
 table.tabla.juego td, table.tabla.juego th { border-color: #00219b; color: #ffffff; }
 table.tabla.juego th { background-color: #001248; }
-p.status { text-indent: 0; text-align: center; font-family: sans-serif; font-size: 0.9em; margin: 0.8em 8%;
-  padding: 0.4em; border: 1px solid #888888; }
-p.status + p.status { margin-top: -0.85em; border-top: 0; }
 span.min { font-size: 0.8em; color: #777777; }
 a.nref { font-size: 0.75em; vertical-align: super; line-height: 0; text-decoration: none; }
 .nota { font-size: 0.85em; margin-top: 1.5em; }
@@ -444,9 +441,6 @@ APPLE_OPTIONS = """<?xml version="1.0" encoding="utf-8"?>
 </platform>
 </display_options>
 """
-
-
-STATUS = re.compile(r"\s*[【\[].*[】\]]\s*")  # "【Habilidad adquirida】", "[Nivel 5]": ventana de estado
 
 
 def _fit_style(data, page):

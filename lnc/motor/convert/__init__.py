@@ -49,7 +49,6 @@ from .epub_render import (
     PEOPLE,
     SEPARATORS,
     SEPARATOR_CHOICES,
-    STATUS,
     STYLES,
     _accessibility,
     _chapter_heading,

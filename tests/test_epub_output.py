@@ -851,7 +851,10 @@ def test_epub_extras_pages_classes_fonts_metadata():
     convert.write_epub(book, [(0, "Cap 1")], out, breaks=[4], font="Literata", reading=True)
     sec, nav = epub_file(out, "OEBPS/sec001.xhtml", marks=True), epub_file(out, "OEBPS/nav.xhtml")
     opf, css = epub_file(out, "OEBPS/content.opf"), epub_file(out, "OEBPS/style.css")
-    assert '<p class="center">Querida Ana:</p>' in sec and '<p class="status">' in sec, sec
+    # entre corchetes, un párrafo normal: la ventana de estado es un recuadro que se ve en la hoja
+    assert '<p class="center">Querida Ana:</p>' in sec, sec
+    assert re.search(r"<p>(<span [^>]*></span>)?【Habilidad adquirida】</p>", sec), sec
+    assert "status" not in css, css
     assert "<h2" not in sec and "Parte 1" not in sec, sec  # el apartado va como separador
     assert 'id="pg1"' in sec and 'id="pg2"' in sec and 'id="pg3"' in sec, sec
     assert 'epub:type="page-list"' in nav and 'href="sec001.xhtml#pg3"' in nav, nav
