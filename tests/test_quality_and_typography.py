@@ -1272,6 +1272,60 @@ def test_edit_section_translated_paragraphs_keep_page_and_box():
     assert not book.blocks[start + 1].rect and book.blocks[start + 2].rect == before[3][1], book.blocks[start:]
 
 
+def test_edit_section_restyled_paragraphs_keep_page_and_box():
+    """Possibly the Greatest Alchemist 1, págs. 9-10: la ventana de estado tras un separador, centrada y con filas de
+    tabla añadidas (no cuadra uno a uno). Las líneas de la pág. 10 tomaban la pág. 9 y ningún recuadro: el panel
+    «Original» recuadraba el separador. Con el mismo texto, cada párrafo sigue siendo el suyo."""
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 100, "Capitulo 1: Inicio", 20, "helv"),
+                      (92, 140, line("Como le indico la diosa, penso en el estado", 57), 11, "cour"),
+                      (72, 154, "y aparecio una placa.", 11, "cour"), (200, 184, "* * *", 11, "cour"),
+                      (92, 214, "[Nombre] Takumi.", 11, "cour"), (92, 234, "[Raza] Humana.", 11, "cour")])
+    add_page(doc, 2, [(92, 100, "[Mana] 100.", 11, "cour"), (92, 120, "[Fuerza] 50.", 11, "cour"),
+                      (92, 140, line("Espera, su edad decia quince y no cuarenta", 57), 11, "cour"),
+                      (72, 154, "como antes.", 11, "cour")])
+    path = TMP / "estado.pdf"
+    doc.save(path)
+    book = convert.analyze(path)
+    start, end = book.candidates[0], len(book.blocks)
+    lines = convert.section_text(book, start, end).split("\n\n")
+    status = [n for n, text in enumerate(lines) if text.startswith("[") and text.endswith(".")]
+    assert len(status) == 4, lines
+    before = {convert._plain(b): (b.page, b.rect) for b in book.blocks[start:end] if b.kind == "p"}
+    assert before["[Mana] 100."][0] == 2 and before["[Mana] 100."][1], before
+    restyled = lines[:status[0]] + ["<tabla>Columna 1 | Columna 2"] + [f"<center>{lines[n]}" for n in status]
+    convert.edit_section(book, start, end, "\n\n".join(restyled), exact=True)
+    after = {convert._plain(b): (b.page, b.rect) for b in book.blocks[start:] if b.kind == "p"}
+    assert all(after[text] == before[text] for text in ("[Nombre] Takumi.", "[Raza] Humana.", "[Mana] 100.",
+                                                        "[Fuerza] 50.")), after
+
+
+def test_edit_section_repeated_text_restyled_keeps_its_own_block():
+    """Con el mismo texto repetido en dos párrafos («—Sí.» en pág. 1 sin tocar y otro en pág. 2 desplazado y
+    re-estilizado), el segundo conserva su propia página, recuadro y elemento src, sin robar los del primero."""
+    B = convert.Block
+    b1 = B("p", 1, "—Sí.", rect=(72, 140, 120, 154), src=("ch1.xhtml", 1, 0, 10, 20), orig="<p>—Sí.</p>")
+    b2 = B("p", 2, "—Sí.", rect=(72, 200, 120, 214), src=("ch1.xhtml", 2, 0, 40, 50), orig="<p>—Sí.</p>")
+    book = convert.Book("Repetidos", "Autor", b"", [
+        B("heading", 1, "Capítulo 1"),
+        b1,
+        B("p", 1, "Otra línea intermedia."),
+        b2,
+    ], [0])
+    edited = "\n\n".join([
+        "# Capítulo 1",
+        "—Sí.",
+        "Otra línea intermedia.",
+        "<tabla>Columna 1 | Columna 2",
+        "<center>—Sí.",
+    ])
+    convert.edit_section(book, 0, len(book.blocks), edited, exact=True)
+    matches = [b for b in book.blocks if b.kind == "p" and convert._plain(b) == "—Sí."]
+    assert len(matches) == 2, matches
+    assert (matches[0].page, matches[0].rect, matches[0].src) == (1, b1.rect, b1.src), matches[0]
+    assert (matches[1].page, matches[1].rect, matches[1].src) == (2, b2.rect, b2.src), matches[1]
+
+
 def test_paragraph_box_covers_all_its_lines_and_survives_edits():
     """El recuadro del editor sale del análisis, no de buscar el texto: la búsqueda solo cubría la primera línea
     de las últimas palabras y fallaba con "─" en vez de raya (Kage 6, pág. 15). Lo que no se toca lo conserva."""

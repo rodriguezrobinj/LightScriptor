@@ -990,6 +990,20 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             for key in dict.fromkeys((line, line if exact else line.removeprefix(CENTER))):  # vieja: sin <center>
                 same.setdefault(key, []).append(old[k])
     lines = [line for raw in text.splitlines() if (line := _strip_section_line(raw))]
+    # Mismo texto con otro aspecto (centrado, sangría, estilo) en un cambio de varios párrafos que no cuadra uno a
+    # uno: sigue siendo el del PDF, con su página y su recuadro (si no, el panel «Original» recuadraba el anterior)
+    plains = {}
+    for k in range(start, end):
+        if old[k].kind in ("p", "heading") and (words := " ".join(_plain(old[k]).split())):
+            plains.setdefault(words, []).append(old[k])
+
+    def _drop_plain(blk):
+        if blk.kind in ("p", "heading") and (words := " ".join(_plain(blk).split())):
+            if bucket := plains.get(words):
+                for idx, item in enumerate(bucket):
+                    if item is blk:
+                        del bucket[idx]
+                        break
     # Párrafo cambiado en su sitio, uno por uno (errata, traducción): sigue siendo el mismo del PDF y conserva
     # su página y su recuadro. Unir o partir párrafos no cuadra uno a uno y toma la página del anterior.
     origin = {}
@@ -998,6 +1012,10 @@ def edit_section(book, start, end, text, folder=None, exact=False):
         if op == "replace" and i2 - i1 == j2 - j1:
             origin |= {j1 + n: (start + i1 + n, old[start + i1 + n]) for n in range(i2 - i1)
                        if old[start + i1 + n].kind in ("p", "heading")}
+    # Con el mismo texto en otro sitio (una fila nueva encima lo desplaza), la pareja por posición se equivoca
+    bare = [" ".join(html.unescape(re.sub(r"<[^>]*>", "", line.removeprefix("# "))).split()) for line in lines]
+    origin = {j: (k, was) for j, (k, was) in origin.items() if bare[j] == (words := " ".join(_plain(was).split()))
+              or (bare[j] not in plains and words not in bare)}
     new, kept, renamed_heads = [], {}, {}
     for j, line in enumerate(lines):
         img_align, img_tok, img_pic = split_image_token(line)
@@ -1017,6 +1035,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             page = blk.page
         elif line in same:
             was = same[line].pop(0) if len(same[line]) > 1 else same[line][0]  # el último sirve a las copias de más
+            _drop_plain(was)
             new.append(replace(was))  # copia: la línea puede estar dos veces
             page = was.page
         elif (opened := OPENING.match(line)) and (body := line[opened.end():] if opened[1].lower() == "pre"
@@ -1040,6 +1059,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             new.append(Block("p", page, _inline(rest.strip() if align else line), align=align))
         if j in origin and new[-1].kind in ("p", "heading") and not (m or line in same):
             old_k, was = origin[j]
+            _drop_plain(was)
             page = new[-1].page = was.page
             new[-1].rect = was.rect
             now = new[-1]
@@ -1057,6 +1077,13 @@ def edit_section(book, start, end, text, folder=None, exact=False):
                 bullet = _plain(was)[:1]
                 if bullet in BULLETS and _plain(now)[:1] not in BULLETS:
                     now.html = f"{bullet} {now.html}"
+        elif (new[-1].kind in ("p", "heading") and not (m or line in same)
+              and (twins := plains.get(" ".join(_plain(new[-1]).split())))):
+            was, now = twins.pop(0), new[-1]
+            page = now.page = was.page
+            now.rect = was.rect
+            if was.src:  # EPUB de entrada: el mismo elemento, como el cambiado en su sitio
+                now.src, now.orig, now.title, now.tag = was.src, was.orig, was.title, now.tag or was.tag
     if new and start < end and old[start].shell and not new[0].shell:  # la cabecera sigue con su capítulo
         new[0] = replace(new[0], shell=old[start].shell)
     book.blocks = old[:start] + new + old[end:]
