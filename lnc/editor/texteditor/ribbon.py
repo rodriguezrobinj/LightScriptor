@@ -4,7 +4,7 @@ import threading
 import time
 
 import shiboken6
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLayout,
@@ -388,7 +388,19 @@ class RibbonMixin:
             ("Espacio abajo", lambda: self.on_sheet(lambda: self.sheet.set_spacing(False, True))),
             ("Espacio arriba y abajo", lambda: self.on_sheet(lambda: self.sheet.set_spacing(True, True)))],
             icon="spacing")
-        group("Sangría y saltos", [indent, spacing, tool("Salto de\nlínea", "Nueva línea dentro del mismo párrafo, como "
+        # Del libro entero, no del párrafo: va al CSS del EPUB (indent_everywhere), la hoja no cambia
+        self.indent_all_box = QCheckBox("Sangría\nen todos")
+        self.indent_all_box.setToolTip(
+            "Sangría en la primera línea de todos los párrafos del libro, también del primero tras un título, "
+            "subtítulo, separador o ilustración (como piden las normas APA). Títulos, separadores, ilustraciones, "
+            "tablas, recuadros, notas y párrafos centrados no la llevan. Desmarcada, decide el estilo del libro")
+        self.indent_all_box.toggled.connect(self.set_indent_all)
+        indent_all = QVBoxLayout()
+        indent_all.setContentsMargins(theme.SPACE["gap"], 0, 0, 0)
+        indent_all.addStretch(1)
+        indent_all.addWidget(self.indent_all_box)
+        indent_all.addStretch(1)
+        group("Sangría y saltos", [indent, indent_all, spacing, tool("Salto de\nlínea", "Nueva línea dentro del mismo párrafo, como "
                                                          "en una carta o un poema (Mayús+Intro)",
                                                          lambda: self.do("insert_line_break"), icon="newline",
                                                          short="Salto")])
@@ -725,6 +737,22 @@ class RibbonMixin:
             self.marks_btn.setChecked(True)
             sheet.show_marks(True)
         return bar
+
+    def set_indent_all(self, on):
+        """«Sangría en todos»: opción del libro (se guarda en la revisión); EPUB, hoja web y vista previa la toman."""
+        if self.closed or bool(self.app.indent_all_var.get()) == on:
+            return
+        self.app.indent_all_var.set(on)
+        self.files_written = False
+        self.app.save_review()
+        self._redraw_css_previews()
+        self.app.update_preview()
+
+    def sync_indent_all(self):
+        """La casilla, con la opción del libro abierto; un EPUB de entrada conserva su CSS: no se puede usar."""
+        with QSignalBlocker(self.indent_all_box):
+            self.indent_all_box.setChecked(bool(self.app.indent_all_var.get()))
+        self.indent_all_box.setEnabled(not self.app.book.origin)
 
     def recolor(self, dark):
         """Tema cambiado con el editor abierto: iconos de la cinta, colores de la hoja, código y panel de archivos."""

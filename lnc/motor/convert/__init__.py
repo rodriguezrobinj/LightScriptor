@@ -68,6 +68,7 @@ from .epub_render import (
     _stamp,
     _title_page,
     _xhtml,
+    indent_everywhere,
     page_shell,
     separator_choice,
     set_shell,

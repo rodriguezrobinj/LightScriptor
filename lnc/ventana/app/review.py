@@ -430,7 +430,7 @@ class ReviewMixin:
                 "horizontal": self.horizontal_var,
                 "contents": self.contents_var,
                 "autocase": self.autocase_var, "kepub": self.kepub_var,
-                "hyphenate": self.hyphenate_var, "whole_words": self.whole_words_var, "pdf_size": self.pdf_size_var,
+                "hyphenate": self.hyphenate_var, "indent_all": self.indent_all_var, "whole_words": self.whole_words_var, "pdf_size": self.pdf_size_var,
                 **{name: getattr(self, f"{name}_var") for name, _ in MORE_FIELDS},
                 "title_image": self.title_image_var, "synopsis": self.synopsis_var, "endnotes": self.endnotes_var,
                 "note_style": self.note_style_var, "heading_font": self.heading_font_var,

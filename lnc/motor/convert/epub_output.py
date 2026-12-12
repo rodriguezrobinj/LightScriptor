@@ -22,6 +22,7 @@ from .epub_render import (
     STATUS,
     STYLES,
     _accessibility,
+    indent_everywhere,
     _chapter_heading,
     _fit_style,
     _kepub,
@@ -70,7 +71,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                breaks=(), trim=False, font="", epub2=False, reading=False, kepub=False, hyphenate=False, alts=None,
                progress=None, fit=None, whole_words=False, css_extra="", synopsis=False, title_image=None, logo="",
                endnotes=False, note_style="1", heading_font="", box_style="Sencillo", horizontal=True, preview=False,
-               separator_icon="", stamp=False):
+               separator_icon="", stamp=False, indent_all=False):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     horizontal: un EPUB japonés en vertical sale de izquierda a derecha (faithful.HORIZONTAL_CSS).
     preview: para la vista previa de una sección: un EPUB de entrada se copia sin las imágenes que no usa.
@@ -89,6 +90,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     epub2: paquete EPUB 2 para lectores antiguos. reading: minutos de lectura en la página "Contenido".
     kepub: secciones en formato Kobo (_kepub); el archivo debe acabar en .kepub.epub.
     hyphenate: guiones blandos en los párrafos (_hyphenate), solo en libros en español.
+    indent_all: sangría en todos los párrafos, también tras un título o separador (indent_everywhere).
     whole_words: ninguna palabra se parte con guion al final de línea; la que no cabe pasa entera a la siguiente.
     alts: {image_key: descripción} de las ilustraciones que describió el usuario; las demás, «Ilustración de
     «capítulo»». Con los metadatos de accesibilidad (EPUB 3), el lector de pantalla las anuncia.
@@ -348,6 +350,8 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                  for k, src in enumerate(images)]
     fonts = {}  # ruta en el EPUB -> archivo de la carpeta fonts
     css = BASE_CSS + STYLES.get(style, STYLES["Clásico"])  # «Original» rehecho (EPUB 2): el clásico
+    if indent_all:
+        css = indent_everywhere(css)
     if whole_words:  # el PDF maquetado por MuPDF partía «mu-jer», «cue-ro» con hyphens: auto
         css += "p { -webkit-hyphens: none; hyphens: none; }\n"
     if font in FONTS:

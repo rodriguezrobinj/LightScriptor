@@ -442,10 +442,11 @@ def text_file(blocks):
     return count.most_common(1)[0][0] if count else next((b.src[0] for b in blocks if b.src), None)
 
 
-def sources(book, start, end, lines, pictures, horizontal=False):
+def sources(book, start, end, lines, pictures, horizontal=False, indent_all=False):
     """Lo que la hoja web necesita para dibujar el capítulo start..end del libro: (archivos del zip, ruta de la
     página, su <head>, atributos de su <body>). Con un EPUB de entrada, los del original (su CSS, sus fuentes, sus
-    imágenes) y la página en el sitio de su archivo; si no, la hoja de estilo de la app."""
+    imágenes) y la página en el sitio de su archivo; si no, la hoja de estilo de la app (indent_all: con sangría en
+    todos los párrafos, convert.indent_everywhere)."""
     files, objects = {}, {}
     origin = book.origin
     first = text_file(book.blocks[start:end]) if origin else None
@@ -462,7 +463,8 @@ def sources(book, start, end, lines, pictures, horizontal=False):
         path = first
     else:
         extra = (book.css_overrides or {}).get("OEBPS/style.css", "")
-        files["lnc/estilo.css"] = (convert.BASE_CSS + convert.STYLES["Clásico"] + extra).encode("utf-8")
+        css = convert.BASE_CSS + convert.STYLES["Clásico"]
+        files["lnc/estilo.css"] = ((convert.indent_everywhere(css) if indent_all else css) + extra).encode("utf-8")
         head = ('<head><meta charset="utf-8"/><title>Hoja</title>'
                 '<link rel="stylesheet" type="text/css" href="estilo.css"/></head>')
         path = "lnc/hoja.xhtml"
