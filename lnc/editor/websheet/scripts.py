@@ -40,7 +40,7 @@ SHEET_CSS = ("""
 #lnc-sheet .lnc-obj.img-right { text-align: right; }
 #lnc-sheet .lnc-obj img { max-width: 100%; max-height: 60vh; -webkit-user-drag: none; }
 #lnc-sheet .lnc-obj.img-justify img { width: 100%; height: auto; max-height: none; }
-#lnc-sheet p.lnc-break { text-align: center; text-indent: 0; color: #888888; }
+#lnc-sheet p.lnc-break { text-align: center; text-indent: 0; color: #888888; white-space: nowrap; overflow: hidden; overflow-wrap: normal; word-wrap: normal; }
 #lnc-sheet p.marco { text-indent: 0; text-align: left; margin: 1em 0; padding: 0.5em 0.9em;
                      border: 3px double #777777; font-family: sans-serif; font-size: 0.95em;
                      overflow-wrap: break-word; }

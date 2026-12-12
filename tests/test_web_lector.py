@@ -209,3 +209,90 @@ def test_editor_epub_overflow_marks_and_jumps():
     assert scrolled and hidden_away, (scrolled, hidden_away)
     assert direct_ok == [0] and ok_hidden, (direct_ok, ok_hidden)
     assert "2 elementos se salen del ancho" in two_text, two_text
+
+
+def test_editor_epub_long_separator_stays_single_line_without_overflow():
+    """En la pestaña EPUB (Chromium) y en la hoja web, separadores muy largos (77 guiones bajos, 42 rombos o 160
+    guiones bajos) se muestran en 1 sola línea y no disparan el aviso de desborde horizontal."""
+    import pymupdf
+    from lnc.ventana import app
+    from lnc.editor import websheet
+    from tests.helpers import add_page
+
+    B = convert.Block
+    book = convert.Book("Separadores", "Autor", b"", [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Como le indicó la diosa, pensó en «Estado» en su mente."),
+        B("break", 1, "_" * 77),
+        B("p", 1, "【Nombre】 Takumi Iruma"),
+        B("break", 1, "◇" * 42),
+        B("p", 1, "Segundo bloque."),
+        B("break", 1, "_" * 160),
+        B("p", 1, "Tercer bloque."),
+    ], [0])
+
+    page_html = websheet.page(["[Separador 2]", "[Separador 4]"],
+                              {"[Separador 2]": ("", ("_" * 77).encode()),
+                               "[Separador 4]": ("", ("◇" * 42).encode())})
+    assert "white-space: nowrap" in page_html and 'class="lnc-obj lnc-break"' in page_html and "font-size:" in page_html
+
+    with with_chromium():
+        doc = pymupdf.open()
+        add_page(doc, 1, [(72, 100, "Capítulo 1", 20, "helv"), (72, 140, "Texto de prueba.", 12, "cour")])
+        pdf = TMP / "separadores-web.pdf"
+        doc.save(pdf)
+        doc.close()
+        root, window = visible_window()
+        try:
+            window.pdf = pdf
+            window.separator_var.set("Imagen del original")
+            window.show_book(book)
+            window.tree.selection_set("0")
+            ed = app.TextEditor(window, "0", *window.section_bounds(0))
+            ed.side_tabs.setCurrentIndex(1)
+            assert wait_for(lambda: ed.side_web.loads > 0, 15), "la vista EPUB no cargó"
+            # Probar en tamaño móvil estrecho (300 px) para forzar el peor caso
+            loads_before = ed.side_web.loads
+            ed.device_combo.setCurrentIndex(ed.device_combo.findData("Móvil"))
+            assert wait_for(lambda: ed.side_web.loads > loads_before, 15), "la vista en móvil no recargó"
+            raw = js(ed.side_web, """
+                JSON.stringify(Array.from(document.querySelectorAll('p.brk')).map(function (el) {
+                  var r = document.createRange();
+                  r.selectNodeContents(el);
+                  return r.getClientRects().length;
+                }))
+            """)
+            ov = []
+            ed.side_web.overflows(ov.append)
+            assert wait_for(lambda: ov, 10), "overflows() no respondió"
+            btn_hidden = not ed.overflow_btn.isVisible()
+            ed.win.done(0)
+
+            # También en un EPUB fiel (book.origin): el separador largo con estilo inline no dispara falso desborde
+            epub_src = TMP / "separadores-fiel.epub"
+            tiny_cover = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 10, 10), False).tobytes("jpeg")
+            epub_book = convert.Book("Separadores", "Autor", tiny_cover, book.blocks, [0])
+            convert.write_epub(epub_book, [(0, "Capítulo 1")], epub_src, separator="Imagen del original", contents=False)
+            faithful_book = convert.analyze(epub_src)
+            window.pdf = epub_src
+            window.separator_var.set("_" * 160)
+            window.show_book(faithful_book)
+            k = faithful_book.candidates[0]
+            ed_f = app.TextEditor(window, str(k), *window.section_bounds(k))
+            ed_f.side_tabs.setCurrentIndex(1)
+            assert wait_for(lambda: ed_f.side_web.loads > 0, 15), "la vista EPUB fiel no cargó"
+            if ed_f.device_combo.currentData() != "Móvil":
+                loads_f = ed_f.side_web.loads
+                ed_f.device_combo.setCurrentIndex(ed_f.device_combo.findData("Móvil"))
+                assert wait_for(lambda: ed_f.side_web.loads > loads_f, 15), "la vista fiel en móvil no recargó"
+            ov_f = []
+            ed_f.side_web.overflows(ov_f.append)
+            assert wait_for(lambda: ov_f, 10), "overflows() fiel no respondió"
+            btn_hidden_f = not ed_f.overflow_btn.isVisible()
+            ed_f.win.done(0)
+        finally:
+            window.close()
+
+    assert raw == "[1,1,1]", raw
+    assert ov == [0] and btn_hidden, (ov, btn_hidden)
+    assert ov_f == [0] and btn_hidden_f, (ov_f, btn_hidden_f)

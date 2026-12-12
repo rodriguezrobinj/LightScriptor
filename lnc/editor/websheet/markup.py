@@ -27,8 +27,12 @@ def _element(line, objects, base, layout=None):
             cls = f"lnc-obj img-{img_align}" if img_align else "lnc-obj"
             return (f'<figure class="{cls}" contenteditable="false" data-token="{mark}">'
                     f'<img src="{html.escape(src)}" alt=""/></figure>')
-        text = obj[1].decode("utf-8", "replace") if obj else "* * *"
-        return f'<p class="lnc-obj lnc-break" contenteditable="false" data-token="{mark}">{html.escape(text)}</p>'
+        text = convert._single_line_separator(obj[1].decode("utf-8", "replace")) if obj else "* * *"
+        text = text or "* * *"
+        escaped = html.escape(text)
+        size = convert._separator_font_size(escaped)
+        styled = f' style="font-size: {size}"' if size else ""
+        return f'<p class="lnc-obj lnc-break" contenteditable="false" data-token="{mark}"{styled}>{escaped}</p>'
     code = editor.to_code(line)
     return _cells(line, code, layout) if convert.TABLE_PREFIX.match(line) else code
 

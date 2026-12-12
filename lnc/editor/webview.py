@@ -300,8 +300,11 @@ OVERFLOW_JS = """
       var cs = getComputedStyle(e);
       var ov = cs.overflowX || cs.overflow || 'visible';
       // Un párrafo con una palabra o URL más ancha que el lector se sale aunque su caja quepa; en una sección
-      // el ancho de dentro es el de sus hijos, que ya se miran
-      if (ov !== 'visible' || tag === 'PRE' || TEXT_BOXES[tag]) wide = true;
+      // el ancho de dentro es el de sus hijos, que ya se miran. Un separador (p.brk o el de faithful, centrado
+      // con nowrap y overflow: hidden) se recorta a 1 línea a propósito
+      var isSep = tag === 'P' && ov === 'hidden' && (e.classList.contains('brk')
+          || (cs.whiteSpace === 'nowrap' && cs.textAlign === 'center'));
+      if ((ov !== 'visible' || tag === 'PRE' || TEXT_BOXES[tag]) && !isSep) wide = true;
     }
     if (wide) hits.push(e);
   }
