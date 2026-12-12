@@ -46,7 +46,13 @@ ENGINES = {
     # Ollama y LM Studio hablan la API de OpenAI en local: la clave sobra, la URL y el modelo los pone el usuario
     "Compatible con OpenAI (Ollama, LM Studio…)": {"kind": "openai", "base": "http://localhost:11434/v1", "model": "",
                                                    "custom": True},
+    # Pasarelas que reparten entre modelos gratis de varios proveedores; cada usuario instala y arranca la suya
+    "FreeLLMAPI (pasarela local)": {"kind": "openai", "base": "http://127.0.0.1:3001/v1", "model": "auto",
+                                    "gateway": True},
+    "OmniRoute (pasarela local)": {"kind": "openai", "base": "http://127.0.0.1:20128/v1", "model": "auto",
+                                   "gateway": True},
 }
+GATEWAY_TIP = " Comprueba que la pasarela esté arrancada en tu equipo."
 LANGS = {"auto": "Detectar", "es": "Español", "en": "Inglés", "ja": "Japonés", "zh": "Chino", "ko": "Coreano",
          "pt": "Portugués", "fr": "Francés", "it": "Italiano", "de": "Alemán", "ru": "Ruso"}
 # Para la instrucción de la IA, que entiende mejor los nombres en inglés
@@ -565,6 +571,7 @@ def _chat(name, engine, system, user, api_key, model, base, cached=""):
         raise TranslateError(f"Falta el modelo de {name}.")
     base = base.rstrip("/")
     dropped = _DROPPED.setdefault((base, model), set())
+    tip = GATEWAY_TIP if engine.get("gateway") else ""
     while True:
         # JSON obligado: menos respuestas con un párrafo de más o de menos, que cuestan partir el lote y repetirlo
         extra = {k: v for k, v in (("temperature", 0.3), ("response_format", {"type": "json_object"}))
@@ -577,7 +584,7 @@ def _chat(name, engine, system, user, api_key, model, base, cached=""):
                                                     {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
                                                     {"model": model, "max_tokens": 8192, "system": whole,
                                                      "messages": [{"role": "user", "content": user}]} | extra),
-                                model=model)
+                                model=model, tip=tip)
                 report_usage(data)
                 return "".join(part.get("text", "") for part in data.get("content", ()))
             data = _request(name, lambda: _post(f"{base}/chat/completions",
@@ -586,7 +593,7 @@ def _chat(name, engine, system, user, api_key, model, base, cached=""):
                                                  "messages": [{"role": "system",
                                                                "content": system + ("\n\n" + cached if cached else "")},
                                                               {"role": "user", "content": user}]} | extra),
-                            model=model)
+                            model=model, tip=tip)
             report_usage(data)
             return data["choices"][0]["message"]["content"] or ""
         except TranslateError as e:
@@ -875,7 +882,7 @@ def models(name, api_key="", base=""):
         headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
     else:
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    data = _request(name, lambda: _get(f"{base}/models", headers))
+    data = _request(name, lambda: _get(f"{base}/models", headers), GATEWAY_TIP if engine.get("gateway") else "")
     try:
         return sorted({str(m["id"]).removeprefix("models/") for m in data["data"] if m.get("id")})
     except (TypeError, KeyError, AttributeError):

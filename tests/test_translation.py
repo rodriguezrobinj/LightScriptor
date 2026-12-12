@@ -165,6 +165,37 @@ def test_translate_google_deepl_and_errors():
         translate._form, translate._post, translate._sleep = saved
 
 
+def test_translate_local_gateways():
+    """FreeLLMAPI y OmniRoute: API de OpenAI en su puerto de 127.0.0.1, modelo «auto» y clave opcional. Apagadas, el
+    aviso pide arrancarlas en vez de culpar solo a la conexión."""
+    import urllib.error
+    from lnc.motor import translate
+
+    saved = translate._post, translate._sleep
+    posts = []
+    translate._sleep = lambda s: None
+    try:
+        for name, port in (("FreeLLMAPI (pasarela local)", 3001), ("OmniRoute (pasarela local)", 20128)):
+            translate._post = lambda url, headers, body: posts.append((url, headers, body)) or {
+                "choices": [{"message": {"content": '{"1": "Hola"}'}}]}
+            assert translate.translate(name, ["Hello"], "en", "es") == ["Hola"]
+            url, headers, body = posts[-1]
+            assert url == f"http://127.0.0.1:{port}/v1/chat/completions" and body["model"] == "auto", (url, body)
+            assert "Authorization" not in headers, headers
+
+            def refused(url, headers, body):
+                raise urllib.error.URLError(ConnectionRefusedError("rechazada"))
+
+            translate._post = refused
+            try:
+                translate.translate(name, ["Hello"], "en", "es")
+                raise AssertionError("debía fallar")
+            except translate.TranslateError as e:
+                assert "pasarela esté arrancada" in str(e), e
+    finally:
+        translate._post, translate._sleep = saved
+
+
 def test_translate_gcloud_models_and_hints():
     """Google Cloud: API oficial por lotes con la clave en una cabecera, no en la URL. Google gratis con una página de captcha o sin
     respuesta: el aviso dice qué hacer. Un modelo que ya no existe se nombra, y «Buscar modelos» trae los de hoy."""
