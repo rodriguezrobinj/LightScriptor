@@ -382,7 +382,9 @@ def _request(name, call, tip="", model=""):
             return call()
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
-                raise TranslateError(f"{name}: la clave no es válida o no tiene permiso.{tip}") from e
+                # 401 es solo la clave: el consejo (arrancar la pasarela) confunde; 403 puede ser Google que bloquea
+                raise TranslateError(f"{name}: la clave no es válida o no tiene permiso."
+                                     f"{tip if e.code == 403 else ''}") from e
             if e.code == 456:
                 raise TranslateError("Se acabaron los caracteres de DeepL de este mes.") from e
             if e.code != 429 and e.code < 500:
