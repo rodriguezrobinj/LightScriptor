@@ -704,6 +704,22 @@ def test_runner_solo_takes_names_modules_and_patterns():
     assert select(tests, "test_a,test_nada*") == ([tests[0]], {"test_nada*"})
 
 
+def test_runner_changes_pick_their_area_and_timings_rank_the_slowest():
+    """--cambios elige los módulos del área tocada; lo que todo usa pide la suite entera."""
+    from tests.runner import patterns_for, slowest
+
+    assert patterns_for({"README.md", "docs/x.png"}) == "test_architecture"
+    assert patterns_for({"lnc/editor/websheet/diff.py", "tests/test_pdf_images.py"}) == \
+        "test_architecture,test_pdf_images,test_web_*"
+    assert "test_translation" in patterns_for({"lnc/motor/translate.py"})
+    assert "test_pdf_*" in patterns_for({"lnc/motor/convert/pdf_layout.py"})
+    assert patterns_for({"lnc/qt/theme.py"}) is None
+    assert patterns_for({"tests/helpers.py"}) is None
+    assert patterns_for({"tests/test_borrada_hace_tiempo.py"}) == "test_architecture"
+    lines = ["ok test_a 0.5s", "FAIL test_b 9.0s", "Traceback (most recent call last):", "ok test_c 2.0s"]
+    assert slowest(lines, 2) == [(9.0, "test_b"), (2.0, "test_c")]
+
+
 def test_cancel_finishes_even_if_the_partial_file_is_locked():
     """Cancelar con el .tmp aún abierto por el antivirus: borrarlo fallaba antes de finish y la ventana se quedaba
     ocupada para siempre («Espera a que termine el trabajo en curso»)."""
