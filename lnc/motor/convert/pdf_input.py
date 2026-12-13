@@ -60,7 +60,7 @@ from .pdf_layout import (
     _toc_match,
 )
 from .pdf_ocr import _image_lines, _image_title, _renumber, ocr_document
-from .pdf_paragraphs import PARAGRAPH_SCORE, _sentence_end, decide, resplit
+from .pdf_paragraphs import PARAGRAPH_SCORE, _sentence_end, decide, dialogue_indent, resplit
 from .pdf_profile import _column_profile, _document_profile
 from .sections import BARE_PART, LINKS, TOC_SKIPPED, _credits, is_subpart, link_sections
 
@@ -322,7 +322,9 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                          if pymupdf.Point((r.x0 + r.x1) / 2, r.y - r.size * 0.35) in f}
                         for rows, page_frames in zip(pages, frames)]
         # Las dos columnas intercalan líneas y márgenes: cada columna lleva su perfil (_column_profile)
-        profiles, indent_style = _document_profile(pages, body, inside_pages, toc_pages | columns.keys())
+        apart = toc_pages | columns.keys()  # índice y dos columnas: fuera de márgenes y sangría de diálogos
+        profiles, indent_style = _document_profile(pages, body, inside_pages, apart)
+        dialogue_left = dialogue_indent(pages, profiles, body, inside_pages, apart)
         digests, last_boxes = {}, []
         previous_table, table_tail, table_header = None, None, None
         for i, (page, rows) in enumerate(zip(doc, pages)):
@@ -526,6 +528,8 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                     framed = frame is not None
                     lo, hi = edges[id(frame)] if framed else (profile.left, profile.right)
                     indented = not r.cap_inset and r.x0 > lo + body * 0.8
+                    flush = (not framed and dialogue_left is not None and i not in apart
+                             and r.x0 <= dialogue_left[i % 2] + body * 0.8)
                     # Línea centrada (carta, cartel, aviso): lejos de los dos márgenes y con el centro en el
                     # del texto. La última línea corta de un párrafo empieza en el margen: no cuenta.
                     width = hi - lo
@@ -546,11 +550,13 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                         page_start = (_sentence_end(last_text) and (not indent_style or marked)
                                       or marked and not headings)
                         choice = decide(last_text, r, last_room, indented=indented, centered=centered, across=True,
-                                        page_start=page_start, threshold=threshold)
+                                        page_start=page_start, threshold=threshold,
+                                        flush=flush)
                     else:
                         spaced = r.y - prev.y > profile.split and id(r) not in profile.wide_spacing
                         choice = decide(prev.text, r, last_room, indented=indented, centered=centered, spaced=spaced,
-                                        style=prev.italic != r.italic, threshold=threshold)
+                                        style=prev.italic != r.italic, threshold=threshold,
+                                        flush=flush)
                     if choice is None or choice.new:
                         para = Block("p", num, r.html, align="frame" if framed else "center" if centered else "",
                                      rect=_rect([r]), lines=(_line_box(num, r),),

@@ -2,6 +2,7 @@
 la dieron, y las uniones dudosas que avisa el informe de calidad."""
 
 import re
+from collections import Counter
 from dataclasses import dataclass, replace
 
 from .markup import _plain, cut_before
@@ -24,6 +25,7 @@ SENTENCE_END = re.compile(r'[.!?…]["”»’」)\]]*$')
 SPEECH_TAG = re.compile(r'[!?,…]["”»’」)]*$')  # acotación tras «…a todos,"» o «…ocultarlo…”» (Kage 7)
 LINE_HYPHEN = re.compile(r'\w-$')
 DOUBTFUL_OPEN = "¡¿—–-«\"“'(["  # signos que pueden abrir la frase delante de su mayúscula
+DIALOGUE_INDENT_MIN, DIALOGUE_INDENT_SHARE = 10, 0.8  # los libros salen o casi sin sangría en diálogos o casi todos
 
 
 @dataclass(frozen=True)
@@ -37,10 +39,30 @@ def _sentence_end(text):
     return bool(SENTENCE_END.search(text))
 
 
+def dialogue_indent(pages, profiles, body, inside_pages, skip=()):
+    """¿Sangra el libro sus diálogos? Bell T, Mitsuha, Eminence: casi todas las líneas que abren con «“» o «—» llevan
+    sangría, y la que va pegada al margen sigue el párrafo («…desconcertadas. “Señor Van…”»). Devuelve el margen
+    izquierdo del libro en páginas pares e impares, o None si no los sangra. Es el del libro y no el de cada página:
+    en Harem 1, una página solo de réplicas toma la sangría por margen. skip: páginas que no cuentan (índice, dos
+    columnas: la columna derecha parecería sangrada), como en _document_profile."""
+    lefts = [Counter(round(p.left) for i, p in enumerate(profiles) if i % 2 == side and i not in skip).most_common(1)
+             for side in (0, 1)]
+    lefts = [found[0][0] if found else None for found in lefts]
+    lefts = [lefts[0] if lefts[0] is not None else lefts[1], lefts[1] if lefts[1] is not None else lefts[0]]
+    rows = [(r, i) for i, (page, inside) in enumerate(zip(pages, inside_pages)) if i not in skip for r in page
+            if not r.heading and abs(r.size - body) < 0.5 and id(r) not in inside and r.text.startswith(DIALOGUE_OPEN)]
+    if len(rows) < DIALOGUE_INDENT_MIN or None in lefts:
+        return None
+    indented = sum(r.x0 > lefts[i % 2] + body * 0.8 for r, i in rows)
+    return tuple(lefts) if indented >= DIALOGUE_INDENT_SHARE * len(rows) else None
+
+
 def decide(previous, row, room, *, indented, centered=False, spaced=False, style=False, across=False,
-           page_start=False, threshold=PARAGRAPH_SCORE):
+           page_start=False, threshold=PARAGRAPH_SCORE, flush=False):
     """¿Abre párrafo la línea row tras previous (texto de la anterior, que dejó room de hueco hasta el margen)?
-    threshold: los puntos que hacen falta; el perfil del grupo de traducción puede moverlo."""
+    threshold: los puntos que hacen falta; el perfil del grupo de traducción puede moverlo.
+    flush: la línea va pegada al margen de un libro que sangra sus diálogos (dialogue_indent): tras una línea
+    llena, su diálogo no abre."""
     ended = _sentence_end(previous)
     # Una continuación en minúscula puede ir centrada (Maryoku 1, Eminence 7).
     if row.text[:1].islower() and (not ended or SPEECH_TAG.search(previous)):
@@ -54,7 +76,8 @@ def decide(previous, row, room, *, indented, centered=False, spaced=False, style
     closes = ended and previous.endswith(DIALOGUE_CLOSE)
     dialogue = (opens and (ended or not across and previous.endswith(':'))
                 # «¿Qué…?» y «¡No…!» tras cerrar un diálogo abren párrafo como una mayúscula
-                or closes and (room > 0.3 * row.size or opens or row.text.lstrip('¡¿')[:1].isupper()))
+                or closes and (room > 0.3 * row.size or opens or row.text.lstrip('¡¿')[:1].isupper())
+                ) and not (flush and room <= row.size)
     signals = (("sangría", INDENT_WEIGHT, indented), ("cabía", WORD_FIT_WEIGHT, fits), ("aire", SPACING_WEIGHT, spaced),
                ("diálogo", DIALOGUE_WEIGHT, dialogue), ("cursiva", STYLE_WEIGHT, style),
                ("página", PAGE_WEIGHT, page_start), ("capitular", DROP_CAP_WEIGHT, row.drop_cap),
