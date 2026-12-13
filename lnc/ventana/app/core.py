@@ -289,6 +289,7 @@ class App(
         export_menu.addAction("Word (.docx)…", self.export_docx)
         export_menu.addAction("Markdown (.md)…", lambda: self.export_text(markdown=True))
         export_menu.addAction("Texto plano (.txt)…", lambda: self.export_text(markdown=False))
+        export_menu.addAction("PDF anotado con las correcciones…", self.export_annotated)
         self.book_actions.append(export_menu.menuAction())
         self.book_actions.append(tools.addSeparator())
         tools.addAction("Nuevo libro desde cero…", self.new_book)

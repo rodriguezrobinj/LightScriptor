@@ -1161,3 +1161,26 @@ def test_long_separators_stay_on_one_line():
     fbody = epub_text(faithful_out)
     assert "white-space: nowrap" in fbody and "font-size:" in fbody, fbody
     assert convert.check_epub(faithful_out) == [], convert.check_epub(faithful_out)
+
+
+def test_annotated_pdf_marks_corrections_on_the_original_pages():
+    """«Exportar como → PDF anotado»: una copia del PDF con las palabras cambiadas subrayadas y una nota con el
+    párrafo corregido; un párrafo añadido va como nota tras el anterior; lo que no cambió no lleva nada."""
+    rows = ["Me dio dos abrigos de lana gruesa.", "A primera vista eran iguales.", "Nada mas que decir."]
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 130 + 14 * i, t, 11, "helv") for i, t in enumerate(rows)])
+    src = TMP / "anotar.pdf"
+    doc.save(src)
+    line = lambda i: (1, *doc[0].search_for(rows[i])[0], len(rows[i]))
+    blocks = [convert.Block("p", 1, "Me dio dos abrigos de seda fina.", lines=(line(0),)),
+              convert.Block("p", 1, rows[1], lines=(line(1),)),
+              convert.Block("p", 1, "Un párrafo que no estaba."),
+              convert.Block("p", 1, rows[2], lines=(line(2),))]
+    out = TMP / "anotado.pdf"
+    notes = convert.annotate_pdf(convert.Book("Libro", "", b"", blocks, []), src, out)
+    with pymupdf.open(out) as done:
+        kinds = sorted((a.type[1], a.info["content"]) for a in done[0].annots())
+    assert notes == 2, notes
+    assert kinds == [("Highlight", ""), ("Highlight", ""), ("Text", "Añadido: Un párrafo que no estaba."),
+                     ("Text", "Corregido: Me dio dos abrigos de seda fina.")], kinds
+    assert not Path(convert.partial_path(out)).exists()

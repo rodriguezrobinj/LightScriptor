@@ -2,7 +2,6 @@
 
 import difflib
 import html
-import re
 
 import pymupdf
 from PySide6.QtCore import QEvent, QRectF, Qt
@@ -309,14 +308,9 @@ class SideSourceMixin:
     def edits_on_source(self, lines):
         """Lo que la hoja cambió del PDF en estas líneas: ([(página desde 0, Rect)] de las palabras que ya no están o
         se cambiaron, cuántas palabras de la hoja no están en el PDF)."""
-        words = []
-        for num in sorted({line[0] for line in lines}):
-            rects = [pymupdf.Rect(line[1:5]) for line in lines if line[0] == num]
-            # por el centro: la caja de la palabra de algunas fuentes abarca tres líneas (Oukoku 2)
-            words += [(num - 1, pymupdf.Rect(w[:4]), w[4]) for w in self.app.pdf_doc[num - 1].get_text("words")
-                      if any(r.contains(pymupdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) for r in rects)]
+        words = convert.page_words(self.app.pdf_doc, lines)
         sheet = editor.block_lines(self.sheet.textCursor().block())
-        return _word_edits(words, editor.plain_line(sheet[0]) if sheet else "")
+        return convert.word_edits(words, editor.plain_line(sheet[0]) if sheet else "")
 
     def cursor_to_letter(self, k, letters):
         """El cursor de la hoja, en su párrafo, al principio de la palabra que cae en la letra letters del texto del
@@ -422,29 +416,3 @@ def _union(lines, page):
             box = pymupdf.Rect(rect) if box is None else box | pymupdf.Rect(rect)
     return box
 
-
-def _word_key(word):
-    return re.sub(r"\W+", "", word).lower()
-
-
-def _word_edits(words, text):
-    """words: [(página, Rect, palabra)] del PDF en orden; text: el párrafo de la hoja. Las palabras del PDF quitadas
-    o cambiadas en la hoja, y cuántas de la hoja no están en el PDF. Una palabra partida con guion al final de
-    línea (y minúscula después) cuenta entera; la puntuación y las mayúsculas no cuentan como cambio."""
-    joined = []
-    for page, rect, word in words:
-        if joined and joined[-1][2].endswith("-") and joined[-1][2][:-1][-1:].isalpha() and word[:1].islower():
-            last = joined.pop()
-            joined.append((last[0], last[1] + [rect], last[2][:-1] + word))
-        else:
-            joined.append((page, [rect], word))
-    joined = [(page, rects, key) for page, rects, word in joined if (key := _word_key(word))]
-    sheet = [k for k in map(_word_key, text.split()) if k]
-    changed, added = [], 0
-    matcher = difflib.SequenceMatcher(None, [key for *_, key in joined], sheet, autojunk=False)
-    for op, i1, i2, j1, j2 in matcher.get_opcodes():
-        if op in ("replace", "delete"):
-            changed += [(page, rect) for page, rects, _ in joined[i1:i2] for rect in rects]
-        if op in ("replace", "insert"):  # una palabra cambiada por otra no es añadida
-            added += max(0, (j2 - j1) - (i2 - i1))
-    return changed, added

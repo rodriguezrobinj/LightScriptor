@@ -19,6 +19,7 @@ from pathlib import Path
 from .constants import BLOCK_TOOLS, BOOK_FIELDS, BOOK_TOOLS, EPUB_DEFAULTS, LOG, OUT_NAMES, RECENT, SERIES_VOCAB
 from .conversion import (
     _all_caps,
+    _annotate,
     _analyze,
     _batch,
     _batch_partials,
@@ -376,6 +377,32 @@ class FilesMixin:
         self.status.setText("Exportando a Word…")
         self.run(_write_docx, (self.book, chapters, out, removed, self.write_options(breaks)),
                  lambda problems: self.saved(out, problems), report=True, busy="Exportando a Word…",
+                 partial=[convert.partial_path(out)])
+
+    def export_annotated(self):
+        """Una copia del PDF original con las correcciones del libro anotadas, para enviarlas al grupo de traducción."""
+        if not self.book:
+            return
+        if self.book.origin or self.pdf.suffix.lower() != ".pdf" or not any(b.lines for b in self.book.blocks):
+            messagebox.showinfo("PDF anotado", "Solo se puede anotar un libro abierto desde su PDF.")
+            return
+        chosen = filedialog.asksaveasfilename(filetypes=[("PDF", "*.pdf")], initialdir=self.pdf.parent,
+                                              initialfile=f"{self.pdf.stem} (correcciones).pdf")
+        if not chosen:
+            return
+        out = chosen if chosen.lower().endswith(".pdf") else chosen + ".pdf"
+        if not qtk.confirm_name(chosen, out):
+            return
+        if Path(out).resolve() == Path(self.pdf).resolve():
+            messagebox.showerror("PDF anotado", "Ese es el archivo original: elige otro nombre.")
+            return
+
+        def done(notes):
+            self.status.setText(f"PDF anotado guardado: {convert.counted(notes, 'corrección', 'correcciones')}"
+                                if notes else "PDF anotado guardado: el libro no tiene correcciones sobre el PDF")
+
+        self.status.setText("Anotando el PDF…")
+        self.run(_annotate, (self.book, str(self.pdf), out), done, report=True, busy="Anotando el PDF…",
                  partial=[convert.partial_path(out)])
 
     def export_text(self, markdown=False):
