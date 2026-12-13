@@ -2360,3 +2360,24 @@ def test_paragraph_lines_follow_the_pdf_and_split_with_edits():
     alone = convert.Book("L", "", b"", [twice], [])
     convert.edit_section(alone, 0, 1, "Si.\n\nSi.", exact=True)
     assert [b.lines for b in alone.blocks] == [(), ()], [b.lines for b in alone.blocks]
+
+
+def test_text_of_the_pdf_left_out_of_every_paragraph_is_reported():
+    """Comparación línea a línea con el PDF: una línea de cuerpo que no está en ningún párrafo (ni en un título ni
+    como nota) se apunta en Book.skipped y el informe avisa «Texto no incluido». La cabecera que se repite en las
+    páginas, el número de página y una nota al pie que el libro ya lleva no cuentan."""
+    from lnc.motor.convert.pdf_input import UNUSED_WHY, _unused_text
+    doc = pymupdf.open()
+    kept, lost = "Esta linea entro en su parrafo sin problemas.", "Esta otra linea se quedo fuera del libro entero."
+    for n in range(1, 4):
+        add_page(doc, n, [(72, 40, "El Libro de Pruebas", 9, "helv"), (72, 130, kept + f" {n}", 11, "helv"),
+                          (72, 150, lost if n == 2 else "", 11, "helv"), (72, 700, f"1 Nota al pie numero {n} del libro.", 8, "helv"),
+                          (300, 760, str(n), 9, "helv")])
+    blocks = [convert.Block("p", n, kept + f" {n} Nota al pie numero {n} del libro.",
+                            lines=((n, *doc[n - 1].search_for(kept)[0], len(kept)),)) for n in range(1, 4)]
+    book = convert.Book("Libro", "", b"", blocks, [])
+    found = _unused_text(book, doc)
+    assert found == [(2, convert._letters(lost), UNUSED_WHY)], found
+    book.skipped = found
+    titles = [i.title for i in convert.quality_report(book) if i.kind == "skipped"]
+    assert titles == [f"Texto no incluido ({convert._letters(lost)} letras)"], titles

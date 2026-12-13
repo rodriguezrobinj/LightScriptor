@@ -1546,3 +1546,16 @@ def test_quality_report_flags_chapters_with_doubtful_paragraph_cuts():
     book = convert.Book("Libro", "", b"", first + second, [0, 6])
     found = [(i.block, i.title) for i in convert.quality_report(book) if i.kind == "confidence"]
     assert found == [(0, "Capítulo con cortes de párrafo dudosos (5 de 5)")], found
+
+
+def test_quality_report_flags_a_pdf_line_in_two_paragraphs():
+    """Comparación línea a línea: la misma línea del PDF (página y rectángulo) en dos párrafos es texto repetido."""
+    line, other = (1, 72.0, 100.0, 300.0, 112.0, 30), (1, 72.0, 114.0, 300.0, 126.0, 30)
+    why = (8, ("sangría",))
+    blocks = [convert.Block("heading", 1, "Capítulo 1"), convert.Block("p", 1, "Uno.", lines=(line,), why=why),
+              convert.Block("p", 1, "Dos.", lines=(other,), why=why),
+              convert.Block("p", 1, "Uno otra vez.", lines=(line,), why=why),
+              # trozos de un párrafo partido a mano a media línea: comparten esa línea, no es texto repetido
+              convert.Block("p", 1, "Medio", lines=(other,)), convert.Block("p", 1, "párrafo.", lines=(other,))]
+    found = [i.block for i in convert.quality_report(convert.Book("L", "", b"", blocks, [0])) if i.kind == "twice"]
+    assert found == [3], found
