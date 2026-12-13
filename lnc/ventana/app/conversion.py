@@ -95,7 +95,7 @@ def _review_summary(pdfs, progress=None):
     rows = []
     for n, pdf in enumerate(pdfs):
         if progress:
-            progress(n / max(1, len(pdfs)))
+            progress(n, len(pdfs))
         saved = _read_review(pdf)
         if not saved:
             continue
