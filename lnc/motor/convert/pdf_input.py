@@ -723,6 +723,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE):
                     proofreader=credits.get("proofreader", ""), editor=credits.get("editor", ""), skipped=skipped,
                     toc=contents)
         _credit_pages_as_images(book, doc)
+        book.skipped += _unused_text(book, doc)
         before = list(book.blocks)  # el análisis de antes: cada título quitado, delante de lo que lo seguía
         for title, after in untitled:
             at = next((i for i, b in enumerate(before) if b is after), None)
@@ -733,6 +734,41 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE):
 
 
 CREDIT_LETTERS = 800  # una página del grupo con más letras es prosa con un enlace, no créditos
+UNUSED_LETTERS = 20  # una línea del PDF fuera de todo párrafo con menos letras es un número, una firma o un adorno
+UNUSED_PAGES = 3     # la que sale igual en tantas páginas es una cabecera o un pie
+UNUSED_WHY = "texto del PDF que no entró en ningún párrafo"
+
+
+def _unused_text(book, doc):
+    """Comparación línea a línea con el PDF: lo que hay en las páginas con párrafos y no está en ninguno (ni en sus
+    líneas, ni en un título, ni como nota) [(página, letras, motivo)] para Book.skipped. Las cabeceras y los pies que
+    se repiten y lo de las páginas ya apuntadas no cuentan."""
+    boxes, done = collections.defaultdict(list), {s[0] for s in book.skipped}
+    for b in book.blocks:
+        boxes[b.page] += [pymupdf.Rect(line[1:5]) for line in b.lines] if b.lines else (
+            [pymupdf.Rect(b.rect)] if b.rect else [])
+    if not any(b.lines for b in book.blocks):
+        return []
+    text = re.sub(r"\W+", "", "".join(_plain(b) for b in book.blocks).lower())
+    seen, found = collections.defaultdict(set), []
+    for num in sorted({b.page for b in book.blocks if b.lines} - done):
+        lines = collections.defaultdict(list)
+        for w in doc[num - 1].get_text("words"):
+            # por el centro: la caja de la palabra de algunas fuentes abarca tres líneas (Oukoku 2)
+            center = pymupdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)
+            if not any(r.contains(center) for r in boxes[num]):
+                lines[w[5:7]].append(w[4])
+        for words in lines.values():
+            line = " ".join(words)
+            seen[re.sub(r"\d+", "#", line.lower())].add(num)
+            found.append((num, line))
+    lost = collections.Counter()
+    for num, line in found:
+        key = re.sub(r"\W+", "", line.lower()).lstrip("0123456789")  # una nota al pie lleva su número delante
+        if (len(seen[re.sub(r"\d+", "#", line.lower())]) < UNUSED_PAGES and _letters(line) >= UNUSED_LETTERS
+                and key not in text):
+            lost[num] += _letters(line)
+    return [(num, letters, UNUSED_WHY) for num, letters in sorted(lost.items())]
 
 
 def _line_box(num, row):

@@ -122,6 +122,7 @@ QUALITY_KINDS = [
     ("title_case", "Mayúsculas de título al estilo inglés", "Menor"), ("merged", "Posible párrafo unido", "Revisar"),
     ("joined", "Posible párrafo unido (línea corta)", "Revisar"),
     ("confidence", "Capítulo con cortes de párrafo dudosos", "Revisar"),
+    ("twice", "Línea del PDF en dos párrafos", "Revisar"),
 ] +[(kind, title, "Menor") for kind, title, _, _, _ in TYPOS]
 
 
@@ -230,11 +231,24 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
     names = re.compile(r"(?<![\w-])(" + "|".join(sorted(map(re.escape, named), key=len, reverse=True))
                        + r")(?![\w-])") if named else None
     prev_text = None
+    # línea del PDF (página y rectángulo) -> primer párrafo que la lleva. Solo los del análisis (con why o joins):
+    # partido a mano a media línea, esa línea va en los dos trozos y no es texto repetido
+    owner, made = {}, lambda b: bool(b.why or b.joins)
+    for k, b in enumerate(blocks):
+        for line in b.lines if made(b) else ():
+            owner.setdefault(line[:5], k)
     for k, b in enumerate(blocks):
         if b.kind != "p":
             prev_text = None if b.kind == "heading" else prev_text
             continue
         text = _plain(b).strip()
+        other = next((owner[line[:5]] for line in b.lines if made(b) and owner[line[:5]] != k), None)
+        if other is not None:
+            report.append(Issue("twice", k, b.page, "Revisar", "Línea del PDF en dos párrafos",
+                                f"Una línea de la página {b.page} del PDF está también en otro párrafo (página "
+                                f"{blocks[other].page}): el texto puede salir repetido.",
+                                "Compara los dos párrafos con «Editar texto…» (tecla E) y quita lo repetido.",
+                                _cut(text), text=text))
         number, link, broken, english, capital, letter_end = _facts(text)
         english = english and not in_english
         japanese = bool(CJK.search(text))  # aún sin traducir: las reglas del español no le valen
