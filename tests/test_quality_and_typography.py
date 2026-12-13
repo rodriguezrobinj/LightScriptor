@@ -1515,3 +1515,44 @@ def test_quality_report_broken_internal_links():
               if i.kind == "broken-link"]
     # con los títulos de la lista de la ventana: «El viaje» vale y «Capítulo 2» (renombrado) ya no
     assert titled == ["lnc:cap:Capítulo 2", "lnc:cap:Capítulo 9", "#nada", "#n1", "#t999", "#d1"], titled
+
+
+def test_quality_report_flags_doubtful_joins_in_justified_text():
+    """Oukoku 2: sin sangría ni aire de más, una línea que acaba en punto lejos del margen de un texto justificado
+    y una siguiente en mayúscula que no cabía al final. El análisis no puede saber si sigue el párrafo: lo une, y
+    el informe lo avisa con un arreglo que lo separa. Una frase que acaba justo en el margen no avisa."""
+    def build(name, justified):
+        doc = pymupdf.open()
+        rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 130
+        for n in range(12):
+            width = 60 if justified else 40 + (n * 7) % 20  # sin justificar: cada línea acaba en otro sitio
+            rows.append((72, y, line(f"Prosa {n} que llena la linea", width), 11, "cour"))
+            y += 14
+            if n == 3:  # frase que acaba en el margen: sigue el párrafo, no es dudosa
+                rows.append((72, y, line(f"Acaba justo {n} en el margen", 59) + ".", 11, "cour"))
+                y += 14
+                rows.append((72, y, line(f"Despues sigue el parrafo {n}", 60), 11, "cour"))
+                y += 14
+            if n == 7:
+                rows.append((72, y, line(f"Corta {n} lejos del margen", 48) + ".", 11, "cour"))
+                y += 14
+                rows.append((72, y, "Naturalmente, otra frase sigue.", 11, "cour"))
+                y += 14
+        add_page(doc, 1, rows)
+        path = TMP / name
+        doc.save(path)
+        return convert.analyze(path)
+
+    book = build("union-dudosa.pdf", True)
+    report = [i for i in convert.quality_report(book) if i.kind == "joined"]
+    assert len(report) == 1 and report[0].level == "Revisar", [(i.title, i.text[:40]) for i in report]
+    issue = report[0]
+    assert issue.edit and "Naturalmente" in issue.after, issue
+    convert.edit_section(book, *issue.edit, exact=True)
+    paras = [b.html for b in book.blocks if b.kind == "p"]
+    assert "Naturalmente, otra frase sigue." in paras, paras
+    assert any("Acaba justo 3" in p and "Despues sigue" in p for p in paras), paras
+    assert not [i for i in convert.quality_report(book) if i.kind == "joined"]
+    # Sin justificar, que una línea acabe corta no dice nada
+    ragged = build("union-sin-justificar.pdf", False)
+    assert not [i for i in convert.quality_report(ragged) if i.kind == "joined"]
