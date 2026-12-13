@@ -2321,3 +2321,39 @@ def test_justified_short_line_ending_a_sentence_closes_the_paragraph():
     assert any("Acaba justo 3" in p and "Despues sigue" in p for p in paras), paras
     ragged = [b.html for b in build("sin-justificar.pdf", False).blocks if b.kind == "p"]
     assert not any(p.startswith("Naturalmente") for p in ragged), [p[:40] for p in ragged]
+
+
+def test_paragraph_lines_follow_the_pdf_and_split_with_edits():
+    """Cada párrafo guarda sus líneas del PDF (página y rectángulo), también las de la página siguiente si cruza.
+    Partirlo a mano da a cada trozo sus líneas; unir dos suma las suyas; un trozo repetido no hereda nada."""
+    doc = pymupdf.open()
+    first = [(72, 100, "Capitulo 1: Inicio", 20, "helv")]
+    y = 130
+    for n in range(30):
+        first.append((92 if n % 3 == 0 else 72, y, line(f"Linea {n} del texto", 60) + ("." if n % 3 == 2 else ""),
+                      11, "cour"))
+        y += 14
+    first.append((92, y, line("Empieza aqui y cruza de pagina", 60), 11, "cour"))
+    add_page(doc, 1, first)
+    add_page(doc, 2, [(72, 130, line("Y sigue en la otra pagina", 60), 11, "cour"),
+                      (72, 144, "Acaba aqui.", 11, "cour")])
+    path = TMP / "lineas.pdf"
+    doc.save(path)
+    book = convert.analyze(path)
+    k = next(k for k, b in enumerate(book.blocks) if b.html.startswith("Empieza aqui"))
+    cross = book.blocks[k]
+    assert [ln[0] for ln in cross.lines] == [1, 2, 2], cross.lines
+    j = next(k for k, b in enumerate(book.blocks) if b.html.startswith("Linea 0 "))
+    para = book.blocks[j]
+    assert len(para.lines) == 3 and all(ln[0] == 1 for ln in para.lines), para.lines
+    parts = para.html.split(" Linea 1 ")
+    text = parts[0] + "\n\nLinea 1 " + parts[1]
+    convert.edit_section(book, j, j + 1, text, exact=True)
+    a, b = book.blocks[j], book.blocks[j + 1]
+    assert a.lines == para.lines[:1] and b.lines == para.lines[1:], (a.lines, b.lines)
+    convert.edit_section(book, j, j + 2, para.html, exact=True)
+    assert book.blocks[j].lines == para.lines, book.blocks[j].lines
+    twice = convert.Block("p", 1, "Si. Si.", lines=((1, 0, 0, 10, 10, 3), (1, 0, 10, 10, 20, 3)))
+    alone = convert.Book("L", "", b"", [twice], [])
+    convert.edit_section(alone, 0, 1, "Si.\n\nSi.", exact=True)
+    assert [b.lines for b in alone.blocks] == [(), ()], [b.lines for b in alone.blocks]
