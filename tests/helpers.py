@@ -28,6 +28,17 @@ def add_page(doc, number, lines):
     return p
 
 
+def stretched_times(doc):
+    """El PDF doc, con la Times de sus textos como la Cambria de Farming Life 1 (/Ascent 3117 /Descent -2464): MuPDF
+    da a cada línea y palabra una caja que abarca tres líneas."""
+    font = next(x for x in range(1, doc.xref_length()) if doc.xref_get_key(x, "BaseFont")[1] == "/Times-Roman")
+    desc = doc.get_new_xref()
+    doc.update_object(desc, "<< /Type /FontDescriptor /FontName /Times-Roman /Flags 34 /Ascent 3117 /Descent -2464 "
+                            "/FontBBox [-1475 -2464 2868 3117] /ItalicAngle 0 /StemV 84 /CapHeight 667 >>")
+    doc.xref_set_key(font, "FontDescriptor", f"{desc} 0 R")
+    return pymupdf.open("pdf", doc.tobytes())
+
+
 def make_novel():
     doc = pymupdf.open()
     # 1: índice del PDF (no debe generar capítulos)

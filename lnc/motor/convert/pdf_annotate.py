@@ -39,15 +39,18 @@ def word_edits(words, text):
 
 def page_words(doc, lines, cache=None):
     """[(página desde 0, Rect, palabra)] del PDF que caen en estas líneas (Block.lines), en orden. Por el centro: la
-    caja de la palabra de algunas fuentes abarca tres líneas (Oukoku 2)."""
+    caja de la palabra de algunas fuentes abarca tres líneas (Oukoku 2, Cambria en Farming Life 1); por eso cada
+    caja se recorta a su línea, que sale de la línea base."""
     cache = {} if cache is None else cache
     words = []
     for num in sorted({line[0] for line in lines}):
         rects = [pymupdf.Rect(line[1:5]) for line in lines if line[0] == num]
         if num not in cache:
             cache[num] = doc[num - 1].get_text("words")
-        words += [(num - 1, pymupdf.Rect(w[:4]), w[4]) for w in cache[num]
-                  if any(r.contains(pymupdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) for r in rects)]
+        for w in cache[num]:
+            centre = pymupdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)
+            if line := next((r for r in rects if r.contains(centre)), None):
+                words.append((num - 1, pymupdf.Rect(w[0], max(w[1], line.y0), w[2], min(w[3], line.y1)), w[4]))
     return words
 
 

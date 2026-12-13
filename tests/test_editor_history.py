@@ -5,7 +5,8 @@ import pymupdf
 from lnc.motor import convert
 
 from tests.helpers import (
-    add_page, editor_book, editor_on, epub_file, epub_text, make_novel, time_ns, visible_window, wait_for,
+    add_page, editor_book, editor_on, epub_file, epub_text, make_novel, stretched_times, time_ns, visible_window,
+    wait_for,
 )
 
 TMP = None
@@ -1701,6 +1702,109 @@ def test_window_editor_joined_paragraphs_box_their_lines():
     assert joined == ((30, 100, 500, 165), None), joined
     assert tail == ((30, 150, 500, 165), None), tail
     assert pages == ((30, 700, 200, 715), (30, 50, 300, 65)), pages
+
+
+def test_text_editor_find_box_keeps_to_lines_of_a_stretched_font():
+    """Una fuente que estira su caja (Cambria con /Ascent 3117 /Descent -2464, Farming Life 1, pág. 32): search_for
+    da cajas que abarcan tres líneas. El recuadro del párrafo va de su primera a su última línea, sin los vecinos."""
+    from lnc.ventana import app
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    for y, text in ((100, "Antes del todo y algo mas aqui."), (121, "He logrado hacer fuego, pero he escuchado"),
+                    (142, "que los animales no le temen nada."), (163, "Despues viene otro parrafo largo.")):
+        page.insert_text((72, y), text, fontname="tiro", fontsize=12)
+    page = stretched_times(doc)[0]
+    tall = page.search_for("He logrado")[0].height
+    box = app.TextEditor.find_box(page, convert.Block(
+        "p", 1, "He logrado hacer fuego, pero he escuchado que los animales no le temen nada."))
+    assert tall > 40, tall  # la fuente sí estira la caja: si no, la prueba no prueba nada
+    assert box and 121 - 12 - 1 <= box.y0 <= 121 - 8 and 142 <= box.y1 <= 142 + 5 and box.x1 > 250, box
+
+
+def test_window_editor_joined_and_rewritten_or_repeated_box_their_lines():
+    """Un párrafo unido y muy reescrito sigue recuadrando las líneas de los dos; un bloque partido en dos trozos
+    iguales («Sí, claro. Sí, claro.») recuadra en cada trozo su línea, no se rinde."""
+    from PySide6.QtGui import QTextCursor
+
+    B = convert.Block
+    root, window, editor = editor_on([
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Uno dos tres cuatro.", lines=((1, 30, 100, 500, 115, 20),)),
+        B("p", 1, "Cinco seis siete ocho nueve diez once doce.", lines=((1, 30, 120, 500, 135, 43),)),
+        B("p", 1, "Sí, claro. Sí, claro.", lines=((1, 30, 160, 200, 175, 10), (1, 30, 180, 200, 195, 10))),
+        B("p", 1, "Fin.", lines=((1, 30, 220, 100, 235, 4),))], [0])
+    sheet = editor.sheet
+
+    def box_at(n):
+        sheet.setTextCursor(QTextCursor(sheet.document().findBlockByNumber(n)))
+        root.update()
+        editor.draw_source()
+        return tuple(editor.box) if editor.box else None
+
+    sheet.setTextCursor(QTextCursor(sheet.document().findBlockByNumber(1)))
+    sheet.join_next()
+    cursor = QTextCursor(sheet.document().findBlockByNumber(1))
+    cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+    # empieza aún como el segundo (así se sabe unido), pero se parece a los dos menos de la mitad
+    cursor.insertText("Algo distinto por completo y largo de verdad hoy. Cinco seis siete ocho nueve, luego otra cosa.")
+    rewritten = box_at(1)
+    block = sheet.document().findBlockByNumber(2)
+    cursor = QTextCursor(block)
+    cursor.setPosition(block.position() + block.text().rindex("Sí"))
+    sheet.setTextCursor(cursor)
+    sheet.split_here()
+    first, second = box_at(2), box_at(3)
+    editor.win.done(0)
+    window.close()
+    assert rewritten == (30, 100, 500, 135), rewritten
+    assert (first, second) == ((30, 160, 200, 175), (30, 180, 200, 195)), (first, second)
+
+
+def test_window_editor_original_boxes_changed_paragraphs_when_showing_changes():
+    """«Mostrar cambios» encendido: el original recuadra también los otros párrafos cambiados de su página y sus
+    palabras cambiadas (no solo el del cursor). Apagado, solo el del cursor."""
+    from lnc.ventana import app
+
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 100, "Uno dos tres cuatro.", 11, "helv"), (72, 130, "Cinco seis siete ocho.", 11, "helv"),
+                      (72, 160, "Nueve diez once.", 11, "helv")])
+    root, window = visible_window()
+    window.pdf = TMP / f"cambios-{time_ns()}.pdf"
+    doc.save(window.pdf)
+    B = convert.Block
+    window.show_book(convert.Book("Libro", "", b"", [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Uno dos tres cuatro.", lines=((1, 72, 89, 300, 104, 20),)),
+        B("p", 1, "Cinco seis siete ocho.", lines=((1, 72, 119, 300, 134, 22),)),
+        B("p", 1, "Nueve diez once.", lines=((1, 72, 149, 300, 164, 16),))], [0]))
+    window.tree.selection_set("0")
+    editor = app.TextEditor(window, "0", *window.section_bounds(0))
+    sheet = editor.sheet
+    sheet.goto_source(2)
+    cursor = sheet.textCursor()
+    block = cursor.block()
+    cursor.setPosition(block.position() + block.text().index("seis"))
+    cursor.setPosition(block.position() + block.text().index("seis") + 4, cursor.MoveMode.KeepAnchor)
+    cursor.insertText("cien")
+    sheet.goto_source(1)
+    root.update()
+    editor.draw_source()
+    off = list(editor.source_changes)
+    editor.show_changes_action.setChecked(True)
+    root.update()
+    on = [(n, tuple(round(v) for v in r)) for n, r in editor.source_changes]
+    marks = len(editor.canvas.marks)
+    seis = window.pdf_doc[0].search_for("seis")[0] & pymupdf.Rect(72, 119, 300, 134)  # la palabra, en su línea
+    seis = tuple(round(v) for v in seis)
+    editor.show_changes_action.setChecked(False)
+    root.update()
+    after = list(editor.source_changes)
+    editor.win.done(0)
+    window.close()
+    assert off == [] and after == [], (off, after)
+    assert on == [(0, (72, 119, 300, 134)), (0, seis)], (on, seis)
+    assert marks == 3, marks  # el del cursor, el párrafo cambiado y su palabra
 
 
 def test_history_and_draft_from_before_escaped_attributes_still_match():
