@@ -56,6 +56,10 @@ class Block:
     doubtful: tuple = ()
     # PDF: cada línea del párrafo, (página, x0, y0, x1, y1, letras): el panel «Original» recuadra justo las suyas
     lines: tuple = ()
+    # PDF: (puntos, motivos) de la decisión del motor que abrió el párrafo, y la de cada salto de línea que unió
+    # (una por línea de lines menos la primera): la barra del editor dice por qué, el informe cuenta las dudosas
+    why: tuple = ()
+    joins: tuple = ()
 
 
 @dataclass

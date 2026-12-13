@@ -1882,3 +1882,36 @@ def test_window_editor_original_box_covers_only_the_split_piece():
     editor.win.done(0)
     window.close()
     assert boxed == lines[2][1:5], (boxed, lines)
+
+
+def test_window_editor_status_says_why_the_paragraph_opened():
+    """La barra del editor dice por qué el motor abrió el párrafo del cursor («corte: sangría, aire»), para saber si
+    un párrafo mal partido es cosa del PDF o del motor. Editado en la hoja ya no es decisión del motor: no lo dice."""
+    from lnc.ventana import app
+    from PySide6.QtGui import QTextCursor
+    root, window = visible_window()
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 100, "Capitulo uno", 11, "helv"), (72, 130, "Primero.", 11, "helv"),
+                      (72, 150, "Segundo.", 11, "helv")])
+    window.pdf = TMP / f"motivo-{time_ns()}.pdf"
+    doc.save(window.pdf)
+    window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capitulo uno"),
+                                                     convert.Block("p", 1, "Primero.", why=(10, ("sangría", "aire"))),
+                                                     convert.Block("p", 1, "Segundo.")], [0]))
+    window.tree.selection_set("0")
+    editor = app.TextEditor(window, "0", *window.section_bounds(0))
+    cursor = QTextCursor(editor.sheet.document().findBlockByNumber(1))
+    editor.sheet.setTextCursor(cursor)
+    editor.update_status()
+    first = editor.status.text()
+    editor.sheet.setTextCursor(QTextCursor(editor.sheet.document().findBlockByNumber(2)))
+    editor.update_status()
+    second = editor.status.text()
+    cursor.insertText("Ya ")
+    editor.sheet.setTextCursor(cursor)
+    editor.update_status()
+    edited = editor.status.text()
+    editor.win.done(0)
+    window.close()
+    assert first.endswith("· corte: sangría, aire (10 puntos)"), first
+    assert "corte" not in second and "corte" not in edited, (second, edited)

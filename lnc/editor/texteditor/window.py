@@ -878,8 +878,11 @@ class TextEditor(
         source = "del original" if self.app.book.origin else "del PDF"
         if self.app.book.origin:  # la página en la que está, no la primera de su archivo
             page = self.source_page(self.source_block()) + 1
+        # por qué el motor abrió este párrafo del PDF, si la hoja aún lo tiene tal cual (fallo del PDF o del motor)
+        key = self.source_key()
+        why = "" if key[3] or key[1] else convert.why_text(self.app.book.blocks[key[0]])
         self.status.setText(f"Página {page} {source} · {where} · "
-                            f"{words:,} palabra{'' if words == 1 else 's'}".replace(",", "."))
+                            f"{words:,} palabra{'' if words == 1 else 's'}".replace(",", ".") + (f" · {why}" if why else ""))
 
     def load_issues(self):
         """Avisos del informe por bloque: la hoja los marca en los párrafos sin cambiar."""

@@ -595,7 +595,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             old_k, was = origin[j]
             _drop_plain(was)
             page = new[-1].page = was.page
-            new[-1].rect, new[-1].lines = was.rect, was.lines
+            new[-1].rect, new[-1].lines, new[-1].why, new[-1].joins = was.rect, was.lines, was.why, was.joins
             now = new[-1]
             if was.src and was.kind in ("p", "heading"):  # EPUB de entrada: se escribe en el mismo elemento
                 now.src, now.orig, now.title = was.src, was.orig, was.title
@@ -615,7 +615,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
               and (twins := plains.get(" ".join(_plain(new[-1]).split())))):
             was, now = twins.pop(0), new[-1]
             page = now.page = was.page
-            now.rect, now.lines = was.rect, was.lines
+            now.rect, now.lines, now.why, now.joins = was.rect, was.lines, was.why, was.joins
             if was.src:  # EPUB de entrada: el mismo elemento, como el cambiado en su sitio
                 now.src, now.orig, now.title, now.tag = was.src, was.orig, was.title, now.tag or was.tag
     # Partido o unido a mano: cada trozo con las líneas del PDF que le tocan (el panel «Original» las recuadra)

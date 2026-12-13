@@ -38,8 +38,9 @@ def _sentence_end(text):
 
 
 def decide(previous, row, room, *, indented, centered=False, spaced=False, style=False, across=False,
-           page_start=False):
-    """¿Abre párrafo la línea row tras previous (texto de la anterior, que dejó room de hueco hasta el margen)?"""
+           page_start=False, threshold=PARAGRAPH_SCORE):
+    """¿Abre párrafo la línea row tras previous (texto de la anterior, que dejó room de hueco hasta el margen)?
+    threshold: los puntos que hacen falta; el perfil del grupo de traducción puede moverlo."""
     ended = _sentence_end(previous)
     # Una continuación en minúscula puede ir centrada (Maryoku 1, Eminence 7).
     if row.text[:1].islower() and (not ended or SPEECH_TAG.search(previous)):
@@ -59,7 +60,17 @@ def decide(previous, row, room, *, indented, centered=False, spaced=False, style
                ("página", PAGE_WEIGHT, page_start), ("capitular", DROP_CAP_WEIGHT, row.drop_cap),
                ("guion", HYPHEN_WEIGHT, hyphen), ("no cabía", WRAP_WEIGHT, wrap))
     score = sum(weight for _, weight, on in signals if on)
-    return Decision(score >= PARAGRAPH_SCORE, score, tuple(name for name, _, on in signals if on))
+    return Decision(score >= threshold, score, tuple(name for name, _, on in signals if on))
+
+
+def why_text(block):
+    """«corte: sangría, aire (10 puntos)»: por qué el motor abrió el párrafo del PDF; "" si no lo sabe (editado,
+    EPUB, Word, primera línea de página)."""
+    if not block.why:
+        return ""
+    score, reasons = block.why
+    points = f" ({score:g} punto{'' if abs(score) == 1 else 's'})" if abs(score) != float("inf") else ""
+    return f"corte: {', '.join(reasons) or 'sin señales'}{points}"
 
 
 def _paragraph_break(previous, row, room, **signals):
@@ -109,9 +120,13 @@ def resplit(blocks, joins):
         # cada trozo con su página y sus líneas del PDF (la del corte abre el trozo siguiente)
         ends = [at for at, _, _ in cuts] + [len(b.html)]
         firsts = [line for _, _, line in cuts] + [len(b.lines)]
-        out.append(replace(b, html=b.html[:ends[0]].rstrip(), rect=(), lines=b.lines[:firsts[0]]))
+        # joins[i] es el salto antes de lines[i + 1]: el del corte pasa a ser el porqué del trozo que abre
+        out.append(replace(b, html=b.html[:ends[0]].rstrip(), rect=(), lines=b.lines[:firsts[0]],
+                           joins=b.joins[:firsts[0] - 1]))
         for (at, page, line), end, last in zip(cuts, ends[1:], firsts[1:]):
+            score, reasons = b.joins[line - 1] if 0 < line <= len(b.joins) else (0, ())
             out.append(replace(b, page=page, html=b.html[at + 1:end].strip(), rect=(), doubtful=(),
-                               lines=b.lines[line:last]))
+                               lines=b.lines[line:last], why=(score, reasons + ("cierra frase",)),
+                               joins=b.joins[line:last - 1]))
             added += 1
     return out, added
