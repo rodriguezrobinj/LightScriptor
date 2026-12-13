@@ -224,6 +224,7 @@ class App(
         self.title_image_var = qtk.Var("")  # image_key de la ilustración de la página de título ("" sin ilustración)
         self.synopsis_var, self.endnotes_var = qtk.Var(True), qtk.Var(False)  # página «Sinopsis»; notas al final
         self.note_style_var = qtk.Var("1")  # cómo se ve la llamada de nota (convert.NOTE_STYLES)
+        self.title_style_var = qtk.Var("Según el estilo")  # aspecto de los títulos de capítulo (convert.TITLE_STYLES)
         self.heading_font_var = qtk.Var("La del texto")  # convert.HEADING_FONT_CHOICES o «Archivo propio»
         self.heading_font_file_var = qtk.Var("")  # ruta de la fuente propia de títulos
         self.box_style_var = qtk.Var("Sencillo")  # aspecto de los recuadros (convert.BOX_STYLES)
@@ -245,6 +246,8 @@ class App(
         self.horizontal_var = qtk.Var(True)  # un EPUB japonés en vertical sale de izquierda a derecha
         self.epub2_var, self.kepub_var = qtk.Var(False), qtk.Var(False)
         self.contents_var = qtk.Var(True)  # página «Contenido» tras la portada, con capítulos y subtítulos
+        self.toc_style_var = qtk.Var("Clásico")  # aspecto de la página «Contenido» (convert.TOC_STYLES)
+        self.toc_subtitles_var = qtk.Var(True)  # subtítulos en «Contenido» y en el índice del lector
         self.contents_var.listeners.append(lambda: self.book is not None and self.contents_row())  # su fila
         self.echoes_var = qtk.Var(False)  # ecos en el informe: muchos avisos de estilo, solo si se piden
         self.hyphenate_var = qtk.Var(False)  # guiones blandos: el Kindle apenas parte palabras en español

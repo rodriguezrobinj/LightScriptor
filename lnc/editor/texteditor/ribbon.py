@@ -416,6 +416,8 @@ class RibbonMixin:
                                                for label, opening in openings], icon="style")
             group("Original", [classes])
 
+        self.design_tab(page, group, tool, menu_tool)
+
         page("Insertar")
         self.symbols_btn, _ = menu_tool("Símbolos", "Raya, comillas, signos de apertura y tipografía española", [
             ("— Raya\tCtrl+Alt+-", lambda: self.do("insert_symbol", "—")),
@@ -436,18 +438,13 @@ class RibbonMixin:
         for opening, closing in (("【", "】"), ("『", "』"), ("「", "」")):
             light.addAction(f"{opening} {closing}", lambda a=opening, b=closing: (self.drop_ribbon(), self.do("wrap", a, b),
                                                                                   self.focus_page()))
-        self.break_btn, _ = menu_tool("Separador", "Separador de escena tras el párrafo, o los del libro hechos "
-                                      "icono (una silueta del color del texto)", [
-            ("Separador de escena", lambda: self.do("insert_break")), None,
-            ("Separadores del libro como icono", self.icon_separators),
-            ("Icono propio desde una imagen…", self.own_icon_separator)], icon="scene")
         self.snippets_btn, self.snippets_menu = menu_tool(
             "Fragmentos", "Insertar fragmentos guardados de la serie o guardar la selección actual como fragmento",
             [], icon="files")
         self.snippets_menu.aboutToShow.connect(self.fill_snippets_menu)
         self.fill_snippets_menu()
         # «Enlace» con el texto: en «Estructura» (con los capítulos) no se buscaba ahí
-        group("Texto y símbolos", [self.symbols_btn, self.break_btn, self.snippets_btn,
+        group("Texto y símbolos", [self.symbols_btn, self.snippets_btn,
                                    tool("Nota…", "Nota al pie: se escribe en un cuadro; en el EPUB sale al tocar su llamada. Con "
                                         "el cursor en una nota, la edita", self.note_dialog, icon="note"),
                                    tool("Enlace", "Enlace en el texto elegido: a una página web o a otro capítulo del libro "
@@ -897,14 +894,20 @@ class RibbonMixin:
         ventana. La pestaña EPUB lo enseña ya."""
         self.app.separator_var.set("Icono del original")
         self.app.separator_changed()
-        self.draw_web()
+        self.sync_design_controls()
+        self.files_written = False
+        self.app.save_review()
+        self._redraw_css_previews()
         self.tell("Separadores dibujados como icono del color del texto (Separador: «Icono del original»)")
 
     def own_icon_separator(self):
         """Una imagen propia (PNG o JPG) hecha icono, para todos los separadores: la opción «Icono propio»."""
         self.app.separator_var.set("Icono propio")
         self.app.separator_changed(self.win)
-        self.draw_web()
+        self.sync_design_controls()
+        self.files_written = False
+        self.app.save_review()
+        self._redraw_css_previews()
         if self.app.separator_var.get() == "Icono propio":
             self.tell("Separadores con tu icono (Separador: «Icono propio»)")
 

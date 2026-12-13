@@ -442,12 +442,12 @@ class ReviewMixin:
                 "credits": self.credits_var, "gray": self.gray_var, "trim": self.trim_var, "font": self.font_var,
                 "font_file": self.font_file_var, "epub2": self.epub2_var, "reading": self.reading_var, "profile": self.profile_var,
                 "horizontal": self.horizontal_var,
-                "contents": self.contents_var,
+                "contents": self.contents_var, "toc_style": self.toc_style_var, "toc_subtitles": self.toc_subtitles_var,
                 "autocase": self.autocase_var, "kepub": self.kepub_var,
                 "hyphenate": self.hyphenate_var, "indent_all": self.indent_all_var, "whole_words": self.whole_words_var, "pdf_size": self.pdf_size_var,
                 **{name: getattr(self, f"{name}_var") for name, _ in MORE_FIELDS},
                 "title_image": self.title_image_var, "synopsis": self.synopsis_var, "endnotes": self.endnotes_var,
-                "note_style": self.note_style_var, "heading_font": self.heading_font_var,
+                "note_style": self.note_style_var, "title_style": self.title_style_var, "heading_font": self.heading_font_var,
                 "heading_font_file": self.heading_font_file_var, "box_style": self.box_style_var, "logo": self.logo_var}
 
     def rows(self):
@@ -500,6 +500,10 @@ class ReviewMixin:
             self.profile_var.set("Móvil")
         if self.style_var.get() not in convert.STYLES and self.style_var.get() != convert.ORIGINAL:  # .json a mano
             self.style_var.set("Clásico")
+        if self.title_style_var.get() not in convert.TITLE_STYLES:
+            self.title_style_var.set("Según el estilo")
+        if self.toc_style_var.get() not in convert.TOC_STYLES:
+            self.toc_style_var.set("Clásico")
         self.separator_var.set(convert.separator_choice(self.separator_var.get()))  # «Original del PDF» de antes
         if not _font_file(self.font_file_var.get()):  # ruta de red o que no es una fuente: ni se mira
             self.font_file_var.set("")

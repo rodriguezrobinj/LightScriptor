@@ -527,8 +527,8 @@ def test_speaker_reads_every_paragraph_with_powershell():
 
 
 def test_text_editor_ribbon_tabs_like_word():
-    """La cinta va en pestañas como Word (Inicio, Formato, Insertar, Revisar, Vista): cada botón está en una sola, el
-    capítulo y Revisado se ven en todas, y «Mostrar cambios» de Vista va a la par con el del menú Cambios."""
+    """La cinta va en pestañas como Word (Inicio, Formato, Diseño, Insertar, Revisar, Vista): cada botón está en una
+    sola, el capítulo y Revisado se ven en todas, y «Mostrar cambios» de Vista va a la par con el del menú Cambios."""
     from PySide6.QtWidgets import QAbstractButton
     B = convert.Block
     root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto.")], [0])
@@ -538,7 +538,7 @@ def test_text_editor_ribbon_tabs_like_word():
     owners = {b: [n for n, page in enumerate(buttons) if b in page] for page in buttons for b in page}
     where = {b.text().split("\n")[0]: names[n[0]] for b, n in owners.items()}
     visible = []
-    for n in range(5):  # «Tabla» (la sexta) solo se ve con el cursor en una tabla
+    for n in range(6):  # «Tabla» y «Recuadro» solo se ven con el cursor dentro
         tabs.setCurrentIndex(n)
         visible.append((pages.currentIndex(), editor.chapter_btn.isVisibleTo(editor.win),
                         editor.review_btn.isVisibleTo(editor.win)))
@@ -550,13 +550,14 @@ def test_text_editor_ribbon_tabs_like_word():
     tones = editor.glyph_color("▲"), editor.glyph_color("▷"), editor.colors["warn"], editor.colors["ink"]
     editor.win.done(0)
     window.close()
-    assert names == ["Inicio", "Formato", "Insertar", "Revisar", "Vista", "Tabla", "Recuadro"], names
-    assert not tabs.isTabVisible(5) and not tabs.isTabVisible(6)  # contextuales: solo con el cursor dentro
+    assert names == ["Inicio", "Formato", "Diseño", "Insertar", "Revisar", "Vista", "Tabla", "Recuadro"], names
+    assert not tabs.isTabVisible(6) and not tabs.isTabVisible(7)  # contextuales: solo con el cursor dentro
     assert tones[:2] == tones[2:], tones  # «Avisos» con su ▲ en rojo de aviso, como en el resto de la app
     assert all(len(n) == 1 for n in owners.values()), owners
-    assert (where["N"], where["Color"], where["Símbolos"], where["Leer"], where["Navegación"]) == tuple(names[:5]), where
+    assert (where["N"], where["Color"], where["Ver índice"], where["Símbolos"], where["Leer"],
+            where["Navegación"]) == tuple(names[:6]), where
     assert where["S"] == where["x₂"] == "Inicio" and where["Furigana"] == "Formato" and where["Navegación"] == "Vista"
-    assert visible == [(n, True, True) for n in range(5)], visible
+    assert visible == [(n, True, True) for n in range(6)], visible
     assert from_box and not from_menu, (from_box, from_menu)
     from PySide6.QtCore import Qt
     assert big == (Qt.ToolButtonStyle.ToolButtonTextUnderIcon, False), big

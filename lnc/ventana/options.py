@@ -48,6 +48,9 @@ OPTIONS = (
     Option("Aspecto", "separator", "choice", "Separador de escena",
            "Lo que va entre dos escenas. Uno escrito a mano o «Icono propio», en la barra de abajo."),
     _section("Aspecto", "Títulos, notas y recuadros"),
+    Option("Aspecto", "title_style", "choice", "Estilo de los títulos",
+           "Aspecto de los títulos de capítulo (clásico, moderno, novela ligera, editorial, línea corta, doble línea, "
+           "ornamentado, recuadro, cinta…). «Según el estilo» usa el del estilo del libro."),
     Option("Aspecto", "heading_font", "choice", "Letra de los títulos",
            "Los títulos de capítulo con otra letra: Eagle Lake es caligráfica. «Archivo propio» usa el de abajo."),
     Option("Aspecto", "heading_font_file", "file", "Archivo de fuente de títulos", "Un archivo TTF u OTF, para «Archivo propio»."),
@@ -74,6 +77,11 @@ OPTIONS = (
            "Una imagen PNG o JPG en su propia página, tras la página de título. En «Libros nuevos», para todos."),
     Option("Páginas", "contents", "check", "Índice («Contenido»)",
            "Una página con los capítulos y sus subtítulos, tras la portada. También en la barra de abajo."),
+    Option("Páginas", "toc_style", "choice", "Estilo del índice",
+           "Aspecto de la página «Contenido»: clásico, novela ligera, editorial, con líneas, numerado, tarjetas, "
+           "minimalista o compacto."),
+    Option("Páginas", "toc_subtitles", "check", "Subtítulos en el índice",
+           "Muestra los subtítulos bajo cada capítulo en la página «Contenido» y en el índice del lector."),
     Option("Páginas", "reading", "check", "Minutos de lectura en el índice",
            "Cuánto se tarda en leer cada capítulo, en la página «Contenido»."),
     _section("Páginas", "Al final"),

@@ -75,6 +75,7 @@ class SettingsMixin:
         return {"editor_undo": list(UNDO_SCOPES), "editor_side": list(EDITOR_SIDES),
                 "profile": list(PROFILES), "lang": LANGUAGES, "pdf_size": list(convert.PDF_SIZES),
                 "theme": theme.CHOICES, "device": list(DEVICES), "note_style": list(convert.NOTE_STYLES),
+                "title_style": convert.TITLE_STYLE_CHOICES, "toc_style": convert.TOC_STYLE_CHOICES,
                 "heading_font": convert.HEADING_FONT_CHOICES + [HEADING_OWN], "box_style": list(convert.BOX_STYLES),
                 # lo de la barra de abajo que pide algo más (un archivo, un texto) se queda en ella
                 "style": ([convert.ORIGINAL] if self.book and self.book.origin else []) + list(convert.STYLES),

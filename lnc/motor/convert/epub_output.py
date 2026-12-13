@@ -20,6 +20,8 @@ from .epub_render import (
     CONTAINER,
     NOTE_STYLES,
     STYLES,
+    TITLE_STYLES,
+    TOC_STYLES,
     _accessibility,
     indent_everywhere,
     _chapter_heading,
@@ -83,7 +85,8 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                breaks=(), trim=False, font="", epub2=False, reading=False, kepub=False, hyphenate=False, alts=None,
                progress=None, fit=None, whole_words=False, css_extra="", synopsis=False, title_image=None, logo="",
                endnotes=False, note_style="1", heading_font="", box_style="Sencillo", horizontal=True, preview=False,
-               separator_icon="", stamp=False, indent_all=False):
+               separator_icon="", stamp=False, indent_all=False, title_style="Según el estilo", toc_style="Clásico",
+               toc_subtitles=True):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     horizontal: un EPUB japonés en vertical sale de izquierda a derecha (faithful.HORIZONTAL_CSS).
     preview: para la vista previa de una sección: un EPUB de entrada se copia sin las imágenes que no usa.
@@ -363,6 +366,8 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                  for k, src in enumerate(images)]
     fonts = {}  # ruta en el EPUB -> archivo de la carpeta fonts
     css = BASE_CSS + STYLES.get(style, STYLES["Clásico"])  # «Original» rehecho (EPUB 2): el clásico
+    css += TITLE_STYLES.get(title_style, "")
+    css += TOC_STYLES.get(toc_style, "")
     if indent_all:
         css = indent_everywhere(css)
     if whole_words:  # el PDF maquetado por MuPDF partía «mu-jer», «cue-ro» con hyphens: auto
@@ -435,7 +440,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     items, shown, points, order = [], [], [], 0
     for (name, sec) in zip(files, sections):
         t = sec[0]
-        subs = subtitles.get(name, [])
+        subs = subtitles.get(name, []) if toc_subtitles else []
         children = "".join(f'<li><a href="{name}#{anchor}">{text}</a></li>' for anchor, text in subs)
         children = f"<ol>{children}</ol>" if subs else ""
         items.append(f'<li><a href="{name}">{fix(html.escape(t, quote=False))}</a>{children}</li>')

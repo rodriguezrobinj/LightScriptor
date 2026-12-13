@@ -153,6 +153,10 @@ class ChapterSessionMixin:
         self.update_tools()
         self.draw_source()
         self.refresh_marks()
+        if self.web_shown() and start < 0:
+            self.later("web", 0, self.draw_web)
+        if not self.nav_box.isHidden() and self.nav_tabs.currentIndex() == 3:
+            self.refresh_toc()
         if getattr(self, "spell", None):
             self.request_suggestions()
         self.sheet.ensureCursorVisible()
