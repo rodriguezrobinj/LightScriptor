@@ -10,7 +10,7 @@ from lnc.qt.qtk import u16
 from .changes import Changes, group_changes, mark_changes, original_group, removed_pieces, settle, watch_groups
 from .document import _matches, block_lines, compared, deleted_paragraphs, format_spans, objects_of, plain_line, removed_text
 from .formats import BOOK_LOOK, FRAMED, FRAME_BORDER, FRAME_KIND, HEADING, LEVEL, MONO, NOTE, SIZES
-from .table_doc import GAME_INK, cell_blocks, row_cells, row_start, table_of, table_options
+from .table_doc import GAME_BG, GAME_INK, cell_blocks, row_cells, row_start, table_of, table_options
 
 REPAINT_BATCH = 40  # párrafos subrayados por tanda (Look._repaint)
 
@@ -295,7 +295,13 @@ class Look(QSyntaxHighlighter):
             head, options = table_options(table)
             style = next((o for o in options if o in convert.TABLE_STYLES), "")
             t_ink = convert.table_colors(options).get("texto")
-            is_head = head and table.cellAt(block.position()).row() == 0
+            cell = table.cellAt(block.position())
+            is_head = head and cell.row() == 0
+            if not t_ink and style != "juego":
+                # fondo propio opaco (tablas de Word en PDF): la tinta del tema no se leía encima en oscuro
+                bg = cell.format().background()
+                if bg.style() != Qt.BrushStyle.NoBrush and bg.color().alpha() == 255:
+                    t_ink = (GAME_BG if bg.color().lightnessF() > 0.5 else GAME_INK).name()  # negro o blanco
             if is_head or style in ("compacta", "juego") or t_ink:
                 it = block.begin()
                 while not it.atEnd():
