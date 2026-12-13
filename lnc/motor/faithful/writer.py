@@ -10,7 +10,7 @@ from lnc.motor import convert
 from lnc.util import registro
 
 from .markup import HEADINGS, OPENING_TAG, _attr, _descendants, _resolve, _start_tag, _tree, parse, shell_span
-from .reader import DC, HORIZONTAL_CSS, OPF_NS, _book_meta, _turned, decode_xml, package, xml_to_utf8
+from .reader import DC, HORIZONTAL_CSS, OPF_NS, _book_meta, _member, _turned, decode_xml, package, xml_to_utf8
 
 # ---------------------------------------------------------------- escritura
 
@@ -244,7 +244,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     if b.layout:
                         return "".join(f'<div style="text-align: center; page-break-before: always">'
                                        f'{picture(part, base, alt or "")}</div>' for part in convert._spread(b.image, b.layout))
-                    if b.ref and b.ref in names and b.image != z.read(b.ref):  # «Cambiar ilustración»
+                    if b.ref and b.ref in names and b.image != _member(z, b.ref):  # «Cambiar ilustración»
                         path = add(f"{lnc}/img-{convert.image_key(b.image)}.{'png' if b.image[:4] == b'\x89PNG' else 'jpg'}",
                                    b.image, "image/png" if b.image[:4] == b"\x89PNG" else "image/jpeg")
                         raw = re.sub(r"((?:src|href)\s*=\s*\")[^\"]*(\")", lambda m: m[1] + _rel(base, path) + m[2], raw)
@@ -610,15 +610,15 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     elif name in turned:
                         out.writestr(name, turned[name])
                     elif name in images and (gray or trim or limit or name == cover_item):
-                        data = z.read(name)
+                        data = _member(z, name)  # dañada en el zip: b"", y la portada toma la del libro
                         new = data
-                        if name == cover_item and book.cover and convert.to_jpeg(data) != book.cover:
+                        if name == cover_item and book.cover and (not data or convert.to_jpeg(data) != book.cover):
                             new = book.cover  # portada cambiada en la ventana
-                        if trim and name != cover_item:
+                        if trim and name != cover_item and new:
                             new = convert._trim(new)
-                        if gray and name != cover_item:
+                        if gray and name != cover_item and new:
                             new = convert._gray(new)
-                        if limit:
+                        if limit and new:
                             new = convert._shrink(new, limit)
                         out.writestr(name, _same_format(new, data) if new is not data else data)
                     else:
@@ -626,7 +626,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                         if preview:  # sin volver a comprimir lo que no cambia: la mitad de lo que tardaba
                             info = copy.copy(info)
                             info.compress_type = zipfile.ZIP_STORED
-                        out.writestr(info, z.read(name))
+                        out.writestr(info, _member(z, name) if name in images else z.read(name))
                 for path, data in added.items():
                     done += 1
                     if progress:

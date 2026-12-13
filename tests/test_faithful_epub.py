@@ -1032,3 +1032,33 @@ def test_faithful_read_epub_zip_bomb_rejection():
         assert False, "debió rechazar la bomba zip"
     except convert.BookError as e:
         assert "supera el tamaño máximo permitido (300 MB)" in str(e)
+
+
+def test_epub_of_a_book_without_cover_opens_again():
+    """Un libro sin portada (Word sin imagen) sale con cover.jpg vacío, que check_epub acepta; ese EPUB, o uno con la
+    portada dañada, se vuelve a abrir (fallaba con «No se pudo abrir la imagen»)."""
+    book = convert.Book("Sin portada", "", b"", [convert.Block("heading", 1, "Capítulo 1"),
+                                                  convert.Block("p", 1, "Un párrafo.")], [0])
+    out = TMP / "sin-portada.epub"
+    convert.write_epub(book, [(0, "Capítulo 1")], out)
+    assert convert.check_epub(str(out)) == []
+    again = convert.analyze(str(out))
+    assert again.cover == b"" and any(b.html == "Un párrafo." for b in again.blocks), again.blocks
+    broken = TMP / "portada-danada.epub"
+    with zipfile.ZipFile(out) as src, zipfile.ZipFile(broken, "w") as dst:
+        for item in src.infolist():
+            dst.writestr(item, b"no es una imagen" if item.filename.endswith("cover.jpg") else src.read(item))
+    assert convert.analyze(str(broken)).cover == b""
+    # la portada con el CRC mal en el zip (descarga cortada): abre y se vuelve a escribir, sin esa imagen
+    book.cover = jpeg(60, 80)
+    convert.write_epub(book, [(0, "Capítulo 1")], out)
+    data = bytearray(out.read_bytes())
+    with zipfile.ZipFile(out) as z:
+        info = next(i for i in z.infolist() if i.filename.endswith("cover.jpg"))
+    data[info.header_offset + 30 + len(info.filename.encode()) + len(info.extra) + 100] ^= 0xFF
+    broken.write_bytes(bytes(data))
+    again = convert.analyze(str(broken))
+    assert again.cover == b"" and any(b.html == "Un párrafo." for b in again.blocks), again.blocks
+    written = TMP / "portada-crc-salida.epub"
+    convert.write_epub(again, [(0, "Capítulo 1")], written)
+    assert any(b.html == "Un párrafo." for b in convert.analyze(str(written)).blocks)

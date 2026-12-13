@@ -464,7 +464,10 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                 if r is not None and groups:
                     k, profile = column_profiles[id(r)]
                     if k != column:
-                        prev, para, column, figure = None, None, k, None
+                        # La columna derecha sigue a la izquierda, y la primera a la página anterior, como una página nueva
+                        prev, figure = None, None
+                        para = para if column is None or (column, k) == (1, 2) else None
+                        column = k
                 while items and (r is None or items[0][0] < order(r)):
                     _, item = items.popleft()
                     if isinstance(item, _Table):
@@ -495,10 +498,15 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                         first_line or r.y - caption_box.y1 <= profile.split) and (
                         align := _caption(r, caption_box, profile.right)) is not None:
                     if first_line:
-                        blocks.append(Block("p", num, r.html, align=align, rect=_rect([r])))
+                        blocks.append(Block("p", num, r.html, align=align, rect=_rect([r]), lines=(_line_box(num, r),)))
                     else:  # la línea siguiente del mismo pie, con la palabra partida por guion unida
-                        blocks[-1].html = _join(blocks[-1].html, r.html)
+                        before = blocks[-1].html
+                        blocks[-1].html = _join(before, r.html)
                         blocks[-1].rect = _rect([blocks[-1], r])
+                        blocks[-1].lines += (_line_box(num, r),)  # el «Original» recuadra el pie entero
+                        # «ca-» y «minos» sin espacio: la segunda línea empieza a media palabra
+                        hyphen = ("guion",) if len(blocks[-1].html) <= len(before) + len(r.html) else ()
+                        blocks[-1].joins += ((float("-inf"), ("pie de ilustración",) + hyphen),)
                     caption_box = pymupdf.Rect(figure.box.x0, figure.box.y0, figure.box.x1, r.y)
                     prev = None
                     continue
@@ -527,7 +535,9 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                     frame = inside.get(id(r))
                     framed = frame is not None
                     lo, hi = edges[id(frame)] if framed else (profile.left, profile.right)
-                    indented = not r.cap_inset and r.x0 > lo + body * 0.8
+                    # con sangría francesa abre la línea que sale a la izquierda de las que siguen el párrafo
+                    indented = not r.cap_inset and (r.x0 < profile.hang - body * 0.8 if profile.hang and not framed
+                                                    else r.x0 > lo + (profile.indent or body * 0.8))
                     flush = (not framed and dialogue_left is not None and i not in apart
                              and r.x0 <= dialogue_left[i % 2] + body * 0.8)
                     # Línea centrada (carta, cartel, aviso): lejos de los dos márgenes y con el centro en el
@@ -546,7 +556,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                         # índice marca; unido, quedaba al final del capítulo anterior. Witch 1, pág. 11: con el título
                         # solo en imagen, el capítulo empieza arriba aunque lo anterior (créditos, «…chat with») acabe
                         # sin punto; con título de texto, lo de antes de él sí puede seguir el párrafo
-                        marked = bool(bookmarks.get(i))
+                        marked = bool(bookmarks.get(i)) and column != 2  # el marcador es de la página, no de la columna
                         page_start = (_sentence_end(last_text) and (not indent_style or marked)
                                       or marked and not headings)
                         choice = decide(last_text, r, last_room, indented=indented, centered=centered, across=True,
@@ -556,7 +566,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                         spaced = r.y - prev.y > profile.split and id(r) not in profile.wide_spacing
                         choice = decide(prev.text, r, last_room, indented=indented, centered=centered, spaced=spaced,
                                         style=prev.italic != r.italic, threshold=threshold,
-                                        flush=flush)
+                                        flush=flush, wide=r.y - prev.y > 1.5 * profile.split)
                     if choice is None or choice.new:
                         para = Block("p", num, r.html, align="frame" if framed else "center" if centered else "",
                                      rect=_rect([r]), lines=(_line_box(num, r),),
@@ -574,7 +584,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                     last_room = hi - r.x1
                     last_text = r.text
                 prev = r
-            if groups:
+            if groups and column != 2:  # acabó en la columna derecha: el párrafo puede seguir en la página siguiente
                 para = None
             # Desde el párrafo que venía abierto de la página anterior: también puede llevar llamadas de esta
             lost = _attach_notes(blocks[max(start - 1, 0):], notes)
@@ -598,7 +608,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                     del blocks[k]
 
         if not indent_style:  # con sangría, una línea sin ella sigue el párrafo: no hay duda
-            blocks, _ = resplit(blocks, joins)
+            blocks, _ = resplit(blocks, joins, threshold)
 
         if not any(b.kind in ("p", "heading") for b in blocks):
             raise BookError("No se encontró texto de la novela en el PDF (¿solo tiene el índice?).")

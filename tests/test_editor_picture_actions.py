@@ -161,3 +161,12 @@ def test_editor_web_paste_shortcut_inserts_plain_clipboard_text():
             web.call.assert_called_once_with("cmd", "insertText", text)
         finally:
             QApplication.clipboard().clear()
+
+
+def test_editor_original_of_a_damaged_picture_shows_its_page():
+    """Una ilustración que MuPDF no lee (EPUB con la imagen dañada): el «Original» muestra la página, sin fallar."""
+    with picture_editor(b"no es una imagen") as (_, ed):
+        ed.sheet.setTextCursor(QTextCursor(ed.sheet.document().findBlockByNumber(1)))
+        ed.drawn = None
+        ed.draw_source()
+        assert ed.shown != ("image", 1), ed.shown

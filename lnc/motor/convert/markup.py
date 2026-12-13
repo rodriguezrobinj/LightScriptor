@@ -1,5 +1,6 @@
 """Sintaxis del editor y traducción entre sus líneas y los bloques del libro."""
 
+import bisect
 import collections
 import collections.abc
 import difflib
@@ -16,6 +17,7 @@ from .model import Block
 SCENE_BREAK = re.compile(r"[\s☆★*＊◆◇●○■□♦♢※✦✧❖◈•·#~◎◯♠♣♥♤♧♡◊_]+")  # «_____» (Easygoing, Bell T)
 
 TAGS = re.compile(r"<[^>]+>")
+BREAK_TAG = re.compile(r"<br\b[^>]*>", re.I)
 # Elementos vacíos de HTML según MDN («Elemento vacío»): sin contenido ni etiqueta de cierre; «<hr>» vale igual que
 # «<hr/>» (en el EPUB, XHTML, se escriben con la barra). param está obsoleto, pero sigue sin cierre
 VOID_ELEMENTS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
@@ -428,49 +430,234 @@ def _strip_section_line(line):
     return line if opened and opened[1] == "pre" else line.rstrip()
 
 
-def lines_between(lines, text, start, end):
-    """Las líneas (Block.lines) que ocupan las letras start..end de text, el texto plano del párrafo con los espacios
-    normalizados. Las letras de cada línea son las del PDF: se reparten a escala por si la tipografía cambió alguna."""
-    total = sum(n for *_, n in lines) + max(0, len(lines) - 1)
-    scale = len(text) / total if total else 0
-    out, at = [], 0.0
-    for line in lines:
-        lo, hi = at * scale, (at + line[-1]) * scale
-        if min(hi, end) - max(lo, start) > 0.3 * min(hi - lo, max(1, end - start)):
-            out.append(line)
-        at += line[-1] + 1
-    return tuple(out)
+def _line_starts(lines, text, joins=(), span=()):
+    """(dónde empieza cada línea (Block.lines) en text, letras de text por letra del PDF, números de las líneas que
+    siguen a un guion). text: el texto plano del párrafo con los espacios normalizados. Las letras de cada línea
+    son las del PDF: se reparten a escala por si la tipografía cambió alguna, sin las de span (Block.span: las de la
+    primera y la última línea que no son del párrafo). Cada borde va al espacio más cercano (el PDF parte las líneas
+    entre palabras: una o dos letras de más o de menos ponían la línea siguiente en un trozo que acababa justo
+    antes de ella); tras un guion de partición (joins: Block.joins) la línea empieza a media palabra."""
+    skip, rest = span or (0, 0)
+    hyphen = {n + 1 for n, (_, reasons) in enumerate(joins) if "guion" in reasons} if len(joins) == len(lines) - 1 else set()
+    # al unir «mien-» con «tras» se van el guion y el espacio: dos letras menos por cada uno
+    total = sum(n for *_, n in lines) + max(0, len(lines) - 1) - skip - rest - 2 * len(hyphen)
+    scale = len(text) / total if total > 0 else 0
+    spaces = [i for i, c in enumerate(text) if c == " "]
+
+    def snap(pos):
+        k = bisect.bisect_left(spaces, pos - 1)
+        near = min(spaces[max(0, k - 1):k + 1], key=lambda s: abs(s + 1 - pos), default=None)
+        return near + 1 if near is not None and abs(near + 1 - pos) <= 8 else pos
+
+    starts, at = [], -skip
+    for n, line in enumerate(lines):
+        if n in hyphen:
+            pos = round(at * scale)
+            # el guion que se queda («-dijo Subaru- mientras», «Jean-» y «Pierre»): la línea empieza tras él (y
+            # tras su espacio), y las de después cuentan desde ahí. Justo en el borde: el de «Jean-Pi-» y «erre» que
+            # queda tres letras antes es de la palabra, no del salto
+            kept = min((i for i in range(max(0, pos - 2), min(len(text), pos + 2)) if text[i] == "-"),
+                       key=lambda i: abs(i - pos), default=None)
+            if kept is not None:
+                pos = kept + 1 + (text[kept + 1:kept + 2] == " ")
+                at = pos / scale if scale else at
+            starts.append(pos)
+        elif n:
+            starts.append(snap(at * scale))
+            # la siguiente cuenta desde el espacio hallado: una letra de más o de menos en cada línea («— Olía» en el
+            # PDF, «—Olía» en el texto) no se acumula hasta caer en la palabra de otra línea
+            at = starts[-1] / scale if scale else at
+        else:
+            starts.append(0)
+        at += line[-1] + 1 - 2 * (n + 1 in hyphen)
+    return starts, scale, hyphen
 
 
-def _inherit_lines(block, olds):
-    """Líneas de un párrafo nuevo que es un trozo de uno de antes (partido) o varios seguidos (unidos)."""
-    text = " ".join(_plain(block).split())
-    if not text:
-        return ()
-    for o in olds:
-        whole = " ".join(_plain(o).split())
-        at = whole.find(text)
-        if at >= 0 and whole.find(text, at + 1) < 0:
-            return lines_between(o.lines, whole, at, at + len(text))
-    for i in range(len(olds)):
-        acc, lines = " ".join(_plain(olds[i]).split()), olds[i].lines
-        for o in olds[i + 1:]:
-            if len(acc) >= len(text):
-                break
-            acc, lines = acc + " " + " ".join(_plain(o).split()), lines + o.lines
-        if acc == text and lines != olds[i].lines:
-            return lines
-    return ()
+def _picked(starts, text, start, end, hyphen=()):
+    """Números de las líneas con alguna letra de start..end (una letra del trozo en la línea basta). Antes de una
+    línea que sigue a un guion no hay espacio que no sea de ninguna: la última letra es de la línea."""
+    return [n for n, (lo, hi) in enumerate(zip(starts, starts[1:] + [len(text) + 1]))
+            if min(hi - (n + 1 not in hyphen), end) - max(lo, start) > 0]
 
 
-def cut_before(marked, start):
+def lines_between(lines, text, start, end, joins=(), span=()):
+    """Las líneas (Block.lines) que ocupan las letras start..end de text (ver _line_starts)."""
+    starts, _, hyphen = _line_starts(lines, text, joins, span)
+    return tuple(lines[n] for n in _picked(starts, text, start, end, hyphen))
+
+
+def _piece(blocks, wholes, at, end):
+    """(líneas, de qué bloque y línea sale cada una [[(n.º de bloque, n.º de línea)]], span) del trozo at..end del
+    texto de blocks unidos con un espacio (wholes: su body_text). span: las letras de su primera y su última línea
+    que quedan fuera del trozo. La línea partida entre dos bloques seguidos va una vez, con los dos orígenes."""
+    lines, origins, pos, skip, rest = [], [], 0, 0, 0
+    for k, (b, whole) in enumerate(zip(blocks, wholes)):
+        lo, hi = max(at, pos) - pos, min(end, pos + len(whole)) - pos
+        if hi > lo and b.lines:
+            starts, scale, hyphen = _line_starts(b.lines, whole, b.joins, b.span)
+            picked = _picked(starts, whole, lo, hi, hyphen)
+            if picked:
+                own = b.span or (0, 0)
+                # letras de la línea n antes del sitio p del texto (la primera ya empezaba con own[0] fuera)
+                before = lambda n, p: (p - starts[n]) / scale + (own[0] if n == 0 else 0) if scale else 0
+                first, last = picked[0], picked[-1]
+                if not lines:
+                    skip = round(min(max(0, before(first, lo)), b.lines[first][-1]))
+                rest = (own[1] if hi >= len(whole) and last == len(b.lines) - 1
+                        else round(max(0, b.lines[last][-1] - before(last, hi))))
+                for n in picked:
+                    if lines and n == first and b.lines[n] == lines[-1]:
+                        origins[-1].append((k, n))
+                    else:
+                        lines.append(b.lines[n])
+                        origins.append([(k, n)])
+        pos += len(whole) + 1
+    return tuple(lines), origins, (skip, rest) if skip or rest else ()
+
+
+def piece_lines(blocks, wholes, at, end):
+    """(líneas, span) del trozo at..end del texto de blocks unidos con un espacio (ver _piece)."""
+    lines, _, span = _piece(blocks, wholes, at, end)
+    return lines, span
+
+
+def _inherit_lines(block, olds, wholes=None, after=0, free=None):
+    """(líneas, fin, span, orígenes) de un párrafo nuevo hecho de trozos seguidos de los de antes (partido, unido,
+    recortado, o la cola de uno unida al siguiente): las de cada trozo, dónde acaba en el texto de todos, lo que
+    queda fuera de su primera y última línea y de qué viejo sale cada línea (ver _piece). Un texto que está varias
+    veces («—Sí.») es el primero desde after, donde acabó el párrafo anterior: van en orden. ((), after, (), [])
+    si no está. wholes: body_text de olds; free: su texto unido con los que siguen enteros en el libro tapados
+    (nada se busca ahí: el párrafo que sigue igual ya tiene sus líneas)."""
+    text = body_text(block)  # sin notas: no están en las líneas del PDF y descuadraban el reparto
+    wholes = wholes or [body_text(o) for o in olds]
+    search = free or " ".join(wholes)
+    padded = f" {search} "  # palabras enteras: «hacer» no es el final de «deshacer»
+    at = padded.find(f" {text} ") if text else -1
+    if at >= 0 and padded.find(f" {text} ", at + 1) >= 0:
+        at = padded.find(f" {text} ", after)
+    if at >= 0:
+        lines, origins, span = _piece(olds, wholes, at, at + len(text))
+        return lines, at + len(text), span, origins
+    # unido con otro que no era el siguiente (el de en medio borrado) o con alguna palabra cambiada: las líneas de
+    # cada trozo que sigue en el texto de antes
+    ends = [sum(len(w) + 1 for w in wholes[:n + 1]) - 1 for n in range(len(wholes))]
+    pieces = _pieces(text, search, after, bounds=[(end - len(w), end) for w, end in zip(wholes, ends) if w])
+    if not pieces:
+        return (), after, (), []
+    found = [_piece(olds, wholes, lo, hi) for lo, hi in pieces]
+    lines, origins = [], []
+    for got, where, _ in found:  # la línea compartida por dos trozos seguidos va una vez
+        for line, spots in zip(got, where):
+            if lines and line == lines[-1]:
+                origins[-1] += spots
+            else:
+                lines.append(line)
+                origins.append(list(spots))
+    first, last = found[0][2] or (0, 0), found[-1][2] or (0, 0)
+    span = (first[0], last[1]) if first[0] or last[1] else ()
+    return tuple(lines), pieces[-1][1], span, origins
+
+
+def _pieces(text, joined, after, least=3, bounds=()):
+    """[(inicio, fin) en joined] de los trozos de text que están en joined, en orden y de least palabras o más (o un
+    párrafo de antes entero, bounds: (inicio, fin) de cada uno en joined: «Sin alguien!» unido de lejos), si
+    cubren casi todo text (no más de una palabra de cada diez sin hallar); [] si no. Un texto nuevo o traducido
+    sale enseguida: ni sus primeras ni sus últimas palabras están."""
+    pos, chain = 0, []  # párrafos de antes enteros, seguidos o no: «Sí, claro.» y «Para nada.» sin el de en medio
+    for a, b in bounds:
+        if a >= after and text.startswith(joined[a:b], pos) and text[pos + b - a:pos + b - a + 1] in ("", " "):
+            chain.append((a, b))
+            pos += b - a + 1
+            if pos > len(text):
+                return chain if len(chain) <= 4 else []
+    words = [(m.start(), m.end()) for m in re.finditer(r"\S+", text)]
+    if len(words) < 2 * least or all(f" {joined} ".find(f" {text[words[a][0]:words[b][1]]} ") < 0 for a, b in
+                                      ((0, least - 1), (-least, -1))):
+        return []
+    out, w, missing, start = [], 0, 0, after
+    allowed = max(1, len(words) // 10)
+
+    padded = f" {joined} "  # palabras enteras: «hacer las cosas» no está en «deshacer las cosas»
+
+    def where(n):  # dónde está el trozo de n palabras desde w: tras el anterior (el primero, también antes)
+        piece = f" {text[words[w][0]:words[w + n - 1][1]]} "
+        at = padded.find(piece, start)
+        return at if at >= 0 or out else padded.find(piece)
+
+    while w < len(words) and missing <= allowed:
+        lo, hi = 0, len(words) - w  # el trozo más largo que está: si está con n palabras, está con menos
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            lo, hi = (mid, hi) if where(mid) >= 0 else (lo, mid - 1)
+        if lo < least:
+            whole = next(((a, b, m) for m in range(min(least - 1, len(words) - w), 0, -1) for a, b in bounds
+                          if a >= start and joined[a:b] == text[words[w][0]:words[w + m - 1][1]]), None)
+            if whole:
+                out.append(whole[:2])
+                start, w = whole[1], w + whole[2]
+            else:
+                missing, w = missing + 1, w + 1
+            continue
+        at = where(lo)
+        size = words[w + lo - 1][1] - words[w][0]
+        out.append((at, at + size))
+        start, w = at + size, w + lo
+    return out if missing <= allowed and len(out) <= 4 else []
+
+
+def _decisions(origins, sources, shared):
+    """(why, joins) de un párrafo hecho con líneas de otros: las decisiones del análisis en sus bordes. origins: de
+    qué fuente (sources) y línea sale cada una (ver _piece; la partida a media línea, de dos). Empezar a media
+    línea (shared) no tiene decisión; si falta la de un borde, sin joins: el aprendizaje no debe atribuir un corte
+    a otro sitio."""
+    at = lambda s, i: sources[s].why if i == 0 else (
+        sources[s].joins[i - 1] if len(sources[s].joins) == len(sources[s].lines) - 1 else ())
+
+    def link(a, b):  # la decisión entre dos líneas seguidas: en la misma fuente o de la última de una a la otra
+        return next((at(s2, i2) for s1, i1 in a for s2, i2 in b if (s1, i1 + 1) == (s2, i2)
+                     or (s1 + 1, 0) == (s2, i2) and i1 == len(sources[s1].lines) - 1), ())
+
+    joins = tuple(link(a, b) for a, b in zip(origins, origins[1:]))
+    return () if shared or not origins else at(*origins[0][0]), joins if all(joins) else ()
+
+
+def cut_before(marked, start, near=None):
     """Posición en marked (html o línea del editor) del espacio tras el que empieza start (texto plano de una línea
-    del PDF), saltando etiquetas («<i>Naturalmente</i>»). None si no está o está más de una vez: entonces el sitio
-    no es seguro."""
+    del PDF), saltando etiquetas («<i>Naturalmente</i>») y notas (el corte nunca cae dentro de una). None si no está
+    o está más de una vez: entonces el sitio no es seguro, salvo con near (dónde se espera, 0-1 del texto), que
+    elige el más cercano."""
     key = " ".join(start.split())[:24]
-    found = [m.start() for m in re.finditer(" ", marked)
-             if " ".join(html.unescape(TAGS.sub("", marked[m.start() + 1:m.start() + 200])).split()).startswith(key)]
-    return found[0] if len(found) == 1 and key else None
+    if not key:
+        return None
+    hidden = bytearray(len(marked))
+    for found in (NOTE, NOTE_MARK, TAGS):
+        for m in found.finditer(marked):
+            hidden[m.start():m.end()] = b"\x01" * (m.end() - m.start())
+    where = [i for i, h in enumerate(hidden) if not h]
+    flat = "".join(marked[i] for i in where)
+    found = [n for n, c in enumerate(flat) if c == " "
+             and " ".join(html.unescape(flat[n + 1:n + 120]).split()).startswith(key)]
+    if len(found) > 1 and near is not None:  # «&amp;» es una letra en las líneas del PDF: se mide sin entidades
+        size = len(html.unescape(flat))
+        found = [min(found, key=lambda n: abs(len(html.unescape(flat[:n])) - near * size))]
+    return where[found[0]] if len(found) == 1 else None
+
+
+def split_html(text, at):
+    """text partido por el espacio at en dos trozos de XHTML válidos: lo abierto antes del corte se cierra en el
+    primero y se vuelve a abrir en el segundo (una carta en cursiva de varios párrafos)."""
+    left, right = text[:at].rstrip(), text[at + 1:].strip()
+    stack = []
+    for m in re.finditer(r"<(/?)([A-Za-z][\w:.-]*)[^<>]*?(/?)>", left):
+        if m[3] or m[2].lower() in VOID_ELEMENTS:
+            continue
+        if not m[1]:
+            stack.append((m[2], m[0]))
+        elif any(name == m[2] for name, _ in stack):
+            while stack and stack.pop()[0] != m[2]:
+                pass
+    return (left + "".join(f"</{name}>" for name, _ in reversed(stack)),
+            "".join(tag for _, tag in stack) + right)
 
 
 def split_joined(book, start, end, text):
@@ -550,7 +737,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
     bare = [" ".join(html.unescape(re.sub(r"<[^>]*>", "", line.removeprefix("# "))).split()) for line in lines]
     origin = {j: (k, was) for j, (k, was) in origin.items() if bare[j] == (words := " ".join(_plain(was).split()))
               or (bare[j] not in plains and words not in bare)}
-    new, kept, renamed_heads = [], {}, {}
+    new, kept, renamed_heads, exact = [], {}, {}, {}
     for j, line in enumerate(lines):
         img_align, img_tok, img_pic = split_image_token(line)
         m = img_tok or TOKEN.fullmatch(line)
@@ -571,6 +758,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             was = same[line].pop(0) if len(same[line]) > 1 else same[line][0]  # el último sirve a las copias de más
             _drop_plain(was)
             new.append(replace(was))  # copia: la línea puede estar dos veces
+            exact[id(new[-1])] = was
             page = was.page
         elif (opened := OPENING.match(line)) and (body := line[opened.end():] if opened[1].lower() == "pre"
                                                    else line[opened.end():].strip()):
@@ -596,6 +784,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             _drop_plain(was)
             page = new[-1].page = was.page
             new[-1].rect, new[-1].lines, new[-1].why, new[-1].joins = was.rect, was.lines, was.why, was.joins
+            new[-1].span = was.span
             now = new[-1]
             if was.src and was.kind in ("p", "heading"):  # EPUB de entrada: se escribe en el mismo elemento
                 now.src, now.orig, now.title = was.src, was.orig, was.title
@@ -615,14 +804,29 @@ def edit_section(book, start, end, text, folder=None, exact=False):
               and (twins := plains.get(" ".join(_plain(new[-1]).split())))):
             was, now = twins.pop(0), new[-1]
             page = now.page = was.page
-            now.rect, now.lines, now.why, now.joins = was.rect, was.lines, was.why, was.joins
+            now.rect, now.lines, now.why, now.joins, now.span = was.rect, was.lines, was.why, was.joins, was.span
             if was.src:  # EPUB de entrada: el mismo elemento, como el cambiado en su sitio
                 now.src, now.orig, now.title, now.tag = was.src, was.orig, was.title, now.tag or was.tag
     # Partido o unido a mano: cada trozo con las líneas del PDF que le tocan (el panel «Original» las recuadra)
+    # También el emparejado por posición con otro texto: «mitad de uno + el siguiente» tomaba las del siguiente
     sources = [b for b in old[start:end] if b.kind == "p" and b.lines]
+    wholes, after, last, ends = [body_text(b) for b in sources], 0, None, {}
+    for s, (o, whole) in enumerate(zip(sources, wholes)):
+        ends[id(o)] = sum(len(w) + 1 for w in wholes[:s]) + len(whole)
+    kept_sources = {id(was) for was in exact.values()}
+    free = " ".join("\0" * len(w) if id(o) in kept_sources else w for o, w in zip(sources, wholes))
     for b in new if sources else ():
-        if b.kind == "p" and not b.lines:
-            b.lines = _inherit_lines(b, sources)
+        if b.kind != "p":
+            continue
+        if id(b) in exact:  # sin cambios: sus líneas, aunque su texto sin notas esté también en otro
+            after, last = ends.get(id(exact[id(b)]), after), b.lines[-1] if b.lines else None
+            continue
+        lines, after, span, origins = _inherit_lines(b, sources, wholes, after, free)
+        if lines and (lines != b.lines or span != b.span):  # el trozo que empieza en la página siguiente, la suya
+            b.lines, b.page, b.span = lines, lines[0][0], span  # recortado a media línea: lo de fuera, aparte
+            b.rect = tuple(f(line[n] for line in lines if line[0] == b.page) for n, f in enumerate((min, min, max, max), 1))
+            b.why, b.joins = _decisions(origins, sources, lines[0] == last or bool(span and span[0]))
+        last = lines[-1] if lines else None
     if new and start < end and old[start].shell and not new[0].shell:  # la cabecera sigue con su capítulo
         new[0] = replace(new[0], shell=old[start].shell)
     book.blocks = old[:start] + new + old[end:]
@@ -676,11 +880,16 @@ def _plain(block):
     return _unhtml(block.html)
 
 
+def body_text(block):
+    """Texto plano del párrafo sin sus notas, con los espacios normalizados: el de sus líneas del PDF."""
+    return " ".join(_unhtml(NOTE.sub("", block.html)).split())
+
+
 @_memo  # tras una edición casi todos los párrafos siguen igual
 def _unhtml(text):
     if "icono" in text:  # «así ♡ y» sin el icono es «así y», no «así  y»
         text = ICON_TAG.sub("", text.replace(' <img class="icono"', '<img class="icono"'))
-    return html.unescape(TAGS.sub("", text))
+    return html.unescape(TAGS.sub("", BREAK_TAG.sub(" ", text)))  # «a.<br/>B»: dos palabras, no «a.B»
 
 
 

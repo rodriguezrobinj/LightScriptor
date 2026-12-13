@@ -1,5 +1,6 @@
 """Lectura del EPUB, su manifiesto, sus metadatos y sus estilos."""
 import functools
+import logging
 import html
 import posixpath
 import re
@@ -297,10 +298,10 @@ def read_epub(path, progress=None):
                         (_attr(c.attrs, "href") for c in _descendants(node) if c.tag == "image"), "")
                     ref = _resolve(name, href) if href and not href.startswith("data:") else ""
                     if ref in ornaments:  # el mismo dibujo entre escenas: separador, con su imagen
-                        found.append(convert.Block("break", page, "", image=z.read(ref), tag=node.tag, src=spot,
+                        found.append(convert.Block("break", page, "", image=_member(z, ref), tag=node.tag, src=spot,
                                                    orig="", ref=ref))
                     elif ref in names:
-                        found.append(convert.Block("image", page, image=z.read(ref), tag=node.tag, src=spot, ref=ref))
+                        found.append(convert.Block("image", page, image=_member(z, ref), tag=node.tag, src=spot, ref=ref))
                 elif what == "break":
                     # tag: «hr» es una raya (convert.is_rule); un párrafo con un icono es un separador de escena
                     found.append(convert.Block("break", page, "", tag=node.tag, src=spot, orig=""))
@@ -352,11 +353,30 @@ def read_epub(path, progress=None):
         cover = next((p for p, kind, props in items.values() if "cover-image" in props.split()), None)
         meta_cover = next((m.get("content") for m in opf.iter(OPF_NS + "meta") if m.get("name") == "cover"), None)
         cover = cover or (items[meta_cover][0] if meta_cover in items else None)
-        if cover and cover in names:
-            book.cover = convert.to_jpeg(z.read(cover))
-        else:
-            book.cover = next((b.image for b in blocks if b.kind == "image"), b"")
+        # Sin portada (un libro sin ella sale con cover.jpg vacío) o con la portada dañada, el libro se abre igual:
+        # con la primera ilustración que se pueda leer
+        pictures = [_member(z, cover)] if cover and cover in names else []
+        book.cover = next((data for data in map(_readable, pictures + [b.image for b in blocks if b.kind == "image"])
+                           if data), b"")
         return book
+
+
+def _member(z, name):
+    """Los bytes de una imagen del EPUB, o b"" si el zip la tiene dañada (CRC mal, datos cortados): el libro abre
+    sin ella en vez de no abrir."""
+    try:
+        return z.read(name)
+    except (zipfile.BadZipFile, EOFError, OSError, ValueError) as e:
+        logging.getLogger(registro.part(__name__)).warning("Imagen dañada en el EPUB: %s (%s)", name, e)
+        return b""
+
+
+def _readable(data):
+    """La imagen en JPEG, o b"" si está vacía o no se puede leer."""
+    try:
+        return convert.to_jpeg(data) if data else b""
+    except convert.BookError:
+        return b""
 
 
 def _first_pages(path, count):
