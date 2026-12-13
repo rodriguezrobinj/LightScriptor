@@ -119,6 +119,7 @@ QUALITY_KINDS = [
     ("capital", "Minúscula tras un punto", "Menor"), ("end", "Falta el punto final", "Menor"),
     ("name-variant", "Nombre escrito de dos formas", "Menor"), ("broken-link", "Enlace interno roto", "Revisar"),
     ("title_case", "Mayúsculas de título al estilo inglés", "Menor"), ("merged", "Posible párrafo unido", "Revisar"),
+    ("joined", "Posible párrafo unido (línea corta)", "Revisar"),
 ] +[(kind, title, "Menor") for kind, title, _, _, _ in TYPOS]
 
 
@@ -251,6 +252,24 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
                                 _cut(text[:first.end()], tail=True) + _cut(text[first.end():]),
                                 _cut(text[:first.end(1)], tail=True) + " ¶\n" + _cut(text[first.start(2):])
                                 if split else "", (k, k + 1, split) if split else None, text))
+        if b.doubtful and not valid:
+            line, cuts = _line(b, k), []
+            for start in b.doubtful:
+                key = html.escape(start[:24], quote=False)
+                at = [m.start() + 1 for m in re.finditer(" " + re.escape(key), line)]
+                if len(at) == 1:  # dos sitios iguales o el texto cambió: que lo decida una persona
+                    cuts.append(at[0])
+            split = "\n\n".join(line[a:b].strip() for a, b in zip([0] + cuts, cuts + [len(line)])) if cuts else ""
+            first = b.doubtful[0][:24]
+            at = text.find(" " + first)
+            report.append(Issue("joined", k, b.page, "Revisar", "Posible párrafo unido (línea corta)",
+                                "En el PDF una línea acaba la frase lejos del margen y la siguiente empieza en "
+                                "mayúscula, sin sangría ni espacio de más: puede ser un párrafo nuevo.",
+                                "Separarlo en párrafos." if split else
+                                "Compáralo con la página del PDF y sepáralo con «Editar texto…» (tecla E).",
+                                _cut(text[:at], tail=True) + " " + _cut(text[at + 1:]) if at >= 0 else _cut(text),
+                                _cut(text[:at], tail=True) + " ¶\n" + _cut(text[at + 1:]) if split and at >= 0
+                                else "", (k, k + 1, split) if split else None, text))
         if number:
             report.append(Issue("number", k, b.page, "Revisar", "Número suelto",
                                 "Un párrafo que solo es un número suele ser el número de página del PDF.",

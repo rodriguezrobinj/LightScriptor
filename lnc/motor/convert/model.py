@@ -52,6 +52,8 @@ class Block:
     # Primer bloque de una sección: su cabecera editada en «Código HTML», (archivo del EPUB de entrada o "", lo de
     # antes del texto, lo de después). Vacía: la de siempre
     shell: tuple = ()
+    # PDF: principio de las líneas que el análisis unió a este párrafo sin estar claro (avisa el informe de calidad)
+    doubtful: tuple = ()
 
 
 @dataclass

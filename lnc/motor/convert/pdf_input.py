@@ -70,6 +70,7 @@ ART_SECTION = re.compile(r"(?:ilustraci[oó]n(?:es)?|illustrations?)(?:\s+(?:adi
 EXTRA_SUBTITLE = re.compile(r"historia extra\s*:", re.I)
 BROKEN_SMALL_CAPS = re.compile(r"\w*[\u0100-\u024f]\w*[\u0100-\u024f]\w*(?: \d+)?")
 GLUED_CHAPTER = re.compile(r"(?:chapter|cap[ií]tulo)\s+\d+(?=[^\W\d_])", re.I)
+DOUBTFUL_OPEN = "¡¿—–-«\"“'(["  # signos que pueden abrir la frase delante de su mayúscula
 CHAPTER_LETTERS = 1500  # prosa suficiente para distinguir una sección de una portadilla
 
 
@@ -288,6 +289,7 @@ def analyze(pdf_path, progress=None):
         heading_size = {}  # id del bloque de título -> tamaño de su letra: los subtítulos van menores
         inferred_subtitles = {}
         para, last_room, last_text = None, 0.0, ""
+        joins = []  # (párrafo, hueco que dejó la línea anterior, tamaño, ¿acababa frase?, línea que siguió)
         toc = False  # la página anterior era el índice
         contents = []  # títulos del índice impreso
         repeated = ""  # título que la página anterior ya emitió junto a su ilustración
@@ -538,6 +540,7 @@ def analyze(pdf_path, progress=None):
                         blocks.append(para)
                     else:
                         para.html = _join(para.html, r.html)
+                        joins.append((para, last_room, r.size, _sentence_end(last_text), r.text))
                         if para.page == num:  # el recuadro, solo en la página donde empieza el párrafo
                             para.rect = _rect([para, r])
                     # Se conserva el hueco al cambiar de página para probar la primera palabra real de la siguiente.
@@ -566,6 +569,9 @@ def analyze(pdf_path, progress=None):
                 k = next((k for k in range(start, len(blocks)) if blocks[k].kind == "heading"), None)
                 if k is not None and _key(html.unescape(blocks[k].html)) == pending:
                     del blocks[k]
+
+        if not indent_style:  # con sangría, una línea sin ella sigue el párrafo: no hay duda
+            _mark_doubtful(joins)
 
         if not any(b.kind in ("p", "heading") for b in blocks):
             raise BookError("No se encontró texto de la novela en el PDF (¿solo tiene el índice?).")
@@ -722,6 +728,17 @@ def analyze(pdf_path, progress=None):
 
 
 CREDIT_LETTERS = 800  # una página del grupo con más letras es prosa con un enlace, no créditos
+
+
+def _mark_doubtful(joins):
+    """Apunta en cada párrafo las líneas que lo siguieron sin estar claro, para el informe de calidad. Oukoku 2:
+    en un texto justificado, una línea que acaba frase lejos del margen suele cerrar el párrafo, pero si la
+    palabra siguiente no cabía y no hay sangría ni aire, el PDF no lo dice. Sin justificar, eso no dice nada."""
+    if not joins or sum(room < 0.5 * size for _, room, size, _, _ in joins) < 0.75 * len(joins):
+        return
+    for para, room, size, ended, text in joins:
+        if ended and room > 1.5 * size and not para.align and text.lstrip(DOUBTFUL_OPEN)[:1].isupper():
+            para.doubtful += (text.strip()[:40],)
 
 
 def _credit_image(page):
