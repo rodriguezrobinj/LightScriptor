@@ -8,7 +8,8 @@ from pathlib import Path
 from .chapters import _block_title
 from .constants import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, TOC_TITLES
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
-from .review import _fit_review, _inherited, _replay, _review_for
+from .profiles import _threshold
+from .review import _fit_review, _inherited, _read_review, _replay, _review_for
 
 
 def _toc_page(doc):
@@ -23,7 +24,7 @@ def _analyze(pdf, progress=None):
     """convert.analyze, las ilustraciones repetidas, el informe de calidad y la página del índice impreso, en el
     proceso de trabajo: en la ventana congelaban al abrir (Kage 5: 2,4 s las repetidas; Nageki 1: 0,9 s el informe;
     Strange Grief 1: 0,8 s leer sus 30 primeras páginas buscando el índice)."""
-    book = convert.analyze(pdf, progress)
+    book = convert.analyze(pdf, progress, threshold=_threshold(pdf, _read_review(pdf)))
     # Word / texto: su vista previa es un EPUB escrito aquí; en la ventana congelaba al abrir. Antes de la revisión: el original
     needs_epub_preview = (Path(pdf).is_dir()
                           or str(pdf).lower().endswith((".docx", ".txt", ".md", ".markdown", ".html", ".htm")))
@@ -136,7 +137,7 @@ def _prepare(pdf, options):
     """Un PDF listo para escribir sin pasar por la ventana: con su revisión guardada si la hay y, si no,
     con lo detectado y los datos heredados de otro tomo de la serie (options: las opciones de la ventana
     para los PDF sin revisión). Devuelve (book, chapters, removed, state)."""
-    book = convert.analyze(pdf)
+    book = convert.analyze(pdf, threshold=_threshold(pdf, _read_review(pdf)))
     _fit_review(pdf, book)
     state = _review_for(pdf, book)
     if state:

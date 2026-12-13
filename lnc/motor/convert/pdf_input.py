@@ -724,6 +724,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE):
                     toc=contents)
         _credit_pages_as_images(book, doc)
         book.skipped += _unused_text(book, doc)
+        book.threshold = threshold
         before = list(book.blocks)  # el análisis de antes: cada título quitado, delante de lo que lo seguía
         for title, after in untitled:
             at = next((i for i, b in enumerate(before) if b is after), None)
