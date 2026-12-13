@@ -234,7 +234,7 @@ def ocr_document(doc, progress=None):
                 new.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, text=pymupdf.PDF_REDACT_TEXT_NONE,
                                      graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
             if progress:
-                progress(i + 1, 2 * doc.page_count)
+                progress(i + 1, doc.page_count)
         return out.tobytes(garbage=3, deflate=True) if letters else None
     except Exception:  # sin modelo o sin OCR en este MuPDF: como antes, el aviso de que hace falta OCR
         return None
