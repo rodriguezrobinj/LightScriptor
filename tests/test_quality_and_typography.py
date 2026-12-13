@@ -854,6 +854,11 @@ def test_quality_report_finds_lowercase_after_period_and_missing_end():
     book = convert.Book("Libro", "", b"", blocks, [0])
     found = [(i.block, i.kind, i.edit) for i in convert.quality_report(book) if i.kind in ("capital", "end")]
     assert found == [(1, "capital", None), (3, "end", None)], found
+    # filas de una tabla (Lunaria): celdas sin punto no son párrafos cortados
+    rows = [convert.Block("p", 1, t, align="table:") for t in ("S | Custodio del Archivo Real | 10 000 oro",
+                                                               "A | Guardián de la Biblioteca Mayor | 5000 oro")]
+    book = convert.Book("Libro", "", b"", blocks[:1] + rows, [0])
+    assert not [i for i in convert.quality_report(book) if i.kind == "end"]
 
 
 def test_quality_report_finds_inline_notes():

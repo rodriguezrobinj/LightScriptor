@@ -1504,7 +1504,7 @@ def test_footnotes_leave_body_and_keep_reference_place():
         (x, 151, "2", 7, "cour"),            # llamada elevada 3 pt
         (x + 7 * 0.6, 154, ". Fin.", 11, "cour"),
         (92, 182, "Media tres m", 11, "cour"),
-        (m, 179, "2", 7, "cour"),            # exponente sin nota: «m2» sigue siendo texto
+        (m, 179, "2", 7, "cour"),            # exponente sin nota: «m²», elevado
         (m + 7 * 0.6, 182, " de alto.", 11, "cour"),
         (92, 240, "Un tic", 11, "cour"),
         (92 + cw * 6, 237, "4", 7, "cour"),
@@ -1524,7 +1524,7 @@ def test_footnotes_leave_body_and_keep_reference_place():
     note = next(b for b in book.blocks if "piedra" in b.html)
     assert note.html == ('Pero estaba grabada en piedra<span class="nota">Su respuesta permanecia firme y '
                          '<i>no cambio</i>.</span>. Fin.'), note.html
-    assert any(b.html == "Media tres m2 de alto." for b in book.blocks), [b.html for b in book.blocks]
+    assert any(b.html == "Media tres m<sup>2</sup> de alto." for b in book.blocks), [b.html for b in book.blocks]
     assert any(b.html == 'Un tic<span class="nota">Un gesto involuntario.</span> raro.' for b in book.blocks), \
         [b.html for b in book.blocks]
     assert not any("permanecia" in b.html for b in book.blocks if b is not note), [b.html for b in book.blocks]

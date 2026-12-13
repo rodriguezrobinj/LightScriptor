@@ -16,6 +16,7 @@ class _TableRow:
     cells: list[list[Row]]
     box: tuple
     backgrounds: tuple = ()
+    options: tuple = ()  # celdas unidas y alineación de cada celda
 
     def signature(self):
         return tuple(" ".join(r.text for r in cell) for cell in self.cells)
@@ -28,6 +29,7 @@ class _Table:
     rows: list[_TableRow]
     head: bool
     borders: tuple
+    style: tuple = ()  # ancho, posición y borde (color, doble) de toda la tabla
 
     def follows(self, previous, previous_height, height):
         return (bool(self.columns) and previous.box.y1 >= (1 - BAND) * previous_height and self.box.y0 <= BAND * height
@@ -40,7 +42,7 @@ class _Table:
             if i == 0 and repeated:
                 continue
             head = first and i == 0 and self.head
-            options = list(self.borders)
+            options = list(self.borders) + list(self.style) + list(row.options)
             if first and i == 0 and not head:
                 options.append(TABLE_NEW)
             if any(row.backgrounds):
@@ -79,6 +81,30 @@ def _grid_edges(drawings):
                 elif abs(a.x - b.x) < 1 and abs(a.y - b.y) > 3:
                     vertical.append(((a.x + b.x) / 2, min(a.y, b.y), max(a.y, b.y)))
     return horizontal, vertical, fills
+
+
+def _tile_strokes(infos):
+    """Word pinta el borde discontinuo de una celda con imágenes diminutas en fila (5,8 × 0,7 pt en el Archivista de
+    Lunaria), no con trazos. Junta cada fila de piezas en una tira, como las rellenas que lee _grid_edges."""
+    runs = collections.defaultdict(list)
+    for info in infos:
+        r = pymupdf.Rect(info["bbox"])
+        if 0 < min(r.width, r.height) <= 1.5 and max(r.width, r.height) <= 12:
+            flat = r.width > r.height
+            runs[flat, round(r.y0 if flat else r.x0), round(r.y1 if flat else r.x1)].append(r)
+    strips = []
+    for (flat, _, _), pieces in runs.items():
+        pieces.sort(key=lambda r: r.x0 if flat else r.y0)
+        strip = pieces[0]
+        for r in pieces[1:]:
+            if (r.x0 - strip.x1 if flat else r.y0 - strip.y1) <= 1.5:
+                strip = strip | r
+            else:
+                strips.append(strip)
+                strip = r
+        strips.append(strip)
+    return [{"type": "f", "fill": (0, 0, 0), "rect": s, "items": [("re", s, 1)]}
+            for s in strips if max(s.width, s.height) > 3]
 
 
 def _has_grid(horizontal, vertical):
@@ -145,7 +171,8 @@ def _table_borders(box, horizontal, vertical):
 
 def _cell_background(box, fills, table):
     for rect, rgb in reversed(fills):
-        if not rect.contains(table) and abs(rect & box) >= abs(box) * 0.9:
+        # 0,8: Word deja el relleno dentro del borde de la celda (89 % en la matriz del Archivista de Lunaria)
+        if not rect.contains(table) and abs(rect & box) >= abs(box) * 0.8:
             color = "".join(f"{round(c * 255):02x}" for c in rgb)
             return color if color != "ffffff" else None
     return None

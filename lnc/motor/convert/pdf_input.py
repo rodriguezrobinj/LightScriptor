@@ -27,7 +27,10 @@ from .pdf_layout import (
     SHOUT,
     _Table,
     _attach_notes,
+    _note_rule,
     _borderless_tables,
+    _list_item,
+    _word_tables,
     _caption,
     _column_layout,
     _drawn,
@@ -113,7 +116,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
             drawings.append(page.get_drawings())
             heights.append(page.rect.height)
             widths.append(page.rect.width)
-            tables.append(_grid_tables(page, drawings[-1], rows) if rows else [])
+            tables.append(_grid_tables(page, drawings[-1], rows, page_infos[-1]) if rows else [])
             if tables[-1]:
                 for r in rows:
                     cap_spans.pop(id(r), None)
@@ -312,9 +315,11 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
         repeated = ""  # título que la página anterior ya emitió junto a su ilustración
         follow = ""  # título de la portadilla anterior: la página siguiente lo repite antes del texto
         for i, row_fragments in enumerate(fragments):
-            if i in toc_pages or i in columns or len(row_fragments) < 3:
+            if i in toc_pages or i in columns:
                 continue
             plain_tables, consumed = _borderless_tables(pages[i], row_fragments, widths[i], body, frames[i])
+            if not plain_tables:
+                plain_tables, consumed = _word_tables(doc[i], pages[i], body, frames[i])
             if plain_tables:
                 tables[i] = sorted(tables[i] + plain_tables, key=lambda t: t.box.y0)
                 pages[i] = [r for r in pages[i] if id(r) not in consumed]
@@ -363,6 +368,9 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
             table_boxes = [t.box + (-3, -3, 3, 3) for t in page_tables]
             page_drawings = drawings[i] if not table_boxes else [d for d in drawings[i] if not any(
                 box.contains(d["rect"]) for box in table_boxes)]
+            rule = _note_rule(page_drawings, rows, page.rect.height)
+            if rule is not None:  # la raya del pie no es un adorno de escena
+                page_drawings = [d for d in page_drawings if d is not rule]
             drawn = _drawn(page, page_drawings)
             before, last_boxes = last_boxes, [info["bbox"] for info in infos + drawn]  # las de la anterior: cabeceras
             images = _images(page, infos, uses)
@@ -423,7 +431,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                 rows = [r for group in joined for r in group]
             else:
                 rows = _join_labels(rows)
-            rows, notes = _footnotes(rows, body, page.rect.height)
+            rows, notes = _footnotes(rows, body, page.rect.height, rule and rule["rect"].y1)
             start = len(blocks)
             inside = inside_pages[i]
             # Dentro de un recuadro cuentan sus márgenes para la sangría y el ajuste de palabras.
@@ -436,7 +444,9 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
             figures, overlay = _illustration(page, images, rows) if not heading_only else ([], None)
             prev = None
             column = None
-            ornaments = _ornaments(page, rows, infos + drawn, before)
+            # Las piezas del borde discontinuo de una tabla (el Archivista de Lunaria) no separan escenas
+            ornaments = _ornaments(page, rows, [x for x in infos + drawn if not any(
+                box.contains(pymupdf.Rect(x["bbox"])) for box in table_boxes)], before)
             # Solo el primer adorno al pie abre escena en la página siguiente (Eminence 7, pág. 58).
             bottom = max((r.y for r in rows), default=0) if groups or page_tables else rows[-1].y
             end = next((j + 1 for j, (y, _) in enumerate(ornaments) if y >= bottom), len(ornaments))
@@ -567,9 +577,10 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                         choice = decide(prev.text, r, last_room, indented=indented, centered=centered, spaced=spaced,
                                         style=prev.italic != r.italic, threshold=threshold,
                                         flush=flush, wide=r.y - prev.y > 1.5 * profile.split)
-                    if choice is None or choice.new:
-                        para = Block("p", num, r.html, align="frame" if framed else "center" if centered else "",
-                                     rect=_rect([r]), lines=(_line_box(num, r),),
+                    item = None if framed else _list_item(fragments[i].get(id(r)))
+                    if choice is None or choice.new or item:
+                        text, align = item or (r.html, "frame" if framed else "center" if centered else "")
+                        para = Block("p", num, text, align=align, rect=_rect([r]), lines=(_line_box(num, r),),
                                      why=(choice.score, choice.reasons) if choice else ())
                         blocks.append(para)
                     else:
@@ -714,11 +725,12 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                      and not KEYWORDS.match(text(k))}
             candidates = [k for k in candidates if KEYWORDS.match(text(k)) or lead(k) not in under]
             # Easygoing (Bell T): quien narra («Van», «Arte») en 20 pt bajo capítulos de 36 pt. Un título sin palabra
-            # clave bastante menor que todos los que la llevan es un apartado del capítulo, no otro capítulo
+            # clave bastante menor que todos los que la llevan es un apartado del capítulo, no otro capítulo. El
+            # Archivista de Lunaria: «1. Pantalla de estado» en 14 pt bajo capítulos de 18 pt (78 %)
             labeled = [heading_size.get(id(blocks[k]), 0) for k in candidates if KEYWORDS.match(text(k))]
             if labeled and min(labeled):
                 candidates = [k for k in candidates if KEYWORDS.match(text(k))
-                              or heading_size.get(id(blocks[k]), min(labeled)) > min(labeled) * 0.75]
+                              or heading_size.get(id(blocks[k]), min(labeled)) > min(labeled) * 0.8]
             # Megami no Yuusha 6: capítulos sin palabra clave antes de un «Capítulo 0» de avance al final;
             # un título anterior con bastante prosa debajo es un capítulo, no portadilla. Las fichas de personajes
             # o la sinopsis también llevan texto: esas siguen fuera

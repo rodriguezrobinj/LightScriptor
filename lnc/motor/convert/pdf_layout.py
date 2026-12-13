@@ -14,6 +14,7 @@ import pymupdf
 from .images import _jpeg, _rgb
 from .language import HONORIFICS, SOFT_HYPHEN
 from .markup import BAD_XML, BORDER_PRESETS, TABLE_NEW, TAGS, _letters, table_align
+from .markup_tables import align_options, rowspans_options, spans_options
 from .model import Block, Row
 from .sections import SUBPART
 
@@ -43,6 +44,8 @@ def _italic(s):
 
 REF = re.compile(r"\d{1,3}|\*{1,3}|[†‡]")  # llamada de nota: número o asterisco en letra pequeña
 REF_MARK = re.compile(r'<sup class="ref">([^<]+)</sup>')  # llamada en una fila, hasta saber si hay nota
+# Cifra pegada al final de una palabra, también tras sus etiquetas de cierre: «Lunaria</i>1,», «Ataque</b>2 »
+GLUED_CALL = re.compile(r'([^\W\d_](?:</(?:i|b|u|s|span)>)*)\d{1,3}(?=[\s,.;:)!?]|$)')
 
 def _ref(s, spans):
     """Llamada de nota: span de cifras pegado a una palabra en letra mayor y elevado sobre su línea.
@@ -56,14 +59,115 @@ def _ref(s, spans):
     return {**s, "origin": (s["origin"][0], t["origin"][1]), "ref": True}
 
 
-def _row(spans):
+STRIKE, UNDERLINE, HIGHLIGHT = (pymupdf.mupdf.FZ_STEXT_STRIKEOUT, pymupdf.mupdf.FZ_STEXT_UNDERLINE,
+                                 pymupdf.mupdf.FZ_STEXT_HIGHLIGHT)
+
+
+def _ink(color, ink, light):
+    """Color propio de un tramo: distinto del de la página y no casi blanco, que sobre el papel del lector no se vería
+    (salvo en una celda con fondo). El gris oscuro de un texto «negro» no cuenta."""
+    if ink is None or color == ink:
+        return None
+    channels = [(color >> k) & 255 for k in (16, 8, 0)]
+    if not light and min(channels) > 215:
+        return None
+    if max(abs(a - ((ink >> k) & 255)) for a, k in zip(channels, (16, 8, 0))) <= 0x40:
+        return None
+    return f"#{color:06x}"
+
+
+def _decorate(part, s, size, ink, light):
+    """Etiquetas del aspecto de un tramo, por fuera de sus espacios: «<u>a</u> » y no «<u>a </u>», que al unir
+    líneas dejaba dos espacios (la carta del Archivista de Lunaria)."""
+    core = part.strip()
+    if not core:
+        return part
+    lead, trail = part[:len(part) - len(part.lstrip())], part[len(part.rstrip()):]
+    flags = s.get("char_flags", 0)
+    letters = [c for c in s["text"] if c.isalpha()]
+    # Versalitas de Word: mayúsculas en letra menor sobre la línea de la frase (el Archivista de Lunaria)
+    if len(letters) >= 2 and all(c.isupper() for c in letters) and 0.65 * size <= s["size"] <= 0.9 * size:
+        core = f'<small class="sc">{core.lower()}</small>'
+    if _italic(s):
+        core = f"<i>{core}</i>"
+    if _bold(s):
+        core = f"<b>{core}</b>"
+    if flags & UNDERLINE:
+        core = f"<u>{core}</u>"
+    if flags & STRIKE:
+        core = f"<s>{core}</s>"
+    if s["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT and s["size"] < 0.85 * size:
+        core = f"<sup>{core}</sup>"
+    styles = [f"color: {color}"] if (color := _ink(s.get("color", 0), ink, light)) else []
+    if flags & HIGHLIGHT:
+        styles.append(f"background-color: {s.get('mark', '#ffff00')}")
+    if styles:
+        core = f'<span style="{"; ".join(styles)}">{core}</span>'
+    return lead + core + trail
+
+
+def _check_decorations(spans, drawings):
+    """MuPDF marca subrayado, tachado o resaltado con cualquier raya o fondo cerca del texto, también el borde o el
+    fondo de una celda. Solo valen los que no pasan del texto de su línea, como los traza Word por tramo: raya fina
+    bajo la línea base (subrayado) o a media altura (tachado), fondo de una línea de alto (resaltado)."""
+    bars, fills = [], []
+    for d in drawings:
+        for kind, *points in d["items"]:
+            if kind == "re" and d.get("fill") is not None:
+                r = points[0]
+                (bars if r.height <= 1.5 else fills).append((pymupdf.Rect(r), d["fill"]))
+            elif kind == "l" and abs(points[0].y - points[1].y) < 0.5:
+                a, b = points
+                bars.append((pymupdf.Rect(min(a.x, b.x), a.y, max(a.x, b.x), a.y), d.get("color")))
+    lines = collections.defaultdict(list)
+    for s in spans:
+        lines[round(s["origin"][1])].append(s)
+    for line in lines.values():
+        left, right = min(s["bbox"][0] for s in line), max(s["bbox"][2] for s in line)
+        for s in line:
+            flags, size, base = s.get("char_flags", 0), s["size"], s["origin"][1]
+            if not flags & (UNDERLINE | STRIKE | HIGHLIGHT):
+                continue
+            x0, x1 = s["bbox"][0], s["bbox"][2]
+
+            def fits(r):  # cubre el tramo, no solo lo roza: el subrayado del enlace de al lado no cuenta
+                return (min(r.x1, x1) - max(r.x0, x0) > (x1 - x0) * 0.5
+                        and r.x0 >= left - size * 0.5 and r.x1 <= right + size * 0.5)
+
+            if flags & UNDERLINE and not any(fits(r) and -0.05 * size <= r.y0 - base <= 0.3 * size for r, _ in bars):
+                flags &= ~UNDERLINE
+            if flags & STRIKE and not any(fits(r) and 0.1 * size <= base - r.y1 <= 0.5 * size for r, _ in bars):
+                flags &= ~STRIKE
+            if flags & HIGHLIGHT:
+                under = [(abs(r), rgb) for r, rgb in fills if fits(r) and r.height <= 1.4 * size
+                         and r.y0 <= base <= r.y1 and rgb and min(rgb) < 0.97]
+                if under:
+                    s["mark"] = "#" + "".join(f"{round(c * 255):02x}" for c in min(under, key=lambda u: u[0])[1])
+                else:
+                    flags &= ~HIGHLIGHT
+            s["char_flags"] = flags
+
+
+def _row(spans, ink=None, light=False):
     spans.sort(key=lambda s: s["origin"][0])
+    # El subrayado parte «There’s» en «T», «h» y «ere’s» (Eminence 7): la «h» de la ligadura no tiene ancho y empata
+    # con lo que sigue. Con el mismo x manda el orden de MuPDF
+    for k in range(1, len(spans)):
+        while (k and spans[k]["origin"][0] - spans[k - 1]["origin"][0] < 0.5
+               and spans[k].get("seq", 0) < spans[k - 1].get("seq", 0)):
+            spans[k - 1], spans[k] = spans[k], spans[k - 1]
+            k -= 1
     texts, parts = [], []
     italic, native_word = True, None
+    size = max(s["size"] for s in spans)
     for k, (prev, s) in enumerate(zip([None] + spans, spans)):
         t = BAD_XML.sub("", s["text"])
         if s.get("ref"):  # fuera del texto plano: no cuenta para títulos ni párrafos
-            parts.append(f'<sup class="ref">{html.escape(t.strip())}</sup>')
+            # «10» llega en dos tramos si una cifra va subrayada: una sola llamada
+            if parts and prev.get("ref") and s["bbox"][0] - prev["bbox"][2] < 1:
+                parts[-1] = parts[-1].replace("</sup>", html.escape(t.strip()) + "</sup>")
+            else:
+                parts.append(f'<sup class="ref">{html.escape(t.strip())}</sup>')
             continue
         if k == len(spans) - 1 and t.rstrip().endswith(SOFT_HYPHEN):
             t = t.rstrip()[:-1] + "-"
@@ -76,14 +180,14 @@ def _row(spans):
             texts.append((" ", s["bbox"][0] - prev["bbox"][2]))
             parts.append(" ")
         texts.append((t, s["bbox"][2] - s["bbox"][0]))
-        part = s.get("icon") or html.escape(t, quote=False)
-        if _italic(s):
-            part = f"<i>{part}</i>"
-        elif not s.get("icon"):
+        if s.get("icon"):
+            parts.append(_decorate(s["icon"], s, size, None, light))
+            continue
+        if not _italic(s):
             italic = False
-        if _bold(s):
-            part = f"<b>{part}</b>"
-        parts.append(part)
+        if prev is not None and s["bbox"][2] - s["bbox"][0] < 0.3:  # la «h» sin ancho va subrayada con su «T»
+            s = {**s, "char_flags": prev.get("char_flags", 0)}
+        parts.append(_decorate(html.escape(t, quote=False), s, size, ink, light))
     main = max(spans, key=lambda s: len(s["text"].strip()))
     raw = "".join(t for t, _ in texts)
     # Calibri (Megami 1): «Demonio» es más ancho que el promedio del span.
@@ -98,7 +202,8 @@ def _row(spans):
             offset += len(t)
             if offset >= word.end():
                 break
-    return Row(" ".join(raw.split()), "".join(parts).strip(),
+    # Tramos seguidos con la misma raya: un solo <u> o <s>
+    return Row(" ".join(raw.split()), re.sub(r"</([us])><\1>", "", "".join(parts).strip()),
                spans[0]["bbox"][0], spans[-1]["bbox"][2], spans[0]["origin"][1],
                round(main["size"], 1), all(_bold(s) for s in spans), lead=lead, italic=bool(raw) and italic,
                typeface=(main["font"], main.get("color", 0), main["flags"] & 18))
@@ -116,8 +221,8 @@ def _beside_initial(cap_right, left, size):
     return -0.2 * size <= left - cap_right <= size
 
 
-def _append_rows(rows, group, cap_spans, fragments):
-    row = _row(group)
+def _append_rows(rows, group, cap_spans, fragments, ink=None, light=False):
+    row = _row(group, ink, light)
     rows.append(row)
     if fragments is not None and len(group) > 1:
         # En Farming Life 2 la justificación deja huecos de hasta 19 pt, y el canal mide 33 pt.
@@ -125,7 +230,7 @@ def _append_rows(rows, group, cap_spans, fragments):
                 if b["bbox"][0] - a["bbox"][2] >= 2 * min(a["size"], b["size"])]
         if cuts:
             # Retiene la fila aunque se quite como pie: su id no debe pasar a una fila del OCR.
-            fragments[id(row)] = (row, [_row(group[a:b]) for a, b in zip([0, *cuts], [*cuts, len(group)])])
+            fragments[id(row)] = (row, [_row(group[a:b], ink, light) for a, b in zip([0, *cuts], [*cuts, len(group)])])
     if cap_spans is not None and len(group) > 1:
         first, second = group[:2]
         # Mitsuha: conserva la fila completa hasta comprobar que la letra grande acompaña al cuerpo.
@@ -134,12 +239,14 @@ def _append_rows(rows, group, cap_spans, fragments):
             cap_spans[id(row)] = group
 
 
-def _rows(page, infos, cap_spans=None, fragments=None, *, clip=None, exclude=()):
+def _rows(page, infos, cap_spans=None, fragments=None, *, clip=None, exclude=(), ink=None, light=False):
     """Agrupa los spans por línea base: el texto justificado parte una línea en varios spans.
     Las líneas que no van en horizontal se saltan: son el encabezado y el pie de una página girada
     para una ilustración apaisada (Re Zero 6), que quedarían en mitad de la página como títulos.
-    Sin TEXT_PRESERVE_IMAGES: el dict copiaba los bytes de cada imagen y aquí solo cuenta el texto (Maryoku 1: 1,5 s)."""
-    flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+    Sin TEXT_PRESERVE_IMAGES: el dict copiaba los bytes de cada imagen y aquí solo cuenta el texto (Maryoku 1: 1,5 s).
+    TEXT_COLLECT_STYLES marca el subrayado, el tachado y el resaltado que el PDF dibuja aparte del texto.
+    ink: color del texto normal (por defecto, el que más letras pinta); light: hay fondo, el blanco se ve."""
+    flags = (pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES) | pymupdf.TEXT_COLLECT_STYLES
     textpage = page.get_textpage(flags=flags, clip=clip)
     first_words = {(w[5], w[6]): w for w in textpage.extractWORDS() if w[7] == 0}
     spans = []
@@ -148,6 +255,8 @@ def _rows(page, infos, cap_spans=None, fragments=None, *, clip=None, exclude=())
             if abs(line["dir"][0]) <= 0.9:
                 continue
             line_spans = [s for s in line["spans"] if BAD_XML.sub("", s["text"]).strip()]
+            for k, s in enumerate(line_spans):
+                s["seq"] = len(spans) + k  # orden de lectura de MuPDF, para los empates de _row
             if line_spans:
                 line_spans[0]["lead_word"] = first_words.get((block["number"], i))
                 spans.extend(line_spans)
@@ -159,6 +268,13 @@ def _rows(page, infos, cap_spans=None, fragments=None, *, clip=None, exclude=())
             if not any(b.x0 <= (x0 + x1) / 2 <= b.x1 and b.y0 <= y <= b.y1 for b in exclude):
                 outside.append(span)
         spans = outside
+    if ink is None and spans:
+        weight = collections.Counter()
+        for s in spans:
+            weight[s.get("color", 0)] += len(s["text"].strip())
+        ink = weight.most_common(1)[0][0]
+    if any(s.get("char_flags", 0) & (UNDERLINE | STRIKE | HIGHLIGHT) for s in spans):
+        _check_decorations(spans, page.get_drawings())
     spans = [_ref(s, spans) if REF.fullmatch(s["text"].strip()) else s for s in spans]
     for s in spans:
         if "symbol" in s["font"].lower():
@@ -170,12 +286,12 @@ def _rows(page, infos, cap_spans=None, fragments=None, *, clip=None, exclude=())
         # Una línea de letra grande tolera más desnivel sin arrastrar llamadas ni filas pequeñas.
         tolerance = max(1.5, min(6, 0.25 * min(largest, s["size"])))
         if group and s["origin"][1] - group[0]["origin"][1] > tolerance:
-            _append_rows(rows, group, cap_spans, fragments)
+            _append_rows(rows, group, cap_spans, fragments, ink, light)
             group = []
         largest = max(largest, s["size"]) if group else s["size"]
         group.append(s)
     if group:
-        _append_rows(rows, group, cap_spans, fragments)
+        _append_rows(rows, group, cap_spans, fragments, ink, light)
     return rows
 
 
@@ -274,17 +390,42 @@ def _join_drop_caps(rows, body, cap_spans):
     return [r for i, r in enumerate(rows) if i not in removed] if removed else rows
 
 
-def _footnotes(rows, body, height):
+def _note_rule(drawings, rows, height):
+    """Raya corta del pie: fina, al margen izquierdo, de un sexto a la mitad del ancho del texto y en la parte baja,
+    con pocas líneas debajo y ninguna cruzándola. Word la pone sobre las notas aunque vayan en la letra del cuerpo
+    (el Archivista de Lunaria). Devuelve el dibujo o None."""
+    if not rows:
+        return None
+    left, right = min(r.x0 for r in rows), max(r.x1 for r in rows)
+    for d in drawings:
+        r = pymupdf.Rect(d["rect"])
+        below = [row for row in rows if row.y > r.y1]
+        if (r.height <= 1.5 and abs(r.x0 - left) <= 3 and 0.15 <= r.width / max(right - left, 1) <= 0.5
+                and r.y0 > height * 0.55 and 1 <= len(below) <= 6
+                and not any(row.y - row.size < r.y1 < row.y for row in rows)
+                # el subrayado de un enlace a la izquierda (créditos de World Project) va pegado bajo su línea
+                and not any(-1 <= r.y0 - row.y <= row.size * 0.4 for row in rows)):
+            return d
+    return None
+
+
+def _footnotes(rows, body, height, rule=None):
     """Separa las notas al pie de una página: filas de la mitad inferior, en letra menor que el cuerpo,
     que empiezan por una llamada; las filas siguientes en esa letra las continúan. El número puede venir
     en el mismo span que la nota («5 Los tics…», Re Zero 3): vale si la página tiene esa llamada.
+    Bajo la raya del pie (rule, su y) todo es nota, en cualquier letra; sin número va con la clave "".
     Devuelve (filas del cuerpo, {número: html de la nota})."""
     refs = {n for r in rows for n in REF_MARK.findall(r.html)}
     kept, notes, current = [], {}, None
     for r in rows:
         m = REF_MARK.match(r.html) or re.match(r"(\d{1,3}|\*{1,3}|[†‡])\s+", r.html)
         small = not r.heading and r.size < body - 0.5 and r.y > height / 2
-        if small and m and (m[0].startswith("<") or m[1] in refs):
+        if rule is not None and r.y > rule:
+            # shortcut: las notas sin número de una página se juntan en una; separarlas pediría su sangría
+            current = m[1] if m and (m[0].startswith("<") or m[1] in refs) else current or ""
+            text = r.html[m.end():].strip() if m and current == m[1] else r.html
+            notes[current] = _join(notes[current], text) if current in notes else text
+        elif small and m and (m[0].startswith("<") or m[1] in refs):
             current = m[1]
             notes[current] = r.html[m.end():].strip()
         elif small and current is not None:
@@ -297,21 +438,27 @@ def _footnotes(rows, body, height):
 
 def _attach_notes(blocks, notes):
     """Cambia cada llamada de los bloques por su nota (dentro del párrafo, así sobrevive a editar y
-    mover secciones). Una llamada sin nota vuelve a ser texto («m²»); una nota sin llamada va al final
+    mover secciones). Una llamada sin nota queda elevada, como exponente («m²», «2¹⁰»); una nota sin llamada va al final
     del último párrafo, para no perderla. Sin párrafo (página de título), devuelve esas notas para
     que vayan en uno propio."""
     used = set()
 
     def note(m):
         if m[1] not in notes or m[1] in used:  # cada nota, una vez: el segundo «2» es un exponente
-            return m[1]
+            return f"<sup>{m[1]}</sup>"
         used.add(m[1])
         return f'<span class="nota">{notes[m[1]]}</span>'
 
     for b in blocks:
         b.html = REF_MARK.sub(note, b.html)
+    if "" in notes:  # nota sin número: su llamada es la única cifra pegada a una palabra («Lunaria1,»)
+        calls = [(b, m) for b in blocks if b.kind == "p" for m in GLUED_CALL.finditer(b.html)]
+        if len(calls) == 1:
+            (b, m), = calls
+            b.html = f'{b.html[:m.end(1)]}<span class="nota">{notes[""]}</span>{b.html[m.end():]}'
+            used.add("")
     rest = "".join(f'<span class="nota">{text}</span>' for num, text in notes.items() if num not in used)
-    last = next((b for b in reversed(blocks) if b.kind == "p"), None)
+    last = next((b for b in reversed(blocks) if b.kind == "p" and not b.align.startswith("table")), None)
     if last is None:
         return rest
     last.html += rest
@@ -530,7 +677,8 @@ def _frames(page, drawings):
     pieces, boxes = [], []
     for d in drawings:
         r = pymupdf.Rect(d["rect"])
-        if min(r.width, r.height) <= 4 and max(r.width, r.height) >= 20:
+        # 12: Word parte el lado de un párrafo con borde en un trozo por línea (14 pt, el Archivista de Lunaria)
+        if min(r.width, r.height) <= 4 and max(r.width, r.height) >= 12:
             pieces.append(r)
         elif ("s" in (d.get("type") or "") and r.width >= 40 and r.height >= 20
               and any(item[0] == "re" for item in d["items"])):
@@ -558,12 +706,15 @@ from .pdf_tables import (
     _cell_grid_boxes,
     _grid_edges,
     _has_grid,
+    _tile_strokes,
     _table_borders,
     _table_header,
 )
 
-def _grid_tables(page, drawings, rows):
-    """Solo pide a MuPDF las mallas que pueden encerrar más de una fila y columna."""
+def _grid_tables(page, drawings, rows, infos=()):
+    """Solo pide a MuPDF las mallas que pueden encerrar más de una fila y columna. infos: imágenes de la página,
+    por los bordes discontinuos hechos de piezas."""
+    drawings = [*drawings, *_tile_strokes(infos)]
     if not drawings:
         return []
     horizontal, vertical, fills = _grid_edges(drawings)
@@ -571,24 +722,113 @@ def _grid_tables(page, drawings, rows):
     if not (fill_boxes or _has_grid(horizontal, vertical)) or _is_toc(rows):
         return []
     lines = [((a, y), (b, y)) for y, a, b in horizontal] + [((x, a), (x, b)) for x, a, b in vertical]
-    tables = []
+    tables, page_rows = [], rows
     for grid in page.find_tables(paths=[], add_lines=lines, add_boxes=fill_boxes, use_layout=False).tables:
         if min(grid.row_count, grid.col_count) < 2:
             continue
         box = pymupdf.Rect(grid.bbox)
-        rows = []
-        for row in grid.rows:
-            boxes = [pymupdf.Rect(c) if c is not None else None for c in row.cells]
-            cells = [_rows(page, (), clip=c) if c is not None else [] for c in boxes]
-            backgrounds = tuple(_cell_background(c, fills, box) if c is not None else None for c in boxes)
-            rows.append(_TableRow(cells, row.bbox, backgrounds))
+        rows = _grid_rows(page, grid, fills, box)
         filled = [sum(bool(cell) for cell in row.cells) for row in rows]
         # Strange Grief 5: el pie editorial y su número caen en celdas diagonales de un dibujo.
-        if max(filled) < 2 or sum(n > 0 for n in filled) < 2:
+        if not rows or max(filled) < 2 or sum(n > 0 for n in filled) < 2:
             continue
         columns = tuple(sorted({c[0] for c in grid.cells}))
-        tables.append(_Table(box, columns, rows, _table_header(rows), _table_borders(box, horizontal, vertical)))
+        tables.append(_Table(box, columns, rows, _table_header(rows), _table_borders(box, horizontal, vertical),
+                             _table_place(box, page_rows) + _table_outline(box, drawings)))
     return sorted(tables, key=lambda t: t.box.y0)
+
+
+def _grid_rows(page, grid, fills, box):
+    """Filas de la malla de MuPDF con sus celdas unidas: None es una celda tapada por la de su izquierda (unida a lo
+    ancho) o la de arriba (a lo alto). Quita la fila o columna estrecha y vacía que deja la doble raya de Word."""
+    boxes = [[pymupdf.Rect(c) if c is not None else None for c in row.cells] for row in grid.rows]
+    backs = [[_cell_background(c, fills, box) if c is not None else None for c in row] for row in boxes]
+    # El recorte de MuPDF toma la letra que asoma de la celda vecina («A» de «Aguja Glacial»): se estrecha
+    texts = [[_rows(page, (), clip=c + (1.5, 0, -1.5, 0), ink=0, light=bg is not None) if c is not None else []
+              for c, bg in zip(row, back)] for row, back in zip(boxes, backs)]
+    count = len(boxes[0])
+    left = [min((row[j].x0 for row in boxes if row[j] is not None), default=None) for j in range(count)]
+    narrow = [min((row[j].width for row in boxes if row[j] is not None), default=0) for j in range(count)]
+    keep_rows = [i for i, row in enumerate(grid.rows) if any(texts[i]) or row.bbox[3] - row.bbox[1] >= 6]
+    keep_cols = [j for j in range(count) if any(texts[i][j] for i in keep_rows) or narrow[j] >= 6]
+    covered, rows = set(), []
+    for a, i in enumerate(keep_rows):
+        cells, spans, heights, backgrounds, codes = [], [], [], [], ""
+        for b, j in enumerate(keep_cols):
+            c = boxes[i][j]
+            if c is None and (i, j) in covered:
+                continue
+            span = height = 1
+            if c is not None:
+                for k in keep_cols[b + 1:]:
+                    if boxes[i][k] is not None or left[k] is None or left[k] >= c.x1 - 1:
+                        break
+                    span += 1
+                for k in keep_rows[a + 1:]:
+                    if boxes[k][j] is not None or grid.rows[k].bbox[1] >= c.y1 - 1:
+                        break
+                    height += 1
+                covered.update((y, x) for y in keep_rows[a:a + height] for x in keep_cols[b:b + span])
+            cell = texts[i][j]
+            cells.append(cell)
+            spans.append(span)
+            heights.append(height)
+            backgrounds.append(backs[i][j])
+            codes += _cell_align(c, cell)
+        options = tuple(spans_options(spans) + rowspans_options(heights) + [o for o in align_options(codes) if o])
+        rows.append(_TableRow(cells, grid.rows[i].bbox, tuple(backgrounds), options))
+    return rows
+
+
+def _cell_align(box, cell):
+    """Letra de alineación de una celda por el aire a cada lado de su texto: centrada si es parejo y amplio, a la
+    derecha si el texto llega al borde derecho («Recompensa» del Archivista de Lunaria)."""
+    if box is None or not cell:
+        return "i"
+    before, after = min(r.x0 for r in cell) - box.x0, box.x1 - max(r.x1 for r in cell)
+    if abs(before - after) <= 3 and min(before, after) > 8:
+        return "c"
+    return "d" if after <= 6 and before > after + 8 else "i"
+
+
+def _table_place(box, rows):
+    """Ancho y posición de una tabla más estrecha que el texto de su página («ancho-55 pos-derecha»)."""
+    others = [r for r in rows if not (box.x0 - 2 <= (r.x0 + r.x1) / 2 <= box.x1 + 2 and box.y0 - 2 <= r.y <= box.y1 + 2)]
+    if not others:
+        return ()
+    left, right = min(r.x0 for r in others), max(r.x1 for r in others)
+    share = round(100 * box.width / max(right - left, 1))
+    if not 20 <= share <= 95:
+        return ()
+    if abs((box.x0 + box.x1 - left - right) / 2) <= (right - left) * 0.05:
+        return (f"ancho-{share}", "pos-centro")
+    return (f"ancho-{share}", "pos-derecha") if box.x1 >= right - 6 else (f"ancho-{share}",)
+
+
+def _table_outline(box, drawings):
+    """Color y doble raya del borde exterior, por las rayas junto al lado izquierdo: tiras rellenas (Word) o
+    rectángulos y líneas trazados. El negro o gris es el de siempre: no se anota."""
+    left = []
+    for d in drawings:
+        stroke = "s" in (d.get("type") or "")
+        for kind, *points in d["items"]:
+            if kind == "re":
+                r = pymupdf.Rect(points[0])
+                if d.get("fill") is not None and r.width <= 3 < r.height:
+                    left.append(((r.x0 + r.x1) / 2, r, d["fill"]))
+                if stroke and r.height > 3:
+                    left.append((r.x0, r, d.get("color")))
+            elif kind == "l" and stroke and abs(points[0].x - points[1].x) < 1:
+                left.append((points[0].x, pymupdf.Rect(points[0], points[1]).normalize(), d.get("color")))
+    near = [(x, rgb) for x, r, rgb in left if rgb and abs(x - box.x0) <= 7 and r.y0 < box.y1 and r.y1 > box.y0]
+    if not near:
+        return ()
+    xs = sorted({round(x) for x, _ in near})
+    style = ("borde-doble",) if any(b - a >= 2.5 for a, b in zip(xs, xs[1:])) else ()
+    rgb = collections.Counter(tuple(near_rgb) for _, near_rgb in near).most_common(1)[0][0]
+    if max(rgb) - min(rgb) >= 0.12:
+        style += ("borde-" + "".join(f"{round(c * 255):02x}" for c in rgb),)
+    return style
 
 
 def _borderless_tables(rows, fragments, width, body, frames):
@@ -628,6 +868,73 @@ def _borderless_tables(rows, fragments, width, body, frames):
                 tables.append(_Table(box, (), table_rows, _table_header(table_rows), BORDER_PRESETS["Ninguno"]))
                 consumed.update(map(id, group))
         i = j
+    return tables, consumed
+
+
+LIST_MARK = re.compile(r"(?:\d{1,3}|[a-zA-Z])[.)]|[" + "■◆●▪•◇□▶►◼" + r"\-–—*]")
+
+
+def _list_item(entry):
+    """(html, alineación «list-…») de una fila que es elemento de lista: un número, letra o viñeta y, tras el hueco
+    del tabulador de Word, su texto (el Archivista de Lunaria). entry: la de fragments; None si no lo es."""
+    if entry is None or len(entry[1]) != 2 or not LIST_MARK.fullmatch(mark := entry[1][0].text):
+        return None
+    kind = ("decimal" if mark[0].isdigit() else "lower-alpha" if mark[0].islower() and mark[0].isalpha()
+            else "upper-alpha" if mark[0].isalpha() else "disc")
+    return entry[1][1].html, f"list-{kind}"
+
+
+def _word_tables(page, rows, body, frames):
+    """Tabla de Word sin bordes y con poco aire entre columnas (11 pt en el Archivista de Lunaria): tres o más filas
+    cortas y seguidas que se parten, por huecos de más de media letra, en las mismas columnas de celdas breves,
+    alineadas a la izquierda, al centro o a la derecha. MuPDF junta «puro 4» en un tramo: se parte por palabras.
+    Una lista (número o viñeta y su texto) no es tabla. Devuelve (tablas, ids de las filas usadas)."""
+    lines = [r for r in rows if not r.heading]
+    if len(lines) < 3:
+        return [], set()
+    left, right = min(r.x0 for r in lines), max(r.x1 for r in lines)
+    short = [r for r in lines if r.x1 - r.x0 < (right - left) * 0.7 and abs(r.size - body) < 1
+             and not any(f.contains(pymupdf.Point((r.x0 + r.x1) / 2, r.y - r.size * 0.35)) for f in frames)]
+    if len(short) < 3:
+        return [], set()
+    words = page.get_text("words")
+    pieces = {}
+    for r in short:
+        mine = sorted((w for w in words if r.y - r.size <= (w[1] + w[3]) / 2 <= r.y + r.size * 0.3
+                       and r.x0 - 1 <= w[0] and w[2] <= r.x1 + 1), key=lambda w: w[0])
+        cut = [[mine[0]]] if mine else []
+        for w in mine[1:]:
+            if w[0] - cut[-1][-1][2] >= 0.6 * r.size:
+                cut.append([w])
+            else:
+                cut[-1].append(w)
+        if len(cut) >= 2 and all(len(c) <= 5 for c in cut) and not LIST_MARK.fullmatch(cut[0][0][4]):
+            pieces[id(r)] = [Row(text := " ".join(w[4] for w in c), html.escape(text, quote=False), c[0][0],
+                                 c[-1][2], r.y, r.size, r.bold) for c in cut]
+    tables, consumed, i = [], set(), 0
+    while i < len(lines):
+        j = i
+        while (j < len(lines) and id(lines[j]) in pieces
+               and len(pieces[id(lines[j])]) == len(pieces[id(lines[i])])
+               and (j == i or lines[j].y - lines[j - 1].y <= 2.5 * body)):
+            j += 1
+        group = lines[i:j]
+        codes = ""
+        for col in zip(*(pieces[id(r)] for r in group)) if len(group) >= 3 else ():
+            for code, edge in (("i", lambda c: c.x0), ("d", lambda c: c.x1), ("c", lambda c: (c.x0 + c.x1) / 2)):
+                if max(map(edge, col)) - min(map(edge, col)) <= 2:
+                    codes += code
+                    break
+            else:
+                codes = ""
+                break
+        if codes:
+            table_rows = [_TableRow([[c] for c in pieces[id(r)]], _rect([r]), (),
+                                    tuple(o for o in align_options(codes) if o)) for r in group]
+            tables.append(_Table(pymupdf.Rect(_rect(group)), (), table_rows, _table_header(table_rows),
+                                 BORDER_PRESETS["Ninguno"]))
+            consumed.update(map(id, group))
+        i = max(j, i + 1)
     return tables, consumed
 
 
