@@ -125,13 +125,20 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
         pages = _strip_margins(pages, heights)
         if not any(pages) and not any(tables):
             # Escaneado: se lee con OCR en una copia temporal (nunca junto al PDF del usuario) y se analiza esa
-            text = None if scanned else ocr_document(doc, progress)
+            # Una sola barra sin retrocesos: lectura 0-50 %, OCR (lo lento) 50-90 %, análisis de la copia 90-100 %
+            def stage(start, share):  # de start a start + share décimas de la barra
+                return progress and (lambda done, total: progress(start * total + share * done, 10 * total))
+
+            text = None if scanned else ocr_document(doc, stage(5, 4))
             if text is None:
                 raise BookError(f"El {kind} no tiene texto (parece escaneado) y el OCR no pudo leerlo.")
             with tempfile.TemporaryDirectory(prefix="lnepub-ocr-") as folder:
                 copy = Path(folder) / Path(pdf_path).name  # el mismo nombre: serie y volumen salen de él
                 copy.write_bytes(text)
-                return analyze(copy, progress, threshold, scanned=True)
+                try:
+                    return analyze(copy, stage(9, 1), threshold, scanned=True)
+                except BookError:  # el OCR leyó manchas o cuatro palabras: el aviso debe decir que fue el OCR
+                    raise BookError(f"El {kind} parece escaneado y el OCR no sacó texto de novela.") from None
 
         sizes = collections.Counter()  # tamaño de letra -> caracteres
         for rows in pages:

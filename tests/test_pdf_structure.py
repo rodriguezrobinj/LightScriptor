@@ -392,6 +392,7 @@ def test_scanned_pdf_is_rejected():
     doc = pymupdf.open()
     p = doc.new_page()
     pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 10, 10), False)
+    pix.clear_with(0)  # sin limpiar trae basura de memoria que el OCR a veces lee como letras
     p.insert_image(p.rect, pixmap=pix)
     path = TMP / "escaneado.pdf"
     doc.save(path)
@@ -2398,8 +2399,27 @@ def test_scanned_pdf_is_read_with_ocr():
         new.insert_image(new.rect, pixmap=page.get_pixmap(dpi=200))
     path = TMP / "escaneado-con-ocr.pdf"
     scan.save(path)
-    book = convert.analyze(path)
+    bar = []
+    book = convert.analyze(path, lambda done, total: bar.append(done / total))
+    assert bar == sorted(bar) and bar[-1] == 1, bar  # la barra no retrocede al pasar al OCR ni al reanalizar
     words = " ".join(convert._plain(b) for b in book.blocks).split()
     assert "escaneada" in words and "novela" in words, words[:30]
     lined = [b for b in book.blocks if b.kind == "p" and b.lines]
     assert lined and all(ln[0] == 1 and 60 < ln[1] < 100 for b in lined for ln in b.lines), lined[:1]
+
+
+def test_scanned_pdf_with_too_little_text_names_ocr():
+    """Un escaneado donde el OCR solo lee el número de página: el aviso dice que fue el OCR, no «¿solo tiene el
+    índice?». Antes salía así a veces en test_scanned_pdf_is_rejected, cuando el OCR leía letras en la basura."""
+    text = pymupdf.open()
+    add_page(text, 1, [(290, 780, "12", 12, "helv")])
+    scan = pymupdf.open()
+    scan.new_page().insert_image(scan[0].rect, pixmap=text[0].get_pixmap(dpi=200))
+    path = TMP / "escaneado-casi-vacio.pdf"
+    scan.save(path)
+    try:
+        convert.analyze(path)
+    except ValueError as e:
+        assert "OCR" in str(e), e
+    else:
+        raise AssertionError("debía lanzar ValueError")
