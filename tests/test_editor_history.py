@@ -1950,7 +1950,7 @@ def test_window_editor_click_on_original_line_goes_to_that_sentence():
 def test_window_editor_original_marks_words_changed_in_the_sheet():
     """El panel «Original» marca en otro color las palabras del PDF que el párrafo de la hoja cambió o quitó, y la
     etiqueta cuenta las cambiadas y las añadidas. Puntuación, mayúsculas y palabras partidas con guion no cuentan."""
-    from lnc.editor.texteditor.side_source import _word_edits
+    _word_edits = convert.word_edits
     from lnc.ventana import app
     from PySide6.QtGui import QTextCursor
     r = pymupdf.Rect(0, 0, 1, 1)

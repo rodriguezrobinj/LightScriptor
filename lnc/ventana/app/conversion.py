@@ -88,6 +88,11 @@ def _write_docx(book, chapters, out, removed, options, progress=None):
     return []
 
 
+def _annotate(book, pdf, out, progress=None):
+    """convert.annotate_pdf en el proceso de trabajo: devuelve cuántas notas puso."""
+    return convert.annotate_pdf(book, pdf, out, progress)
+
+
 def _write_text(book, chapters, out, removed, options, markdown=False, progress=None):
     """convert.write_text en el proceso de trabajo."""
     convert.write_text(book, chapters, out, markdown=markdown, removed=removed,
