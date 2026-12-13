@@ -2346,6 +2346,9 @@ def test_paragraph_lines_follow_the_pdf_and_split_with_edits():
     j = next(k for k, b in enumerate(book.blocks) if b.html.startswith("Linea 0 "))
     para = book.blocks[j]
     assert len(para.lines) == 3 and all(ln[0] == 1 for ln in para.lines), para.lines
+    # por qué lo abrió el motor y cómo unió sus dos saltos de línea (la barra del editor y el informe)
+    third = next(b for b in book.blocks if b.html.startswith("Linea 3 "))
+    assert "sangría" in third.why[1] and len(third.joins) == 2, (third.why, third.joins)
     parts = para.html.split(" Linea 1 ")
     text = parts[0] + "\n\nLinea 1 " + parts[1]
     convert.edit_section(book, j, j + 1, text, exact=True)

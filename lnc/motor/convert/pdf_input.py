@@ -59,7 +59,7 @@ from .pdf_layout import (
     _toc_match,
 )
 from .pdf_ocr import _image_lines, _image_title, _renumber
-from .pdf_paragraphs import _paragraph_break, _sentence_end, resplit
+from .pdf_paragraphs import PARAGRAPH_SCORE, _sentence_end, decide, resplit
 from .pdf_profile import _column_profile, _document_profile
 from .sections import BARE_PART, LINKS, TOC_SKIPPED, _credits, is_subpart, link_sections
 
@@ -75,8 +75,9 @@ CHAPTER_LETTERS = 1500  # prosa suficiente para distinguir una sección de una p
 
 
 @registro.timed
-def analyze(pdf_path, progress=None):
-    """Lee el PDF, EPUB o Word (.docx) y lo devuelve como bloques, con los títulos de capítulo candidatos."""
+def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE):
+    """Lee el PDF, EPUB o Word (.docx) y lo devuelve como bloques, con los títulos de capítulo candidatos.
+    threshold: puntos para abrir párrafo en un PDF (el perfil del grupo de traducción, aprendido de sus correcciones)."""
     lower = str(pdf_path).lower()
     if lower.endswith(".epub"):  # su HTML tal cual: el libro sale igual, con lo que se cambie
         from lnc.motor import faithful
@@ -519,7 +520,7 @@ def analyze(pdf_path, progress=None):
                                                    or framed and frame is not inside.get(id(prev)))
                     # Una viñeta abre línea solo en un recuadro: en la prosa, un ♡ al principio de línea sigue la frase
                     if para is None or switch or (framed and r.text[:1] in BULLETS):
-                        new = True
+                        choice = None
                     elif prev is None:  # primera línea de la página: ¿sigue el párrafo anterior?
                         # Witch 1: el Afterword (título solo en imagen) empieza sin sangría en una página que el
                         # índice marca; unido, quedaba al final del capítulo anterior. Witch 1, pág. 11: con el título
@@ -528,19 +529,21 @@ def analyze(pdf_path, progress=None):
                         marked = bool(bookmarks.get(i))
                         page_start = (_sentence_end(last_text) and (not indent_style or marked)
                                       or marked and not headings)
-                        new = _paragraph_break(last_text, r, last_room, indented=indented, centered=centered, across=True,
-                                               page_start=page_start)
+                        choice = decide(last_text, r, last_room, indented=indented, centered=centered, across=True,
+                                        page_start=page_start, threshold=threshold)
                     else:
                         spaced = r.y - prev.y > profile.split and id(r) not in profile.wide_spacing
-                        new = _paragraph_break(prev.text, r, last_room, indented=indented, centered=centered, spaced=spaced,
-                                               style=prev.italic != r.italic)
-                    if new:
+                        choice = decide(prev.text, r, last_room, indented=indented, centered=centered, spaced=spaced,
+                                        style=prev.italic != r.italic, threshold=threshold)
+                    if choice is None or choice.new:
                         para = Block("p", num, r.html, align="frame" if framed else "center" if centered else "",
-                                     rect=_rect([r]), lines=(_line_box(num, r),))
+                                     rect=_rect([r]), lines=(_line_box(num, r),),
+                                     why=(choice.score, choice.reasons) if choice else ())
                         blocks.append(para)
                     else:
                         para.html = _join(para.html, r.html)
                         para.lines += (_line_box(num, r),)
+                        para.joins += ((choice.score, choice.reasons),)
                         joins.append((para, last_room, r.size, _sentence_end(last_text), r.text, num,
                                       len(para.lines) - 1))
                         if para.page == num:  # el recuadro, solo en la página donde empieza el párrafo
