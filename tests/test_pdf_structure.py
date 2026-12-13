@@ -2381,3 +2381,24 @@ def test_text_of_the_pdf_left_out_of_every_paragraph_is_reported():
     book.skipped = found
     titles = [i.title for i in convert.quality_report(book) if i.kind == "skipped"]
     assert titles == [f"Texto no incluido ({convert._letters(lost)} letras)"], titles
+
+
+def test_scanned_pdf_is_read_with_ocr():
+    """Un PDF escaneado (cada página, una imagen) se lee con el OCR de MuPDF: antes se rechazaba con «Hace falta
+    OCR». Los párrafos salen con sus líneas en el sitio de la página original (el panel «Original» los recuadra)."""
+    text = pymupdf.open()
+    body = ["Capitulo 1: El comienzo"] + [line(f"Esta es la linea numero {n} de la novela escaneada", 60)
+                                         for n in range(12)]
+    add_page(text, 1, [(72, 100, body[0], 20, "helv")] + [(72, 140 + 16 * i, t, 12, "helv")
+                                                          for i, t in enumerate(body[1:])])
+    scan = pymupdf.open()
+    for page in text:
+        new = scan.new_page(width=page.rect.width, height=page.rect.height)
+        new.insert_image(new.rect, pixmap=page.get_pixmap(dpi=200))
+    path = TMP / "escaneado-con-ocr.pdf"
+    scan.save(path)
+    book = convert.analyze(path)
+    words = " ".join(convert._plain(b) for b in book.blocks).split()
+    assert "escaneada" in words and "novela" in words, words[:30]
+    lined = [b for b in book.blocks if b.kind == "p" and b.lines]
+    assert lined and all(ln[0] == 1 and 60 < ln[1] < 100 for b in lined for ln in b.lines), lined[:1]

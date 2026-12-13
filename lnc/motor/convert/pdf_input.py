@@ -4,6 +4,7 @@ import collections
 import html
 import os
 import re
+import tempfile
 import unicodedata
 from dataclasses import replace
 from pathlib import Path
@@ -58,7 +59,7 @@ from .pdf_layout import (
     _toc_entries,
     _toc_match,
 )
-from .pdf_ocr import _image_lines, _image_title, _renumber
+from .pdf_ocr import _image_lines, _image_title, _renumber, ocr_document
 from .pdf_paragraphs import PARAGRAPH_SCORE, _sentence_end, decide, resplit
 from .pdf_profile import _column_profile, _document_profile
 from .sections import BARE_PART, LINKS, TOC_SKIPPED, _credits, is_subpart, link_sections
@@ -75,9 +76,10 @@ CHAPTER_LETTERS = 1500  # prosa suficiente para distinguir una sección de una p
 
 
 @registro.timed
-def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE):
+def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
     """Lee el PDF, EPUB o Word (.docx) y lo devuelve como bloques, con los títulos de capítulo candidatos.
-    threshold: puntos para abrir párrafo en un PDF (el perfil del grupo de traducción, aprendido de sus correcciones)."""
+    threshold: puntos para abrir párrafo en un PDF (el perfil del grupo de traducción, aprendido de sus correcciones).
+    scanned: pdf_path es la copia con OCR de un escaneado (no se vuelve a leer con OCR)."""
     lower = str(pdf_path).lower()
     if lower.endswith(".epub"):  # su HTML tal cual: el libro sale igual, con lo que se cambie
         from lnc.motor import faithful
@@ -122,7 +124,14 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE):
                 progress(i + 1, 2 * n)
         pages = _strip_margins(pages, heights)
         if not any(pages) and not any(tables):
-            raise BookError(f"El {kind} no tiene texto (parece escaneado). Hace falta OCR, que no está soportado.")
+            # Escaneado: se lee con OCR en una copia temporal (nunca junto al PDF del usuario) y se analiza esa
+            text = None if scanned else ocr_document(doc, progress)
+            if text is None:
+                raise BookError(f"El {kind} no tiene texto (parece escaneado) y el OCR no pudo leerlo.")
+            with tempfile.TemporaryDirectory(prefix="lnepub-ocr-") as folder:
+                copy = Path(folder) / Path(pdf_path).name  # el mismo nombre: serie y volumen salen de él
+                copy.write_bytes(text)
+                return analyze(copy, progress, threshold, scanned=True)
 
         sizes = collections.Counter()  # tamaño de letra -> caracteres
         for rows in pages:
