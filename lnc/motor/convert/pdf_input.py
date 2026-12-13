@@ -59,7 +59,7 @@ from .pdf_layout import (
     _toc_match,
 )
 from .pdf_ocr import _image_lines, _image_title, _renumber
-from .pdf_paragraphs import _paragraph_break, _sentence_end, mark_doubtful
+from .pdf_paragraphs import _paragraph_break, _sentence_end, resplit
 from .pdf_profile import _column_profile, _document_profile
 from .sections import BARE_PART, LINKS, TOC_SKIPPED, _credits, is_subpart, link_sections
 
@@ -289,7 +289,7 @@ def analyze(pdf_path, progress=None):
         heading_size = {}  # id del bloque de título -> tamaño de su letra: los subtítulos van menores
         inferred_subtitles = {}
         para, last_room, last_text = None, 0.0, ""
-        joins = []  # (párrafo, hueco que dejó la línea anterior, tamaño, ¿acababa frase?, línea que siguió)
+        joins = []  # (párrafo, hueco que dejó la línea anterior, tamaño, ¿acababa frase?, línea que siguió, página)
         toc = False  # la página anterior era el índice
         contents = []  # títulos del índice impreso
         repeated = ""  # título que la página anterior ya emitió junto a su ilustración
@@ -540,7 +540,7 @@ def analyze(pdf_path, progress=None):
                         blocks.append(para)
                     else:
                         para.html = _join(para.html, r.html)
-                        joins.append((para, last_room, r.size, _sentence_end(last_text), r.text))
+                        joins.append((para, last_room, r.size, _sentence_end(last_text), r.text, num))
                         if para.page == num:  # el recuadro, solo en la página donde empieza el párrafo
                             para.rect = _rect([para, r])
                     # Se conserva el hueco al cambiar de página para probar la primera palabra real de la siguiente.
@@ -571,7 +571,7 @@ def analyze(pdf_path, progress=None):
                     del blocks[k]
 
         if not indent_style:  # con sangría, una línea sin ella sigue el párrafo: no hay duda
-            mark_doubtful(joins)
+            blocks, _ = resplit(blocks, joins)
 
         if not any(b.kind in ("p", "heading") for b in blocks):
             raise BookError("No se encontró texto de la novela en el PDF (¿solo tiene el índice?).")

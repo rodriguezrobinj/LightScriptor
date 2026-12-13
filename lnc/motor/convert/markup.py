@@ -428,6 +428,16 @@ def _strip_section_line(line):
     return line if opened and opened[1] == "pre" else line.rstrip()
 
 
+def cut_before(marked, start):
+    """Posición en marked (html o línea del editor) del espacio tras el que empieza start (texto plano de una línea
+    del PDF), saltando etiquetas («<i>Naturalmente</i>»). None si no está o está más de una vez: entonces el sitio
+    no es seguro."""
+    key = " ".join(start.split())[:24]
+    found = [m.start() for m in re.finditer(" ", marked)
+             if " ".join(html.unescape(TAGS.sub("", marked[m.start() + 1:m.start() + 200])).split()).startswith(key)]
+    return found[0] if len(found) == 1 and key else None
+
+
 def split_joined(book, start, end, text):
     """El texto editado de start..end-1 con cada línea que es, letra por letra, varios párrafos seguidos de este
     análisis unidos por espacios (el análisis de antes los juntaba) partida como están ahora. Una línea que el

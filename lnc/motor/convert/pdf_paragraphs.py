@@ -2,7 +2,9 @@
 la dieron, y las uniones dudosas que avisa el informe de calidad."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from .markup import cut_before
 
 
 PARAGRAPH_SCORE = 3
@@ -64,13 +66,49 @@ def _paragraph_break(previous, row, room, **signals):
     return decide(previous, row, room, **signals).new
 
 
-def mark_doubtful(joins):
-    """Apunta en cada párrafo las líneas que lo siguieron sin estar claro, para el informe de calidad. Oukoku 2:
-    en un texto justificado, una línea que acaba frase lejos del margen suele cerrar el párrafo, pero si la
-    palabra siguiente no cabía y no hay sangría ni aire, el PDF no lo dice. Sin justificar, eso no dice nada.
-    joins: (párrafo, hueco de la línea anterior, tamaño, ¿acababa frase?, texto de la línea que siguió)."""
-    if not joins or sum(room < 0.5 * size for _, room, size, _, _ in joins) < 0.75 * len(joins):
-        return
-    for para, room, size, ended, text in joins:
-        if ended and room > 1.5 * size and not para.align and text.lstrip(DOUBTFUL_OPEN)[:1].isupper():
-            para.doubtful += (text.strip()[:40],)
+def _justified(joins):
+    """Texto justificado: casi todas las líneas de en medio de párrafo llegan al margen."""
+    return bool(joins) and sum(j[1] < 0.5 * j[2] for j in joins) >= 0.75 * len(joins)
+
+
+def _closing(join):
+    """La línea anterior acaba la frase lejos del margen y la que siguió empieza en mayúscula."""
+    para, room, size, ended, text = join[:5]
+    return ended and room > 1.5 * size and not para.align and text.lstrip(DOUBTFUL_OPEN)[:1].isupper()
+
+
+def resplit(blocks, joins):
+    """Segunda pasada (Oukoku 1-4, Kage 7, Rendatsu): en un texto justificado sin sangría, una línea que acaba la
+    frase lejos del margen cierra el párrafo aunque la palabra siguiente no cupiera: en justificado las líneas de
+    en medio se estiran siempre hasta el margen. Parte esos párrafos por el principio de la línea siguiente; la
+    que no se encuentra una sola vez queda en Block.doubtful para el informe de calidad.
+    joins: (párrafo, hueco de la línea anterior, tamaño, ¿acababa frase?, texto de la línea, página).
+    Devuelve los bloques y cuántos párrafos nuevos salieron."""
+    if not _justified(joins):
+        return blocks, 0
+    wanted = {}
+    for join in joins:
+        if _closing(join):
+            wanted.setdefault(id(join[0]), []).append(join)
+    if not wanted:
+        return blocks, 0
+    out, added = [], 0
+    for b in blocks:
+        cuts = []
+        for join in wanted.get(id(b), ()):
+            at = cut_before(b.html, join[4])
+            if at is None:
+                b.doubtful += (join[4].strip()[:40],)
+            else:
+                cuts.append((at, join[5]))
+        if not cuts:
+            out.append(b)
+            continue
+        cuts.sort()
+        # el primer trozo conserva el párrafo (recuadro de la página donde empieza); los demás, solo su página
+        ends = [at for at, _ in cuts] + [len(b.html)]
+        out.append(replace(b, html=b.html[:ends[0]].rstrip(), rect=()))
+        for (at, page), end in zip(cuts, ends[1:]):
+            out.append(replace(b, page=page, html=b.html[at + 1:end].strip(), rect=(), doubtful=()))
+            added += 1
+    return out, added

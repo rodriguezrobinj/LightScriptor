@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from lnc.util import registro
 
 from .language import CJK, _honorific_forms, _honorific_key, counted, glossary_fixes, honorific_fixes, numbered
-from .markup import ICON, NOTE, TAGS, _inline, _letters, _line, _plain, _unhtml, _words_around, shown_text
+from .markup import ICON, NOTE, TAGS, _inline, cut_before, _letters, _line, _plain, _unhtml, _words_around, shown_text
 from .sections import END_PUNCT, PART_TITLE, TOC_SKIPPED
 from .typography import (
     ENGLISH,
@@ -255,10 +255,10 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
         if b.doubtful and not valid:
             line, cuts = _line(b, k), []
             for start in b.doubtful:
-                key = html.escape(start[:24], quote=False)
-                at = [m.start() + 1 for m in re.finditer(" " + re.escape(key), line)]
-                if len(at) == 1:  # dos sitios iguales o el texto cambió: que lo decida una persona
-                    cuts.append(at[0])
+                at = cut_before(line, start)
+                if at is not None:  # dos sitios iguales o el texto cambió: que lo decida una persona
+                    cuts.append(at + 1)
+            cuts.sort()
             split = "\n\n".join(line[a:b].strip() for a, b in zip([0] + cuts, cuts + [len(line)])) if cuts else ""
             first = b.doubtful[0][:24]
             at = text.find(" " + first)

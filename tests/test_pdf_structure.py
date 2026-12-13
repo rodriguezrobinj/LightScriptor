@@ -2287,3 +2287,37 @@ def test_paragraph_decision_reports_score_and_signals():
     assert not d.new and "guion" in d.reasons, d
     low = SimpleNamespace(text="y siguió", lead=10.0, size=11.0, drop_cap=False)
     assert pp.decide("sin cerrar", low, 90.0, indented=True) == pp.Decision(False, float("-inf"), ("minúscula",))
+
+
+def test_justified_short_line_ending_a_sentence_closes_the_paragraph():
+    """Oukoku 1-4, Kage 7, Rendatsu: sin sangría y justificado, una línea que acaba la frase lejos del margen cierra
+    el párrafo aunque la palabra siguiente no quepa (en justificado las de en medio llegan siempre al margen).
+    Una frase que acaba en el margen sigue el párrafo; sin justificar, una línea corta no dice nada."""
+    def build(name, justified):
+        doc = pymupdf.open()
+        rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 130
+        for n in range(12):
+            width = 60 if justified else 40 + (n * 7) % 20  # sin justificar: cada línea acaba en otro sitio
+            rows.append((72, y, line(f"Prosa {n} que llena la linea", width), 11, "cour"))
+            y += 14
+            if n == 3:  # frase que acaba en el margen: sigue el párrafo
+                rows.append((72, y, line(f"Acaba justo {n} en el margen", 59) + ".", 11, "cour"))
+                y += 14
+                rows.append((72, y, line(f"Despues sigue el parrafo {n}", 60), 11, "cour"))
+                y += 14
+            if n == 7:
+                rows.append((72, y, line(f"Corta {n} lejos del margen", 48) + ".", 11, "cour"))
+                y += 14
+                rows.append((72, y, "Naturalmente, otra frase sigue.", 11, "cour"))
+                y += 14
+        add_page(doc, 1, rows)
+        path = TMP / name
+        doc.save(path)
+        return convert.analyze(path)
+
+    paras = [b.html for b in build("justificado.pdf", True).blocks if b.kind == "p"]
+    assert any(p.startswith("Naturalmente, otra frase sigue.") for p in paras), [p[:40] for p in paras]
+    assert any(p.endswith("lejos del margen relleno relleno relleno.") for p in paras), [p[-40:] for p in paras]
+    assert any("Acaba justo 3" in p and "Despues sigue" in p for p in paras), paras
+    ragged = [b.html for b in build("sin-justificar.pdf", False).blocks if b.kind == "p"]
+    assert not any(p.startswith("Naturalmente") for p in ragged), [p[:40] for p in ragged]
