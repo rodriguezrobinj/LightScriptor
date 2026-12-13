@@ -246,6 +246,8 @@ def migrate_by_anchors(state, book):
             if e is None or not (0 <= s <= e <= len(work.blocks)):
                 return None
             text, exact = str(item.get("text") or ""), bool(item.get("exact"))
+            # El análisis nuevo parte párrafos que el viejo unía: si el usuario no los tocó, quedan partidos
+            text = convert.split_joined(work, s, e, text)
             convert.edit_section(work, s, e, text, _images(), exact=exact)
             new_edits.append([s, e, text, *([1] if exact else [])])
         else:
