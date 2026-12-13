@@ -1945,3 +1945,45 @@ def test_window_editor_click_on_original_line_goes_to_that_sentence():
     editor.win.done(0)
     window.close()
     assert after == rows[2], after
+
+
+def test_window_editor_original_marks_words_changed_in_the_sheet():
+    """El panel «Original» marca en otro color las palabras del PDF que el párrafo de la hoja cambió o quitó, y la
+    etiqueta cuenta las cambiadas y las añadidas. Puntuación, mayúsculas y palabras partidas con guion no cuentan."""
+    from lnc.editor.texteditor.side_source import _word_edits
+    from lnc.ventana import app
+    from PySide6.QtGui import QTextCursor
+    r = pymupdf.Rect(0, 0, 1, 1)
+    words = [(0, r, w) for w in ["El", "bien-", "venido", "dijo:", "—Hola", "Aegil-sama-", "Por"]]
+    assert _word_edits(words, "el bienvenido dijo «hola» Aegil-sama- Por") == ([], 0)
+    changed, added = _word_edits(words, "El bienvenido gritó: —Hola, amigo Aegil-sama- Por")
+    assert len(changed) == 1 and added == 1, (changed, added)
+    rows = ["Me dio dos abrigos de lana gruesa.", "A primera vista eran iguales."]
+    root, window = visible_window()
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 100, "Capitulo uno", 11, "helv")] + [(72, 130 + 14 * i, t, 11, "helv")
+                                                                for i, t in enumerate(rows)])
+    window.pdf = TMP / f"marcas-{time_ns()}.pdf"
+    doc.save(window.pdf)
+    lines = tuple((1, *doc[0].search_for(t)[0], len(t)) for t in rows)
+    window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capitulo uno"),
+                                                     convert.Block("p", 1, " ".join(rows), lines=lines)], [0]))
+    window.tree.selection_set("0")
+    editor = app.TextEditor(window, "0", *window.section_bounds(0))
+    cursor = QTextCursor(editor.sheet.document().findBlockByNumber(1))
+    editor.sheet.setTextCursor(cursor)
+    editor.drawn = None
+    editor.draw_source()
+    clean = (editor.source_edits, editor.page_label.text())
+    cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+    cursor.movePosition(QTextCursor.MoveOperation.PreviousWord, QTextCursor.MoveMode.KeepAnchor, 2)
+    cursor.insertText("distintos del todo.")
+    editor.sheet.setTextCursor(cursor)
+    editor.drawn = None
+    editor.draw_source()
+    edits, label = editor.source_edits, editor.page_label.text()
+    editor.win.done(0)
+    window.close()
+    assert clean == (([], 0), "Página 1 de 1"), clean
+    assert len(edits[0]) == 1 and edits[1] == 2, edits
+    assert label == "Página 1 de 1 · 1 palabra cambiada · 2 palabras añadidas", label
