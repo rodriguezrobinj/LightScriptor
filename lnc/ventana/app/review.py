@@ -466,7 +466,7 @@ class ReviewMixin:
                      css_overrides=(self.text_editor.saved_css_overrides() if self.text_editor
                                     else dict(getattr(self.book, "css_overrides", None) or {})),
                      faithful=bool(getattr(self.book, "origin", "")),  # revisión del EPUB leído por su HTML
-                     threshold=self.book.threshold)  # el del análisis: al reabrir, los mismos párrafos
+                     threshold=getattr(self.book, "threshold", convert.PARAGRAPH_SCORE))  # el del análisis: al reabrir, los mismos párrafos
         raw_pristine = getattr(self, "pristine", None)
         pristine = raw_pristine[0] if isinstance(raw_pristine, (tuple, list)) and raw_pristine else ()
         state["anchors"] = build_anchors(self.book, pristine, state["rows"], self.edits, self.editor_at,
