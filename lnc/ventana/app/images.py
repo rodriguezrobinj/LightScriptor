@@ -4,10 +4,10 @@ import pymupdf
 import shiboken6
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QImage, QPixmap
-from PySide6.QtWidgets import QAbstractItemView, QLabel, QListWidget, QListWidgetItem, QVBoxLayout
+from PySide6.QtWidgets import QAbstractItemView, QLabel, QListWidget, QListWidgetItem, QMenu, QVBoxLayout
 from lnc.motor import convert, upscale
 from lnc.qt import qtk
-from lnc.qt.qtk import ask_line as _ask_line, button as _button, filedialog, label as _label, messagebox, row as _row
+from lnc.qt.qtk import ask_line as _ask_line, button as _button, filedialog, label as _label, menu_button as _menu_button, messagebox, row as _row
 from lnc.util import sidefiles
 from lnc.ventana import illustrations
 from lnc.ventana.rows import DROPPED, IMG, ROTATED, SPLIT
@@ -241,7 +241,7 @@ class ImageMixin:
         self.autosave()
         labels = {"page": lambda: f"Portada: página {value + 1}", "image": lambda: f"Portada: ilustración de la "
                   f"página {self.book.blocks[int(value)].page}", "file": lambda: f"Portada: {Path(value).name}",
-                  "text": lambda: "Portada: con título"}
+                  "text": lambda: f"Portada: con título ({value})" if value else "Portada: con título"}
         self.cover_label.setText(labels[kind]())
         if self.tree.exists(COVER):
             self.tree.set(COVER, "page", self.cover_cell())
@@ -286,18 +286,34 @@ class ImageMixin:
                                  and chosen(item.data(Qt.ItemDataRole.UserRole)))
         return grid
 
+    def crop_cover_2_3(self, focus="top"):
+        """Recorta la portada actual a proporción estándar 2:3 (sin estirar)."""
+        if not (self.book and self.book.cover):
+            messagebox.showinfo("Portada", "El libro aún no tiene portada que recortar.")
+            return
+        cropped = convert.crop_cover_2_3(self.book.cover, focus=focus)
+        stored = _store_bytes(cropped, ".jpg")
+        self.set_cover(("file", stored))
+        self.status.setText("Portada recortada a proporción 2:3")
+
     def choose_cover(self):
-        """Portada: miniaturas de las ilustraciones para elegir con un clic, o la página mostrada del PDF,
-        o una imagen de un archivo."""
+        """Portada: miniaturas de las ilustraciones para elegir con un clic, página del PDF, archivo,
+        recorte 2:3 o portada tipográfica con estilo."""
         if not self.book or self.raise_tool("cover_window"):
             return
         win, column = self.dialog("Elegir portada")
         grid = self.illustration_grid(lambda k: (self.set_cover(("image", k)), win.close()))
         column.addWidget(grid, 1)
+        style_menu = QMenu(win)
+        for style_name in convert.COVER_STYLES:
+            val = "" if style_name == "Clásico" else style_name
+            style_menu.addAction(style_name, lambda v=val: (self.set_cover(("text", v)), win.close()))
+        crop_btn = _button("Recortar actual a 2:3", lambda: (win.close(), self.crop_cover_2_3()))
+        crop_btn.setEnabled(bool(self.book.cover))
         column.addLayout(_row(_button(f"Página mostrada del original ({self.pdf_page + 1})",
                                       lambda: (self.cover_from_page(), win.close())),
                               _button("Imagen de un archivo…", lambda: (win.close(), self.cover_from_file())),
-                              _button("Portada con título", lambda: (self.set_cover(("text", "")), win.close())), 1,
+                              crop_btn, _menu_button("Portada con título", style_menu), 1,
                               _button("Cancelar", win.close)))
         win.show()
         self.cover_window = win, grid

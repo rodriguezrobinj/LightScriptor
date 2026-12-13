@@ -37,18 +37,26 @@ def _translate_thread(job, out, stop):
             out.put(("reviewed", {k: (b, found) for (k, _, b), found in zip(part, result)}))
 
     def chapter(group):
-        if job.get("mode") == "review":
-            return check(group)
-        texts, context = [t for _, t in group["items"]], list(group["context"])
-        style = job["style"] | {"chapter": group["chapter"]}
-        for batch in translate.batches(texts, kind):
-            if stop.is_set():
-                return
-            part = [texts[n] for n in batch]
-            result = translate.translate(job["engine"], part, job["src"], job["dst"], job["key"], job["model"],
-                                         job["base"], job["glossary"], context, style)
-            context = (context + list(zip(part, result)))[-translate.CONTEXT:]
-            out.put(("done", {group["items"][n][0]: t for n, t in zip(batch, result)}))
+        translate.set_cancel_event(stop)
+        translate.set_usage_sink(lambda i, o: out.put(("usage", i, o)))
+        try:
+            if job.get("mode") == "review":
+                return check(group)
+            texts, context = [t for _, t in group["items"]], list(group["context"])
+            style = job["style"] | {"chapter": group["chapter"]}
+            for batch in translate.batches(texts, kind):
+                if stop.is_set():
+                    return
+                part = [texts[n] for n in batch]
+                result = translate.translate(job["engine"], part, job["src"], job["dst"], job["key"], job["model"],
+                                             job["base"], job["glossary"], context, style)
+                context = (context + list(zip(part, result)))[-translate.CONTEXT:]
+                out.put(("done", {group["items"][n][0]: t for n, t in zip(batch, result)}))
+        except translate.TranslateCancelled:
+            return
+        finally:
+            translate.set_cancel_event(None)
+            translate.set_usage_sink(None)
 
     try:
         with concurrent.futures.ThreadPoolExecutor(job["workers"]) as pool:
@@ -257,8 +265,9 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
             check()  # la tanda acabó: sus avisos
 
     def run(again=False):
-        if work["thread"]:  # «Pausar»: el lote en curso termina y se guarda
+        if work["thread"]:  # «Pausar»: corta peticiones activas y guarda lo ya recibido
             work["stop"].set()
+            translate.abort_requests(work["stop"])
             run_btn.setEnabled(False)
             run_btn.setText("Pausando…")
             return
@@ -310,7 +319,7 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
                "workers": 3 if cloud else 1}
         keys = {k for group in groups for k, _ in group["items"]}
         work.update(stop=threading.Event(), queue=queue.Queue(), count=0, total=len(keys), mode="",
-                    again=keys if again else set(), langs=(job["src"], job["dst"]))
+                    again=keys if again else set(), langs=(job["src"], job["dst"]), tokens=[0, 0])
         work["thread"] = threading.Thread(target=_translate_thread, args=(job, work["queue"], work["stop"]),
                                           daemon=True)
         work["thread"].start()
@@ -360,7 +369,7 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
                "base": base.text().strip() if info.get("custom") else "", "glossary": list(owner.tr_glossary),
                "groups": groups, "style": {"notes": owner.tr_notes}, "workers": 3 if cloud else 1}
         work.update(stop=threading.Event(), queue=queue.Queue(), count=0, total=len(seen), again=set(),
-                    mode="review", langs=None)
+                    mode="review", langs=None, tokens=[0, 0])
         work["thread"] = threading.Thread(target=_translate_thread, args=(job, work["queue"], work["stop"]),
                                           daemon=True)
         work["thread"].start()
@@ -402,6 +411,13 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
                 arrived.update(event[1])
             elif event[0] == "reviewed":
                 checked.update(event[1])
+            elif event[0] == "usage":
+                toks = work.setdefault("tokens", [0, 0])
+                toks[0] += event[1]
+                toks[1] += event[2]
+        toks = work.get("tokens") or [0, 0]
+        usage_tail = translate.format_usage(toks[0], toks[1], model.currentText().strip())
+        usage_tail = f" · {usage_tail}" if usage_tail else ""
         if checked:
             others = twins()
             merge_review(checked, store=not others)
@@ -410,7 +426,7 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
             work["count"] += len(checked)
             progress.setValue(work["count"])
             status.setText(f"Revisando… {work['count']} de {work['total']} párrafos "
-                           f"({100 * work['count'] // max(1, work['total'])} %)")
+                           f"({100 * work['count'] // max(1, work['total'])} %){usage_tail}")
         if arrived:  # todos los lotes llegados, de una vez: con Google llegan muchos y cada guardado escribe todo
             others = twins()
             merge(arrived, work["again"], store=not others, langs=work["langs"])
@@ -419,7 +435,7 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
             work["count"] += len(arrived)
             progress.setValue(work["count"])
             status.setText(f"Traduciendo… {work['count']} de {work['total']} párrafos "
-                           f"({100 * work['count'] // max(1, work['total'])} %)")
+                           f"({100 * work['count'] // max(1, work['total'])} %){usage_tail}")
         for event in events:
             if event[0] == "error" and not work["closing"]:  # cerrada: nadie lo leería
                 messagebox.showerror("Traducir", event[1], parent=win)

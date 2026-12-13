@@ -174,6 +174,7 @@ class App(
         self.history = []                      # para deshacer: [(fila, tipo, título) de antes] o copia antes de editar texto
         self.busy = ""                         # qué dice la barra de estado mientras avanza el trabajo
         self.edits, self.analyzed = [], 0      # textos editados [(inicio, fin, texto)] y bloques del análisis
+        self.anchor_cache = {}  # libro de trabajo de las anclas de la revisión (review_migrate._edit_anchors)
         self.find_target = None                # (página, texto) que la vista previa debe mostrar tras buscar
         self.next_page = 0                     # página de la sección del EPUB al seleccionarla (◀ desde la siguiente: la última)
         self.settings = {}                     # preferencias guardadas (SETTINGS)
@@ -272,7 +273,7 @@ class App(
         # Barra superior
         top = QFrame(objectName="topBar")
         self.open_btn = _button("Abrir libro…", self.open_pdf)
-        self.open_btn.setToolTip("Abrir un PDF, EPUB o Word (.docx) (Ctrl+O)")
+        self.open_btn.setToolTip("Abrir un PDF, EPUB, Word (.docx), TXT, Markdown o HTML (Ctrl+O)")
         self.batch_btn = _button("Convertir carpeta…", self.convert_folder)
         self.recent_menu = QMenu(root)
         tools = QMenu(root)
@@ -284,7 +285,14 @@ class App(
             ("Página de personajes…", self.character_page), ("Ilustraciones…", self.images_dialog),
             ("Traducir…", self.translate_book),
             ("Versiones…", self.versions))]
+        export_menu = tools.addMenu("Exportar como")
+        export_menu.addAction("Word (.docx)…", self.export_docx)
+        export_menu.addAction("Markdown (.md)…", lambda: self.export_text(markdown=True))
+        export_menu.addAction("Texto plano (.txt)…", lambda: self.export_text(markdown=False))
+        self.book_actions.append(export_menu.menuAction())
         self.book_actions.append(tools.addSeparator())
+        tools.addAction("Nuevo libro desde cero…", self.new_book)
+        tools.addAction("Abrir carpeta de capítulos…", self.open_chapters_folder)
         tools.addAction("Panel de serie…", self.series_panel)
         tools.addAction("Volumen recopilatorio…", self.omnibus)
         tools.addAction("Vigilar una carpeta…", self.watch_folder)
@@ -717,6 +725,7 @@ class App(
             editor.reuse_key = None
             editor.win.done(0)
             self.save_review()  # con dónde quedó el editor (editor_at)
+        self.anchor_cache.clear()  # ya guardado: suelta la copia del libro y sus ilustraciones
         self.discard_spare_editor()
         self.poller.stop()
         self.watcher.stop()

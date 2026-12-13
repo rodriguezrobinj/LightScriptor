@@ -349,7 +349,7 @@ def test_websheet_click_on_picture_or_separator_moves_the_cursor():
             found = {}
             for kind, css in (("Ilustración", "figure.lnc-obj"), ("Separador", "p.lnc-break")):
                 js(ed.web, f"document.querySelector('{css}').dispatchEvent(new MouseEvent('mousedown', {{bubbles: true}}))")
-                found[kind] = wait_for(lambda: kind in " ".join(editor_objects(ed.sheet.textCursor().block())), 8)
+                found[kind] = wait_for(lambda k=kind: k in " ".join(editor_objects(ed.sheet.textCursor().block())), 8)
                 found[kind + " banda"] = js(ed.web, f"lnc.hereAt === Array.prototype.indexOf.call("
                                                     f"document.getElementById('lnc-sheet').children, "
                                                     f"document.querySelector('{css}'))")

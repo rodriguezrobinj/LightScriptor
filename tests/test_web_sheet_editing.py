@@ -1493,7 +1493,7 @@ def test_websheet_returns_to_a_paragraph_count_apart():
             ed = web_editor(window, k)
             for start, text in (("Segundo", " uno"), ("Tercero", " dos"), ("Segundo", " tres")):
                 type_at_end(start, text)
-                wait_for(lambda: text in ed.sheet.dumped() and not ed.web_busy, 5)
+                wait_for(lambda t=text: t in ed.sheet.dumped() and not ed.web_busy, 5)
             found = ed.all_changes()
             ed.win.done(0)
         finally:

@@ -4,6 +4,7 @@ import collections
 import difflib
 import functools
 import html
+from pathlib import Path
 import re
 import unicodedata
 
@@ -149,11 +150,39 @@ def honorific_fixes(texts):
 
 
 SPELL_DIR = ROOT / "dict"  # Hunspell es_ES de LibreOffice (RLA-ES); en el .exe, junto a los módulos
+_CUSTOM_DICT = ""  # ruta base (sin .dic) de un diccionario Hunspell propio (.dic + .aff)
+
+
+def available_dictionaries():
+    """Diccionarios Hunspell disponibles en dict/: [(código, ruta_base)]."""
+    if not SPELL_DIR.is_dir():
+        return []
+    return [(p.stem, str(p.with_suffix(""))) for p in sorted(SPELL_DIR.glob("*.dic"))
+            if p.with_suffix(".aff").is_file()]
+
+
+def set_dictionary(path=""):
+    """Selecciona un diccionario Hunspell propio (.dic con su .aff al lado); vacío vuelve al es_ES integrado."""
+    global _CUSTOM_DICT
+    raw = str(path or "").strip()
+    if not raw:
+        _CUSTOM_DICT = ""
+        _hunspell.cache_clear()
+        return True
+    p = Path(raw)
+    base = p.with_suffix("") if p.suffix.lower() in (".dic", ".aff") else p
+    if base.with_suffix(".dic").is_file() and base.with_suffix(".aff").is_file():
+        _CUSTOM_DICT = str(base)
+        _hunspell.cache_clear()
+        return True
+    return False
 
 
 @functools.lru_cache(maxsize=1)
 def _hunspell():
     from spylls.hunspell import Dictionary  # tarda unos 4 s: solo cuando se pide la ortografía
+    if _CUSTOM_DICT and Path(_CUSTOM_DICT + ".dic").is_file() and Path(_CUSTOM_DICT + ".aff").is_file():
+        return Dictionary.from_files(_CUSTOM_DICT)
     return Dictionary.from_files(str(SPELL_DIR / "es_ES"))
 
 

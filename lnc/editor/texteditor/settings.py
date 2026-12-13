@@ -4,7 +4,7 @@ import logging
 
 
 LOG = logging.getLogger("app")  # registro.log, como la ventana: «Editor: …» (registro.py)
-WEB_POLL_MS = 100  # cada cuánto se mira la hoja web mientras se escribe en ella: lo escrito va a las otras vistas
+WEB_POLL_MS = 800  # respaldo lento: los eventos push (lnc-event) actualizan la cinta al instante (~40 ms)
 
 # Estilo de párrafo de la cinta -> etiqueta en la hoja web
 WEB_TAGS = {"Normal": "p", "Capítulo": "h1", "Subtítulo": "h2", "Título 3": "h3", "Título 4": "h4", "Cita": "blockquote"}

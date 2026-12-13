@@ -83,6 +83,9 @@ def analyze(pdf_path, progress=None):
     if lower.endswith((".docx", ".doc")):
         from . import docx_input
         return docx_input.read_docx(pdf_path, progress)
+    if Path(pdf_path).is_dir() or lower.endswith((".txt", ".md", ".markdown", ".html", ".htm")):
+        from . import text_input
+        return text_input.read_text(pdf_path, progress)
     kind = "PDF"
     try:
         doc = open_pdf(pdf_path)

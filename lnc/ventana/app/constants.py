@@ -42,7 +42,7 @@ OUT_NAMES = ["Como el PDF", "Título del libro", "Serie - Volumen N"]  # Opcione
 # Lo de «La aplicación» en Opciones que no es del editor: sus valores de fábrica
 APP_DEFAULTS = {"accent": "Azul", "ui_font": "9 pt", "reopen_last": False, "recent_max": RECENT, "check_updates": True,
                 "out_name": OUT_NAMES[0],
-                "out_folder": "", "spell_caps": False, "quality_off": [], "quality_levels": {},
+                "out_folder": "", "spell_caps": False, "spell_dict": "", "quality_off": [], "quality_levels": {},
                 "grammar": {"engine": "local", "url": "", "user": "", "key": ""}}  # key: cifrada (translate.protect)
 BOOK_FIELDS = ("title", "author", "series", "volume", "publisher", "translator", "description", "illustrator",
                "proofreader", "editor", "original_title", "subjects", "date")  # datos del libro en la revisión
@@ -55,15 +55,7 @@ MORE_FIELDS = (("subtitle", "Subtítulo"), ("book_type", "Tipo"), ("franchise", 
                ("revised", "Última corrección"), ("links", "Enlaces"))
 BOOK_FIELDS += tuple(name for name, _ in MORE_FIELDS)
 # Perfil de salida -> opciones que fija (los demás perfiles dejan las opciones como estén)
-PROFILES = {"Personalizado": {},
-            "Móvil": {"gray": False, "shrink": True, "shrink_size": 1200, "epub2": False, "kepub": False, "hyphenate": False},
-            "E-reader de tinta": {"gray": True, "shrink": True, "shrink_size": 1400, "epub2": False, "kepub": False, "hyphenate": False},
-            "Tablet": {"gray": False, "shrink": True, "shrink_size": 2000, "epub2": False, "kepub": False, "hyphenate": False},
-            # Kindle en color: Amazon convierte el EPUB y la app del móvil y el Colorsoft lo muestran
-            "Kindle": {"gray": False, "shrink": True, "shrink_size": 1600, "epub2": False, "kepub": False, "hyphenate": True},
-            "Kobo": {"gray": True, "shrink": True, "shrink_size": 1400, "epub2": False, "kepub": True, "hyphenate": False},
-            "Lector antiguo (EPUB 2)": {"gray": False, "shrink": True, "shrink_size": 1400, "epub2": True,
-                                        "kepub": False, "hyphenate": False}}
+PROFILES = {"Personalizado": {}, **convert.OUTPUT_PROFILES}
 FONT_CHOICES = ["Del lector"] + list(convert.FONTS) + ["Otra…"]  # «Otra…» pide un archivo
 HEADING_OWN = "Archivo propio"  # fuente de títulos de un archivo (heading_font_file)
 # Un EPUB abierto sale como es: su CSS, sus separadores y sus páginas; la limpieza tipográfica ya la tiene

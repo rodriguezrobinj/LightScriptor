@@ -25,8 +25,10 @@ from .conversion import (
     _omnibus,
     _ready,
     _write_checked,
+    _write_docx,
     _write_options,
     _write_pdf,
+    _write_text,
 )
 from .metadata import _volume_status
 from .paths import _epub_name, _has_epub, _out, _sources, _thumb_path
@@ -72,28 +74,61 @@ class FilesMixin:
     def open_pdf(self):
         path = filedialog.askopenfilename(
             # .doc también, como al soltarlo: read_docx explica que hay que guardarlo como .docx
-            filetypes=[("PDF, EPUB o Word", "*.pdf *.epub *.docx *.doc"), ("Word", "*.docx *.doc"),
-                       ("PDF", "*.pdf"), ("EPUB", "*.epub")],
+            filetypes=[("Todos los libros compatibles", "*.pdf *.epub *.docx *.doc *.txt *.md *.markdown *.html *.htm"),
+                       ("PDF", "*.pdf"), ("EPUB", "*.epub"), ("Word", "*.docx *.doc"),
+                       ("Texto y Markdown", "*.txt *.md *.markdown *.html *.htm")],
             initialdir=self.settings.get("folder"),
         )
         if path:
             self.open_path(path)
 
+    def open_chapters_folder(self):
+        """Abre una carpeta con capítulos en .txt, .md o .html como un único libro."""
+        folder = filedialog.askdirectory(title="Abrir carpeta de capítulos", initialdir=self.settings.get("folder"))
+        if folder:
+            self.open_path(folder)
+
+    def new_book(self):
+        """Crea un libro en blanco (.md) y lo abre listo para escribir o pegar capítulos."""
+        chosen = filedialog.asksaveasfilename(filetypes=[("Markdown", "*.md")],
+                                              initialdir=self.settings.get("folder"),
+                                              initialfile="Libro nuevo.md")
+        if not chosen:
+            return
+        out = chosen if chosen.lower().endswith(".md") else chosen + ".md"
+        if not qtk.confirm_name(chosen, out):
+            return
+        try:
+            convert.create_blank_file(out, title=Path(out).stem)
+        except OSError as e:
+            messagebox.showerror("Nuevo libro", f"No se pudo crear el archivo: {e.strerror or e}")
+            return
+        self.open_path(out)
+
     def source_name(self):
-        """Nombre del original en pestañas y leyendas: «PDF», «Word» si es .docx u «Original» si es un EPUB."""
-        suffix = self.pdf.suffix.lower() if self.pdf else ""
-        return "Original" if suffix == ".epub" else "Word" if suffix == ".docx" else "PDF"
+        """Nombre del original en pestañas y leyendas: «PDF», «Word», «Texto» u «Original» si es un EPUB."""
+        if not self.pdf:
+            return "PDF"
+        if self.pdf.is_dir():
+            return "Texto"
+        suffix = self.pdf.suffix.lower()
+        if suffix == ".epub":
+            return "Original"
+        if suffix == ".docx":
+            return "Word"
+        return "Texto" if suffix in convert.TEXT_EXTS else "PDF"
 
     def source_kind(self):
-        """Formato del original para el usuario: «EPUB», «Word» o «PDF» (en «Portada: la del …»)."""
-        return {"Original": "EPUB", "Word": "Word"}.get(self.source_name(), "PDF")
+        """Formato del original para el usuario: «EPUB», «Word», «Texto» o «PDF»."""
+        return {"Original": "EPUB", "Word": "Word", "Texto": "Texto"}.get(self.source_name(), "PDF")
 
     def open_path(self, path):
-        """Abre un PDF o un EPUB: desde el botón, el menú de recientes o arrastrado sobre el .exe."""
+        """Abre un libro compatible (.pdf, .epub, .docx, .txt, .md, .html o carpeta de capítulos)."""
         if self.done:  # hay un trabajo en curso
             self.status.setText("Espera a que termine el trabajo en curso")  # doble clic en el panel de serie
             return
-        if not Path(path).is_file():
+        p = Path(path)
+        if not p.is_file() and not p.is_dir():
             messagebox.showerror("Error", f"No se encuentra el archivo:\n{path}")
             return
         if not self.save_review() and not messagebox.askyesno(
@@ -108,7 +143,8 @@ class FilesMixin:
         self.close_tools(BLOCK_TOOLS + BOOK_TOOLS)  # sin cerrar, cambiarían el libro nuevo con datos del anterior
         self.discard_spare_editor()
         path = str(Path(path).resolve())
-        LOG.info("Abrir %s (%s KB)", path, Path(path).stat().st_size // 1024)
+        size_kb = (Path(path).stat().st_size // 1024) if Path(path).is_file() else 0
+        LOG.info("Abrir %s (%s KB)", path, size_kb)
         self.settings["folder"] = str(Path(path).parent)
         keep = self.settings.get("recent_max", RECENT)
         self.settings["recent"] = [path] + [p for p in self.settings.get("recent", []) if p != path][:max(1, keep) - 1]
@@ -146,6 +182,7 @@ class FilesMixin:
                  "EPUB de entrada" if book.origin else "Word (.docx)" if self.source_name() == "Word" else "PDF")
         # El análisis tal cual, para restaurar versiones sin volver a analizar: las ediciones hacen listas nuevas
         self.pristine = (list(book.blocks), list(book.candidates), book.cover)
+        self.anchor_cache.clear()  # la copia de trabajo era del libro anterior (y retenía sus ilustraciones)
         # Son del libro: llegan con la revisión (el glosario y los fragmentos, también heredados de otro tomo)
         self.glossary, self.tr_glossary, self.snippets, self.comments, self.alts = [], [], [], [], {}
         self.tr_notes, self.editor_at, self.work = "", None, {}
@@ -223,8 +260,11 @@ class FilesMixin:
         if book.toc:  # el índice impreso no se copia: se usa para encontrar y comprobar los capítulos
             text += f" · índice del PDF en la página {', '.join(pages)} ({convert.counted(len(book.toc), 'título')})"
         text += f" · {convert.counted(scenes, 'separador', 'separadores')}" if scenes else ""  # al final: si no cabe, se corta esto
-        if self.load_review():
+        loaded = self.load_review()
+        if loaded:
             text = "Revisión anterior recuperada"
+            if loaded == "moved":  # traslado por contenido: un cambio pudo caer en otro párrafo, que se revise
+                text += " y trasladada a este análisis: comprueba los cambios (la original quedó en una copia .bak)"
             # Serie convertida antes de traducir: este tomo ya tenía revisión, pero sin glosario ni personajes; los de
             # otro tomo valen. Lo que el tomo tenga suyo no se toca
             shared = {name: value for name, value in _inherited(self.pdf, book.series).items()
@@ -318,6 +358,47 @@ class FilesMixin:
                  lambda problems: self.saved(out, problems), report=True, busy="Maquetando el PDF…",
                  partial=[convert.partial_path(out)])
 
+    def export_docx(self):
+        """Exporta el libro actual a un documento Word (.docx) editable."""
+        if not self.book:
+            return
+        chosen = filedialog.asksaveasfilename(filetypes=[("Word", "*.docx")], initialdir=self.pdf.parent,
+                                              initialfile=f"{self.out_name()}.docx")
+        if not chosen:
+            return
+        out = chosen if chosen.lower().endswith(".docx") else chosen + ".docx"
+        if not qtk.confirm_name(chosen, out):
+            return
+        if Path(out).resolve() == Path(self.pdf).resolve():
+            messagebox.showerror("Exportar Word", "Ese es el archivo original: elige otro nombre.")
+            return
+        chapters, removed, breaks = self.prepare_output()
+        self.status.setText("Exportando a Word…")
+        self.run(_write_docx, (self.book, chapters, out, removed, self.write_options(breaks)),
+                 lambda problems: self.saved(out, problems), report=True, busy="Exportando a Word…",
+                 partial=[convert.partial_path(out)])
+
+    def export_text(self, markdown=False):
+        """Exporta el libro actual a texto plano (.txt) o Markdown (.md)."""
+        if not self.book:
+            return
+        ext, label = (".md", "Markdown") if markdown else (".txt", "Texto plano")
+        chosen = filedialog.asksaveasfilename(filetypes=[(label, f"*{ext}")], initialdir=self.pdf.parent,
+                                              initialfile=f"{self.out_name()}{ext}")
+        if not chosen:
+            return
+        out = chosen if chosen.lower().endswith(ext) else chosen + ext
+        if not qtk.confirm_name(chosen, out):
+            return
+        if Path(out).resolve() == Path(self.pdf).resolve():
+            messagebox.showerror(f"Exportar {label}", "Ese es el archivo original: elige otro nombre.")
+            return
+        chapters, removed, breaks = self.prepare_output()
+        self.status.setText(f"Exportando a {label}…")
+        self.run(_write_text, (self.book, chapters, out, removed, self.write_options(breaks), markdown),
+                 lambda problems: self.saved(out, problems), report=True, busy=f"Exportando a {label}…",
+                 partial=[convert.partial_path(out)])
+
     def prepare_output(self):
         """Los datos de la ventana al libro y la revisión guardada antes de generar: (capítulos, quitados, separadores)."""
         for name in BOOK_FIELDS:
@@ -326,7 +407,7 @@ class FilesMixin:
         self.book.title = self.book.title or self.pdf.stem
         self.book.description = self.description
         if self.cover_choice and self.cover_choice[0] == "text":  # con el título y la serie de ahora
-            self.book.cover = convert.text_cover(self.book)
+            self.book.cover = convert.text_cover(self.book, style=self.cover_choice[1] or "Clásico")
         self.save_review()
         return _plan(self.book, self.rows())
 
@@ -356,7 +437,9 @@ class FilesMixin:
             return
         self.last_problems = list(problems)
         self.save_review()  # el panel de serie muestra los avisos del último EPUB
-        kind = "PDF" if str(out).lower().endswith(".pdf") else "EPUB"
+        low_out = str(out).lower()
+        kind = ("PDF" if low_out.endswith(".pdf") else "Word" if low_out.endswith(".docx")
+                else "Markdown" if low_out.endswith(".md") else "Texto" if low_out.endswith(".txt") else "EPUB")
         self.add_version(f"{kind} generado · {Path(out).name}", auto=True)  # lo publicado, para compararlo luego
         self.result_dialog(out, problems)
 
@@ -414,7 +497,10 @@ class FilesMixin:
         # Maximum + minimumSizeHint ancho 0: pegado al distintivo en títulos cortos y recortado con «…» en los largos
         name.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         suffix = path.suffix.lower()
-        kind = QLabel("EPUB" if suffix == ".epub" else "WORD" if suffix == ".docx" else "PDF")  # Maryoku 01: el PDF y su EPUB, no repetidos
+        tag = ("CARPETA" if path.is_dir() else "EPUB" if suffix == ".epub" else "WORD" if suffix == ".docx"
+               else "MD" if suffix in (".md", ".markdown") else "TXT" if suffix == ".txt"
+               else "HTML" if suffix in (".html", ".htm") else "PDF")
+        kind = QLabel(tag)  # Maryoku 01: el PDF y su EPUB, no repetidos
         kind.setStyleSheet(f"color: {colors['muted']}; border: 1px solid {colors['line']}; border-radius: 3px; "
                            "padding: 0 4px; font-size: 8pt;")
         kind.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)

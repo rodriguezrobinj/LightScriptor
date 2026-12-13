@@ -551,156 +551,16 @@ def _frames(page, drawings):
     return [b for b in boxes if b.height >= 20 and b.width * b.height < 0.85 * area]
 
 
-@dataclass
-class _TableRow:
-    cells: list[list[Row]]
-    box: tuple
-    backgrounds: tuple = ()
-
-    def signature(self):
-        return tuple(" ".join(r.text for r in cell) for cell in self.cells)
-
-
-@dataclass
-class _Table:
-    box: pymupdf.Rect
-    columns: tuple
-    rows: list[_TableRow]
-    head: bool
-    borders: tuple
-
-    def follows(self, previous, previous_height, height):
-        return (bool(self.columns) and previous.box.y1 >= (1 - BAND) * previous_height and self.box.y0 <= BAND * height
-                and len(self.columns) == len(previous.columns)
-                and all(abs(a - b) <= COLUMN_TOLERANCE for a, b in zip(self.columns, previous.columns)))
-
-    def blocks(self, page, first=True, repeated=False):
-        blocks = []
-        for i, row in enumerate(self.rows):
-            if i == 0 and repeated:
-                continue
-            head = first and i == 0 and self.head
-            options = list(self.borders)
-            if first and i == 0 and not head:
-                options.append(TABLE_NEW)
-            if any(row.backgrounds):
-                options.append("fondos-" + "-".join(c or "_" for c in row.backgrounds))
-            text = " | ".join("<br/>".join(r.html for r in cell).replace("|", "&#124;") for cell in row.cells)
-            blocks.append(Block("p", page, text, align=table_align(head, options), rect=row.box))
-        return blocks
-
-
-def _grid_edges(drawings):
-    """Separa bordes y fondos para pedir la malla y conservar su aspecto."""
-    horizontal, vertical, fills = [], [], []
-    for drawing in drawings:
-        stroke = "s" in drawing["type"]
-        fill = drawing.get("fill")
-        for kind, *points in drawing["items"]:
-            if kind == "re":
-                r = points[0]
-                if not r.width or not r.height:
-                    continue
-                if fill is not None:
-                    fills.append((r, fill))
-                for length, thickness, low, high, start, end, edges in (
-                    (r.width, r.height, r.y0, r.y1, r.x0, r.x1, horizontal),
-                    (r.height, r.width, r.x0, r.x1, r.y0, r.y1, vertical),
-                ):
-                    # Las tiras de Witch 1 forman bordes aunque el PDF las dibuje rellenas.
-                    if fill is not None and thickness <= 3 < length:
-                        edges.append(((low + high) / 2, start, end))
-                    elif stroke and min(length, thickness) > 3:
-                        edges.extend((p, start, end) for p in (low, high))
-            elif kind == "l" and stroke:
-                a, b = points
-                if abs(a.y - b.y) < 1 and abs(a.x - b.x) > 3:
-                    horizontal.append(((a.y + b.y) / 2, min(a.x, b.x), max(a.x, b.x)))
-                elif abs(a.x - b.x) < 1 and abs(a.y - b.y) > 3:
-                    vertical.append(((a.x + b.x) / 2, min(a.y, b.y), max(a.y, b.y)))
-    return horizontal, vertical, fills
-
-
-def _has_grid(horizontal, vertical):
-    # Tres ejes en cada sentido dejan sitio para 2 × 2. Las esquinas de un marco solo dan dos.
-    if len(horizontal) < 3 or len(vertical) < 3:
-        return False
-    by_y, by_x = collections.defaultdict(set), collections.defaultdict(set)
-    for y, x0, x1 in horizontal:
-        for x, y0, y1 in vertical:
-            if x0 - 3 <= x <= x1 + 3 and y0 - 3 <= y <= y1 + 3:
-                by_y[round(y)].add(round(x))
-                by_x[round(x)].add(round(y))
-    def three_tracks(positions):
-        if len(positions) < 3:
-            return False
-        low, high = min(positions), max(positions)
-        # La doble línea de Witch 1 sigue siendo un único borde al juntar trazos a 3 pt.
-        return any(low + 3 < p < high - 3 for p in positions)
-
-    return (three_tracks([y for y, xs in by_y.items() if three_tracks(xs)])
-            and three_tracks([x for x, ys in by_x.items() if three_tracks(ys)]))
-
-
-def _cell_grid_boxes(fills):
-    """Encuentra fondos contiguos en 2 × 2. Las bandas de Re Zero y World Project quedan fuera."""
-    bands = collections.defaultdict(list)
-    for box, color in fills:
-        if min(box.width, box.height) > 3:
-            bands[round(box.y0), round(box.y1)].append((box, color))
-    pairs = collections.defaultdict(list)
-    for band in bands.values():
-        band.sort(key=lambda pair: pair[0].x0)
-        for (a, ca), (b, cb) in zip(band, band[1:]):
-            if abs(a.x1 - b.x0) <= 3:
-                pairs[round(a.x0), round(a.x1), round(b.x1)].append((a, b, ca != (1, 1, 1) or cb != (1, 1, 1)))
-    boxes = set()
-    for stack in pairs.values():
-        stack.sort(key=lambda pair: pair[0].y0)
-        start = 0
-        for end, following in enumerate([*stack[1:], None], 1):
-            if following is not None and abs(stack[end - 1][0].y1 - following[0].y0) <= 3:
-                continue
-            group = stack[start:end]
-            if len(group) >= 2 and any(colored for _, _, colored in group):
-                boxes.update(tuple(box) for a, b, _ in group for box in (a, b))
-            start = end
-    return sorted(boxes)
-
-
-def _table_borders(box, horizontal, vertical):
-    def strokes(edges, low, high, start, end):
-        return [p for p, a, b in edges if low - 3 <= p <= high + 3 and a < end and b > start]
-
-    ys = strokes(horizontal, box.y0, box.y1, box.x0, box.x1)
-    xs = strokes(vertical, box.x0, box.x1, box.y0, box.y1)
-    return tuple(option for positions, low, high, before, after, inside in (
-        (ys, box.y0, box.y1, "sin-arriba", "sin-abajo", "sin-horizontales"),
-        (xs, box.x0, box.x1, "sin-izquierda", "sin-derecha", "sin-verticales"),
-    ) for option, present in (
-        (before, any(abs(p - low) <= 3 for p in positions)), (after, any(abs(p - high) <= 3 for p in positions)),
-        (inside, any(low + 3 < p < high - 3 for p in positions)),
-    ) if not present)
-
-
-def _cell_background(box, fills, table):
-    for rect, rgb in reversed(fills):
-        if not rect.contains(table) and abs(rect & box) >= abs(box) * 0.9:
-            color = "".join(f"{round(c * 255):02x}" for c in rgb)
-            return color if color != "ffffff" else None
-    return None
-
-
-def _table_header(rows):
-    first, *rest = rows
-    filled = [cell for cell in first.cells if cell]
-    bold = len(filled) >= 2 and all(r.bold for cell in filled for r in cell)
-    body_bold = all(r.bold for row in rest for cell in row.cells for r in cell)
-    # Una primera fila sin fondo sobre filas sombreadas (totales) no es cabecera
-    shaded = (None not in first.backgrounds and len(set(first.backgrounds)) == 1
-              and all(row.backgrounds != first.backgrounds for row in rest))
-    return bold and not body_bold or shaded
-
+from .pdf_tables import (
+    _Table,
+    _TableRow,
+    _cell_background,
+    _cell_grid_boxes,
+    _grid_edges,
+    _has_grid,
+    _table_borders,
+    _table_header,
+)
 
 def _grid_tables(page, drawings, rows):
     """Solo pide a MuPDF las mallas que pueden encerrar más de una fila y columna."""
@@ -771,155 +631,17 @@ def _borderless_tables(rows, fragments, width, body, frames):
     return tables, consumed
 
 
-# Símbolos que algunas novelas meten como imagen diminuta en el texto, y su dibujo en la fuente de símbolos de Windows
-GLYPHS = "■□◆◇●○♥♡★☆♪♫➔→▶▲△▼▽✓✗※"
-SYMBOLS_TTF = Path(os.environ.get("WINDIR") or r"C:\Windows") / "Fonts" / "seguisym.ttf"
-
-def _shape(pix):
-    """(silueta rellena en cuadrícula de 24x24, tinta/silueta, ancho/alto) del dibujo de pix recortado a su tinta;
-    None sin tinta. La silueta rellena compara la forma aunque el trazo sea fino; la proporción de tinta distingue
-    ♡ de ♥ y ◇ de ◆."""
-    w, h, data, stride = pix.width, pix.height, pix.samples, pix.stride
-    ink = [[data[y * stride + x] < 128 for x in range(w)] for y in range(h)]
-    ys = [y for y in range(h) if any(ink[y])]
-    if not ys:
-        return None
-    xs = [x for x in range(w) if any(ink[y][x] for y in ys)]
-    y0, y1, x0, x1 = ys[0], ys[-1] + 1, xs[0], xs[-1] + 1
-    w, h = x1 - x0, y1 - y0
-    # Una celda tiene tinta si la tiene cualquier punto suyo: tomar uno solo abría huecos en un trazo fino (♡)
-    grid = [[any(ink[y][x] for y in range(y0 + h * j // 24, max(y0 + h * (j + 1) // 24, y0 + h * j // 24 + 1))
-                 for x in range(x0 + w * i // 24, max(x0 + w * (i + 1) // 24, x0 + w * i // 24 + 1)))
-             for i in range(24)] for j in range(24)]
-    outside, todo = set(), [(i, j) for i in range(24) for j in (0, 23)] + [(i, j) for j in range(24) for i in (0, 23)]
-    while todo:  # lo que se alcanza desde el borde sin cruzar tinta es fuera; el resto, la silueta
-        i, j = todo.pop()
-        if 0 <= i < 24 and 0 <= j < 24 and (i, j) not in outside and not grid[j][i]:
-            outside.add((i, j))
-            todo += [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)]
-    filled = tuple((i, j) not in outside for j in range(24) for i in range(24))
-    return filled, sum(map(sum, grid)) / max(1, sum(filled)), w / h
-
-
-@functools.cache
-def _glyph_shapes():
-    """{símbolo: _shape} de GLYPHS; vacío sin la fuente de símbolos (entonces la imagen se pierde, como antes)."""
-    if not SYMBOLS_TTF.is_file():
-        return {}
-    doc, out = pymupdf.open(), {}
-    for ch in GLYPHS:
-        page = doc.new_page(width=100, height=100)
-        page.insert_font(fontname="sym", fontfile=str(SYMBOLS_TTF))
-        page.insert_text((14, 76), ch, fontsize=64, fontname="sym")
-        shape = _shape(page.get_pixmap(colorspace=pymupdf.csGRAY))
-        if shape:
-            out[ch] = shape
-    return out
-
-
-def _glyph(page, box):
-    """El símbolo que dibuja una imagen diminuta del texto (Witch 1: ♡, ♥, ♪, ◇, ➔, viñetas ■ ◆), o "" si no se
-    parece a ninguno."""
-    zoom = 48 / max(1, box.height)
-    pix = page.get_pixmap(clip=box, matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csGRAY)
-    return _classify(pix.width, pix.height, pix.stride, pix.samples)
-
-
-@functools.lru_cache(maxsize=256)  # el mismo ♡ sale decenas de veces en un tomo: se mira una vez
-def _classify(width, height, stride, samples):
-    """_glyph de un dibujo ya pasado a gris."""
-    shapes = _glyph_shapes()
-    found = _shape(type("Pix", (), {"width": width, "height": height, "stride": stride, "samples": samples}))
-    if not shapes or not found:
-        return ""
-    filled, density, ratio = found
-
-    def score(shape):
-        other, other_density, other_ratio = shape
-        overlap = sum(a and b for a, b in zip(filled, other)) / max(1, sum(a or b for a, b in zip(filled, other)))
-        return (overlap - abs(density - other_density)
-                - (0.3 if abs(ratio - other_ratio) > 0.4 * max(ratio, other_ratio) else 0))
-
-    best = max(shapes, key=lambda ch: score(shapes[ch]))
-    return best if score(shapes[best]) >= 0.55 else ""
-
-
-def _icon(page, box):
-    """<img> de ICON con el dibujo de box sin el papel: lo blanco queda transparente y el color, el mismo sobre
-    blanco. Un icono que no se reconoce se ve como en el PDF en vez de perderse."""
-    zoom = 48 / max(1, box.height)
-    pix = page.get_pixmap(clip=box, matrix=pymupdf.Matrix(zoom, zoom), colorspace=pymupdf.csRGB, alpha=False)
-    rgb, out = pix.samples, bytearray()
-    for i in range(0, len(rgb), 3):
-        px = rgb[i:i + 3]
-        a = 255 - min(px)
-        out += bytes(255 - (255 - c) * 255 // a if a else 255 for c in px) + bytes([a])
-    png = pymupdf.Pixmap(pymupdf.csRGB, pix.width, pix.height, bytes(out), True).tobytes("png")
-    return f'<img class="icono" src="data:image/png;base64,{base64.b64encode(png).decode()}" alt=""/>'
-
-
-def _split_span(page, span, x):
-    """span partido en x, donde un símbolo en imagen va dentro de su texto («find! ♪”»); None si no se puede. Las
-    letras salen de rawdict con las mismas opciones que _rows (con recorte, MuPDF añadía una letra de más)."""
-    flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES
-    chars = next((t["chars"] for block in page.get_text("rawdict", flags=flags)["blocks"]
-                  for line in block.get("lines", []) for t in line["spans"]
-                  if abs(t["origin"][1] - span["origin"][1]) <= 1 and abs(t["bbox"][0] - span["bbox"][0]) <= 1), [])
-    chars = [c for c in chars if (c["bbox"][0] + c["bbox"][2]) / 2 <= span["bbox"][2] + 1]  # ya partido: solo lo suyo
-    k = sum((c["bbox"][0] + c["bbox"][2]) / 2 < x for c in chars)
-    end = k
-    while end and not chars[end - 1]["c"].strip():  # la mitad izquierda acaba en su última letra
-        end -= 1
-    while k < len(chars) and not chars[k]["c"].strip():  # el hueco de las imágenes: la otra mitad empieza tras él
-        k += 1
-    if not (end and k < len(chars)):
-        return None
-    text = "".join(c["c"] for c in chars)
-    return ({**span, "text": text[:end], "bbox": (*span["bbox"][:2], chars[end - 1]["bbox"][2], span["bbox"][3])},
-            {**span, "text": text[k:], "origin": (chars[k]["origin"][0], span["origin"][1]),
-             "bbox": (chars[k]["bbox"][0], *span["bbox"][1:])})
-
-
-def _inline_glyphs(page, spans, infos=None):
-    """Añade a spans los símbolos en imagen de una línea de texto: sin ellos «Margrave! ♡» perdía el ♡. Una imagen
-    el doble de ancha que alta lleva dos (Witch 1: «♥♥»); dentro del texto de un span, lo parte.
-    infos: page.get_image_info(), que _image_info vuelve a usar."""
-    for info in page.get_image_info() if infos is None else infos:
-        box = pymupdf.Rect(info["bbox"])
-        if not (3 <= box.width <= 40 and 3 <= box.height <= 20):
-            continue
-        middle = (box.y0 + box.y1) / 2
-
-        def away(t):
-            return 0 if t["bbox"][0] <= box.x0 <= t["bbox"][2] else min(abs(box.x0 - t["bbox"][2]),
-                                                                         abs(t["bbox"][0] - box.x1))
-
-        near = [t for t in spans if t["bbox"][1] - 2 <= middle <= t["bbox"][3] + 2 and away(t) < 3 * t["size"]]
-        if not near:
-            continue
-        line = min(near, key=away)
-        words = " ".join(t["text"] for t in spans if abs(t["origin"][1] - line["origin"][1]) <= 2)
-        if re.fullmatch(r"[\d\s.|·–—-]*", words):  # Kage 5: el adorno del número de página no es texto
-            continue
-        text = _glyph(page, box)
-        if not text and box.width >= 1.6 * box.height:  # no es un símbolo ancho (➔): varios seguidos («♥♥»)
-            n = round(box.width / box.height)
-            text = "".join(_glyph(page, pymupdf.Rect(box.x0 + box.width * j / n, box.y0,
-                                                     box.x0 + box.width * (j + 1) / n, box.y1)) for j in range(n))
-        # Nageki 1, pág. 9: con Cambria el bbox de la línea sube dos letras sobre su base y abarcaba el adorno-separador
-        # de encima; un icono va a la altura de las letras de su línea
-        if not text and not line["origin"][1] - 1.2 * line["size"] <= middle <= line["origin"][1] + 0.3 * line["size"]:
-            continue
-        icon = "" if text else _icon(page, box)
-        if line["bbox"][0] + 1 < box.x0 and box.x1 < line["bbox"][2] - 1:
-            halves = _split_span(page, line, box.x0)
-            if halves:
-                spans.remove(line)
-                spans += halves
-        # Sin negrita ni cursiva: el símbolo no parte la etiqueta de su línea («■ <b>Lorna</b>»)
-        spans.append({**line, "text": text, "bbox": tuple(box), "origin": (box.x0, line["origin"][1]), "flags": 0,
-                      "font": "glyph", "icon": icon})
-
+from .pdf_glyphs import (
+    GLYPHS,
+    SYMBOLS_TTF,
+    _classify,
+    _glyph,
+    _glyph_shapes,
+    _icon,
+    _inline_glyphs,
+    _shape,
+    _split_span,
+)
 
 def _image_info(page, digests, infos=None):
     """Imágenes dibujadas en la página, con su xref y el bbox en coordenadas de la página girada.

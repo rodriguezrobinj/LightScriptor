@@ -19,6 +19,7 @@ from lnc.ventana.rows import ON
 from pathlib import Path
 from .constants import BLOCK_TOOLS, FONT_CHOICES, INHERITED, KIND_TAG, MORE_FIELDS
 from .paths import _font_file, _stored_image
+from .review_migrate import build_anchors, migrate_by_anchors
 
 
 def _swap_image(book, k, data):
@@ -37,8 +38,16 @@ def _grammar_path(pdf):
 
 
 def _fingerprint(pdf):
-    """Tamaño, fecha y resumen del final del PDF (su índice y su /ID): si cambian el tamaño o el resumen, la
-    revisión guardada es de otro PDF y no se usa. La fecha no cuenta: OneDrive la cambia al sincronizar."""
+    """Tamaño, fecha y resumen del final del archivo (o de los capítulos si es carpeta): si cambian el tamaño o el
+    resumen, la revisión guardada es de otro libro y no se usa. La fecha no cuenta: OneDrive la cambia."""
+    p = Path(pdf)
+    if p.is_dir():
+        digest, total = hashlib.sha1(), 0
+        for f in sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in convert.TEXT_EXTS):
+            sz = f.stat().st_size
+            total += sz
+            digest.update(f"{f.name}:{sz}\0".encode("utf-8"))
+        return [total, p.stat().st_mtime_ns, digest.hexdigest()]
     with open(pdf, "rb") as f:
         size = os.fstat(f.fileno()).st_size
         f.seek(max(0, size - 65536))
@@ -156,18 +165,18 @@ def _migrate_dropped(state, book):
 
 
 def _review_for(pdf, book):
-    """La revisión guardada de pdf para este análisis: la suya o, si se hizo con la página del grupo como texto o
-    con los títulos de solo ilustraciones, trasladada (_migrate_review, _migrate_dropped). None si no hay o es de
-    otro análisis."""
+    """La revisión guardada de pdf para este análisis: la suya o, si cambió el análisis (página del grupo,
+    títulos de solo ilustraciones o cambio general de bloques), trasladada. None si no hay o no encaja."""
     state = _read_review(pdf, len(book.blocks))
     if book.origin and state and not state.get("faithful"):  # de cuando un EPUB se leía como PDF: no casa
         return None
-    if state or not (book.credit_pages or book.dropped_titles):
+    if state:
         return state
     old = _read_review(pdf)
-    if not old:
+    if not old or (book.origin and not old.get("faithful")):
         return None
-    return (_migrate_review(old, book) if book.credit_pages else None) or _migrate_dropped(old, book)
+    migrated = (_migrate_review(old, book) if book.credit_pages else None) or _migrate_dropped(old, book)
+    return migrated or migrate_by_anchors(old, book)
 
 
 def _fit_review(pdf, book):
@@ -452,6 +461,10 @@ class ReviewMixin:
                      css_overrides=(self.text_editor.saved_css_overrides() if self.text_editor
                                     else dict(getattr(self.book, "css_overrides", None) or {})),
                      faithful=bool(getattr(self.book, "origin", "")))  # revisión del EPUB leído por su HTML
+        raw_pristine = getattr(self, "pristine", None)
+        pristine = raw_pristine[0] if isinstance(raw_pristine, (tuple, list)) and raw_pristine else ()
+        state["anchors"] = build_anchors(self.book, pristine, state["rows"], self.edits, self.editor_at,
+                                         cache=self.anchor_cache)
         return state
 
     def save_review(self):
@@ -511,7 +524,8 @@ class ReviewMixin:
 
     def load_review(self, state=None):
         """Recupera la revisión guardada de este PDF, o la de una versión (state). False si no hay o si el PDF
-        cambió desde entonces."""
+        cambió desde entonces; "moved" si se trasladó desde otro análisis (sus cambios pueden haber caído en otro
+        sitio: la ventana lo dice)."""
         moved, from_disk = False, state is None
         if state is None:
             state = _review_for(self.pdf, self.book) if self.pdf else None
@@ -568,7 +582,7 @@ class ReviewMixin:
             except Exception:
                 pass  # la imagen de portada ya no existe: se queda la del PDF
         self.update_quality()  # sin los avisos ignorados
-        return True
+        return "moved" if moved else True
 
     def add_version(self, name, auto=False):
         """Guarda lo de ahora como versión. Una automática igual que la última (sin contar los avisos) no se repite.

@@ -67,6 +67,7 @@ class SettingsMixin:
         self.dark_var.set(self.settings.get("dark") is True)
         chosen = self.settings.get("theme")
         self.theme_var.set(chosen if chosen in theme.CHOICES else "Sistema")
+        convert.set_dictionary(self.settings.get("spell_dict", ""))
         self.fill_recent()
 
     def option_choices(self):
@@ -110,6 +111,7 @@ class SettingsMixin:
         look = (self.settings.get("accent"), self.settings.get("ui_font"))
         report = (self.settings.get("quality_off"), self.settings.get("quality_levels"))
         self.settings.update({key: values[key] for key in APP_DEFAULTS})
+        convert.set_dictionary(self.settings.get("spell_dict", ""))
         if values.get("words") is not None and self.book:
             self.words = list(values["words"])
         if look != (values["accent"], values["ui_font"]):

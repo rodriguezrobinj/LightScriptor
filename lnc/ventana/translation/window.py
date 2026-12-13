@@ -344,8 +344,13 @@ def show(owner):
     def count():
         todo = [rows[i][2] for i in table.get_children() if table.set(i, "state") == "Pendiente"]
         letters = f"{sum(map(len, todo)):,}".replace(",", ".")
+        est = ""
+        info = translate.ENGINES.get(engine.currentText(), {})
+        if todo and info.get("kind") in translate.AI:
+            est_summary = translate.estimate_cost(todo, model.currentText().strip())["summary"]
+            est = f" · {est_summary}" if est_summary else ""
         status.setText(f"{convert.counted(len(todo), 'párrafo pendiente', 'párrafos pendientes')} de {len(rows)} · "
-                       f"{letters} caracteres por traducir")
+                       f"{letters} caracteres por traducir{est}")
         apply_btn.setEnabled(bool(done) and work["thread"] is None)
         states = collections.Counter(item.text(2) for item in table.rows.values())
         for key, chip in chips.items():
@@ -535,8 +540,9 @@ def show(owner):
         keep()
         remember()
         stop_spell()
-        if work["thread"]:  # a mitad de lote: se oculta, lo termina, lo guarda y luego se cierra (poll)
+        if work["thread"]:  # a mitad de lote: corta en vuelo, guarda lo recibido y cierra (poll)
             work["stop"].set()
+            translate.abort_requests(work["stop"])
             work["closing"] = True
             run_btn.setEnabled(False)
             run_btn.setText("Pausando…")

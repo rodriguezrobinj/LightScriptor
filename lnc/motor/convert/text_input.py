@@ -1,0 +1,375 @@
+"""Lectura de texto plano (.txt), Markdown (.md), HTML (.html) y carpetas de capítulos como libros editables."""
+
+import html
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+
+from .images import load_cover
+from .markup import SCENE_BREAK
+from .model import Block, Book, BookError, _series_volume
+
+TEXT_EXTS = (".txt", ".md", ".markdown", ".html", ".htm")
+
+_CHAPTER_LINE = re.compile(
+    r"^(?:cap[ií]tulo|chapter|pr[oó]logo|prologue|ep[ií]logo|epilogue|interludio|interlude|"
+    r"parte|part|acto|act|ep[ií]grafe|palabras del autor|afterword|extra|historia extra)\b.*",
+    re.I,
+)
+_MD_HEADING = re.compile(r"^(#{1,4})\s+(.+?)\s*#*$")
+_MD_RULE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
+_MD_IMAGE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$")
+_MD_BOLD_ITALIC = re.compile(r"\*\*\*([^*]+?)\*\*\*")
+_MD_BOLD = re.compile(r"\*\*([^*]+?)\*\*|__([^_]+?)__")
+_MD_ITALIC = re.compile(r"(?<!\*)\*([^*]+?)\*(?!\*)|(?<!\w)_([^_]+?)_(?!\w)")
+_NATURAL = re.compile(r"(\d+)")
+
+
+def _natural_key(path):
+    return [int(p) if p.isdigit() else p.casefold() for p in _NATURAL.split(path.stem)]
+
+
+def _read_decoded(path):
+    raw = Path(path).read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
+def _md_inline(text):
+    """Convierte énfasis Markdown sencillo (**negrita**, *cursiva*) a HTML escapado de LightScriptor."""
+    escaped = html.escape(text, quote=False)
+    escaped = _MD_BOLD_ITALIC.sub(r"<b><i>\1</i></b>", escaped)
+    escaped = _MD_BOLD.sub(lambda m: f"<b>{m.group(1) or m.group(2)}</b>", escaped)
+    escaped = _MD_ITALIC.sub(lambda m: f"<i>{m.group(1) or m.group(2)}</i>", escaped)
+    return escaped
+
+
+def _parse_frontmatter(text):
+    """Extrae metadatos YAML simples al principio de un .md (--- ... ---) y devuelve (meta, resto)."""
+    if not text.startswith("---"):
+        return {}, text
+    lines = text.splitlines()
+    if lines[0].strip() != "---":
+        return {}, text
+    end = next((i for i in range(1, min(len(lines), 40)) if lines[i].strip() == "---"), None)
+    if end is None:
+        return {}, text
+    meta = {}
+    for line in lines[1:end]:
+        if ":" in line:
+            k, v = line.split(":", 1)
+            k, v = k.strip().lower(), v.strip().strip("\"'")
+            if k and v:
+                meta[k] = v
+    return meta, "\n".join(lines[end + 1:])
+
+
+def _try_image(base_dir, ref):
+    target = (Path(base_dir) / ref.strip()).resolve()
+    try:
+        target.relative_to(Path(base_dir).resolve())
+    except ValueError:
+        return b""
+    if not target.is_file():
+        return b""
+    try:
+        return load_cover(target)
+    except Exception:
+        return b""
+
+
+def _blocks_from_markdown(text, base_dir, page_start=1):
+    blocks, candidates, page = [], [], page_start
+    buf = []
+
+    def flush():
+        if not buf:
+            return
+        joined = " ".join(s.strip() for s in buf if s.strip())
+        buf.clear()
+        if joined:
+            blocks.append(Block("p", page, _md_inline(joined)))
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            flush()
+            continue
+        m_img = _MD_IMAGE.match(line)
+        if m_img:
+            flush()
+            data = _try_image(base_dir, m_img.group(2))
+            if data:
+                blocks.append(Block("image", page, image=data))
+                page += 1
+                continue
+        m_head = _MD_HEADING.match(line)
+        if m_head:
+            flush()
+            level, title = len(m_head.group(1)), m_head.group(2).strip()
+            idx = len(blocks)
+            opening = f"<h{level}>" if level >= 2 else ""
+            blocks.append(Block("heading", page, _md_inline(title), opening=opening))
+            if level == 1:
+                candidates.append(idx)
+            page += 1
+            continue
+        if _MD_RULE.match(line) or SCENE_BREAK.match(line):
+            flush()
+            blocks.append(Block("break", page))
+            continue
+        if line.startswith(">"):
+            flush()
+            quoted = line.lstrip(">").strip()
+            if quoted:
+                blocks.append(Block("p", page, _md_inline(quoted), opening='<p class="cita">'))
+            continue
+        buf.append(line)
+    flush()
+    return blocks, candidates, page
+
+
+def _blocks_from_txt(text, page_start=1):
+    blocks, candidates, page = [], [], page_start
+    chunks = re.split(r"\n\s*\n+", text.strip())
+    for chunk in chunks:
+        lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        if len(lines) == 1:
+            one = lines[0]
+            if SCENE_BREAK.match(one) or _MD_RULE.match(one):
+                blocks.append(Block("break", page))
+                continue
+            m_head = _MD_HEADING.match(one)
+            if m_head:
+                idx = len(blocks)
+                blocks.append(Block("heading", page, html.escape(m_head.group(2).strip(), quote=False)))
+                if len(m_head.group(1)) == 1:
+                    candidates.append(idx)
+                page += 1
+                continue
+            if len(one) <= 100 and _CHAPTER_LINE.match(one):
+                idx = len(blocks)
+                blocks.append(Block("heading", page, html.escape(one, quote=False)))
+                candidates.append(idx)
+                page += 1
+                continue
+            blocks.append(Block("p", page, html.escape(one, quote=False)))
+        else:
+            # Si hay múltiples líneas sin línea en blanco, cada línea que parece párrafo entero va separada
+            for ln in lines:
+                if SCENE_BREAK.match(ln) or _MD_RULE.match(ln):
+                    blocks.append(Block("break", page))
+                elif len(ln) <= 100 and _CHAPTER_LINE.match(ln):
+                    idx = len(blocks)
+                    blocks.append(Block("heading", page, html.escape(ln, quote=False)))
+                    candidates.append(idx)
+                    page += 1
+                else:
+                    blocks.append(Block("p", page, html.escape(ln, quote=False)))
+    return blocks, candidates, page
+
+
+class _HtmlBookParser(HTMLParser):
+    def __init__(self, base_dir, page_start=1):
+        super().__init__(convert_charrefs=True)
+        self.base_dir = base_dir
+        self.page = page_start
+        self.title = ""
+        self.blocks = []
+        self.candidates = []
+        self._in_title = False
+        self._skip = 0
+        self._tag = ""
+        self._buf = []
+        self._inline = []
+
+    def _flush(self):
+        text = "".join(self._buf).strip()
+        self._buf.clear()
+        if not text:
+            return
+        if self._tag in ("h1", "h2", "h3", "h4"):
+            idx = len(self.blocks)
+            opening = f"<{self._tag}>" if self._tag != "h1" else ""
+            self.blocks.append(Block("heading", self.page, text, opening=opening))
+            if self._tag in ("h1", "h2"):
+                self.candidates.append(idx)
+            self.page += 1
+        else:
+            opening = '<p class="cita">' if self._tag == "blockquote" else ""
+            self.blocks.append(Block("p", self.page, text, opening=opening))
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        if tag in ("script", "style", "head"):
+            self._skip += 1
+            if tag == "head":
+                return
+        if tag == "title":
+            self._in_title = True
+            return
+        if self._skip and tag != "title":
+            return
+        if tag in ("h1", "h2", "h3", "h4", "p", "blockquote", "li", "div"):
+            if self._buf:
+                self._flush()
+            self._tag = tag
+        elif tag == "hr":
+            self._flush()
+            self.blocks.append(Block("break", self.page))
+        elif tag == "br" and self._buf:
+            self._buf.append("<br/>")
+        elif tag in ("i", "em"):
+            self._inline.append("i")
+            self._buf.append("<i>")
+        elif tag in ("b", "strong"):
+            self._inline.append("b")
+            self._buf.append("<b>")
+        elif tag == "img":
+            self._flush()
+            src = dict(attrs).get("src") or ""
+            if src:
+                data = _try_image(self.base_dir, src)
+                if data:
+                    self.blocks.append(Block("image", self.page, image=data))
+                    self.page += 1
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag == "title":
+            self._in_title = False
+            return
+        if tag in ("script", "style", "head"):
+            self._skip = max(0, self._skip - 1)
+            return
+        if self._skip:
+            return
+        if tag in ("i", "em") and self._inline and self._inline[-1] == "i":
+            self._inline.pop()
+            self._buf.append("</i>")
+        elif tag in ("b", "strong") and self._inline and self._inline[-1] == "b":
+            self._inline.pop()
+            self._buf.append("</b>")
+        elif tag in ("h1", "h2", "h3", "h4", "p", "blockquote", "li", "div"):
+            self._flush()
+            self._tag = ""
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+            return
+        if self._skip:
+            return
+        clean = " ".join(data.split())
+        if clean:
+            if self._buf and not self._buf[-1].endswith((" ", ">", "/")):
+                self._buf.append(" ")
+            self._buf.append(html.escape(clean, quote=False))
+
+
+def _read_single(path, page_start=1):
+    path = Path(path)
+    raw = _read_decoded(path)
+    suffix = path.suffix.lower()
+    meta = {}
+    if suffix in (".md", ".markdown"):
+        meta, body = _parse_frontmatter(raw)
+        blocks, candidates, page = _blocks_from_markdown(body, path.parent, page_start)
+    elif suffix in (".html", ".htm"):
+        parser = _HtmlBookParser(path.parent, page_start)
+        parser.feed(raw)
+        parser._flush()
+        blocks, candidates, page = parser.blocks, parser.candidates, parser.page
+        if parser.title.strip():
+            meta["title"] = parser.title.strip()
+    else:
+        blocks, candidates, page = _blocks_from_txt(raw, page_start)
+    return meta, blocks, candidates, page
+
+
+def read_text(path, progress=None):
+    """Lee un archivo .txt, .md, .html o una carpeta de capítulos y devuelve un Book."""
+    p = Path(path)
+    if not p.exists():
+        raise BookError(f"No se encuentra «{p.name}».")
+    if p.is_dir():
+        files = sorted((f for f in p.iterdir() if f.is_file() and f.suffix.lower() in TEXT_EXTS), key=_natural_key)
+        if not files:
+            raise BookError("La carpeta no contiene archivos .txt, .md ni .html.")
+        blocks, candidates, meta, page = [], [], {}, 1
+        for n, f in enumerate(files):
+            m, b_list, c_list, page = _read_single(f, page)
+            if not meta and m:
+                meta = m
+            offset = len(blocks)
+            if not c_list and (not b_list or b_list[0].kind != "heading"):
+                blocks.append(Block("heading", page, html.escape(f.stem, quote=False)))
+                candidates.append(offset)
+                offset += 1
+                page += 1
+            blocks.extend(b_list)
+            candidates.extend(c + offset for c in c_list)
+            if progress:
+                progress(n + 1, len(files))
+        stem = p.name
+    else:
+        meta, blocks, candidates, _ = _read_single(p, 1)
+        if progress:
+            progress(1, 1)
+        stem = p.stem
+    if not blocks:
+        raise BookError(f"«{p.name}» no contiene texto para convertir.")
+    if not candidates:
+        first_h = next((i for i, b in enumerate(blocks) if b.kind == "heading"), None)
+        if first_h is not None:
+            candidates = [first_h]
+    series, volume = _series_volume(stem, meta.get("title", ""))
+    title = meta.get("title") or stem
+    cover = b""
+    if blocks and blocks[0].kind == "image" and blocks[0].image:
+        cover = blocks[0].image
+    return Book(
+        title=title,
+        author=meta.get("author", ""),
+        cover=cover,
+        blocks=blocks,
+        candidates=candidates,
+        series=meta.get("series") or series,
+        volume=meta.get("volume") or volume,
+        translator=meta.get("translator", ""),
+        publisher=meta.get("publisher", ""),
+        description=meta.get("description", ""),
+    )
+
+
+def new_blank_book(title="Libro nuevo", author="", chapters=("Prólogo", "Capítulo 1")):
+    """Crea un Book en blanco con capítulos iniciales listo para editar desde cero."""
+    blocks, candidates = [], []
+    for n, name in enumerate(chapters, 1):
+        candidates.append(len(blocks))
+        blocks.append(Block("heading", n, html.escape(name, quote=False)))
+        blocks.append(Block("p", n, "Escribe aquí el texto del capítulo."))
+    return Book(title=title, author=author, cover=b"", blocks=blocks, candidates=candidates)
+
+
+def create_blank_file(path, title="Libro nuevo", author="", chapters=("Prólogo", "Capítulo 1")):
+    """Escribe un archivo Markdown inicial para crear un libro desde cero con soporte completo de revisiones."""
+    p = Path(path)
+    lines = ["---", f"title: {title}"]
+    if author:
+        lines.append(f"author: {author}")
+    lines.append("---")
+    lines.append("")
+    for name in chapters:
+        lines.append(f"# {name}")
+        lines.append("")
+        lines.append("Escribe aquí el texto del capítulo.")
+        lines.append("")
+    p.write_text("\n".join(lines), encoding="utf-8")
+    return p

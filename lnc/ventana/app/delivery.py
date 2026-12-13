@@ -167,14 +167,19 @@ class DeliveryMixin:
         su carpeta, copiarlo al lector o enviarlo al Kindle. Un solo diálogo (antes eran dos seguidos).
         of_book=False (recopilatorio, carpeta): no es el libro abierto, así que no lleva su informe de calidad."""
         problems = list(problems or ())
-        is_pdf = str(out).lower().endswith(".pdf")
+        low_out = str(out).lower()
+        is_pdf = low_out.endswith(".pdf")
+        is_epub = low_out.endswith(".epub")
         path = Path(out)
         full = str(path)  # el diálogo de guardar la da con «/»: en Windows, como en el Explorador
-        is_file, kindle = path.is_file(), self.profile_var.get() == "Kindle" and not is_pdf
-        win, column = self.dialog("PDF listo" if is_pdf else "EPUB guardado con avisos" if problems else "EPUB listo")
+        is_file, kindle = path.is_file(), self.profile_var.get() == "Kindle" and is_epub
+        win_title = ("PDF listo" if is_pdf else "Archivo exportado" if not is_epub
+                     else "EPUB guardado con avisos" if problems else "EPUB listo")
+        win, column = self.dialog(win_title)
         win.setMinimumWidth(theme.DIALOG["s"][0])
         # check_epub solo dice si el EPUB abre bien: «Revisado: sin problemas» se leía como «el libro está bien»
-        heading = _label("PDF maquetado." if is_pdf else "La revisión encontró avisos" if problems
+        heading = _label("PDF maquetado." if is_pdf else "Archivo exportado." if not is_epub
+                         else "La revisión encontró avisos" if problems
                          else "EPUB válido: los lectores lo abrirán." if is_file else "Conversión terminada.",
                          "warn" if problems else "title")
         column.addWidget(heading)
@@ -191,7 +196,7 @@ class DeliveryMixin:
         info.setToolTip(full)
         info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         column.addWidget(info)
-        if is_file and not is_pdf and not problems and of_book and self.book:
+        if is_file and is_epub and not problems and of_book and self.book:
             # Lo pendiente del libro, con el texto de la barra de abajo y una vía directa al informe
             quality = _quality_summary([i for i in self.quality_report() if _issue_key(i) not in self.ignored])
             if quality:
@@ -204,7 +209,7 @@ class DeliveryMixin:
             column.addWidget(found)
         # Accesibilidad aparte: el libro abre igual, son avisos para lectores de pantalla (alt, lang, role)
         try:
-            access = convert.check_accessibility(out) if is_file and not is_pdf else []
+            access = convert.check_accessibility(out) if is_file and is_epub else []
         except (zipfile.BadZipFile, OSError):
             access = []  # lo que no es un zip ya lo dice check_epub en «problems»
         if access:
@@ -219,10 +224,10 @@ class DeliveryMixin:
             column.addWidget(listing)
         left, right = [], []
         if is_file:
-            right.append(_button("Abrir PDF" if is_pdf else "Abrir EPUB", lambda: self.open_external(out, win),
-                                 "primary"))
+            open_lbl = "Abrir PDF" if is_pdf else "Abrir EPUB" if is_epub else "Abrir archivo"
+            right.append(_button(open_lbl, lambda: self.open_external(out, win), "primary"))
         left.append(_button("Abrir carpeta", lambda: self.open_external(out, win, folder=True)))
-        if is_file:
+        if is_file and (is_epub or is_pdf):
             left.append(_button("Enviar al móvil…", lambda: self.send_to_phone(out)))
             for root, label in _drives():
                 if _reader_kind(root) == "kindle" and not is_pdf:  # el Kindle no lee EPUB por USB: Send to Kindle

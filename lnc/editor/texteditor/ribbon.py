@@ -658,7 +658,7 @@ class RibbonMixin:
                             ("80 % centrada", 80, "pos-centro"),
                             ("60 % centrada", 60, "pos-centro"),
                             ("80 % a la derecha", 80, "pos-derecha")):
-            layout_menu.addAction(label, lambda w=w, p=p: self.on_sheet(lambda: self.sheet.set_table_layout(w, p)))
+            layout_menu.addAction(label, lambda w=w, p=p: self.on_sheet(lambda w=w, p=p: self.sheet.set_table_layout(w, p)))
         group("Formato", [self.table_head_btn, self.table_borders_btn, self.table_style_btn])
         # pequeños, en dos filas: con botones grandes era la pestaña más ancha y la cinta no cabía en 1366 px
         self.table_to_frame_btn = tool(

@@ -1447,3 +1447,49 @@ def test_window_translate_review_mid_batch_does_not_undo_hand_fixes():
         translate._post = original
         window.close()
     assert saved == "CORREGIDO A MANO", saved
+
+
+def test_translation_cost_usage_cancel_and_csv_tmx():
+    """Estimación de coste/tokens, lectura de usage, cancelación inmediata sin reintentos e intercambio CSV/TMX."""
+    import threading
+    from time import time_ns
+    from lnc.motor import translate
+
+    est = translate.estimate_cost(["Hola mundo " * 40, "日本語のテキスト" * 20], model="gpt-4.1-mini")
+    assert est["input"] > 0 and est["output"] > 0 and est["cost_usd"] is not None and "tokens" in est["summary"]
+    assert translate.extract_usage({"usage": {"prompt_tokens": 120, "completion_tokens": 80}}) == (120, 80)
+    assert translate.extract_usage({"usage": {"input_tokens": 50, "output_tokens": 30}}) == (50, 30)
+    assert translate.extract_usage({"usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 3}}) == (7, 3)
+    assert "tokens" in translate.format_usage(1200, 800, "gpt-4.1-mini")
+
+    # Cancelación inmediata: no reintenta
+    stop = threading.Event()
+    stop.set()
+    translate.set_cancel_event(stop)
+    calls = []
+    try:
+        try:
+            translate._request("OpenAI", lambda: calls.append(1))
+            assert False, "Debió lanzar TranslateCancelled"
+        except translate.TranslateCancelled:
+            pass
+    finally:
+        translate.set_cancel_event(None)
+    assert calls == [], calls
+
+    # CSV y TSV glosario
+    csv_path = TMP / f"glosario-{time_ns()}.csv"
+    translate.export_glossary_csv([["Witch Cult", "Culto de la Bruja"], ["Return by Death", "Regreso por Muerte"]], csv_path)
+    loaded = translate.import_glossary_csv(csv_path)
+    assert loaded == [["Witch Cult", "Culto de la Bruja"], ["Return by Death", "Regreso por Muerte"]], loaded
+
+    # TMX memoria de traducción
+    tmx_path = TMP / f"memoria-{time_ns()}.tmx"
+    done = {
+        "k1": {"source": "Good morning.", "text": "Buenos días.", "src": "en", "dst": "es"},
+        "k2": {"source": "Run!", "text": "¡Corre!", "src": "en", "dst": "es"},
+    }
+    assert translate.export_memory_tmx(done, tmx_path, src="en", dst="es") == 2
+    entries = translate.import_memory_tmx(tmx_path, dst="es")
+    assert {(s, t) for s, t, _, _ in entries} == {("Good morning.", "Buenos días."), ("Run!", "¡Corre!")}, entries
+

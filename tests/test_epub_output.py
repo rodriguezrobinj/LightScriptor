@@ -990,7 +990,7 @@ def test_custom_font_is_embedded():
     fallback, status = window.font_var.get(), window.status.text()
     picked = []
     for answer in (str(font), ""):  # elegir el archivo; después, cancelar: se queda la anterior
-        window.ask_font_file = lambda: answer
+        window.ask_font_file = lambda a=answer: a
         box.setCurrentText("Otra…")
         box.activated.emit(box.currentIndex())
         picked.append((window.font_var.get(), box.currentText()))

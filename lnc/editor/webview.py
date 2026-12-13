@@ -387,6 +387,7 @@ if AVAILABLE:
         picked = Signal(int)  # número de la ilustración pulsada (CLICK_JS)
         lined = Signal(int)  # línea (data-lnc) del elemento pulsado, en una vista sellada (CLICK_JS)
         paint_due = Signal()  # la hoja web pide repintar marcas (con JavascriptEnabled=False, setTimeout no corre)
+        sheet_event = Signal()  # la hoja web avisa al instante de selección, edición o petición (reduce el sondeo)
 
         def acceptNavigationRequest(self, url, nav_type, is_main_frame):
             scheme = url.scheme().lower()
@@ -402,6 +403,8 @@ if AVAILABLE:
             try:
                 if message == "lnc-paint":
                     self.paint_due.emit()
+                elif message == "lnc-event":
+                    self.sheet_event.emit()
                 elif message.startswith("lnc-line "):
                     self.lined.emit(int(message.split()[1]))
                 elif message.startswith("lnc-pick "):
@@ -632,6 +635,7 @@ if AVAILABLE:
         failed = Signal()  # la carga falló (loadFinished(False)): el editor suelta web_busy y no se queda congelado
         menu_at = Signal(object)  # QPoint del clic derecho
         died = Signal()  # el proceso de Chromium murió (memoria, GPU): lo pendiente ya contestó None
+        changed = Signal()  # empuje coalescido de cambios/selección desde SHEET_JS
 
         def __init__(self, parent=None):
             super().__init__(parent)
@@ -647,6 +651,10 @@ if AVAILABLE:
             self._paint_timer.setSingleShot(True)
             self._paint_timer.timeout.connect(lambda: self.loaded and not self.closing and self.call("paint"))
             self.page().paint_due.connect(lambda: self._paint_timer.start(300))
+            self._event_timer = QTimer(self)
+            self._event_timer.setSingleShot(True)
+            self._event_timer.timeout.connect(lambda: self.loaded and not self.closing and self.changed.emit())
+            self.page().sheet_event.connect(lambda: self._event_timer.isActive() or self._event_timer.start(40))
             self.page().renderProcessTerminated.connect(self._died)
 
         def load_sheet(self, files, path, text):
