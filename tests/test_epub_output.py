@@ -14,6 +14,7 @@ from tests.helpers import (
     epub_file,
     epub_text,
     framed_pdf,
+    stretched_times,
     jpeg,
     line,
     make_covers,
@@ -1161,6 +1162,19 @@ def test_long_separators_stay_on_one_line():
     fbody = epub_text(faithful_out)
     assert "white-space: nowrap" in fbody and "font-size:" in fbody, fbody
     assert convert.check_epub(faithful_out) == [], convert.check_epub(faithful_out)
+
+
+def test_page_words_keep_to_their_line_with_a_stretched_font():
+    """Con una fuente que estira su caja (Cambria, Farming Life 1), MuPDF da a cada palabra el alto de tres líneas:
+    el panel «Original» y el PDF anotado marcaban las vecinas. page_words la recorta a su línea (Block.lines)."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    for y, text in ((100, "Antes de todo."), (121, "Palabra cambiada aqui."), (142, "Despues de todo.")):
+        page.insert_text((72, y), text, fontname="tiro", fontsize=12)
+    doc = stretched_times(doc)
+    words = convert.page_words(doc, ((1, 72, 109, 300, 124.6, 22),))
+    assert [w for *_, w in words] == ["Palabra", "cambiada", "aqui."], words
+    assert all(109 <= r.y0 and r.y1 <= 124.6 for _, r, _ in words), words
 
 
 def test_annotated_pdf_marks_corrections_on_the_original_pages():

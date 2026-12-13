@@ -23,22 +23,30 @@ from lnc.ventana.pages import source_plain as _source_plain
 from .settings import PAGE_GAP, PAGE_PIXELS
 
 class SideSourceMixin:
-    def source_block(self):
-        """Bloque del libro del párrafo del cursor (o de su ilustración); sin ninguno, el título de la sección."""
-        k, blocks = self.sheet.current_source(), self.app.book.blocks
+    def source_block(self, block=None):
+        """Bloque del libro del párrafo del cursor o de block (o de su ilustración); sin ninguno, el título de la
+        sección."""
+        k, blocks = self.sheet.current_source(block), self.app.book.blocks
         # la fila del editor, dentro del libro: tras Aceptar con todo quitado, el libro puede tener menos bloques
         return k if k is not None and k < len(blocks) else min(int(self.item), len(blocks) - 1)
 
-    def source_key(self):
+    def source_key(self, block=None):
         """(bloque del cursor, bloques unidos a su párrafo en la misma página, PDF): lo que dibuja el panel. Los
-        párrafos unidos en la hoja se recuadran todos, no solo el primero. Al final, el texto del párrafo si no es
-        el de su bloque (uno que ya no está en el libro y volvió con Ctrl+Z: draw_source lo busca en la página)."""
-        k, blocks = self.source_block(), self.app.book.blocks
-        joined = [j for j in self.sheet.current_sources()[1:] if j < len(blocks) and blocks[j].page == blocks[k].page]
-        lines = editor.block_lines(self.sheet.textCursor().block())
+        párrafos unidos en la hoja se recuadran todos, no solo el primero. Luego el texto del párrafo si no es
+        el de su bloque (uno que ya no está en el libro y volvió con Ctrl+Z: draw_source lo busca en la página) y
+        dónde empieza en el texto de su bloque: tras los trozos de antes partidos del mismo. block: otro párrafo."""
+        here = self.sheet.textCursor().block() if block is None else block
+        k, blocks = self.source_block(here), self.app.book.blocks
+        joined = [j for j in self.sheet.current_sources(here)[1:]
+                  if j < len(blocks) and blocks[j].page == blocks[k].page]
+        lines = editor.block_lines(here)
         text = editor.plain_line(lines[0]) if lines else ""
         stray = text if text.split() and text.split() != convert._plain(blocks[k]).split() else None
-        return k, joined, id(self.app.pdf_doc), stray
+        near, other = 0, here.previous()
+        while stray and other.isValid() and editor.source_of(other) == k:
+            near += len(" ".join(other.text().split())) + 1
+            other = other.previous()
+        return k, joined, id(self.app.pdf_doc), stray, near
 
     def draw_source(self):
         """Panel: la ilustración del bloque del cursor, o su página del PDF con el párrafo recuadrado."""
@@ -48,7 +56,7 @@ class SideSourceMixin:
                 self.draw_source_text()
             self.update_status()
             return
-        key = self.source_key()
+        key = (*self.source_key(), bool(self.sheet.look.changes))
         k, joined = key[:2]
         blocks = self.app.book.blocks
         block = blocks[k]
@@ -56,7 +64,7 @@ class SideSourceMixin:
             self.update_status()
             return
         self.drawn = key
-        self.source_edits = ([], 0)
+        self.source_edits, self.source_changes = ([], 0), []
         self.source_note.setVisible(self.pictured(block))
         if block.kind == "image" and block.image:
             pix = pymupdf.Pixmap(block.image)
@@ -89,9 +97,7 @@ class SideSourceMixin:
             is_flow = bool(self.app.book.origin or getattr(self.app.pdf_doc, "docx_pages", None) is not None)
             more = None if is_flow else self.continuation(([block] + [blocks[j] for j in joined])[-1])
             self.more = (block.page, more) if more else None
-            # con los unidos de la página siguiente también: «Unir» arregla párrafos partidos por un salto de página
-            every = [blocks[j] for j in self.sheet.current_sources()[1:] if j < len(blocks)]
-            lines = () if is_flow else self.sheet_lines([block] + every, key[3])
+            lines = () if is_flow else self.paragraph_lines(self.sheet.textCursor().block(), key)
             if lines:  # las líneas del PDF que ocupa el párrafo de la hoja: exacto aunque se partiera o cruce de página
                 self.box, there = _union(lines, index + 1), _union(lines, index + 2)
                 self.more = (block.page, there) if there else None
@@ -99,14 +105,42 @@ class SideSourceMixin:
             elif stray := key[3] and self.find_box(page, convert.Block("p", block.page,
                                                                           html.escape(key[3], quote=False))):
                 self.box, self.more = stray, None  # el párrafo tal como está en la hoja: el de su bloque recuadraba otro
+            if key[-1] and not is_flow:
+                self.source_changes = self.changes_on_source(index)
             self.show_page(index)
         self.update_status()
 
+    def paragraph_lines(self, block, key=None):
+        """Líneas del PDF del párrafo block de la hoja (key: su source_key, si ya se tiene)."""
+        k, _, _, stray, near = (key or self.source_key(block))[:5]
+        blocks = self.app.book.blocks
+        # con los unidos de la página siguiente también: «Unir» arregla párrafos partidos por un salto de página
+        every = [blocks[j] for j in self.sheet.current_sources(block)[1:] if j < len(blocks)]
+        return self.sheet_lines([blocks[k]] + every, stray, near)
+
+    def changes_on_source(self, index):
+        """«Mostrar cambios» en el original: [(página desde 0, Rect)] de los párrafos cambiados de la hoja en la
+        página index y la siguiente, y de sus palabras cambiadas. El del cursor no: ya va recuadrado."""
+        blocks, here, cache, out = self.app.book.blocks, self.sheet.textCursor().block(), {}, []
+        for block in self.sheet.changed_blocks():
+            k = editor.source_of(block)  # uno nuevo, sin origen: no está en el PDF
+            if block == here or k is None or k >= len(blocks) or not index <= blocks[k].page - 1 <= index + 1:
+                continue
+            lines = self.paragraph_lines(block)
+            sheet = editor.block_lines(block)
+            words = convert.page_words(self.app.pdf_doc, lines, cache)
+            changed = convert.word_edits(words, editor.plain_line(sheet[0]) if sheet else "")[0]
+            if not changed:  # solo cambió el formato o la puntuación: nada que marcar en el PDF
+                continue
+            out += [(num - 1, box) for num in (index + 1, index + 2) if (box := _union(lines, num))]
+            out += changed
+        return out
+
     @staticmethod
-    def sheet_lines(blocks, stray):
+    def sheet_lines(blocks, stray, near=None):
         """Líneas del PDF (Block.lines) del párrafo de la hoja: las de sus bloques, o con la hoja partida o unida sin
-        guardar (stray) solo las del trozo, si su texto está una sola vez en el de los bloques seguidos, o todas si
-        es el párrafo editado. () si alguno no sabe sus líneas."""
+        guardar (stray) solo las del trozo, si su texto está en el de los bloques seguidos (el que más cerca empiece
+        de near, si está más de una vez), o todas si es el párrafo editado. () si alguno no sabe sus líneas."""
         if not all(b.lines for b in blocks):
             return ()
         lines = tuple(line for b in blocks for line in b.lines)
@@ -118,10 +152,15 @@ class SideSourceMixin:
         part = " ".join(stray.split())
         at = whole.find(part)
         if at < 0:  # el párrafo entero editado en la hoja (no un trozo): sus líneas, si se parece a lo que era
+            # o si se le unió otro: el texto ya no es el de ninguno, pero sus líneas son las suyas
             same = difflib.SequenceMatcher(None, whole.split(), part.split(), autojunk=False).ratio() >= 0.5
-            return lines if same else ()
-        if whole.find(part, at + 1) >= 0:
+            return lines if same or len(blocks) > 1 else ()
+        found = [at]
+        while (at := whole.find(part, found[-1] + 1)) >= 0:
+            found.append(at)
+        if len(found) > 1 and near is None:
             return ()
+        at = min(found, key=lambda at: abs(at - near)) if len(found) > 1 else found[0]  # «Sí. Sí.» partido: el suyo
         return convert.lines_between(lines, whole, at, at + len(part))
 
     def source_page(self, k):
@@ -203,7 +242,7 @@ class SideSourceMixin:
 
         marks = [mark(self.box)] if self.box else []
         edited = MARK_COLORS["edited"]
-        marks += [(mark(rect)[0], edited) for num, rect in self.source_edits[0] if num == index]
+        marks += [(mark(rect)[0], edited) for num, rect in self.source_edits[0] + self.source_changes if num == index]
         image = qtk.qimage(_page_pixmap(page, matrix, self.side_dark))
         self.below = None  # (página de debajo, dónde empieza en píxeles)
         if self.more and self.more[0] == index + 1:
@@ -217,7 +256,8 @@ class SideSourceMixin:
             painter.end()
             image, self.below = both, (index + 1, top)
             marks.append(mark(self.more[1], top))
-            marks += [(mark(rect, top)[0], edited) for num, rect in self.source_edits[0] if num == index + 1]
+            marks += [(mark(rect, top)[0], edited) for num, rect in self.source_edits[0] + self.source_changes
+                      if num == index + 1]
         self.canvas.setFixedSize(image.width(), image.height())
         self.canvas.show_image((image.width(), image.height()), image, marks)
         if self.box:  # el párrafo a la vista aunque la página no quepa
@@ -390,8 +430,8 @@ class SideSourceMixin:
         words = (text if page.parent.is_pdf else text.translate(convert.PREVIEW_TABLE)).split()  # EPUB: «・» es «·»
         if convert.CJK.search(text):  # japonés: sin espacios, el párrafo entero era una «palabra» que cruza líneas
             return _cjk_box(page.parent, page.number, "".join(words))
-        hits = []
-        for r in page.search_for(" ".join(words[:6])) if words else []:
+        hits, real = [], _real_lines(page)
+        for r in [_snug(r, real) for r in page.search_for(" ".join(words[:6]))] if words else []:
             # letra a letra cuando cambia la fuente («※ · ※»: de reserva cada uno): los trozos seguidos, uno
             if hits and abs(r.x0 - hits[-1].x1) < 1 and r.y0 < hits[-1].y1 and r.y1 > hits[-1].y0:
                 hits[-1] |= r
@@ -400,7 +440,7 @@ class SideSourceMixin:
         if not hits or (len(hits) > 1 and len(words) <= 6):  # línea corta repetida ("—Sí."): no se sabe cuál
             return None
         box = hits[0]
-        tail = [r for r in page.search_for(" ".join(words[-6:])) if r.y0 >= box.y0]
+        tail = [r for r in (_snug(r, real) for r in page.search_for(" ".join(words[-6:]))) if r.y0 >= box.y0]
         for n, r in enumerate(tail):  # unas palabras que cruzan de línea dan una pieza por línea
             if n and r.y0 > box.y1 + r.height:  # otra aparición más abajo
                 break
@@ -409,9 +449,34 @@ class SideSourceMixin:
         top, bottom = box.y0, box.y1
         for x0, y0, x1, y1, *_ in page.get_text("words"):
             middle = (y0 + y1) / 2
-            if top <= middle <= bottom:
-                box |= pymupdf.Rect(x0, y0, x1, y1)
+            if top <= middle <= bottom:  # solo a lo ancho: la caja de la palabra puede abarcar otras líneas
+                box |= pymupdf.Rect(x0, top, x1, bottom)
         return box
+
+
+def _real_lines(page):
+    """[(caja de MuPDF, caja real)] de cada línea con texto. La real sale de la línea base y el tamaño de letra, como
+    pdf_layout._rect, si la fuente estira su caja (Cambria, Farming Life 1, pág. 32: abarca tres líneas)."""
+    out = []
+    for b in page.get_text("dict")["blocks"]:
+        for line in b.get("lines", ()):
+            spans = [s for s in line["spans"] if s["text"].strip()]
+            if not spans:
+                continue
+            raw, size, base = pymupdf.Rect(line["bbox"]), max(s["size"] for s in spans), spans[0]["origin"][1]
+            stretched = raw.height > 1.6 * size and line["dir"] == (1, 0)
+            out.append((raw, pymupdf.Rect(raw.x0, base - size, raw.x1, base + 0.3 * size) if stretched else raw))
+    return out
+
+
+def _snug(hit, real):
+    """El acierto de search_for con el alto real de su línea (la de MuPDF cuya caja más se le parece)."""
+    centre = (hit.y0 + hit.y1) / 2
+    near = [(raw, box) for raw, box in real if raw.x0 - 1 <= hit.x0 and hit.x1 <= raw.x1 + 1 and raw.y0 <= centre <= raw.y1]
+    if not near:
+        return hit
+    _, box = min(near, key=lambda pair: abs((pair[0].y0 + pair[0].y1) / 2 - centre))
+    return pymupdf.Rect(hit.x0, box.y0, hit.x1, box.y1)
 
 
 def _union(lines, page):

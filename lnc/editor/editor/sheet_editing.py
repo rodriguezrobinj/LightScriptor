@@ -63,10 +63,11 @@ class EditingMixin:
             block = block.next()
         return False
 
-    def current_sources(self):
-        """Bloques del libro que hay en el párrafo del cursor: el suyo y los siguientes que se le unieron (ya sin
-        párrafo propio y con su texto dentro de este). Uno borrado no cuenta. Vacía si no tiene origen."""
-        k, block = self.current_source(), self.textCursor().block()
+    def current_sources(self, block=None):
+        """Bloques del libro que hay en el párrafo del cursor (o en block): el suyo y los siguientes que se le unieron
+        (ya sin párrafo propio y con su texto dentro de este). Uno borrado no cuenta. Vacía si no tiene origen."""
+        block = self.textCursor().block() if block is None else block
+        k = self.current_source(block)
         lines = dict(self.origins.get(self.document(), ()))
         order = [j for j, _ in self.origins.get(self.document(), ())]
         if k is None or source_of(block) != k or k not in order:

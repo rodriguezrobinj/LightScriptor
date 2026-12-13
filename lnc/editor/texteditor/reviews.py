@@ -126,6 +126,8 @@ class ReviewsMixin:
             self.code.look.changes, self.code.look.removed = color if on else None, removed
         if self.web is not None and self.web.loaded:
             self.web_marks()
+        self.drawn = None  # el original recuadra también los párrafos cambiados de su página
+        self.draw_source()
 
     def changes_in_view(self):
         """Párrafos cambiados de la hoja, primero los de la pantalla y los que siguen."""
