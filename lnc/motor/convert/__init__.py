@@ -256,6 +256,7 @@ from .markup import (
     spans_options,
     rowspans_options,
     split_image_token,
+    cut_before,
     split_joined,
     split_prefix,
     table_align,
