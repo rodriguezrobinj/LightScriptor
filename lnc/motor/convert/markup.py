@@ -30,7 +30,9 @@ BAD_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffc\ufffe\uffff]")
 
 
 
-NOTE = re.compile(r'<span class="nota">(.*?)</span>')  # nota al pie dentro de su párrafo
+# Nota al pie dentro de su párrafo. Puede llevar dentro un <span> de color o fondo (el enlace de los créditos de World
+# Project): la nota acaba en el </span> que no cierra uno de ellos
+NOTE = re.compile(r'<span class="nota">((?:[^<]|<(?!/?span\b)|<span\b[^>]*>(?:[^<]|<(?!/?span\b))*</span>)*?)</span>')
 
 
 

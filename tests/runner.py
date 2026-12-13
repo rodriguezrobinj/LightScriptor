@@ -18,6 +18,7 @@ MODULES = [
     "test_architecture",
     "test_pdf_structure",
     "test_pdf_images",
+    "test_pdf_styles",
     "test_epub_output",
     "test_faithful_epub",
     "test_docx_input",

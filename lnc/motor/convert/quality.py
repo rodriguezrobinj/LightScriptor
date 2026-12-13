@@ -267,7 +267,9 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
         japanese = bool(CJK.search(text))  # aún sin traducir: las reglas del español no le valen
         # un EPUB no tiene números de página ni encabezados: «１» es el número de sección (Re Zero 1, Kadokawa)
         number = number and not book.origin
-        if text[:1].islower() and not re.match(r"(https?:|www\.)", text):  # una dirección web no es una frase
+        # una dirección web no es una frase; en versalitas la minúscula se ve mayúscula (boleto de Azure Sword 2)
+        if (text[:1].islower() and not re.match(r"(https?:|www\.)", text)
+                and not re.match(r'\s*(?:<[^>]+>)*<small class="sc">', b.html)):
             # El párrafo anterior, saltando ilustraciones y separadores (la página se cortó con una imagen)
             j = next((j for j in range(k - 1, -1, -1) if blocks[j].kind in ("p", "heading")), None)
             head = _plain(blocks[j]).strip() if j is not None and blocks[j].kind == "p" else ""
@@ -430,8 +432,8 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
                                 "sobra: suele quedar de un salto de línea del PDF.",
                                 "Compáralo con el PDF y corrígelo con «Editar texto…» (tecla E): quita el punto o "
                                 "pon la mayúscula.", _around(flow, *capital), text=text))
-        if (len(text) >= 40 and letter_end and nxt[:1].isupper() and not link
-                and not LABEL.match(text.strip()) and not LABEL.match(nxt)):
+        if (len(text) >= 40 and letter_end and nxt[:1].isupper() and not link and not b.align.startswith("table")
+                and not LABEL.match(text.strip()) and not LABEL.match(nxt)):  # una fila de tabla no es prosa
             report.append(Issue("end", k, b.page, "Menor", "Falta el punto final",
                                 "El párrafo acaba sin punto y el siguiente empieza en mayúscula: falta el punto, "
                                 "o el párrafo está partido y el siguiente sigue la frase.",
