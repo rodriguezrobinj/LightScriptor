@@ -1029,3 +1029,33 @@ def test_review_anchors_refuse_ambiguous_short_lines_and_build_incrementally():
     assert cache["work"] is not work
     # el libro de la ventana no se toca
     assert [convert._plain(b) for b in book.blocks][1:] == list(texts)
+
+
+def test_review_migration_splits_paragraphs_the_old_analysis_joined():
+    """Un capítulo editado con el análisis de antes guarda como una línea dos párrafos que este análisis separa:
+    al trasladar la revisión se parten (y conservan su página); una línea que el usuario cambió se queda igual."""
+    from lnc.ventana.app import review_migrate as rm
+
+    def book_of(*paras):
+        blocks = [convert.Block("heading", 1, "Capítulo 1")] + [convert.Block("p", page, t) for page, t in paras]
+        return convert.Book(title="Libro", author="", cover=b"", blocks=blocks, candidates=[0])
+
+    old = book_of((1, "Rina abrió la puerta."), (2, "Kai no dijo nada. <i>Ella</i> tampoco."),
+                  (2, "Se fueron. Sin mirar atrás."), (3, "Fin del día."))
+    pristine = list(old.blocks)
+    text = ("# Capítulo 1\n\nRina abrió la puerta despacio.\n\nKai no dijo nada. <i>Ella</i> tampoco."
+            "\n\nSe fueron. ¡Sin mirar atrás!\n\nFin del día.")
+    edits = [[0, 5, text, 1]]
+    anchors = rm.build_anchors(old, pristine, {}, edits, None)
+    new = book_of((1, "Rina abrió la puerta."), (2, "Kai no dijo nada."), (3, "<i>Ella</i> tampoco."),
+                  (3, "Se fueron."), (3, "Sin mirar atrás."), (4, "Fin del día."))
+    moved = rm.migrate_by_anchors({"rows": {}, "edits": edits, "anchors": anchors}, new)
+    assert moved, moved
+    lines = [line for line in moved["edits"][0][2].splitlines() if line]
+    assert lines == ["# Capítulo 1", "Rina abrió la puerta despacio.", "Kai no dijo nada.", "<i>Ella</i> tampoco.",
+                     "Se fueron. ¡Sin mirar atrás!", "Fin del día."], lines  # la cambiada no se parte
+    s, e, txt = moved["edits"][0][:3]
+    convert.edit_section(new, s, e, txt, exact=True)
+    pages = {convert._plain(b): b.page for b in new.blocks}
+    assert pages["Ella tampoco."] == 3 and pages["Kai no dijo nada."] == 2, pages  # los del PDF, no los de delante
+    assert convert.split_joined(new, 0, len(new.blocks), "Nada que partir.") == "Nada que partir."

@@ -428,6 +428,38 @@ def _strip_section_line(line):
     return line if opened and opened[1] == "pre" else line.rstrip()
 
 
+def split_joined(book, start, end, text):
+    """El texto editado de start..end-1 con cada línea que es, letra por letra, varios párrafos seguidos de este
+    análisis unidos por espacios (el análisis de antes los juntaba) partida como están ahora. Una línea que el
+    usuario cambió no coincide y se queda como está."""
+    now = [(k, _strip_section_line(_line(book.blocks[k], k))) for k in range(start, end)
+           if book.blocks[k].kind == "p"]
+    known = {line for _, line in now}
+    out, changed = [], False
+    for raw in text.splitlines():
+        line = _strip_section_line(raw)
+        flat = " ".join(line.split())
+        parts = None
+        if line and line not in known:
+            for i, (k, first) in enumerate(now):
+                if not first or not flat.startswith(" ".join(first.split())):
+                    continue
+                for j in range(i + 1, len(now)):
+                    if now[j][0] != k + (j - i):  # solo párrafos seguidos, sin ilustración ni título en medio
+                        break
+                    joined = " ".join(" ".join(part.split()) for _, part in now[i:j + 1])
+                    if joined == flat:
+                        parts = [part for _, part in now[i:j + 1]]
+                        break
+                    if not flat.startswith(joined):
+                        break
+                if parts:
+                    break
+        changed |= bool(parts)
+        out.append("\n\n".join(parts) if parts else raw)
+    return "\n".join(out) if changed else text
+
+
 def edit_section(book, start, end, text, folder=None, exact=False):
     """Cambia los bloques start..end-1 por el texto editado (formato de section_text). Las marcas
     recuperan su ilustración o separador; "# Título" crea un título; una línea de solo símbolos
