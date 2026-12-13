@@ -2,6 +2,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import pymupdf
 from lnc.motor import convert
+from lnc.editor import editor
 
 from tests.helpers import JPEG, editor_on, epub_file, make_novel, sigil_epub, time_ns, visible_window, visual_sheet
 
@@ -3024,3 +3025,20 @@ def test_table_dialog_tall_cells_expand_and_inline_editor_hides_html():
     finally:
         ed.win.done(0)
         window.close()
+
+
+def test_table_cell_with_its_own_light_background_paints_dark_ink():
+    """Celda con fondo propio claro (tablas de PDF de Word): la tinta del tema oscuro (blanca) no se leía encima."""
+    head = convert.align_prefix(convert.table_align(True, ["fondos-f2f2f2-1a2433"])) + "Rango | Título"
+    sheet = visual_sheet([(0, head)])
+    sheet.look.rehighlight()
+    block = sheet.document().firstBlock()
+    while editor.table_of(block) is None:
+        block = block.next()
+    table = editor.table_of(block)
+    def ink(r, c):
+        block = table.cellAt(r, c).firstCursorPosition().block()
+        brushes = [f.format.foreground() for f in block.layout().formats()]
+        assert brushes, block.text()
+        return brushes[0].color().lightnessF()
+    assert ink(0, 0) < 0.3 and ink(0, 1) > 0.7, (ink(0, 0), ink(0, 1))
