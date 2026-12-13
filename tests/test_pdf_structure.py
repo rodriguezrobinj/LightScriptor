@@ -2290,6 +2290,20 @@ def test_paragraph_decision_reports_score_and_signals():
     assert pp.decide("sin cerrar", low, 90.0, indented=True) == pp.Decision(False, float("-inf"), ("minúscula",))
 
 
+def test_dialogue_indent_skips_two_column_pages():
+    """Los diálogos de la columna derecha de una página a dos columnas no hacen creer que el libro sangra sus
+    diálogos: esas páginas (y las del índice) no cuentan, como al medir los márgenes."""
+    from types import SimpleNamespace
+
+    from lnc.motor.convert import pdf_paragraphs as pp
+
+    right = [SimpleNamespace(text=f"—Réplica {n}.", heading=False, size=11.0, x0=320.0) for n in range(12)]
+    pages = [[SimpleNamespace(text="Texto normal.", heading=False, size=11.0, x0=72.0)], right]
+    profiles = [SimpleNamespace(left=72.0)] * 2
+    assert pp.dialogue_indent(pages, profiles, 11.0, [{}, {}]) == (72, 72)  # sin saltarla, la creía sangrada
+    assert pp.dialogue_indent(pages, profiles, 11.0, [{}, {}], skip={1}) is None
+
+
 def test_justified_short_line_ending_a_sentence_closes_the_paragraph():
     """Oukoku 1-4, Kage 7, Rendatsu: sin sangría y justificado, una línea que acaba la frase lejos del margen cierra
     el párrafo aunque la palabra siguiente no quepa (en justificado las de en medio llegan siempre al margen).
@@ -2423,3 +2437,24 @@ def test_scanned_pdf_with_too_little_text_names_ocr():
         assert "OCR" in str(e), e
     else:
         raise AssertionError("debía lanzar ValueError")
+
+def test_dialogue_at_the_margin_continues_when_the_book_indents_dialogue():
+    """Easygoing Territory 1 (Bell T), pág. 13: el libro sangra cada párrafo, también los de diálogo. «“Señor Van…”»
+    pegado al margen tras una línea llena sigue el párrafo de «…desconcertadas.»; con sangría, abre."""
+    doc = pymupdf.open()
+    lines, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
+    indent = 72 + 4 * 6.6  # cuatro letras de Courier: la línea sangrada acaba en el mismo margen
+    for n in range(12):
+        lines.append((indent, y, line(f"«Dialogo {n} dijo ella mirando el valle", 55) + ".", 11, "cour"))
+        lines.append((72, y + 14, line(f"Siguio el camino {n} sin decir nada mas", 59) + ".", 11, "cour"))
+        y += 28
+    opening = line("Sus ojos se abrieron de par en par", 55) + "."
+    flush = "«Senor Van, donde aprendio eso?»"
+    after = "«Hola de nuevo.»"
+    lines += [(indent, y, opening, 11, "cour"), (72, y + 14, flush, 11, "cour"), (indent, y + 28, after, 11, "cour")]
+    add_page(doc, 1, lines)
+    path = TMP / "dialogo-al-margen.pdf"
+    doc.save(path)
+    paras = [convert._plain(b) for b in convert.analyze(path).blocks if b.kind == "p"]
+    assert f"{opening} {flush}" in paras, paras
+    assert after in paras, paras
