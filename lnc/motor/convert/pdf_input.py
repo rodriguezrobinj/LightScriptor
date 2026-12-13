@@ -755,7 +755,11 @@ def _unused_text(book, doc):
     líneas, ni en un título, ni como nota) [(página, letras, motivo)] para Book.skipped. Las cabeceras y los pies que
     se repiten y lo de las páginas ya apuntadas no cuentan."""
     boxes, done = collections.defaultdict(list), {s[0] for s in book.skipped}
+    near = collections.defaultdict(set)  # palabras de los párrafos de cada página
+    key = lambda word: re.sub(r"\W+", "", word.lower())
     for b in book.blocks:
+        for page in {b.page} | {line[0] for line in b.lines}:
+            near[page].update(map(key, _plain(b).split()))
         for line in b.lines:  # cada línea en su página: un párrafo sigue en la siguiente (Nageki 10)
             boxes[line[0]].append(pymupdf.Rect(line[1:5]))
         if b.rect and not b.lines:
@@ -778,9 +782,12 @@ def _unused_text(book, doc):
             found.append((num, line))
     lost = collections.Counter()
     for num, line in found:
-        key = re.sub(r"\W+", "", line.lower()).lstrip("0123456789")  # una nota al pie lleva su número delante
+        joined = key(line).lstrip("0123456789")  # una nota al pie lleva su número delante
+        # texto girado (Eminence 7, contracubierta): sus palabras están en los párrafos de la página aunque las
+        # líneas no casen con sus recuadros
+        absent = [w for w in line.split() if key(w) and key(w) not in near[num]]
         if (len(seen[re.sub(r"\d+", "#", line.lower())]) < UNUSED_PAGES and _letters(line) >= UNUSED_LETTERS
-                and key not in text):
+                and joined not in text and len(absent) * 2 > len(line.split())):
             lost[num] += _letters(line)
     return [(num, letters, UNUSED_WHY) for num, letters in sorted(lost.items())]
 
