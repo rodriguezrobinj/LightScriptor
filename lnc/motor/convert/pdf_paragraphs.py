@@ -60,7 +60,11 @@ def decide(previous, row, room, *, indented, centered=False, spaced=False, style
                ("página", PAGE_WEIGHT, page_start), ("capitular", DROP_CAP_WEIGHT, row.drop_cap),
                ("guion", HYPHEN_WEIGHT, hyphen), ("no cabía", WRAP_WEIGHT, wrap))
     score = sum(weight for _, weight, on in signals if on)
-    return Decision(score >= threshold, score, tuple(name for name, _, on in signals if on))
+    # «frase abierta» no puntúa: la línea anterior no acababa frase ni diálogo (un corte ahí es el dudoso;
+    # Strange Grief cierra «…Yo me encargo"» sin punto)
+    still = not ended and not previous.rstrip().endswith(DIALOGUE_CLOSE)
+    return Decision(score >= threshold, score,
+                    tuple(name for name, _, on in signals if on) + (("frase abierta",) if still else ()))
 
 
 def why_text(block):
