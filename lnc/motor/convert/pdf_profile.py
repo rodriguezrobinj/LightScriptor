@@ -71,6 +71,10 @@ def _spacing(counts, indent_style):
         steps = sorted(g for g in common if g - 0.5 not in common)
         if len(steps) >= 2 and steps[0] * 1.08 <= steps[1] < steps[0] * 1.3:
             gap, split = steps[0], (steps[0] + steps[1]) / 2
+        elif len(steps) >= 2 and steps[0] < gap:
+            # Oukoku 2: líneas a 21 y párrafos a 29, más común el de párrafo (muchos de una línea): el paso de
+            # línea es el menor frecuente, y el corte, entre los dos
+            gap, split = steps[0], min(steps[0] * 1.3, (steps[0] + steps[1]) / 2)
     return gap, split
 
 
