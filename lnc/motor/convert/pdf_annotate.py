@@ -63,7 +63,7 @@ def annotate_pdf(book, pdf_path, out, progress=None):
         blocks = [b for b in book.blocks if b.kind == "p"]
         for n, b in enumerate(blocks):
             if progress and n % 200 == 0:
-                progress(n / max(1, len(blocks)))
+                progress(n, len(blocks))
             text = " ".join(_plain(b).split())
             if not b.lines:
                 if last and text:
@@ -83,7 +83,8 @@ def annotate_pdf(book, pdf_path, out, progress=None):
                 mark.set_info(title=ANNOTATION_AUTHOR)
                 mark.update()
             first = b.lines[0]
-            _note(doc[first[0] - 1], pymupdf.Point(max(first[1] - 18, 2), first[2]), f"Corregido: {text}")
+            _note(pages.setdefault(first[0] - 1, doc[first[0] - 1]), pymupdf.Point(max(first[1] - 18, 2), first[2]),
+                  f"Corregido: {text}" if text else "Párrafo eliminado")
             notes += 1
         doc.save(partial_path(out), garbage=3, deflate=True)  # a medio escribir, nunca un PDF roto con su nombre
     os.replace(partial_path(out), out)

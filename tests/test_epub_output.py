@@ -1166,7 +1166,8 @@ def test_long_separators_stay_on_one_line():
 def test_annotated_pdf_marks_corrections_on_the_original_pages():
     """«Exportar como → PDF anotado»: una copia del PDF con las palabras cambiadas subrayadas y una nota con el
     párrafo corregido; un párrafo añadido va como nota tras el anterior; lo que no cambió no lleva nada."""
-    rows = ["Me dio dos abrigos de lana gruesa.", "A primera vista eran iguales.", "Nada mas que decir."]
+    rows = ["Me dio dos abrigos de lana gruesa.", "A primera vista eran iguales.", "Nada mas que decir.",
+            "Esto sobraba."]
     doc = pymupdf.open()
     add_page(doc, 1, [(72, 130 + 14 * i, t, 11, "helv") for i, t in enumerate(rows)])
     src = TMP / "anotar.pdf"
@@ -1175,12 +1176,15 @@ def test_annotated_pdf_marks_corrections_on_the_original_pages():
     blocks = [convert.Block("p", 1, "Me dio dos abrigos de seda fina.", lines=(line(0),)),
               convert.Block("p", 1, rows[1], lines=(line(1),)),
               convert.Block("p", 1, "Un párrafo que no estaba."),
-              convert.Block("p", 1, rows[2], lines=(line(2),))]
+              convert.Block("p", 1, rows[2], lines=(line(2),)),
+              convert.Block("p", 1, "", lines=(line(3),))]
     out = TMP / "anotado.pdf"
-    notes = convert.annotate_pdf(convert.Book("Libro", "", b"", blocks, []), src, out)
+    seen = []  # el proceso de trabajo da progress(hechos, total): con uno solo fallaba en el primer párrafo
+    notes = convert.annotate_pdf(convert.Book("Libro", "", b"", blocks, []), src, out,
+                                 progress=lambda done, total: seen.append(total))
     with pymupdf.open(out) as done:
         kinds = sorted((a.type[1], a.info["content"]) for a in done[0].annots())
-    assert notes == 2, notes
-    assert kinds == [("Highlight", ""), ("Highlight", ""), ("Text", "Añadido: Un párrafo que no estaba."),
-                     ("Text", "Corregido: Me dio dos abrigos de seda fina.")], kinds
+    assert notes == 3 and seen and set(seen) == {len(blocks)}, (notes, seen)
+    assert kinds == [("Highlight", "")] * 4 + [("Text", "Añadido: Un párrafo que no estaba."),
+                     ("Text", "Corregido: Me dio dos abrigos de seda fina."), ("Text", "Párrafo eliminado")], kinds
     assert not Path(convert.partial_path(out)).exists()

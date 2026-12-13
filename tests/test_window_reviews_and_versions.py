@@ -1116,7 +1116,9 @@ def test_review_summary_tells_what_each_reviewed_book_gets_with_this_version():
     sidefiles.write_json(app._review_path(good), review(good, len(book.blocks)))
     sidefiles.write_json(app._review_path(stale), review(stale, len(book.blocks) + 5))
     before = app._review_path(good).read_text(encoding="utf-8")
-    rows = dict(app._review_summary([str(good), str(stale), str(bare)]))
+    seen = []  # el proceso de trabajo da progress(hechos, total)
+    rows = dict(app._review_summary([str(good), str(stale), str(bare)], lambda done, total: seen.append(total)))
+    assert seen and set(seen) == {3}, seen
     assert rows == {good.stem: "mismos párrafos que antes · 1 de 1 cambios aplicados",
                     stale.stem: "su revisión ya no encaja: al abrirlo se aparta en .bak y se conservan título, "
                                 "serie y portada"}, rows
