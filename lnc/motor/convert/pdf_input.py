@@ -59,7 +59,8 @@ from .pdf_layout import (
     _toc_match,
 )
 from .pdf_ocr import _image_lines, _image_title, _renumber
-from .pdf_profile import _column_profile, _document_profile, _paragraph_break, _sentence_end
+from .pdf_paragraphs import _paragraph_break, _sentence_end, mark_doubtful
+from .pdf_profile import _column_profile, _document_profile
 from .sections import BARE_PART, LINKS, TOC_SKIPPED, _credits, is_subpart, link_sections
 
 
@@ -70,7 +71,6 @@ ART_SECTION = re.compile(r"(?:ilustraci[oó]n(?:es)?|illustrations?)(?:\s+(?:adi
 EXTRA_SUBTITLE = re.compile(r"historia extra\s*:", re.I)
 BROKEN_SMALL_CAPS = re.compile(r"\w*[\u0100-\u024f]\w*[\u0100-\u024f]\w*(?: \d+)?")
 GLUED_CHAPTER = re.compile(r"(?:chapter|cap[ií]tulo)\s+\d+(?=[^\W\d_])", re.I)
-DOUBTFUL_OPEN = "¡¿—–-«\"“'(["  # signos que pueden abrir la frase delante de su mayúscula
 CHAPTER_LETTERS = 1500  # prosa suficiente para distinguir una sección de una portadilla
 
 
@@ -571,7 +571,7 @@ def analyze(pdf_path, progress=None):
                     del blocks[k]
 
         if not indent_style:  # con sangría, una línea sin ella sigue el párrafo: no hay duda
-            _mark_doubtful(joins)
+            mark_doubtful(joins)
 
         if not any(b.kind in ("p", "heading") for b in blocks):
             raise BookError("No se encontró texto de la novela en el PDF (¿solo tiene el índice?).")
@@ -728,17 +728,6 @@ def analyze(pdf_path, progress=None):
 
 
 CREDIT_LETTERS = 800  # una página del grupo con más letras es prosa con un enlace, no créditos
-
-
-def _mark_doubtful(joins):
-    """Apunta en cada párrafo las líneas que lo siguieron sin estar claro, para el informe de calidad. Oukoku 2:
-    en un texto justificado, una línea que acaba frase lejos del margen suele cerrar el párrafo, pero si la
-    palabra siguiente no cabía y no hay sangría ni aire, el PDF no lo dice. Sin justificar, eso no dice nada."""
-    if not joins or sum(room < 0.5 * size for _, room, size, _, _ in joins) < 0.75 * len(joins):
-        return
-    for para, room, size, ended, text in joins:
-        if ended and room > 1.5 * size and not para.align and text.lstrip(DOUBTFUL_OPEN)[:1].isupper():
-            para.doubtful += (text.strip()[:40],)
 
 
 def _credit_image(page):

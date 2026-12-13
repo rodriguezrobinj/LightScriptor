@@ -2270,3 +2270,20 @@ def test_printed_toc_indented_entries_are_subtitles_and_shouts_are_prose():
     heads = [(plain(b.html), k in book.candidates) for k, b in enumerate(book.blocks) if b.kind == "heading"]
     assert heads == [("Capitulo 1: La ciudad", True), ("Lado de la bruja", False), ("Van", False),
                      ("Capitulo 2: El bosque", True)], heads
+
+
+def test_paragraph_decision_reports_score_and_signals():
+    """La decisión de párrafo dice por qué: la sangría y la palabra que cabía suman; un guion de partición resta;
+    una minúscula tras frase sin cerrar sigue el párrafo sin más."""
+    from types import SimpleNamespace
+
+    from lnc.motor.convert import pdf_paragraphs as pp
+
+    row = SimpleNamespace(text="Luego vino otra cosa.", lead=30.0, size=11.0, drop_cap=False)
+    d = pp.decide("Acabó la frase.", row, 80.0, indented=True)
+    assert d.new and d.score == pp.INDENT_WEIGHT + pp.WORD_FIT_WEIGHT and d.reasons == ("sangría", "cabía"), d
+    assert d.new == pp._paragraph_break("Acabó la frase.", row, 80.0, indented=True)
+    d = pp.decide("una pala-", row, 0.0, indented=False)
+    assert not d.new and "guion" in d.reasons, d
+    low = SimpleNamespace(text="y siguió", lead=10.0, size=11.0, drop_cap=False)
+    assert pp.decide("sin cerrar", low, 90.0, indented=True) == pp.Decision(False, float("-inf"), ("minúscula",))
