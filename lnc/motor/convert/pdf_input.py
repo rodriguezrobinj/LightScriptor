@@ -746,6 +746,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
 CREDIT_LETTERS = 800  # una página del grupo con más letras es prosa con un enlace, no créditos
 UNUSED_LETTERS = 20  # una línea del PDF fuera de todo párrafo con menos letras es un número, una firma o un adorno
 UNUSED_PAGES = 3     # la que sale igual en tantas páginas es una cabecera o un pie
+UNUSED_MARGIN = 0.1  # la que cae en esta franja de arriba o de abajo de la página, también (Nageki 10: grupo y tomo)
 UNUSED_WHY = "texto del PDF que no entró en ningún párrafo"
 
 
@@ -755,18 +756,21 @@ def _unused_text(book, doc):
     se repiten y lo de las páginas ya apuntadas no cuentan."""
     boxes, done = collections.defaultdict(list), {s[0] for s in book.skipped}
     for b in book.blocks:
-        boxes[b.page] += [pymupdf.Rect(line[1:5]) for line in b.lines] if b.lines else (
-            [pymupdf.Rect(b.rect)] if b.rect else [])
+        for line in b.lines:  # cada línea en su página: un párrafo sigue en la siguiente (Nageki 10)
+            boxes[line[0]].append(pymupdf.Rect(line[1:5]))
+        if b.rect and not b.lines:
+            boxes[b.page].append(pymupdf.Rect(b.rect))
     if not any(b.lines for b in book.blocks):
         return []
     text = re.sub(r"\W+", "", "".join(_plain(b) for b in book.blocks).lower())
     seen, found = collections.defaultdict(set), []
     for num in sorted({b.page for b in book.blocks if b.lines} - done):
-        lines = collections.defaultdict(list)
+        lines, height = collections.defaultdict(list), doc[num - 1].rect.height
         for w in doc[num - 1].get_text("words"):
             # por el centro: la caja de la palabra de algunas fuentes abarca tres líneas (Oukoku 2)
             center = pymupdf.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)
-            if not any(r.contains(center) for r in boxes[num]):
+            if (UNUSED_MARGIN * height < center.y < (1 - UNUSED_MARGIN) * height
+                    and not any(r.contains(center) for r in boxes[num])):
                 lines[w[5:7]].append(w[4])
         for words in lines.values():
             line = " ".join(words)
