@@ -1121,6 +1121,33 @@ def test_slightly_wider_gap_without_indent_splits_paragraphs():
     assert len(texts) == 9, [t[:30] for t in texts]
 
 
+def test_paragraph_step_more_common_than_line_step_still_splits():
+    """Oukoku 2: sin sangría, líneas a 21 pt y párrafos a 29, y el de 29 es el más común (párrafos de una línea).
+    Tomado como paso de línea, el corte subía a 38 pt: un párrafo que acaba cerca del margen se unía al siguiente
+    si su primera palabra no cabía al final."""
+    doc = pymupdf.open()
+    for number in (1, 2):
+        rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")] if number == 1 else [], 130
+        for n in range(14):
+            if n % 4 == 1:  # párrafo de dos líneas: da el paso de 21 y el margen derecho
+                rows.append((72, y, line(f"Parrafo largo {number}{n} que llena", 60), 11, "cour"))
+                y += 21
+            if n == 6:
+                rows.append((72, y, line(f"Casi lleno {number}{n} acaba", 55) + ".", 11, "cour"))
+                y += 29
+                rows.append((72, y, f"Naturalmente{number}, sigue otro parrafo.", 11, "cour"))
+            else:
+                rows.append((72, y, f"Frase {number}{n} corta.", 11, "cour"))
+            y += 29
+        add_page(doc, number, rows)
+    path = TMP / "paso-de-parrafo-comun.pdf"
+    doc.save(path)
+    paras = [b.html for b in convert.analyze(path).blocks if b.kind == "p"]
+    for number in (1, 2):
+        assert f"Naturalmente{number}, sigue otro parrafo." in paras, [p[:40] for p in paras]
+    assert any(p.startswith("Parrafo largo 11") and p.endswith("Frase 11 corta.") for p in paras), paras
+
+
 def test_protruding_dash_does_not_move_body_margins():
     """Una raya fuera de caja no convierte todas las líneas de prosa en líneas sangradas."""
     doc = pymupdf.open()
