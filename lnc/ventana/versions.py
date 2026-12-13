@@ -23,7 +23,7 @@ from lnc.qt.qtk import messagebox
 # Versiones del trabajo de un libro, como los commits de git: copias completas de la revisión en un zip junto al
 # PDF. Restaurar una no borra las posteriores: así conviven alternativas del mismo tomo.
 # No cuentan para saber si una versión automática repite la última
-NOISE = ("problems", "pdf", "editor_at", "work", "faithful", "editor_history", "anchors")
+NOISE = ("problems", "pdf", "editor_at", "work", "faithful", "editor_history", "anchors", "threshold")
 COMPARE_LIMIT = 300  # párrafos cambiados que se muestran al comparar: más no se leen y la ventana tardaría
 FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volume": "Vol.", "publisher": "Grupo",
                 "translator": "Traductor", "illustrator": "Ilustraciones", "proofreader": "Corrección",
