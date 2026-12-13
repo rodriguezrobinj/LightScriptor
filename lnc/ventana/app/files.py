@@ -7,7 +7,7 @@ import multiprocessing
 import re
 from PySide6.QtCore import QLockFile, QSize, Qt
 from PySide6.QtGui import QFont, QImage, QPixmap
-from PySide6.QtWidgets import QLabel, QListWidgetItem, QMenu, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QListWidgetItem, QMenu, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 from datetime import datetime
 from lnc.motor import convert
 from lnc.qt import qtk, theme
@@ -392,7 +392,13 @@ class FilesMixin:
         def done(rows):
             text = "\n\n".join(f"• {name}: {what}" for name, what in rows) or "Nada que revisar."
             self.status.setText(f"Revisados {convert.counted(len(rows), 'libro', 'libros')} con esta versión")
-            messagebox.showinfo("Libros revisados con esta versión", text)
+            win, column = self.dialog("Libros revisados con esta versión")
+            box = QPlainTextEdit(text)  # con scroll: veinte libros recientes no caben en un aviso
+            box.setReadOnly(True)
+            box.setMinimumSize(560, 320)
+            column.addWidget(box, 1)
+            column.addLayout(_row(1, qtk.button("Cerrar", win.close)))
+            win.show()
 
         self.run(_review_summary, (pdfs,), done, report=True, busy="Revisando los libros con esta versión…")
 
