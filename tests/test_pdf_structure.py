@@ -2373,7 +2373,8 @@ def test_text_of_the_pdf_left_out_of_every_paragraph_is_reported():
         add_page(doc, n, [(72, 40, "El Libro de Pruebas", 9, "helv"), (72, 130, kept + f" {n}", 11, "helv"),
                           (72, 150, lost if n == 2 else "", 11, "helv"), (72, 700, f"1 Nota al pie numero {n} del libro.", 8, "helv"),
                           (300, 760, str(n), 9, "helv")])
-    blocks = [convert.Block("p", n, kept + f" {n} Nota al pie numero {n} del libro.",
+    # el de la página 3 empieza en la 2 (Nageki 10): su línea de la 3 cuenta en la 3
+    blocks = [convert.Block("p", min(n, 2), kept + f" {n} Nota al pie numero {n} del libro.",
                             lines=((n, *doc[n - 1].search_for(kept)[0], len(kept)),)) for n in range(1, 4)]
     book = convert.Book("Libro", "", b"", blocks, [])
     found = _unused_text(book, doc)
