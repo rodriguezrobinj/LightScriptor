@@ -470,6 +470,7 @@ class TextEditor(
         self.source_drawn, self.source_fast_key, self.source_blocks = None, None, []
         self.source_marked, self.source_mark_key = None, None
         self.more, self.below = None, None  # trozo del párrafo en la página siguiente y dónde va esa página
+        self.source_edits = ([], 0)  # palabras del PDF que la hoja cambió [(página, Rect)] y cuántas añadió
         self.drawn = None  # source_key() del dibujo actual del panel
         self.page_cache, self.file_starts = {}, None  # source_page: página de cada bloque de un EPUB
         self.pending = {}  # trabajo diferido: nombre -> temporizador
