@@ -87,11 +87,29 @@ class SideSourceMixin:
             is_flow = bool(self.app.book.origin or getattr(self.app.pdf_doc, "docx_pages", None) is not None)
             more = None if is_flow else self.continuation(([block] + [blocks[j] for j in joined])[-1])
             self.more = (block.page, more) if more else None
-            stray = key[3] and self.find_box(page, convert.Block("p", block.page, html.escape(key[3], quote=False)))
-            if stray:  # el párrafo tal como está en la hoja: el de su bloque recuadraba otro
-                self.box, self.more = stray, None
+            lines = () if is_flow else self.sheet_lines([block] + [blocks[j] for j in joined], key[3])
+            if lines:  # las líneas del PDF que ocupa el párrafo de la hoja: exacto aunque se partiera o cruce de página
+                self.box, there = _union(lines, index + 1), _union(lines, index + 2)
+                self.more = (block.page, there) if there else None
+            elif stray := key[3] and self.find_box(page, convert.Block("p", block.page,
+                                                                          html.escape(key[3], quote=False))):
+                self.box, self.more = stray, None  # el párrafo tal como está en la hoja: el de su bloque recuadraba otro
             self.show_page(index)
         self.update_status()
+
+    @staticmethod
+    def sheet_lines(blocks, stray):
+        """Líneas del PDF (Block.lines) del párrafo de la hoja: las de sus bloques, o con la hoja partida sin guardar
+        (stray) solo las del trozo, si su texto está una sola vez en el bloque. () si alguno no sabe sus líneas."""
+        if not all(b.lines for b in blocks):
+            return ()
+        if not stray:
+            return tuple(line for b in blocks for line in b.lines)
+        whole, part = " ".join(convert._plain(blocks[0]).split()), " ".join(stray.split())
+        at = whole.find(part)
+        if at < 0 or whole.find(part, at + 1) >= 0:
+            return ()
+        return convert.lines_between(blocks[0].lines, whole, at, at + len(part))
 
     def source_page(self, k):
         """Página (desde 0) del original en la que está el bloque k. En un PDF, la suya. Un bloque de un EPUB solo
@@ -348,3 +366,12 @@ class SideSourceMixin:
             if top <= middle <= bottom:
                 box |= pymupdf.Rect(x0, y0, x1, y1)
         return box
+
+
+def _union(lines, page):
+    """Recuadro de las líneas de lines en la página page (desde 1), o None."""
+    box = None
+    for num, *rect, _ in lines:
+        if num == page:
+            box = pymupdf.Rect(rect) if box is None else box | pymupdf.Rect(rect)
+    return box

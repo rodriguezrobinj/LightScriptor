@@ -82,7 +82,8 @@ def resplit(blocks, joins):
     frase lejos del margen cierra el párrafo aunque la palabra siguiente no cupiera: en justificado las líneas de
     en medio se estiran siempre hasta el margen. Parte esos párrafos por el principio de la línea siguiente; la
     que no se encuentra una sola vez queda en Block.doubtful para el informe de calidad.
-    joins: (párrafo, hueco de la línea anterior, tamaño, ¿acababa frase?, texto de la línea, página).
+    joins: (párrafo, hueco de la línea anterior, tamaño, ¿acababa frase?, texto de la línea, página, n.º de
+    esa línea en Block.lines).
     Devuelve los bloques y cuántos párrafos nuevos salieron."""
     if not _justified(joins):
         return blocks, 0
@@ -100,15 +101,17 @@ def resplit(blocks, joins):
             if at is None:
                 b.doubtful += (join[4].strip()[:40],)
             else:
-                cuts.append((at, join[5]))
+                cuts.append((at, join[5], join[6]))
         if not cuts:
             out.append(b)
             continue
         cuts.sort()
-        # el primer trozo conserva el párrafo (recuadro de la página donde empieza); los demás, solo su página
-        ends = [at for at, _ in cuts] + [len(b.html)]
-        out.append(replace(b, html=b.html[:ends[0]].rstrip(), rect=()))
-        for (at, page), end in zip(cuts, ends[1:]):
-            out.append(replace(b, page=page, html=b.html[at + 1:end].strip(), rect=(), doubtful=()))
+        # cada trozo con su página y sus líneas del PDF (la del corte abre el trozo siguiente)
+        ends = [at for at, _, _ in cuts] + [len(b.html)]
+        firsts = [line for _, _, line in cuts] + [len(b.lines)]
+        out.append(replace(b, html=b.html[:ends[0]].rstrip(), rect=(), lines=b.lines[:firsts[0]]))
+        for (at, page, line), end, last in zip(cuts, ends[1:], firsts[1:]):
+            out.append(replace(b, page=page, html=b.html[at + 1:end].strip(), rect=(), doubtful=(),
+                               lines=b.lines[line:last]))
             added += 1
     return out, added

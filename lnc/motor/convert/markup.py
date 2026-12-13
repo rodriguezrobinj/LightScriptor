@@ -428,6 +428,41 @@ def _strip_section_line(line):
     return line if opened and opened[1] == "pre" else line.rstrip()
 
 
+def lines_between(lines, text, start, end):
+    """Las líneas (Block.lines) que ocupan las letras start..end de text, el texto plano del párrafo con los espacios
+    normalizados. Las letras de cada línea son las del PDF: se reparten a escala por si la tipografía cambió alguna."""
+    total = sum(n for *_, n in lines) + max(0, len(lines) - 1)
+    scale = len(text) / total if total else 0
+    out, at = [], 0.0
+    for line in lines:
+        lo, hi = at * scale, (at + line[-1]) * scale
+        if min(hi, end) - max(lo, start) > 0.3 * min(hi - lo, max(1, end - start)):
+            out.append(line)
+        at += line[-1] + 1
+    return tuple(out)
+
+
+def _inherit_lines(block, olds):
+    """Líneas de un párrafo nuevo que es un trozo de uno de antes (partido) o varios seguidos (unidos)."""
+    text = " ".join(_plain(block).split())
+    if not text:
+        return ()
+    for o in olds:
+        whole = " ".join(_plain(o).split())
+        at = whole.find(text)
+        if at >= 0 and whole.find(text, at + 1) < 0:
+            return lines_between(o.lines, whole, at, at + len(text))
+    for i in range(len(olds)):
+        acc, lines = " ".join(_plain(olds[i]).split()), olds[i].lines
+        for o in olds[i + 1:]:
+            if len(acc) >= len(text):
+                break
+            acc, lines = acc + " " + " ".join(_plain(o).split()), lines + o.lines
+        if acc == text and lines != olds[i].lines:
+            return lines
+    return ()
+
+
 def cut_before(marked, start):
     """Posición en marked (html o línea del editor) del espacio tras el que empieza start (texto plano de una línea
     del PDF), saltando etiquetas («<i>Naturalmente</i>»). None si no está o está más de una vez: entonces el sitio
@@ -560,7 +595,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             old_k, was = origin[j]
             _drop_plain(was)
             page = new[-1].page = was.page
-            new[-1].rect = was.rect
+            new[-1].rect, new[-1].lines = was.rect, was.lines
             now = new[-1]
             if was.src and was.kind in ("p", "heading"):  # EPUB de entrada: se escribe en el mismo elemento
                 now.src, now.orig, now.title = was.src, was.orig, was.title
@@ -580,9 +615,14 @@ def edit_section(book, start, end, text, folder=None, exact=False):
               and (twins := plains.get(" ".join(_plain(new[-1]).split())))):
             was, now = twins.pop(0), new[-1]
             page = now.page = was.page
-            now.rect = was.rect
+            now.rect, now.lines = was.rect, was.lines
             if was.src:  # EPUB de entrada: el mismo elemento, como el cambiado en su sitio
                 now.src, now.orig, now.title, now.tag = was.src, was.orig, was.title, now.tag or was.tag
+    # Partido o unido a mano: cada trozo con las líneas del PDF que le tocan (el panel «Original» las recuadra)
+    sources = [b for b in old[start:end] if b.kind == "p" and b.lines]
+    for b in new if sources else ():
+        if b.kind == "p" and not b.lines:
+            b.lines = _inherit_lines(b, sources)
     if new and start < end and old[start].shell and not new[0].shell:  # la cabecera sigue con su capítulo
         new[0] = replace(new[0], shell=old[start].shell)
     book.blocks = old[:start] + new + old[end:]

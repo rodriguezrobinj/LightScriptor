@@ -536,11 +536,13 @@ def analyze(pdf_path, progress=None):
                                                style=prev.italic != r.italic)
                     if new:
                         para = Block("p", num, r.html, align="frame" if framed else "center" if centered else "",
-                                     rect=_rect([r]))
+                                     rect=_rect([r]), lines=(_line_box(num, r),))
                         blocks.append(para)
                     else:
                         para.html = _join(para.html, r.html)
-                        joins.append((para, last_room, r.size, _sentence_end(last_text), r.text, num))
+                        para.lines += (_line_box(num, r),)
+                        joins.append((para, last_room, r.size, _sentence_end(last_text), r.text, num,
+                                      len(para.lines) - 1))
                         if para.page == num:  # el recuadro, solo en la página donde empieza el párrafo
                             para.rect = _rect([para, r])
                     # Se conserva el hueco al cambiar de página para probar la primera palabra real de la siguiente.
@@ -728,6 +730,11 @@ def analyze(pdf_path, progress=None):
 
 
 CREDIT_LETTERS = 800  # una página del grupo con más letras es prosa con un enlace, no créditos
+
+
+def _line_box(num, row):
+    """Línea del PDF para Block.lines: página, rectángulo y cuántas letras lleva."""
+    return (num, *_rect([row]), len(" ".join(row.text.split())))
 
 
 def _credit_image(page):

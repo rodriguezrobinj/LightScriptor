@@ -54,6 +54,8 @@ class Block:
     shell: tuple = ()
     # PDF: principio de las líneas que el análisis unió a este párrafo sin estar claro (avisa el informe de calidad)
     doubtful: tuple = ()
+    # PDF: cada línea del párrafo, (página, x0, y0, x1, y1, letras): el panel «Original» recuadra justo las suyas
+    lines: tuple = ()
 
 
 @dataclass

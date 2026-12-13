@@ -1848,3 +1848,37 @@ def test_window_all_changes_shows_format_returns_and_frames():
     assert "border-left: 4px" in nota and "border-top" not in nota, nota  # la raya de la izquierda, como en la hoja
     assert "border-top" in cita and "border-bottom" in cita and "border-left" not in cita, cita
     assert "border" not in bare.split("<td")[1], bare
+
+
+def test_window_editor_original_box_covers_only_the_split_piece():
+    """Un párrafo unido del PDF partido en la hoja (sin guardar): el panel «Original» recuadra solo las líneas del
+    trozo del cursor, por las líneas que el análisis guardó (Block.lines). Antes buscaba el texto en la página y,
+    si ya salía en un párrafo anterior, recuadraba ese."""
+    from lnc.ventana import app
+    from PySide6.QtGui import QTextCursor
+    rows = ["Me dio dos abrigos de lana gruesa.", "A primera vista eran iguales y", "Naturalmente no lo eran."]
+    root, window = visible_window()
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 100, "Capitulo uno", 11, "helv"), (72, 115, rows[2], 11, "helv")]
+             + [(72, 145 + 14 * i, t, 11, "helv") for i, t in enumerate(rows)])
+    window.pdf = TMP / f"lineas-{time_ns()}.pdf"
+    doc.save(window.pdf)
+    page = doc[0]
+    lines = tuple((1, *page.search_for(t)[-1], len(t)) for t in rows)
+    window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capitulo uno"),
+                                                     convert.Block("p", 1, rows[2]),
+                                                     convert.Block("p", 1, " ".join(rows), lines=lines)], [0]))
+    window.tree.selection_set("0")
+    editor = app.TextEditor(window, "0", *window.section_bounds(0))
+    cursor = QTextCursor(editor.sheet.document().findBlockByNumber(2))
+    cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+    cursor.movePosition(QTextCursor.MoveOperation.PreviousWord, n=4)
+    cursor.insertBlock()
+    editor.sheet.setTextCursor(cursor)
+    root.update()
+    editor.drawn = None
+    editor.draw_source()
+    boxed = tuple(editor.box) if editor.box else None
+    editor.win.done(0)
+    window.close()
+    assert boxed == lines[2][1:5], (boxed, lines)
