@@ -89,7 +89,9 @@ class SideSourceMixin:
             is_flow = bool(self.app.book.origin or getattr(self.app.pdf_doc, "docx_pages", None) is not None)
             more = None if is_flow else self.continuation(([block] + [blocks[j] for j in joined])[-1])
             self.more = (block.page, more) if more else None
-            lines = () if is_flow else self.sheet_lines([block] + [blocks[j] for j in joined], key[3])
+            # con los unidos de la página siguiente también: «Unir» arregla párrafos partidos por un salto de página
+            every = [blocks[j] for j in self.sheet.current_sources()[1:] if j < len(blocks)]
+            lines = () if is_flow else self.sheet_lines([block] + every, key[3])
             if lines:  # las líneas del PDF que ocupa el párrafo de la hoja: exacto aunque se partiera o cruce de página
                 self.box, there = _union(lines, index + 1), _union(lines, index + 2)
                 self.more = (block.page, there) if there else None
@@ -102,21 +104,25 @@ class SideSourceMixin:
 
     @staticmethod
     def sheet_lines(blocks, stray):
-        """Líneas del PDF (Block.lines) del párrafo de la hoja: las de sus bloques, o con la hoja partida sin guardar
-        (stray) solo las del trozo, si su texto está una sola vez en el bloque, o todas si es el bloque editado.
-        () si alguno no sabe sus líneas."""
+        """Líneas del PDF (Block.lines) del párrafo de la hoja: las de sus bloques, o con la hoja partida o unida sin
+        guardar (stray) solo las del trozo, si su texto está una sola vez en el de los bloques seguidos, o todas si
+        es el párrafo editado. () si alguno no sabe sus líneas."""
         if not all(b.lines for b in blocks):
             return ()
+        lines = tuple(line for b in blocks for line in b.lines)
         if not stray:
-            return tuple(line for b in blocks for line in b.lines)
-        whole, part = " ".join(convert._plain(blocks[0]).split()), " ".join(stray.split())
+            return lines
+        # Los bloques unidos, uno tras otro con un espacio, como los une la hoja (Farming Life 1, pág. 32): con
+        # solo el primero el trozo no se hallaba y find_box recuadraba otras líneas
+        whole = " ".join(" ".join(convert._plain(b).split()) for b in blocks)
+        part = " ".join(stray.split())
         at = whole.find(part)
         if at < 0:  # el párrafo entero editado en la hoja (no un trozo): sus líneas, si se parece a lo que era
             same = difflib.SequenceMatcher(None, whole.split(), part.split(), autojunk=False).ratio() >= 0.5
-            return tuple(line for b in blocks for line in b.lines) if same and len(blocks) == 1 else ()
+            return lines if same else ()
         if whole.find(part, at + 1) >= 0:
             return ()
-        return convert.lines_between(blocks[0].lines, whole, at, at + len(part))
+        return convert.lines_between(lines, whole, at, at + len(part))
 
     def source_page(self, k):
         """Página (desde 0) del original en la que está el bloque k. En un PDF, la suya. Un bloque de un EPUB solo

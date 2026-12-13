@@ -1658,6 +1658,51 @@ def test_window_editor_joined_paragraphs_box_both():
     assert after_delete == (72, 100, 320, 150), after_delete
 
 
+def test_window_editor_joined_paragraphs_box_their_lines():
+    """Con las líneas del PDF de cada párrafo (Farming Life 1, pág. 32): unir dos recuadra justo las líneas de los
+    dos; partir el unido recuadra las del trozo; unir uno partido por un salto de página recuadra su línea y su
+    trozo de la página siguiente. Antes se recuadraban líneas de los párrafos vecinos."""
+    from PySide6.QtGui import QTextCursor
+
+    B = convert.Block
+    first, second = "Uno dos tres cuatro cinco seis siete ocho.", "Nueve diez once doce trece catorce."
+    root, window, editor = editor_on([
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Antes del todo.", lines=((1, 30, 80, 500, 95, 15),)),
+        B("p", 1, first, lines=((1, 30, 100, 500, 115, 24), (1, 30, 120, 300, 135, 17))),
+        B("p", 1, second, lines=((1, 30, 150, 500, 165, 35),)),
+        B("p", 1, "Partido por la", lines=((1, 30, 700, 200, 715, 14),)),
+        B("p", 2, "página siguiente.", lines=((2, 30, 50, 300, 65, 17),)),
+        B("p", 2, "Después.", lines=((2, 30, 80, 200, 95, 8),))], [0])
+    sheet = editor.sheet
+
+    def box_at(n, at=0):
+        cursor = QTextCursor(sheet.document().findBlockByNumber(n))
+        cursor.setPosition(cursor.position() + at)
+        sheet.setTextCursor(cursor)
+        root.update()
+        editor.draw_source()
+        return (tuple(editor.box) if editor.box else None), (tuple(editor.more[1]) if editor.more else None)
+
+    sheet.setTextCursor(QTextCursor(sheet.document().findBlockByNumber(2)))
+    sheet.join_next()
+    joined = box_at(2)
+    block = sheet.document().findBlockByNumber(2)
+    cursor = QTextCursor(block)
+    cursor.setPosition(block.position() + block.text().index("Nueve"))
+    sheet.setTextCursor(cursor)
+    sheet.split_here()
+    tail = box_at(3)
+    sheet.setTextCursor(QTextCursor(sheet.document().findBlockByNumber(4)))
+    sheet.join_next()
+    pages = box_at(4)
+    editor.win.done(0)
+    window.close()
+    assert joined == ((30, 100, 500, 165), None), joined
+    assert tail == ((30, 150, 500, 165), None), tail
+    assert pages == ((30, 700, 200, 715), (30, 50, 300, 65)), pages
+
+
 def test_history_and_draft_from_before_escaped_attributes_still_match():
     """Hasta PR #58 section_text daba los atributos sin escapar («?a=1&b=2»); ahora «&amp;». El deshacer guardado
     entonces y un borrador de entonces siguen encajando con el capítulo de ahora."""
