@@ -211,3 +211,32 @@ def _renumber(titles):
     return titles
 
 
+SCAN_DPI = 250  # resolución del OCR de un escaneado: la letra de cuerpo se lee bien y cada página tarda ~1 s
+SCAN_TEXT = 200  # letras: una página escaneada con más es de texto (se quita la imagen); con menos, ilustración
+
+
+def ocr_document(doc, progress=None):
+    """Un PDF escaneado (solo imágenes), con el texto leído por el Tesseract de MuPDF en cada página, del mismo
+    tamaño que el original: así el análisis y el panel «Original» casan. En las páginas de texto se quita la
+    imagen y queda el texto; las de poca letra (portada, ilustraciones) conservan la imagen. Los bytes del PDF,
+    o None si no se pudo leer nada."""
+    out, letters = pymupdf.open(), 0
+    try:
+        for i, page in enumerate(doc):
+            pix = page.get_pixmap(dpi=SCAN_DPI, alpha=False)
+            with pymupdf.open("pdf", pix.pdfocr_tobytes(language="spa", tessdata=str(OCR_DIR))) as scan:
+                out.insert_pdf(scan)
+            new = out[-1]
+            count = sum(c.isalpha() for c in new.get_text())
+            letters += count
+            if count >= SCAN_TEXT:
+                new.add_redact_annot(new.rect)
+                new.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, text=pymupdf.PDF_REDACT_TEXT_NONE,
+                                     graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+            if progress:
+                progress(i + 1, 2 * doc.page_count)
+        return out.tobytes(garbage=3, deflate=True) if letters else None
+    except Exception:  # sin modelo o sin OCR en este MuPDF: como antes, el aviso de que hace falta OCR
+        return None
+    finally:
+        out.close()
