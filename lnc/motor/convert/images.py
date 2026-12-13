@@ -229,8 +229,12 @@ def _spread(data, layout):
 
 
 def _hash(data):
-    """Huella de 64×64 en gris de una imagen, para encontrar repetidas aunque cambie la compresión."""
-    pix = _rgb(pymupdf.Pixmap(data), alpha=False)
+    """Huella de 64×64 en gris de una imagen, para encontrar repetidas aunque cambie la compresión. None si MuPDF
+    no la lee (dañada): no se compara con nada."""
+    try:
+        pix = _rgb(pymupdf.Pixmap(data), alpha=False)
+    except Exception:
+        return None
     pix = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.Pixmap(pix, 64, 64, None))
     return pix.samples
 
@@ -247,12 +251,14 @@ def duplicate_images(book):
     portada repetida en su página de portada es parte del libro."""
     if book.origin:
         return []
-    seen = [_hash(book.cover)] if book.cover else []
+    seen = [mark for mark in [_hash(book.cover) if book.cover else None] if mark]
     found = []
     for k, b in enumerate(book.blocks):
         if b.kind != "image" or not b.image:
             continue
         mark = _hash(b.image)
+        if mark is None:
+            continue
         if any(_same(mark, other) for other in seen):
             found.append(k)
         else:

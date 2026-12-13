@@ -60,6 +60,9 @@ class Block:
     # (una por línea de lines menos la primera): la barra del editor dice por qué, el informe cuenta las dudosas
     why: tuple = ()
     joins: tuple = ()
+    # PDF, párrafo editado que empieza o acaba a media línea: (letras de su primera línea antes de él, de la última
+    # después); () si ocupa sus líneas enteras
+    span: tuple = ()
 
 
 @dataclass

@@ -27,6 +27,10 @@ class SideSourceMixin:
         """Bloque del libro del párrafo del cursor o de block (o de su ilustración); sin ninguno, el título de la
         sección."""
         k, blocks = self.sheet.current_source(block), self.app.book.blocks
+        # un párrafo nuevo al principio, sin ninguno con origen antes: el primero de después (no la fila de abrir)
+        later = (self.sheet.textCursor().block() if block is None else block).next()
+        while k is None and later.isValid():
+            k, later = editor.source_of(later), later.next()
         # la fila del editor, dentro del libro: tras Aceptar con todo quitado, el libro puede tener menos bloques
         return k if k is not None and k < len(blocks) else min(int(self.item), len(blocks) - 1)
 
@@ -40,11 +44,13 @@ class SideSourceMixin:
         joined = [j for j in self.sheet.current_sources(here)[1:]
                   if j < len(blocks) and blocks[j].page == blocks[k].page]
         lines = editor.block_lines(here)
-        text = editor.plain_line(lines[0]) if lines else ""
-        stray = text if text.split() and text.split() != convert._plain(blocks[k]).split() else None
+        # sin notas: la hoja las escribe «[Nota: …]» y no están en las líneas del PDF
+        text = " ".join(convert.NOTE_MARK.sub("", editor.plain_line(lines[0])).split()) if lines else ""
+        stray = text if text.split() and text != convert.body_text(blocks[k]) else None
         near, other = 0, here.previous()
-        while stray and other.isValid() and editor.source_of(other) == k:
-            near += len(" ".join(other.text().split())) + 1
+        while stray and other.isValid() and editor.source_of(other) == k:  # sin notas, como text
+            before = editor.block_lines(other)
+            near += len(" ".join(convert.NOTE_MARK.sub("", editor.plain_line(before[0])).split()) if before else "") + 1
             other = other.previous()
         return k, joined, id(self.app.pdf_doc), stray, near
 
@@ -66,8 +72,13 @@ class SideSourceMixin:
         self.drawn = key
         self.source_edits, self.source_changes = ([], 0), []
         self.source_note.setVisible(self.pictured(block))
+        pix = None
         if block.kind == "image" and block.image:
-            pix = pymupdf.Pixmap(block.image)
+            try:
+                pix = pymupdf.Pixmap(block.image)
+            except Exception:  # imagen dañada que MuPDF no lee: se muestra la página del original
+                pix = None
+        if pix is not None:
             scale = min(self.panel_width() * self.pdf_zoom / pix.width, 1.5)
             if scale != 1:
                 pix = pymupdf.Pixmap(pix, max(1, round(pix.width * scale)), max(1, round(pix.height * scale)), None)
@@ -99,8 +110,10 @@ class SideSourceMixin:
             self.more = (block.page, more) if more else None
             lines = () if is_flow else self.paragraph_lines(self.sheet.textCursor().block(), key)
             if lines:  # las líneas del PDF que ocupa el párrafo de la hoja: exacto aunque se partiera o cruce de página
+                # el trozo partido justo en el salto de página empieza en la siguiente: esa se enseña, no la de su bloque
+                index = lines[0][0] - 1 if not _union(lines, index + 1) else index
                 self.box, there = _union(lines, index + 1), _union(lines, index + 2)
-                self.more = (block.page, there) if there else None
+                self.more = (index + 1, there) if there else None
                 self.source_edits = self.edits_on_source(lines)
             elif stray := key[3] and self.find_box(page, convert.Block("p", block.page,
                                                                           html.escape(key[3], quote=False))):
@@ -122,11 +135,31 @@ class SideSourceMixin:
         """«Mostrar cambios» en el original: [(página desde 0, Rect)] de los párrafos cambiados de la hoja en la
         página index y la siguiente, y de sus palabras cambiadas. El del cursor no: ya va recuadrado."""
         blocks, here, cache, out = self.app.book.blocks, self.sheet.textCursor().block(), {}, []
+        present, other = set(), self.sheet.document().firstBlock()
+        while other.isValid():
+            present.add(editor.source_of(other))
+            other = other.next()
         for block in self.sheet.changed_blocks():
             k = editor.source_of(block)  # uno nuevo, sin origen: no está en el PDF
-            if block == here or k is None or k >= len(blocks) or not index <= blocks[k].page - 1 <= index + 1:
+            # también el que empieza antes (cruza de página, o varias): cuentan las páginas de las líneas de todos
+            # los bloques unidos en él
+            if block == here or k is None or k >= len(blocks) or blocks[k].page - 1 > index + 1:
+                continue
+            last = max((ln[0] for ln in blocks[k].lines), default=blocks[k].page)
+            # los unidos en la hoja solo si el bloque siguiente del libro no tiene párrafo propio (recorrer la hoja
+            # por cada párrafo cambiado tardaba segundos con un capítulo traducido)
+            if last < index + 1 and k + 1 < len(blocks) and k + 1 not in present:
+                # solo pueden estar unidos los que van hasta el siguiente con párrafo propio: si ninguno llega a
+                # estas páginas, ni se mira
+                end = next((j for j in range(k + 1, len(blocks)) if j in present), len(blocks))
+                if max((ln[0] for b in blocks[k + 1:end] for ln in b.lines), default=0) >= index + 1:
+                    joined = [blocks[j] for j in self.sheet.current_sources(block, present)[1:] if j < len(blocks)]
+                    last = max([last] + [ln[0] for b in joined for ln in b.lines])
+            if last < index + 1:
                 continue
             lines = self.paragraph_lines(block)
+            if not any(ln[0] - 1 in (index, index + 1) for ln in lines) and not index <= blocks[k].page - 1 <= index + 1:
+                continue
             sheet = editor.block_lines(block)
             words = convert.page_words(self.app.pdf_doc, lines, cache)
             changed = convert.word_edits(words, editor.plain_line(sheet[0]) if sheet else "")[0]
@@ -148,7 +181,8 @@ class SideSourceMixin:
             return lines
         # Los bloques unidos, uno tras otro con un espacio, como los une la hoja (Farming Life 1, pág. 32): con
         # solo el primero el trozo no se hallaba y find_box recuadraba otras líneas
-        whole = " ".join(" ".join(convert._plain(b).split()) for b in blocks)
+        wholes = [convert.body_text(b) for b in blocks]
+        whole = " ".join(wholes)
         part = " ".join(stray.split())
         at = whole.find(part)
         if at < 0:  # el párrafo entero editado en la hoja (no un trozo): sus líneas, si se parece a lo que era
@@ -161,7 +195,7 @@ class SideSourceMixin:
         if len(found) > 1 and near is None:
             return ()
         at = min(found, key=lambda at: abs(at - near)) if len(found) > 1 else found[0]  # «Sí. Sí.» partido: el suyo
-        return convert.lines_between(lines, whole, at, at + len(part))
+        return convert.piece_lines(blocks, wholes, at, at + len(part))[0]
 
     def source_page(self, k):
         """Página (desde 0) del original en la que está el bloque k. En un PDF, la suya. Un bloque de un EPUB solo
@@ -333,7 +367,9 @@ class SideSourceMixin:
                 for n, line in enumerate(blocks[k].lines):
                     if line[0] == index + 1 and (pymupdf.Rect(line[1:5]) + (-2, -2, 2, 2)).contains(point):
                         self.go_block(k)
-                        self.cursor_to_letter(k, sum(ln[-1] + 1 for ln in blocks[k].lines[:n]))
+                        # sin las letras de su primera línea que no son del párrafo (recortado a media línea)
+                        skip = blocks[k].span[0] if blocks[k].span and n else 0
+                        self.cursor_to_letter(k, sum(ln[-1] + 1 for ln in blocks[k].lines[:n]) - skip)
                         return
         last = None  # último párrafo de la página anterior: puede seguir en esta
         for _, start, end, _ in self.sections:

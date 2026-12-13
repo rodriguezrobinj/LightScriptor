@@ -2340,7 +2340,7 @@ def test_justified_short_line_ending_a_sentence_closes_the_paragraph():
 
 def test_paragraph_lines_follow_the_pdf_and_split_with_edits():
     """Cada párrafo guarda sus líneas del PDF (página y rectángulo), también las de la página siguiente si cruza.
-    Partirlo a mano da a cada trozo sus líneas; unir dos suma las suyas; un trozo repetido no hereda nada."""
+    Partirlo a mano da a cada trozo sus líneas; unir dos suma las suyas; un trozo repetido toma las suyas en orden."""
     doc = pymupdf.open()
     first = [(72, 100, "Capitulo 1: Inicio", 20, "helv")]
     y = 130
@@ -2373,8 +2373,8 @@ def test_paragraph_lines_follow_the_pdf_and_split_with_edits():
     assert book.blocks[j].lines == para.lines, book.blocks[j].lines
     twice = convert.Block("p", 1, "Si. Si.", lines=((1, 0, 0, 10, 10, 3), (1, 0, 10, 10, 20, 3)))
     alone = convert.Book("L", "", b"", [twice], [])
-    convert.edit_section(alone, 0, 1, "Si.\n\nSi.", exact=True)
-    assert [b.lines for b in alone.blocks] == [(), ()], [b.lines for b in alone.blocks]
+    convert.edit_section(alone, 0, 1, "Si.\n\nSi.", exact=True)  # el trozo repetido, en orden: cada uno la suya
+    assert [b.lines for b in alone.blocks] == [twice.lines[:1], twice.lines[1:]], [b.lines for b in alone.blocks]
 
 
 def test_text_of_the_pdf_left_out_of_every_paragraph_is_reported():
@@ -2458,3 +2458,531 @@ def test_dialogue_at_the_margin_continues_when_the_book_indents_dialogue():
     paras = [convert._plain(b) for b in convert.analyze(path).blocks if b.kind == "p"]
     assert f"{opening} {flush}" in paras, paras
     assert after in paras, paras
+
+
+def test_paragraph_continues_across_columns_and_from_the_right_column_to_the_next_page():
+    """Dos columnas de prosa: el párrafo que llena la izquierda sigue arriba de la derecha, y el que acaba la
+    derecha sigue en la página siguiente, como al cambiar de página (abría otro sin decisión del motor)."""
+    doc = pymupdf.open()
+    content = [(x, y, line(f"{side} {i:02d} prosa sin fin", 32), 11, "cour")
+               for x, side in ((65, "Izq"), (330, "Der")) for i, y in enumerate(range(145, 682, 14))]
+    add_page(doc, 1, content)
+    add_page(doc, 2, [(65, 110, line("Sigue en la pagina dos", 60), 11, "cour"), (65, 124, "Acaba aqui.", 11, "cour")])
+    doc.set_toc([[1, "Seccion", 1]])  # el marcador de la página no corta el paso a la columna derecha
+    book = _save_layout(doc, "columnas-seguidas")
+    paras = [b for b in book.blocks if b.kind == "p"]
+    whole = next(b for b in paras if "Izq 00" in b.html)
+    assert "Der 00" in whole.html and whole.html.endswith("Acaba aqui."), [plain(b.html)[:30] for b in paras]
+    assert len(whole.joins) == len(whole.lines) - 1 and whole.lines[-1][0] == 2, (len(whole.joins), whole.lines[-1])
+
+
+def test_dialogue_tag_at_line_start_joins_its_dialogue():
+    """«—Ya llegamos. —dijo Ana»: la acotación que cae a principio de línea, sin sangría, sigue el diálogo (abría
+    párrafo como una raya nueva). Tras «?», una minúscula sigue la frase aunque vaya sangrada (Strange Grief 1)."""
+    doc = pymupdf.open()
+    rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
+    for n in range(6):  # libro con sangría
+        rows += [(92, y, line(f"Parrafo {n} con su sangria", 56) + ".", 11, "cour"),
+                 (72, y + 14, line(f"Sigue el parrafo {n} hasta el margen", 59) + ".", 11, "cour")]
+        y += 28
+    said = line("Ya llegamos al final del camino, al fin", 55) + "."
+    tag = "dijo Ana mirando el mapa."
+    ask = line("Nadie sabia si vendria. Vienes con nosotros", 58) + "?"
+    low = "pero nadie respondio."
+    rows += [(92, y, "—", 11, "china-s"), (103, y, said, 11, "cour"), (72, y + 14, "—", 11, "china-s"),
+             (83, y + 14, tag, 11, "cour"), (72, y + 28, ask, 11, "cour"), (92, y + 42, low, 11, "cour")]
+    add_page(doc, 1, rows)
+    paras = [convert._plain(b) for b in _save_layout(doc, "acotacion").blocks if b.kind == "p"]
+    assert any(p.endswith(f"{said} —{tag}") for p in paras), paras[-4:]
+    assert any(p.endswith(f"{ask} {low}") for p in paras), paras[-3:]
+
+
+def test_hanging_indent_opens_paragraph_at_the_outer_margin():
+    """Sangría francesa (Word, glosarios): la primera línea sale al margen y las demás van sangradas. Cada línea
+    sangrada no es un párrafo nuevo, y la que sale al margen sí lo es aunque la anterior llene la línea."""
+    doc = pymupdf.open()
+    rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
+    for n in range(8):
+        rows.append((72, y, line(f"Entrada {n} abre al margen", 60), 11, "cour"))
+        for k in range(3):
+            rows.append((92, y + 14 * (k + 1), line(f"Sigue {n}.{k} sangrada", 57), 11, "cour"))
+        y += 56
+    add_page(doc, 1, rows)
+    paras = [convert._plain(b) for b in _save_layout(doc, "francesa").blocks if b.kind == "p" and "rada" in b.html]
+    assert len(paras) == 8 and all(p.startswith(f"Entrada {n} ") for n, p in enumerate(paras)), [p[:20] for p in paras]
+
+
+def test_indented_one_line_paragraphs_are_not_a_hanging_indent():
+    """Párrafos sangrados de una línea que llegan al margen y acaban en punto: es la sangría de siempre, no una
+    francesa. Cada uno abre párrafo."""
+    doc = pymupdf.open()
+    rows = [(72, 100, "Capitulo 1: Inicio", 20, "helv"), (72, 140, line("Primera linea al margen", 60), 11, "cour"),
+            (72, 154, line("Segunda linea al margen", 59) + ".", 11, "cour")]
+    rows += [(92, 168 + 14 * n, line(f"Frase {n} sangrada", 56) + ".", 11, "cour") for n in range(12)]
+    add_page(doc, 1, rows)
+    paras = [convert._plain(b) for b in _save_layout(doc, "sangria-no-francesa").blocks if b.kind == "p"
+             and "Frase" in b.html]
+    assert len(paras) == 12, [p[:20] for p in paras]
+
+
+def test_small_paragraph_indent_still_opens_paragraphs():
+    """Una sangría pequeña (0,4 em) pero fija en todo el libro abre párrafo como una de siempre."""
+    doc = pymupdf.open()
+    rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
+    for n in range(10):
+        rows += [(76.5, y, line(f"Parrafo {n} con poca sangria", 59), 11, "cour"),
+                 (72, y + 14, line(f"Acaba el parrafo {n} justo en el margen", 59) + ".", 11, "cour")]
+        y += 28
+    add_page(doc, 1, rows)
+    paras = [convert._plain(b) for b in _save_layout(doc, "sangria-pequena").blocks if b.kind == "p" and "rrafo" in b.html]
+    assert len(paras) == 10, [p[:20] for p in paras]
+
+
+def test_colon_then_dash_dialogue_opens_paragraph_across_pages():
+    """«Ella dijo:» al pie de una página y «—Entra.» arriba de la siguiente: la raya abre la intervención también al
+    cambiar de página (con comillas puede ser una cita dentro de la frase y sigue)."""
+    doc = pymupdf.open()
+    full = line("Lo penso mucho tiempo y al final ella dijo", 59) + ":"
+    add_page(doc, 1, [(72, 100, "Capitulo 1: Inicio", 20, "helv"), (72, 140, full, 11, "cour")])
+    add_page(doc, 2, [(72, 140, "—", 11, "china-s"), (83, 140, "Entra.", 11, "cour")])
+    paras = [(b.page, convert._plain(b)) for b in _save_layout(doc, "dos-puntos-raya").blocks if b.kind == "p"]
+    assert (2, "—Entra.") in paras, paras
+
+
+def test_hyphen_before_a_capital_joins_compound_without_space():
+    """«Adobe-» / «InDesign»: el guion de un compuesto se queda y no deja espacio («Adobe- InDesign»)."""
+    from lnc.motor.convert.pdf_layout import _join
+    assert _join("Se lee Adobe-", "InDesign en la guia.") == "Se lee Adobe-InDesign en la guia."
+    assert _join("con Jean-", "Pierre al lado.") == "con Jean-Pierre al lado."
+    assert _join("Eso -dijo Subaru-", "Luego calló.") == "Eso -dijo Subaru- Luego calló."
+
+
+def test_second_pass_cut_skips_notes_balances_italics_and_keeps_line_order():
+    """La segunda pasada corta por la línea del PDF: nunca dentro de una nota, con la cursiva que cruza el corte
+    cerrada y reabierta, y con dos principios iguales elige el de la línea (con un solo sitio posible antes)."""
+    from lnc.motor.convert import pdf_paragraphs as pp
+    note = '<span class="nota">Naturalmente ocurre algo.</span>'
+    b = convert.Block("p", 1, f"Se fue.{note} <i>Naturalmente ocurre algo. Dijo mas.</i> Ciertamente es asi.",
+                      lines=tuple((1, 0, 14 * i, 300, 14 * i + 12, n) for i, n in enumerate((7, 37, 20))),
+                      joins=((0, ()), (0, ())))
+    joins = [(b, 100, 11, True, "Naturalmente ocurre algo.", 1, 1), (b, 100, 11, True, "Ciertamente es asi.", 1, 2)]
+    joins += [(convert.Block("p", 1, "x"), 0, 11, False, "x", 1, 1)] * 6  # texto justificado
+    out, added = pp.resplit([b], joins)
+    assert added == 2 and [convert._plain(x) for x in out] == [
+        "Se fue.Naturalmente ocurre algo.", "Naturalmente ocurre algo. Dijo mas.", "Ciertamente es asi."], out
+    assert out[1].html.startswith("<i>") and out[1].html.endswith("</i>") and out[0].html.count("<i>") == 0, out
+    assert [len(x.lines) for x in out] == [1, 1, 1] and all(not x.joins for x in out), out
+    twice = convert.Block("p", 1, "Vio a Ana. Naturalmente salio temprano. Luego Naturalmente salio temprano mal.",
+                          lines=((1, 0, 0, 9, 9, 10), (1, 0, 9, 9, 18, 28), (1, 0, 18, 9, 27, 37)),
+                          joins=((0, ()), (0, ())))
+    joins = [(twice, 100, 11, True, "Naturalmente salio temprano.", 1, 1)] + [joins[-1]] * 6
+    out, added = pp.resplit([twice], joins)
+    assert added == 1 and convert._plain(out[1]).startswith("Naturalmente salio temprano. Luego"), out
+
+
+def test_second_pass_respects_a_learned_threshold_and_dialogue_openers():
+    """El umbral aprendido del grupo también frena la segunda pasada; la raya «―» o una cifra abren como una
+    mayúscula."""
+    from lnc.motor.convert import pdf_paragraphs as pp
+    filler = [(convert.Block("p", 1, "x"), 0, 11, False, "x", 1, 1)] * 6
+    for start in ("―Naturalmente", "1 de enero", "Naturalmente"):
+        b = convert.Block("p", 1, f"Ya se fue. {start} salio.", lines=((1, 0, 0, 9, 9, 10), (1, 0, 9, 9, 18, 20)),
+                          joins=((-2, ("no cabía",)),))
+        out, added = pp.resplit([b], [(b, 50, 11, True, f"{start} salio.", 1, 1)] + filler)
+        assert added == 1 and out[1].why == (3, ("no cabía", "cierra frase")), (start, out)
+        out, added = pp.resplit([b], [(b, 50, 11, True, f"{start} salio.", 1, 1)] + filler, threshold=4)
+        assert added == 0, start
+
+
+def test_learning_skips_hyphen_joins_and_notes_and_clamps_the_threshold():
+    """Aprender de una corrección: una unión dentro de una palabra partida no es un corte, y una nota no mueve la
+    palabra en la que cae cada salto. El umbral siempre sale dentro del rango."""
+    old = [convert.Block("p", 1, 'Fue<span class="nota">Nota larga de verdad</span> con Ana Luego llega aqui.',
+                         lines=((1, 0, 0, 9, 9, 11), (1, 0, 9, 9, 18, 17)), joins=((2, ("cabía",)),))]
+    new = [convert.Block("p", 1, 'Fue<span class="nota">Nota larga de verdad</span> con Ana'),
+           convert.Block("p", 1, "Luego llega aqui.")]
+    assert convert.edit_samples(old, new) == [(2, True)]
+    old = [convert.Block("p", 1, "Un ala azul.", lines=((1, 0, 0, 9, 9, 5), (1, 0, 9, 9, 18, 6)),
+                         joins=((-10, ("guion",)),))]
+    assert convert.edit_samples(old, [convert.Block("p", 1, "Un ala"), convert.Block("p", 1, "azul.")]) == []
+    assert convert.learned_threshold([], default=99) == convert.PARAGRAPH_SCORE
+
+
+def test_split_paragraph_piece_takes_the_page_of_its_lines_and_br_is_a_space():
+    """Partir a mano un párrafo que cruza de página: el trozo que empieza en la siguiente toma esa página. Un <br/>
+    separa dos palabras en el texto plano («a.<br/>B» no es «a.B»)."""
+    b = convert.Block("p", 1, "Una frase corta. Otra linea con algo ya termina.",
+                      lines=((1, 0, 0, 9, 9, 16), (2, 0, 9, 9, 18, 20), (2, 0, 18, 9, 27, 11)))
+    book = convert.Book("L", "", b"", [b], [])
+    convert.edit_section(book, 0, 1, "Una frase corta.\n\nOtra linea con algo ya termina.", exact=True)
+    assert [(x.page, len(x.lines)) for x in book.blocks] == [(1, 1), (2, 2)], book.blocks
+    assert convert._plain(convert.Block("p", 1, "uno.<br/>Dos")) == "uno. Dos"
+
+
+def test_piece_of_a_paragraph_keeps_the_line_of_its_last_short_word():
+    """Partido en la hoja, el trozo que acaba con «y» al principio de la línea siguiente recuadra también esa línea
+    (exigía un tercio de la línea y dejaba fuera sus últimas palabras); el trozo de después no toma la de antes."""
+    lines = ((1, 0, 0, 9, 9, 19), (1, 0, 9, 9, 18, 12))
+    whole = "Uno dos tres cuatro y cinco seis"
+    assert convert.lines_between(lines, whole, 0, len("Uno dos tres cuatro y")) == lines
+    assert convert.lines_between(lines, whole, len("Uno dos tres cuatro "), len(whole)) == lines[1:]
+
+
+def test_kept_twin_with_another_note_keeps_its_own_lines():
+    """Dos «Igual.» con notas distintas, uno por página: al borrar el primero, el que queda sigue con sus líneas y
+    su página (sin notas los dos textos son iguales y tomaba las del primero)."""
+    note = '<span class="nota">{}</span>'
+    one = convert.Block("p", 1, "Igual." + note.format("Primera"), lines=((1, 0, 0, 9, 9, 6),))
+    two = convert.Block("p", 2, "Igual." + note.format("Segunda"), lines=((2, 0, 0, 9, 9, 6),))
+    book = convert.Book("L", "", b"", [one, two], [])
+    convert.edit_section(book, 0, 2, convert.section_text(book, 1, 2), exact=True)
+    assert [(b.page, b.lines) for b in book.blocks] == [(2, two.lines)], book.blocks
+
+
+def test_moved_sentence_takes_the_box_and_decisions_of_its_new_lines():
+    """«Uno aquí. Dos allí.» / «Tres allá.» pasa a «Uno aquí.» / «Dos allí. Tres allá.»: el segundo empieza a media
+    línea de la página 1, con su recuadro ahí y sin decisión de corte; entre sus dos líneas, el corte de antes."""
+    first = convert.Block("p", 1, "Uno aquí. Dos allí.", rect=(0, 0, 9, 9), lines=((1, 0, 0, 9, 9, 19),),
+                          why=(5, ("sangría",)))
+    second = convert.Block("p", 2, "Tres allá.", rect=(0, 50, 9, 59), lines=((2, 0, 50, 9, 59, 10),),
+                           why=(8, ("sangría", "aire")))
+    book = convert.Book("L", "", b"", [first, second], [])
+    convert.edit_section(book, 0, 2, "Uno aquí.\n\nDos allí. Tres allá.", exact=True)
+    a, b = book.blocks
+    assert a.lines == first.lines and not a.joins and a.why == first.why, a
+    assert b.page == 1 and b.rect == (0, 0, 9, 9) and b.why == () and b.joins == (second.why,), b
+
+
+def test_piece_after_a_hyphenated_word_keeps_both_of_its_lines():
+    """«Un extraor-» / «dinario día.»: la línea siguiente empieza a media palabra. «Un extraordinario» recuadra
+    las dos líneas (el borde iba al espacio más cercano, tras la palabra)."""
+    lines = ((1, 0, 0, 9, 9, 11), (2, 0, 0, 9, 9, 12))
+    whole = "Un extraordinario día."
+    joins = ((-9, ("guion",)),)
+    assert convert.lines_between(lines, whole, 0, len("Un extraordinario"), joins) == lines
+    assert convert.lines_between(lines, whole, len("Un extraordinario "), len(whole), joins) == lines[1:]
+
+
+def test_paragraph_cut_short_mid_line_keeps_its_lines_in_place():
+    """Un párrafo recortado a media línea guarda sus líneas y lo que queda fuera de la última: al partirlo luego en
+    la hoja, cada trozo recuadra sus líneas (repartía todas las letras de las líneas en el texto más corto y
+    «once doce. Trece» perdía la línea de «once»)."""
+    texts = ("Uno dos tres cuatro.", "Cinco seis siete ocho", "nueve diez once doce.", "Trece catorce quince.")
+    lines = tuple((1, 0, 20 * n, 9, 20 * n + 9, len(t)) for n, t in enumerate(texts))
+    book = convert.Book("L", "", b"", [convert.Block("p", 1, " ".join(texts), lines=lines)], [])
+    short = " ".join(texts)[:-len(" catorce quince.")]
+    convert.edit_section(book, 0, 1, short, exact=True)
+    b = book.blocks[0]
+    assert b.lines == lines and b.span == (0, len(" catorce quince.")), b
+    whole = convert.body_text(b)
+    at = whole.index("once doce.")
+    assert convert.piece_lines([b], [whole], at, len(whole))[0] == lines[2:], b
+
+
+def test_joined_with_a_later_paragraph_keeps_the_lines_of_both():
+    """Borrar el párrafo de en medio y unir los otros dos, cambiando además una palabra: el unido recuadra las
+    líneas de los dos (su texto no estaba seguido en el de antes y se quedaba sin líneas)."""
+    one = convert.Block("p", 1, "Ana llego tarde a la casa del rio.", lines=((1, 0, 0, 9, 9, 34),))
+    note = convert.Block("p", 1, "Nota del grupo de traduccion.", lines=((1, 0, 20, 9, 29, 29),))
+    two = convert.Block("p", 2, "Nadie la esperaba ya en la puerta grande.", lines=((2, 0, 0, 9, 9, 41),))
+    book = convert.Book("L", "", b"", [one, note, two], [])
+    convert.edit_section(book, 0, 3, "Ana llego tarde a la casa del rio. Nadie la esperaba ya en la puerta enorme.",
+                         exact=True)
+    assert book.blocks[0].lines == one.lines + two.lines, book.blocks
+    book = convert.Book("L", "", b"", [one, note, two], [])
+    convert.edit_section(book, 0, 3, "Un texto del todo nuevo que no estaba antes en el libro.", exact=True)
+    assert book.blocks[0].lines == (), book.blocks
+    short = convert.Block("p", 2, "Sin nada!", lines=((2, 0, 30, 9, 39, 9),))  # corto, pero un párrafo entero
+    book = convert.Book("L", "", b"", [one, note, short], [])
+    convert.edit_section(book, 0, 3, "Ana llego tarde a la casa del rio. Sin nada!", exact=True)
+    assert book.blocks[0].lines == one.lines + short.lines, book.blocks
+
+
+def test_short_paragraphs_joined_or_corrected_keep_their_own_lines():
+    """Dos párrafos breves unidos sin el de en medio recuadran los dos (con menos de seis palabras se quedaba sin
+    líneas), y «hazer» corregido a «hacer» no toma las líneas de «deshacer» de otra página."""
+    yes = convert.Block("p", 1, "Sí, claro.", lines=((1, 0, 0, 9, 9, 10),))
+    gone = convert.Block("p", 1, "Esto se borra del todo.", lines=((1, 0, 20, 9, 29, 23),))
+    no = convert.Block("p", 2, "Para nada.", lines=((2, 0, 0, 9, 9, 10),))
+    book = convert.Book("L", "", b"", [yes, gone, no], [])
+    convert.edit_section(book, 0, 3, "Sí, claro. Para nada.", exact=True)
+    assert book.blocks[0].lines == yes.lines + no.lines, book.blocks
+    undo = convert.Block("p", 1, "Vale deshacer esto.", lines=((1, 0, 0, 9, 9, 19),))
+    typo = convert.Block("p", 2, "hazer", lines=((2, 0, 0, 9, 9, 5),))
+    book = convert.Book("L", "", b"", [undo, typo], [])
+    convert.edit_section(book, 0, 2, "Vale, deshacer esto.\n\nhacer", exact=True)
+    assert all(line[0] == 2 for line in book.blocks[1].lines), book.blocks
+
+
+def test_split_join_and_split_again_keeps_one_shared_line_and_its_span():
+    """Partir a media línea, volver a unir y partir otra vez: la línea compartida va una vez en el unido y cada trozo
+    sabe qué parte de ella es suya (la repetía y el reparto de letras se torcía)."""
+    line = (1, 0, 0, 9, 9, len("Uno dos tres cuatro"))
+    book = convert.Book("L", "", b"", [convert.Block("p", 1, "Uno dos tres cuatro", lines=(line,))], [])
+    convert.edit_section(book, 0, 1, "Uno dos\n\ntres cuatro", exact=True)
+    assert [(b.lines, b.span) for b in book.blocks] == [((line,), (0, 12)), ((line,), (8, 0))], book.blocks
+    convert.edit_section(book, 0, 2, "Uno dos tres cuatro", exact=True)
+    assert [(b.lines, b.span) for b in book.blocks] == [((line,), ())], book.blocks
+    convert.edit_section(book, 0, 1, "Uno dos\n\ntres cuatro", exact=True)
+    assert [(b.lines, b.span) for b in book.blocks] == [((line,), (0, 12)), ((line,), (8, 0))], book.blocks
+
+
+def test_joined_pieces_take_whole_words_and_skip_kept_paragraphs():
+    """Al unir párrafos que no van seguidos, los trozos se buscan por palabras enteras y nunca en un párrafo que
+    sigue igual en el libro."""
+    kept = convert.Block("p", 1, "uno dos tres cuatro cinco seis", lines=((1, 0, 0, 9, 9, 30),))
+    mid = convert.Block("p", 1, "Texto conservado.", lines=((1, 0, 20, 9, 29, 17),))
+    a = convert.Block("p", 2, "uno dos tres cuatro", lines=((2, 0, 0, 9, 9, 19),))
+    gone = convert.Block("p", 2, "Otro que se borra.", lines=((2, 0, 20, 9, 29, 18),))
+    b = convert.Block("p", 2, "cinco seis siete ocho nueve", lines=((2, 0, 40, 9, 49, 27),))
+    book = convert.Book("L", "", b"", [kept, mid, a, gone, b], [])
+    convert.edit_section(book, 0, 5, "uno dos tres cuatro cinco seis\n\nTexto conservado.\n\n"
+                         "uno dos tres cuatro cinco seis siete ocho nueve", exact=True)
+    assert book.blocks[2].lines == a.lines + b.lines, book.blocks[2]
+    assert convert.markup._pieces("hacer las cosas bien", "deshacer las cosas bien", 0) == []
+
+
+def test_joined_tail_keeps_the_decisions_of_its_lines():
+    """La cola de un párrafo partido, unida al siguiente, guarda las decisiones del análisis entre sus líneas; uno
+    recortado por delante empieza a media línea y no tiene decisión de corte."""
+    lines = ((1, 0, 0, 9, 9, 8), (1, 0, 10, 9, 19, 23))
+    first = convert.Block("p", 1, "Uno dos. Tres cuatro. Cinco seis.", lines=lines, why=(5, ("aire",)),
+                          joins=((4, ("cabía",)),))
+    after = convert.Block("p", 1, "Siete ocho.", lines=((1, 0, 30, 9, 39, 11),), why=(6, ("sangría",)))
+    book = convert.Book("L", "", b"", [first, after], [])
+    convert.edit_section(book, 0, 2, "Uno dos.\n\nTres cuatro. Cinco seis.\n\nSiete ocho.", exact=True)
+    convert.edit_section(book, 1, 3, "Tres cuatro. Cinco seis. Siete ocho.", exact=True)
+    tail = book.blocks[1]
+    assert tail.lines == lines[1:] + after.lines and tail.joins == (after.why,) and tail.why == (4, ("cabía",)), tail
+    book = convert.Book("L", "", b"", [convert.Block("p", 1, "Uno dos tres", lines=((1, 0, 0, 9, 9, 12),),
+                                                     why=(5, ("aire",)))], [])
+    convert.edit_section(book, 0, 1, "dos tres", exact=True)
+    assert book.blocks[0].span == (4, 0) and book.blocks[0].why == (), book.blocks[0]
+
+
+def test_quality_report_does_not_count_a_line_split_by_hand_as_repeated():
+    """Partido a mano a media línea, los dos trozos tienen esa línea: no es «Línea del PDF en dos párrafos»."""
+    lines = ((1, 0, 0, 9, 9, 20), (1, 0, 10, 9, 19, 21), (1, 0, 20, 9, 29, 20))
+    text = "Uno dos tres cuatro. Cinco seis siete ocho nueve diez once doce trece."
+    book = convert.Book("L", "", b"", [convert.Block("heading", 1, "Capitulo 1"), convert.Block(
+        "p", 1, text, lines=lines, why=(5, ("aire",)), joins=((0, ()), (0, ())))], [0])
+    convert.edit_section(book, 1, 2, "Uno dos tres cuatro. Cinco seis\n\nsiete ocho nueve diez once doce trece.",
+                         exact=True)
+    assert all(len(b.lines) >= 2 for b in book.blocks[1:]), book.blocks
+    assert not [i for i in convert.quality_report(book) if i.kind == "twice"]
+
+
+def test_hyphen_before_a_lowercase_continuation_is_kept_in_the_reasons():
+    """«Un extraor-» / «dinario día.»: la decisión de la línea guarda el guion aunque la minúscula decida sola, y
+    «Un extraordinario» recuadra las dos líneas."""
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 100, "Capitulo 1: Inicio", 20, "helv"), (72, 140, "Un extraor-", 11, "cour"),
+                      (72, 154, "dinario dia.", 11, "cour")])
+    b = next(b for b in _save_layout(doc, "guion-minuscula").blocks if "dinario" in b.html)
+    assert "guion" in b.joins[0][1], b.joins
+    whole = convert.body_text(b)
+    assert convert.lines_between(b.lines, whole, 0, len("Un extraordinario"), b.joins) == b.lines, b
+
+
+def test_wide_gap_after_a_full_line_opens_a_paragraph_even_mid_sentence():
+    """Re Zero 4, pág. 138: «…objetos de burla» sin punto y «La declaración…» con 21 pt de aire entre líneas de
+    13: el aire de más de vez y media el de párrafo corta aunque la línea llegue al margen a media frase."""
+    doc = pymupdf.open()
+    rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
+    for n in range(6):
+        rows += [(92, y, line(f"Parrafo {n} con su sangria", 56) + ".", 11, "cour"),
+                 (72, y + 14, line(f"Sigue el parrafo {n} hasta el margen", 59) + ".", 11, "cour")]
+        y += 28
+    rows += [(92, y, line("La puerta se abrio y entro despacio a", 57), 11, "cour"),
+             (72, y + 30, "Ana, que llegaba tarde.", 11, "cour")]
+    add_page(doc, 1, rows)
+    paras = [convert._plain(b) for b in _save_layout(doc, "salto-aislado").blocks if b.kind == "p"]
+    assert any(p.startswith("Ana, que") for p in paras), paras
+
+
+def _aired_book(name, last):
+    """Libro sin sangría con aire entre párrafos (Re Zero 4): seis párrafos de dos líneas llenas y luego last, una
+    lista [(texto, aire antes)] de líneas sueltas. Devuelve los párrafos."""
+    doc = pymupdf.open()
+    rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
+    for n in range(6):
+        rows += [(72, y, line(f"Parrafo {n} sin sangria que llega al margen", 59), 11, "cour"),
+                 (72, y + 14, line(f"y sigue el parrafo {n} hasta el margen", 59), 11, "cour"),
+                 (72, y + 28, f"Fin del parrafo {n}.", 11, "cour")]
+        y += 49
+    for text, step in last:
+        y += step
+        if text[:1] == "—":  # la raya, en una fuente que la tiene
+            rows += [(72, y, "—", 11, "china-s"), (83, y, text[1:], 11, "cour")]
+        else:
+            rows.append((72, y, text, 11, "cour"))
+    add_page(doc, 1, rows)
+    blocks = _save_layout(doc, name).blocks
+    return [convert._plain(b) for b in blocks if b.kind == "p" and not b.html.startswith("Grupo")]
+
+
+def test_dialogue_in_lowercase_after_air_opens_a_paragraph():
+    """Re Zero 4, pág. 201: «…termino.» y, con aire de párrafo, «—entonces ahora…» en minúscula: no es la acotación
+    «—dijo Elena.» del diálogo de antes (esa va sin aire), es otra intervención."""
+    paras = _aired_book("raya-minuscula-aire", [("Le hizo una pregunta y la conversacion termino.", 0),
+                                                 ("—entonces, vine a verte otra vez.", 21)])
+    assert paras[-1].lstrip("— ").startswith("entonces"), paras[-2:]
+
+
+def test_full_line_ending_in_a_colon_and_air_opens_a_paragraph():
+    """Kage 7 WP, pág. 12: «…esto es lo que conjeturo:» llega al margen y la línea siguiente baja con aire de
+    párrafo: lo que sigue es otro párrafo, no un ajuste del interlineado."""
+    paras = _aired_book("dos-puntos-aire", [(line("Uniendo las piezas, esto es lo que conjeturo al final", 58) + ":", 0),
+                                             ("La cantidad de magia crece.", 21)])
+    assert paras[-1] == "La cantidad de magia crece.", paras[-2:]
+
+
+def test_short_line_closing_a_sentence_without_air_keeps_its_paragraph():
+    """Re Zero 4, pág. 11: «…lo dejaré aquí.» acaba un em y poco antes del margen y «¿Aceptas?» sigue sin aire: en
+    un libro que separa con aire es el mismo diálogo. La segunda pasada solo corta a más de em y medio."""
+    paras = _aired_book("cierre-corto", [("—" + line("Si retiras lo que dijiste lo dejare aqui y seguimos", 54) + ".", 0),
+                                          ("¿Aceptas?", 14)])
+    assert paras[-1].endswith("¿Aceptas?") and "Si retiras" in paras[-1], paras[-2:]
+
+
+def test_hanging_indent_glossary_whose_lines_end_in_periods():
+    """Glosario con sangría francesa cuyas líneas acaban en punto: cada entrada sigue siendo un párrafo."""
+    doc = pymupdf.open()
+    rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
+    for n in range(8):
+        rows.append((72, y, line(f"Entrada {n} abre al margen", 59) + ".", 11, "cour"))
+        for k in range(3):
+            rows.append((92, y + 14 * (k + 1), line(f"Sigue {n}.{k} sangrada", 56) + ".", 11, "cour"))
+        y += 56
+    add_page(doc, 1, rows)
+    paras = [convert._plain(b) for b in _save_layout(doc, "francesa-puntos").blocks if b.kind == "p" and "rada" in b.html]
+    assert len(paras) == 8, [p[:20] for p in paras]
+
+
+def test_corrected_paragraph_never_takes_the_lines_of_a_kept_one():
+    """«Azul bajo la lluvia fria.» de la página 2 corregido a «Azul bajo la lluvia.», que está entero al final de un
+    párrafo que sigue igual: sigue con sus líneas de la página 2, no toma las de la 1."""
+    kept = convert.Block("p", 1, "Se conserva la escena. Azul bajo la lluvia.", lines=((1, 0, 0, 9, 9, 43),))
+    fixed = convert.Block("p", 2, "Azul bajo la lluvia fria.", lines=((2, 0, 0, 9, 9, 25),))
+    book = convert.Book("L", "", b"", [kept, fixed], [])
+    convert.edit_section(book, 0, 2, "Se conserva la escena. Azul bajo la lluvia.\n\nAzul bajo la lluvia.", exact=True)
+    assert book.blocks[1].lines == fixed.lines and book.blocks[1].page == 2, book.blocks
+
+
+def test_trimmed_piece_keeps_the_decision_of_its_own_source():
+    """Partido «Ana llego. Bruno saludo.» y recortado luego el primer trozo a «Ana»: sigue con el porqué de su
+    párrafo (la línea es de los dos trozos y tomaba el del segundo, vacío)."""
+    book = convert.Book("L", "", b"", [convert.Block("p", 1, "Ana llego. Bruno saludo.", lines=((1, 0, 0, 9, 9, 24),),
+                                                     why=(5, ("aire",)))], [])
+    convert.edit_section(book, 0, 1, "Ana llego.\n\nBruno saludo.", exact=True)
+    assert book.blocks[0].why == (5, ("aire",)), book.blocks
+    convert.edit_section(book, 0, 2, "Ana\n\nBruno saludo.", exact=True)
+    assert book.blocks[0].why == (5, ("aire",)) and book.blocks[0].span == (0, 21), book.blocks
+
+
+def test_lines_after_an_aside_or_a_split_word_keep_their_letters():
+    """«Eso -dijo Subaru-» / «mientras…»: el inciso guarda guion y espacio y la línea siguiente empieza tras ellos;
+    «Ya llego a-» / «hora tarde.»: «ahora» está en las dos líneas."""
+    aside = convert.Block("p", 1, "Eso -dijo Subaru- mientras se iba.", lines=((1, 0, 0, 9, 9, 17), (1, 0, 9, 9, 18, 16)),
+                          joins=((float("-inf"), ("minúscula", "guion")),))
+    whole = convert.body_text(aside)
+    assert convert.lines_between(aside.lines, whole, 0, len("Eso -dijo Subaru-"), aside.joins) == aside.lines[:1]
+    assert convert.lines_between(aside.lines, whole, whole.index("mientras"), len(whole), aside.joins) == aside.lines[1:]
+    split = convert.Block("p", 1, "Ya llego ahora tarde.", lines=((1, 0, 0, 9, 9, 11), (1, 0, 9, 9, 18, 11)),
+                          joins=((float("-inf"), ("minúscula", "guion")),))
+    whole = convert.body_text(split)
+    at = whole.index("ahora")
+    assert convert.lines_between(split.lines, whole, at, at + 5, split.joins) == split.lines
+    # «Jean-Pi-» / «erre habló y» / «Ana vino.»: el guion de «Jean-Pierre» no es el del salto
+    name = convert.Block("p", 1, "Jean-Pierre habló y Ana vino.", lines=(
+        (1, 0, 0, 9, 9, 8), (1, 0, 9, 9, 18, 12), (1, 0, 18, 9, 27, 9)),
+        joins=((float("-inf"), ("minúscula", "guion")), (0, ())))
+    whole = convert.body_text(name)
+    at = whole.index(" y ") + 1
+    assert convert.lines_between(name.lines, whole, at, at + 1, name.joins) == name.lines[1:2]
+
+
+def test_quality_report_warns_when_split_pieces_repeat_words_of_their_line():
+    """Partido a mano a media línea con palabras repetidas en los dos trozos («cinco seis»): sí es texto doble."""
+    lines = ((1, 0, 0, 9, 9, 20), (1, 0, 10, 9, 19, 21), (1, 0, 20, 9, 29, 20))
+    text = "Uno dos tres cuatro. Cinco seis siete ocho nueve diez once doce trece."
+    book = convert.Book("L", "", b"", [convert.Block("heading", 1, "Capitulo 1"), convert.Block(
+        "p", 1, text, lines=lines, why=(5, ("aire",)), joins=((0, ()), (0, ())))], [0])
+    convert.edit_section(book, 1, 2, "Uno dos tres cuatro. Cinco seis siete ocho\n\nCinco seis siete ocho nueve diez "
+                         "once doce trece.", exact=True)
+    assert [i for i in convert.quality_report(book) if i.kind == "twice"], book.blocks
+
+
+def test_one_line_replies_do_not_make_a_hanging_indent():
+    """Muchas réplicas sangradas de una línea llena seguidas: no es sangría francesa, y la prosa partida entre «a» y
+    «Ana» sigue siendo un párrafo."""
+    doc = pymupdf.open()
+    rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
+    for n in range(4):
+        rows.append((72, y, line(f"Prosa {n} que sigue la frase sin", 59), 11, "cour"))
+        y += 14
+    for n in range(22):
+        rows += [(92, y, "—", 11, "china-s"), (103, y, line(f"Replica {n} que llena toda la linea", 55) + ".", 11, "cour")]
+        y += 14
+    rows += [(92, y, line("La puerta se abrio y entro despacio a", 57), 11, "cour"),
+             (72, y + 14, "Ana, que llegaba tarde.", 11, "cour")]
+    add_page(doc, 1, rows)
+    paras = [convert._plain(b) for b in _save_layout(doc, "replicas-llenas").blocks if b.kind == "p"]
+    assert any("despacio a" in p and "Ana, que" in p for p in paras), paras
+
+
+def test_second_pass_cut_measures_its_place_without_entities():
+    """Las líneas «A.» / «B.» / «B. & &»: el corte va antes del primer «B.» aunque «&amp;» alargue el HTML."""
+    from lnc.motor.convert import pdf_paragraphs as pp
+    b = convert.Block("p", 1, "A. B. B. &amp; &amp;", lines=((1, 0, 0, 9, 9, 2), (1, 0, 9, 9, 18, 2),
+                                                          (1, 0, 18, 9, 27, 6)), joins=((0, ()), (0, ())))
+    joins = [(b, 100, 11, True, "B.", 1, 1)] + [(convert.Block("p", 1, "x"), 0, 11, False, "x", 1, 1)] * 6
+    out, added = pp.resplit([b], joins)
+    assert added == 1 and [x.html for x in out] == ["A.", "B. B. &amp; &amp;"], out
+    assert [len(x.lines) for x in out] == [1, 2], out
+
+
+def test_learning_counts_the_second_pass_score_of_a_kept_join():
+    """En justificado, una frase acabada lejos del margen suma el cierre aunque el umbral del grupo no la corte:
+    al partirla a mano se aprende con esos puntos (aprendía con los de la primera pasada)."""
+    from lnc.motor.convert import pdf_paragraphs as pp
+    b = convert.Block("p", 1, "Ya salio. Naturalmente.", lines=((1, 0, 0, 9, 9, 9), (1, 0, 9, 9, 18, 13)),
+                      joins=((0, ()),))
+    joins = [(b, 100, 11, True, "Naturalmente.", 1, 1)] + [(convert.Block("p", 1, "x"), 0, 11, False, "x", 1, 1)] * 6
+    out, added = pp.resplit([b], joins, threshold=4)
+    assert added == 0 and b.joins[0][0] == 3, b.joins
+    new = [convert.Block("p", 1, "Ya salio."), convert.Block("p", 1, "Naturalmente.")]
+    assert convert.edit_samples([b], new) == [(3, True)]
+
+
+def test_learning_finds_the_cut_after_several_split_words():
+    """Cinco palabras partidas con guion antes de «Luego…»: cada guion se lleva dos letras del texto unido. Partir
+    ahí enseña que ese salto era un corte (las letras sin descontar lo situaban en otra palabra)."""
+    texts = ["Uno ca-", "minos dos me-", "sas tres li-", "bros cuatro ra-", "tones cinco ár-", "boles.",
+             "Luego empieza otra cosa."]
+    hyphen = (float("-inf"), ("minúscula", "guion"))
+    b = convert.Block("p", 1, "Uno caminos dos mesas tres libros cuatro ratones cinco árboles. Luego empieza otra "
+                      "cosa.", lines=tuple((1, 0, 9 * n, 9, 9 * n + 9, len(t)) for n, t in enumerate(texts)),
+                      joins=(hyphen,) * 5 + ((2, ("aire",)),))
+    new = [convert.Block("p", 1, "Uno caminos dos mesas tres libros cuatro ratones cinco árboles."),
+           convert.Block("p", 1, "Luego empieza otra cosa.")]
+    assert convert.edit_samples([b], new) == [(2, True)]
+
+
+def test_uneven_line_steps_inside_a_sentence_do_not_split_the_paragraph():
+    """Interlineado irregular (14 y 15,5 pt alternos): el paso mayor en mitad de una frase cuya palabra siguiente no
+    cabía es el ajuste de la línea, no un párrafo («Ana» y «Andres» siguen la frase)."""
+    doc = pymupdf.open()
+    rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
+    texts = [line("La partida salio al alba y nadie dijo nada", 60), line("Ana miro el camino que llevaba al norte", 60),
+             line("y el viento soplaba sin parar sobre los", 60), line("Andres que callaba como siempre lo hacia", 60),
+             "y al final llegaron."]
+    for n in range(4):
+        for t in texts:
+            rows.append((72, y, t, 11, "cour"))
+            y += 14 if len(rows) % 2 else 15.5
+        y += 22
+    add_page(doc, 1, rows)
+    paras = [convert._plain(b) for b in _save_layout(doc, "interlineado-irregular").blocks if b.kind == "p"
+             and "partida" in b.html]
+    assert len(paras) == 4 and all(p.endswith("llegaron.") for p in paras), [p[:30] for p in paras]

@@ -2136,3 +2136,228 @@ def test_window_editor_original_marks_words_changed_in_the_sheet():
     assert clean == (([], 0), "Página 1 de 1"), clean
     assert len(edits[0]) == 1 and edits[1] == 2, edits
     assert label == "Página 1 de 1 · 1 palabra cambiada · 2 palabras añadidas", label
+
+
+def test_window_editor_original_follows_split_at_page_break_and_deleted_twin():
+    """Partir justo en el salto de página: el trozo de después enseña la página siguiente con su línea recuadrada
+    (se quedaba en la de antes, sin recuadro). Borrar uno de dos «—Sí.» iguales: el que queda recuadra solo su
+    línea (el borrado se tomaba por unido a él)."""
+    from PySide6.QtGui import QTextCursor
+
+    B = convert.Block
+    root, window, editor = editor_on([
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Empieza en una pagina y sigue en la pagina dos.",
+          lines=((1, 30, 700, 500, 715, 21), (2, 30, 50, 300, 65, 25))),
+        B("p", 2, "—Sí.", lines=((2, 30, 80, 100, 95, 4),)),
+        B("p", 2, "—Sí.", lines=((2, 30, 100, 100, 115, 4),)),
+        B("p", 2, "Fin.", lines=((2, 30, 130, 100, 145, 4),))], [0])
+    sheet = editor.sheet
+
+    def box_at(n):
+        sheet.setTextCursor(QTextCursor(sheet.document().findBlockByNumber(n)))
+        root.update()
+        editor.draw_source()
+        return editor.page, (tuple(editor.box) if editor.box else None), editor.more
+
+    block = sheet.document().findBlockByNumber(1)
+    cursor = QTextCursor(block)
+    cursor.setPosition(block.position() + block.text().index("y sigue"))
+    sheet.setTextCursor(cursor)
+    sheet.split_here()
+    tail = box_at(2)
+    cursor = QTextCursor(sheet.document().findBlockByNumber(3))
+    cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+    cursor.setPosition(sheet.document().findBlockByNumber(4).position() + 4, QTextCursor.MoveMode.KeepAnchor)
+    cursor.removeSelectedText()
+    twin = box_at(3)
+    editor.win.done(0)
+    window.close()
+    assert tail == (1, (30, 50, 300, 65), None), tail
+    assert twin[1] == (30, 80, 100, 95), twin
+
+
+def test_window_editor_split_twins_after_a_note_box_their_own_lines():
+    """Tres «Igual.» en tres líneas, con una nota larga tras el primero, partidos en la hoja: el segundo trozo
+    recuadra la segunda línea (la nota contaba en la distancia y elegía la tercera)."""
+    from PySide6.QtGui import QTextCursor
+
+    B = convert.Block
+    note = '<span class="nota">Una nota bastante larga de cuarenta letras</span>'
+    root, window, editor = editor_on([
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, f"Igual.{note} Igual. Igual.",
+          lines=((1, 30, 100, 100, 115, 6), (1, 30, 120, 100, 135, 6), (1, 30, 140, 100, 155, 6)))], [0])
+    sheet = editor.sheet
+    for _ in range(2):  # antes del último «Igual.» del primer trozo, dos veces
+        block = sheet.document().findBlockByNumber(1)
+        cursor = QTextCursor(block)
+        cursor.setPosition(block.position() + block.text().rindex("Igual."))
+        sheet.setTextCursor(cursor)
+        sheet.split_here()
+    sheet.setTextCursor(QTextCursor(sheet.document().findBlockByNumber(2)))
+    root.update()
+    editor.draw_source()
+    box = tuple(editor.box) if editor.box else None
+    editor.win.done(0)
+    window.close()
+    assert box == (30, 120, 100, 135), box
+
+
+def test_window_editor_showing_changes_marks_a_long_paragraph_from_pages_before():
+    """«Mostrar cambios» en la página 4 marca la palabra cambiada de un párrafo que empezó en la 1 (se descartaba
+    por la página de su bloque, antes de mirar sus líneas)."""
+    from lnc.ventana import app
+
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 700, "Uno dos", 11, "helv")])
+    add_page(doc, 2, [(72, 100, "tres cuatro", 11, "helv")])
+    add_page(doc, 3, [(72, 100, "cinco seis", 11, "helv")])
+    add_page(doc, 4, [(72, 100, "siete ocho.", 11, "helv"), (72, 130, "Otro parrafo.", 11, "helv")])
+    root, window = visible_window()
+    window.pdf = TMP / f"cambios-largo-{time_ns()}.pdf"
+    doc.save(window.pdf)
+    B = convert.Block
+    window.show_book(convert.Book("Libro", "", b"", [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Uno dos tres cuatro cinco seis siete ocho.",
+          lines=((1, 72, 689, 300, 704, 7), (2, 72, 89, 300, 104, 11), (3, 72, 89, 300, 104, 10),
+                 (4, 72, 89, 300, 104, 11))),
+        B("p", 4, "Otro parrafo.", lines=((4, 72, 119, 300, 134, 13),))], [0]))
+    window.tree.selection_set("0")
+    editor = app.TextEditor(window, "0", *window.section_bounds(0))
+    sheet = editor.sheet
+    sheet.goto_source(1)
+    cursor = sheet.textCursor()
+    block = cursor.block()
+    cursor.setPosition(block.position() + block.text().index("ocho"))
+    cursor.setPosition(block.position() + block.text().index("ocho") + 4, cursor.MoveMode.KeepAnchor)
+    cursor.insertText("nueve")
+    sheet.goto_source(2)
+    editor.show_changes_action.setChecked(True)
+    root.update()
+    editor.draw_source()
+    pages = {n for n, _ in editor.source_changes}
+    editor.show_changes_action.setChecked(False)
+    editor.win.done(0)
+    window.close()
+    assert 3 in pages, editor.source_changes
+
+
+def test_window_editor_showing_changes_marks_a_joined_paragraph_on_its_last_page():
+    """Un párrafo de la página 1 unido en la hoja a otro que llega a la 3, con una palabra cambiada en la 3:
+    «Mostrar cambios» la marca también al ver la página 3 (el filtro miraba solo las líneas del primer bloque)."""
+    from lnc.ventana import app
+
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 600, "Primero corto.", 11, "helv"), (72, 700, "Uno dos", 11, "helv")])
+    add_page(doc, 2, [(72, 100, "tres cuatro", 11, "helv")])
+    add_page(doc, 3, [(72, 100, "cinco seis.", 11, "helv"), (72, 130, "Otro parrafo.", 11, "helv")])
+    root, window = visible_window()
+    window.pdf = TMP / f"cambios-unido-{time_ns()}.pdf"
+    doc.save(window.pdf)
+    B = convert.Block
+    window.show_book(convert.Book("Libro", "", b"", [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Primero corto.", lines=((1, 72, 589, 300, 604, 14),)),
+        B("p", 1, "Uno dos tres cuatro cinco seis.",
+          lines=((1, 72, 689, 300, 704, 7), (2, 72, 89, 300, 104, 11), (3, 72, 89, 300, 104, 11))),
+        B("p", 3, "Otro parrafo.", lines=((3, 72, 119, 300, 134, 13),))], [0]))
+    window.tree.selection_set("0")
+    editor = app.TextEditor(window, "0", *window.section_bounds(0))
+    sheet = editor.sheet
+    sheet.goto_source(1)
+    sheet.join_next()
+    cursor = sheet.textCursor()
+    block = cursor.block()
+    cursor.setPosition(block.position() + block.text().index("seis"))
+    cursor.setPosition(block.position() + block.text().index("seis") + 4, cursor.MoveMode.KeepAnchor)
+    cursor.insertText("siete")
+    sheet.goto_source(3)
+    editor.show_changes_action.setChecked(True)
+    root.update()
+    editor.draw_source()
+    index, pages = editor.page, {n for n, _ in editor.source_changes}
+    editor.show_changes_action.setChecked(False)
+    editor.win.done(0)
+    window.close()
+    assert index == 2 and 2 in pages, (index, editor.source_changes)
+
+
+def test_window_editor_showing_changes_skips_far_paragraphs_without_walking_the_sheet():
+    """«Mostrar cambios» con muchos párrafos cambiados en otras páginas no recorre la hoja por cada uno (con un
+    capítulo traducido tardaba segundos): solo el que puede llegar a la página mira sus unidos."""
+    from lnc.ventana import app
+
+    doc = pymupdf.open()
+    B = convert.Block
+    blocks = [B("heading", 1, "Capítulo 1")]
+    for n in range(1, 31):
+        add_page(doc, n, [(72, 100, f"Parrafo {n} de prueba.", 11, "helv")])
+        blocks.append(B("p", n, f"Parrafo {n} de prueba.", lines=((n, 72, 89, 300, 104, 20),)))
+    root, window = visible_window()
+    window.pdf = TMP / f"cambios-lejos-{time_ns()}.pdf"
+    doc.save(window.pdf)
+    window.show_book(convert.Book("Libro", "", b"", blocks, [0]))
+    window.tree.selection_set("0")
+    editor = app.TextEditor(window, "0", *window.section_bounds(0))
+    sheet = editor.sheet
+    for n in range(1, 31):
+        sheet.goto_source(n)
+        cursor = sheet.textCursor()
+        block = cursor.block()
+        cursor.setPosition(block.position() + block.text().index("prueba"))
+        cursor.setPosition(block.position() + block.text().index("prueba") + 6, cursor.MoveMode.KeepAnchor)
+        cursor.insertText("cambio")
+    for n in range(1, 21, 2):  # y unidos de dos en dos lejos de la página: sus unidos no llegan a ella
+        sheet.goto_source(n)
+        cursor = sheet.textCursor()
+        cursor.movePosition(cursor.MoveOperation.EndOfBlock)
+        cursor.deleteChar()
+        cursor.insertText(" ")
+    sheet.goto_source(30)
+    root.update()
+    calls = []
+    walk = sheet.current_sources
+    sheet.current_sources = lambda *a: calls.append(1) or walk(*a)
+    pages = {n for n, _ in editor.changes_on_source(28)}
+    editor.win.done(0)
+    window.close()
+    assert len(calls) <= 4, len(calls)  # los de las páginas 28 y 29, y el de antes
+    assert pages == {28}, pages
+
+
+def test_window_editor_showing_changes_marks_paragraph_coming_from_previous_page():
+    """«Mostrar cambios» en la página 2 marca también el párrafo cambiado que empieza al pie de la página 1 (se
+    miraba solo la página de su bloque)."""
+    from lnc.ventana import app
+
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 700, "Uno dos tres", 11, "helv")])
+    add_page(doc, 2, [(72, 100, "cuatro cinco seis.", 11, "helv"), (72, 130, "Otro parrafo.", 11, "helv")])
+    root, window = visible_window()
+    window.pdf = TMP / f"cambios-cruza-{time_ns()}.pdf"
+    doc.save(window.pdf)
+    B = convert.Block
+    window.show_book(convert.Book("Libro", "", b"", [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Uno dos tres cuatro cinco seis.", lines=((1, 72, 689, 300, 704, 12), (2, 72, 89, 300, 104, 18))),
+        B("p", 2, "Otro parrafo.", lines=((2, 72, 119, 300, 134, 13),))], [0]))
+    window.tree.selection_set("0")
+    editor = app.TextEditor(window, "0", *window.section_bounds(0))
+    sheet = editor.sheet
+    sheet.goto_source(1)
+    cursor = sheet.textCursor()
+    block = cursor.block()
+    cursor.setPosition(block.position() + block.text().index("cinco"))
+    cursor.setPosition(block.position() + block.text().index("cinco") + 5, cursor.MoveMode.KeepAnchor)
+    cursor.insertText("cien")
+    sheet.goto_source(2)
+    editor.show_changes_action.setChecked(True)
+    root.update()
+    editor.draw_source()
+    pages = {n for n, _ in editor.source_changes}
+    editor.show_changes_action.setChecked(False)
+    editor.win.done(0)
+    window.close()
+    assert 1 in pages, editor.source_changes

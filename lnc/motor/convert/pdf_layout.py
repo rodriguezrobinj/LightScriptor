@@ -950,6 +950,10 @@ def _join(a, b):
             return a + b
         i = a.rindex("-")  # el guion final; detrás solo puede haber etiquetas de cierre
         return a[:i] + a[i + 1:] + b
+    # «Adobe-» / «InDesign», «Jean-» / «Pierre»: compuesto partido por su guion, que se queda sin espacio
+    if (re.search(r"\w-$", TAGS.sub("", a)) and TAGS.sub("", b)[:1].isupper()
+            and not re.search(r"(?:^|\s)-[^\s-][^-]*\w-$", TAGS.sub("", a))):
+        return a + b
     return f"{a} {b}"
 
 

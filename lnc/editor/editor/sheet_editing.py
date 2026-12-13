@@ -63,25 +63,28 @@ class EditingMixin:
             block = block.next()
         return False
 
-    def current_sources(self, block=None):
+    def current_sources(self, block=None, present=None):
         """Bloques del libro que hay en el párrafo del cursor (o en block): el suyo y los siguientes que se le unieron
-        (ya sin párrafo propio y con su texto dentro de este). Uno borrado no cuenta. Vacía si no tiene origen."""
+        (ya sin párrafo propio y con su texto dentro de este). Uno borrado no cuenta. Vacía si no tiene origen.
+        present: los orígenes de todos los párrafos de la hoja, si ya se tienen (recorrerla cuesta)."""
         block = self.textCursor().block() if block is None else block
         k = self.current_source(block)
         lines = dict(self.origins.get(self.document(), ()))
         order = [j for j, _ in self.origins.get(self.document(), ())]
         if k is None or source_of(block) != k or k not in order:
             return [k] if k is not None else []
-        present, other = set(), self.document().firstBlock()
-        while other.isValid():
-            present.add(source_of(other))
-            other = other.next()
+        if present is None:
+            present, other = set(), self.document().firstBlock()
+            while other.isValid():
+                present.add(source_of(other))
+                other = other.next()
         here, found = block.text(), [k]
         for j in order[order.index(k) + 1:]:
             if j in present:
                 break
             start = _strip(convert.TAGS.sub("", lines[j])).strip()[:25]
-            if start and start in here:
+            # detrás del texto propio: un «—Sí.» borrado no se une a otro «—Sí.» igual que queda
+            if start and here.find(start, 1) > 0:
                 found.append(j)
         return found
 

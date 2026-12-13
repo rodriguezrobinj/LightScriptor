@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from .markup import SCENE_BREAK
+from .pdf_paragraphs import DIALOGUE_OPEN, SENTENCE_END
 
 
 @dataclass
@@ -12,6 +13,8 @@ class PageProfile:
     right: float
     split: float
     wide_spacing: set[int]
+    hang: float | None = None  # sangría francesa: x de las líneas que siguen el párrafo; más a la izquierda, abre
+    indent: float = 0.0        # desde cuánto a la derecha del margen una línea va sangrada; 0: 0,8 del cuerpo
 
 
 def _margin(counts, right, repeated=False):
@@ -94,7 +97,7 @@ def _document_profile(pages, body, inside_pages, toc_pages):
         page_gaps.append((gaps, counts))
 
     margins = [(_margin(left, False), _margin(right, True)) for left, right in edges]
-    measures, indents, total = [], 0, 0
+    measures, indents, total, offsets = [], 0, 0, Counter()
     for i, (rows, (left, right)) in enumerate(zip(pages, page_edges)):
         bounds = []
         for side, counts in enumerate((left, right)):
@@ -110,8 +113,18 @@ def _document_profile(pages, body, inside_pages, toc_pages):
         measures.append(bounds)
         total += sum(left.values())
         indents += sum(count for x, count in left.items() if x > bounds[0] + body * 0.8)
+        offsets.update({x - round(bounds[0]): count for x, count in left.items()})
 
-    indent_style = indents > total * 0.05
+    # Sangría pequeña (0,4 em): un paso fijo a la derecha del margen, el único entre 0,25 y 0,8 del cuerpo, en
+    # bastantes líneas y sin otra sangría mayor; si no, la de siempre
+    small = [(count, d) for d, count in offsets.items() if body * 0.25 < d <= body * 0.8]
+    indent = 0.0
+    if small and not indents:
+        count, d = max(small)
+        if count >= max(5, total * 0.05) and count >= 0.7 * sum(c for c, _ in small):
+            indent, indents = d * 0.6, count
+    hang = _hanging(pages, measures, body, inside_pages, toc_pages)
+    indent_style = indents > total * 0.05 or bool(hang)
     default = _spacing(all_gaps, indent_style) if all_gaps else (body * 1.2, body * 1.56)
     profiles = []
     for rows, (left, right), (gaps, counts) in zip(pages, measures, page_gaps):
@@ -121,8 +134,34 @@ def _document_profile(pages, body, inside_pages, toc_pages):
         line = min((g for g, c in counts.items() if c >= max(2, top * 0.25)), default=None)
         local = line is not None and abs(line - default[0]) > default[0] * 0.15
         gap, split = _spacing(counts, indent_style) if local else default
-        profiles.append(PageProfile(left, right, split, _wide_spacing(rows, gaps, gap, right, body)))
+        profiles.append(PageProfile(left, right, split, _wide_spacing(rows, gaps, gap, right, body),
+                                    hang[len(profiles) % 2] if hang else None, indent))
     return profiles, indent_style
+
+
+def _hanging(pages, measures, body, inside_pages, toc_pages):
+    """Sangría francesa (glosarios, listas, documentos de Word): la primera línea sale al margen y las demás van
+    sangradas. Tras una línea llena que no acaba la frase sigue casi siempre una sangrada; en un libro con sangría,
+    una al margen. La que acaba la frase vota medio: tras ella puede venir un párrafo sangrado de los de siempre.
+    Devuelve el x de las líneas sangradas en páginas pares e impares, o None."""
+    after_full = [Counter(), Counter()]
+    votes = Counter()
+    for i, (rows, inside, (left, right)) in enumerate(zip(pages, inside_pages, measures)):
+        if i in toc_pages:
+            continue
+        normal = [r for r in rows if abs(r.size - body) < 0.5 and not r.heading and id(r) not in inside
+                  and r.text and not SCENE_BREAK.fullmatch(r.text) and not r.cap_inset and not r.drop_cap]
+        for a, b in zip(normal, normal[1:]):
+            # una réplica («—Sí, señor.») abre su propio párrafo: no dice nada de las líneas que siguen la frase
+            if 0 < b.y - a.y < body * 3 and a.x1 >= right - body and not b.text.startswith(DIALOGUE_OPEN):
+                inner = b.x0 > left + body * 0.8
+                votes[inner] += 0.5 if SENTENCE_END.search(a.text) else 1
+                if inner:
+                    after_full[i % 2][round(b.x0)] += 1
+    if votes[True] < 10 or votes[True] < 0.6 * (votes[True] + votes[False]):
+        return None
+    xs = [c.most_common(1)[0][0] if c else None for c in after_full]
+    return (xs[0] if xs[0] is not None else xs[1], xs[1] if xs[1] is not None else xs[0])
 
 
 def _column_profile(rows, body, fallback):

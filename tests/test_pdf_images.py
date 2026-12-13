@@ -196,6 +196,14 @@ def test_pdf_two_line_caption_stays_one_caption():
         got = [(b.kind, plain(b.html), b.align) for b in blocks[2:]]
         got = got[:next(i for i, g in enumerate(got) if g[1].startswith("La marcha")) + 1]
         assert got[0] == ("image", "", "") and got[-1][2] == "", (name, got)
+        if name in ("dos-lineas", "guion"):  # el «Original» recuadra el pie entero: sus dos líneas
+            cap = next(b for b in blocks if plain(b.html) == captions[0])
+            assert len(cap.lines) == 2 and len(cap.joins) == 1, (name, cap.lines, cap.joins)
+            # «caminos» entero recuadra las dos líneas cuando la palabra se parte entre ellas
+            text = plain(cap.html)
+            at = text.index("caminos")
+            boxes = convert.lines_between(cap.lines, text, at, at + 7, cap.joins)
+            assert len(boxes) == (2 if name == "guion" else 1), (name, boxes)
         if name == "separador":
             assert got[1][0] == "break", (name, got)
         else:

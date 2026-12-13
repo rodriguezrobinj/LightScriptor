@@ -274,7 +274,10 @@ class ImageMixin:
         grid.setMinimumSize(780, 440)
         images = [k for k, b in enumerate(self.book.blocks) if b.kind == "image" and b.image]
         for k in images:
-            pix = convert._rgb(pymupdf.Pixmap(self.book.blocks[k].image), alpha=False)
+            try:
+                pix = convert._rgb(pymupdf.Pixmap(self.book.blocks[k].image), alpha=False)
+            except Exception:  # imagen dañada que MuPDF no lee: no se puede elegir
+                continue
             scale = 130 / max(pix.width, pix.height)
             pix = pymupdf.Pixmap(pix, max(1, int(pix.width * scale)), max(1, int(pix.height * scale)), None)
             item = QListWidgetItem(QIcon(QPixmap.fromImage(qtk.qimage(pix))), f"página {self.book.blocks[k].page}")

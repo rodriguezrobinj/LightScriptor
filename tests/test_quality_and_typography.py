@@ -1251,7 +1251,8 @@ def test_edit_section_repeated_paragraphs_keep_their_own_element():
 def test_edit_section_translated_paragraphs_keep_page_and_box():
     """Witch vol. 1 traducido con DeepSeek: tras «Aplicar al libro» el editor no recuadraba nada en el PDF, porque
     cada párrafo traducido perdía su recuadro y su página, y el texto en español no se encuentra en el PDF inglés.
-    Cambiado uno por uno, cada párrafo sigue siendo el mismo; unir dos no se queda el recuadro de ninguno."""
+    Cambiado uno por uno, cada párrafo sigue siendo el mismo; unir dos lleva las líneas de los dos y el recuadro
+    de su primera página, como un párrafo que cruza de página."""
     doc = pymupdf.open()
     add_page(doc, 1, [(72, 100, "Chapter 1: Start", 20, "helv"), (92, 140, "The first paragraph is here.", 11, "cour")])
     add_page(doc, 2, [(92, 140, "The second paragraph is here.", 11, "cour")])
@@ -1269,7 +1270,9 @@ def test_edit_section_translated_paragraphs_keep_page_and_box():
     assert book.blocks[start].kind == "heading" and "primer" in book.blocks[start + 1].html
     joined = "\n\n".join(spanish[:1] + [spanish[1] + " " + spanish[2]] + spanish[3:])
     convert.edit_section(book, start, end, joined)
-    assert not book.blocks[start + 1].rect and book.blocks[start + 2].rect == before[3][1], book.blocks[start:]
+    both = book.blocks[start + 1]
+    assert [ln[0] for ln in both.lines] == [1, 2] and both.rect == before[1][1], both
+    assert book.blocks[start + 2].rect == before[3][1], book.blocks[start:]
 
 
 def test_edit_section_restyled_paragraphs_keep_page_and_box():
@@ -1559,3 +1562,9 @@ def test_quality_report_flags_a_pdf_line_in_two_paragraphs():
               convert.Block("p", 1, "Medio", lines=(other,)), convert.Block("p", 1, "párrafo.", lines=(other,))]
     found = [i.block for i in convert.quality_report(convert.Book("L", "", b"", blocks, [0])) if i.kind == "twice"]
     assert found == [3], found
+    # una línea de dos letras entera en dos párrafos también es texto repetido
+    short = (1, 72.0, 130.0, 90.0, 142.0, 2)
+    blocks = [convert.Block("heading", 1, "Capítulo 1"), convert.Block("p", 1, "No", lines=(short,), why=why),
+              convert.Block("p", 1, "No", lines=(short,), why=why)]
+    found = [i.block for i in convert.quality_report(convert.Book("L", "", b"", blocks, [0])) if i.kind == "twice"]
+    assert found == [2], found

@@ -231,18 +231,31 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
     names = re.compile(r"(?<![\w-])(" + "|".join(sorted(map(re.escape, named), key=len, reverse=True))
                        + r")(?![\w-])") if named else None
     prev_text = None
-    # línea del PDF (página y rectángulo) -> primer párrafo que la lleva. Solo los del análisis (con why o joins):
-    # partido a mano a media línea, esa línea va en los dos trozos y no es texto repetido
-    owner, made = {}, lambda b: bool(b.why or b.joins)
+    # línea del PDF (página, rectángulo y letras) -> [(párrafo, letras que ocupa en ella)]. Solo los del análisis (why o
+    # joins). Partido a mano a media línea, esa línea va en los dos trozos, cada uno con su parte (Block.span): solo
+    # es texto repetido si las partes se pisan
+    def parts(b):
+        if not (b.why or b.joins):
+            return ()
+        skip, rest = b.span or (0, 0)
+        return [(line, skip if n == 0 else 0, line[-1] - (rest if n == len(b.lines) - 1 else 0))
+                for n, line in enumerate(b.lines)]
+
+    owner = {}
     for k, b in enumerate(blocks):
-        for line in b.lines if made(b) else ():
-            owner.setdefault(line[:5], k)
+        for key, lo, hi in parts(b):
+            owner.setdefault(key, []).append((k, lo, hi))
+
     for k, b in enumerate(blocks):
         if b.kind != "p":
             prev_text = None if b.kind == "heading" else prev_text
             continue
         text = _plain(b).strip()
-        other = next((owner[line[:5]] for line in b.lines if made(b) and owner[line[:5]] != k), None)
+        # el de antes es el original. Una letra o dos en común entre trozos de una línea partida es el reparto de
+        # letras; la línea entera en los dos («No») sí es texto repetido
+        other = next((j for key, lo, hi in parts(b) for j, lo2, hi2 in owner[key]
+                      if j < k and min(hi, hi2) - max(lo, lo2) > (0 if (lo, hi) == (lo2, hi2) == (0, key[-1]) else 2)),
+                     None)
         if other is not None:
             report.append(Issue("twice", k, b.page, "Revisar", "Línea del PDF en dos párrafos",
                                 f"Una línea de la página {b.page} del PDF está también en otro párrafo (página "

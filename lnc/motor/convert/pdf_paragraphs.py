@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, replace
 
-from .markup import _plain, cut_before
+from .markup import _line_starts, _plain, body_text, cut_before, split_html
 
 
 PARAGRAPH_SCORE = 3
@@ -18,9 +18,11 @@ PAGE_WEIGHT = 5        # el marcador o el cierre de frase ya señalaban el cambi
 DROP_CAP_WEIGHT = 8    # la capitular abre el párrafo aunque su línea empiece más abajo
 HYPHEN_WEIGHT = -12    # un guion de partición deja la palabra a medias
 WRAP_WEIGHT = -2       # si la palabra no cabía, hace falta otra señal para cortar
+CLOSING_WEIGHT = 3     # segunda pasada: en justificado, acabar la frase lejos del margen cierra el párrafo
 
 DIALOGUE_OPEN = ('—', '―', '─', '–', '«', '“', '"', '「')
-DIALOGUE_CLOSE = ('»', '”', '"', '’', '」')
+DASHES = "—―─–"
+DIALOGUE_CLOSE =('»', '”', '"', '’', '」')
 SENTENCE_END = re.compile(r'[.!?…]["”»’」)\]]*$')
 SPEECH_TAG = re.compile(r'[!?,…]["”»’」)]*$')  # acotación tras «…a todos,"» o «…ocultarlo…”» (Kage 7)
 LINE_HYPHEN = re.compile(r'\w-$')
@@ -58,23 +60,36 @@ def dialogue_indent(pages, profiles, body, inside_pages, skip=()):
 
 
 def decide(previous, row, room, *, indented, centered=False, spaced=False, style=False, across=False,
-           page_start=False, threshold=PARAGRAPH_SCORE, flush=False):
+           page_start=False, threshold=PARAGRAPH_SCORE, flush=False, wide=False):
     """¿Abre párrafo la línea row tras previous (texto de la anterior, que dejó room de hueco hasta el margen)?
     threshold: los puntos que hacen falta; el perfil del grupo de traducción puede moverlo.
     flush: la línea va pegada al margen de un libro que sangra sus diálogos (dialogue_indent): tras una línea
-    llena, su diálogo no abre."""
+    llena, su diálogo no abre. wide: el aire pasa de vez y media el que ya separa párrafos: no es interlineado
+    irregular (Re Zero 4, pág. 138: «…objetos de burla», sin punto, y «La declaración…» 21 pt más abajo)."""
     ended = _sentence_end(previous)
-    # Una continuación en minúscula puede ir centrada (Maryoku 1, Eminence 7).
-    if row.text[:1].islower() and (not ended or SPEECH_TAG.search(previous)):
-        return Decision(False, float("-inf"), ("minúscula",))
+    # Una continuación en minúscula puede ir centrada (Maryoku 1, Eminence 7) o sangrada tras «!”» (Strange Grief
+    # 1, pág. 62: «llegó una voz…»). La acotación «—dijo Elena.» que cae a principio de línea, sin sangría, sigue
+    # el diálogo: con sangría sería otra intervención, y con aire otro párrafo (Re Zero 4, pág. 201: «―entonces…»;
+    # Azure 2, pág. 73: «y— “Bueno…” —lo quitó»)
+    tag = row.text[:1] in DASHES and row.text[1:2].islower() and not indented and not spaced
+    if tag or row.text[:1].islower() and (not ended or SPEECH_TAG.search(previous)):
+        # «extraor-» y «dinario»: el guion queda en los motivos, la línea siguiente empieza a media palabra
+        return Decision(False, float("-inf"), ("minúscula",) + (("guion",) if LINE_HYPHEN.search(previous) else ()))
     if centered:
         return Decision(True, float("inf"), ("centrada",))
     hyphen = bool(LINE_HYPHEN.search(previous))
     fits = row.lead > 0 and room > row.lead + 0.3 * row.size
     wrap = row.lead > 0 and not fits and not ended and not hyphen
+    # Una línea llena hasta el margen que corta la frase porque la palabra no cabía es un ajuste: un poco más de aire
+    # ahí es el interlineado irregular de la página (una letra más alta), no un párrafo. Con hueco al final o un
+    # diálogo delante o detrás, el aire sí separa (Roku 2: «…¡estás despedido! »» y «¡¿Eh?!»); tras dos puntos
+    # también: lo que sigue es una cita o una lista (Kage 7 WP, pág. 12: «…esto es lo que conjeturo:»)
+    spaced = spaced and (wide or not (wrap and room < 0.5 * row.size and not row.text.startswith(DIALOGUE_OPEN)
+                             and not previous.rstrip().endswith(DIALOGUE_CLOSE + (":",))))  # «…adecuado"» (Strange Grief 1)
     opens = row.text.startswith(DIALOGUE_OPEN)
     closes = ended and previous.endswith(DIALOGUE_CLOSE)
-    dialogue = (opens and (ended or not across and previous.endswith(':'))
+    # «Ella dijo:» al pie y «—Entra.» arriba abre; tras la página, «dijo: “…”» puede ser una cita en la frase
+    dialogue = (opens and (ended or previous.endswith(':') and (not across or row.text[:1] in DASHES))
                 # «¿Qué…?» y «¡No…!» tras cerrar un diálogo abren párrafo como una mayúscula
                 or closes and (room > 0.3 * row.size or opens or row.text.lstrip('¡¿')[:1].isupper())
                 ) and not (flush and room <= row.size)
@@ -110,16 +125,24 @@ def _justified(joins):
 
 
 def _closing(join):
-    """La línea anterior acaba la frase lejos del margen y la que siguió empieza en mayúscula."""
+    """La línea anterior acaba la frase lejos del margen y la que siguió empieza en mayúscula, cifra o diálogo."""
     para, room, size, ended, text = join[:5]
-    return ended and room > 1.5 * size and not para.align and text.lstrip(DOUBTFUL_OPEN)[:1].isupper()
+    head = text.lstrip(DOUBTFUL_OPEN + "".join(DIALOGUE_OPEN))[:1]
+    return ended and room > 1.5 * size and not para.align and (head.isupper() or head.isdigit())
 
 
-def resplit(blocks, joins):
+def _closing_score(decision):
+    """Puntos del corte de la segunda pasada: la decisión de antes sin «no cabía» (en justificado no dice nada) y
+    con el cierre de frase como un corte de siempre. El umbral del grupo de traducción también lo frena."""
+    score, reasons = decision
+    return score - (WRAP_WEIGHT if "no cabía" in reasons else 0) + CLOSING_WEIGHT
+
+
+def resplit(blocks, joins, threshold=PARAGRAPH_SCORE):
     """Segunda pasada (Oukoku 1-4, Kage 7, Rendatsu): en un texto justificado sin sangría, una línea que acaba la
     frase lejos del margen cierra el párrafo aunque la palabra siguiente no cupiera: en justificado las líneas de
     en medio se estiran siempre hasta el margen. Parte esos párrafos por el principio de la línea siguiente; la
-    que no se encuentra una sola vez queda en Block.doubtful para el informe de calidad.
+    que no se encuentra queda en Block.doubtful para el informe de calidad.
     joins: (párrafo, hueco de la línea anterior, tamaño, ¿acababa frase?, texto de la línea, página, n.º de
     esa línea en Block.lines).
     Devuelve los bloques y cuántos párrafos nuevos salieron."""
@@ -127,34 +150,56 @@ def resplit(blocks, joins):
         return blocks, 0
     wanted = {}
     for join in joins:
-        if _closing(join):
-            wanted.setdefault(id(join[0]), []).append(join)
+        para, line = join[0], join[6]
+        if not _closing(join):
+            continue
+        decision = para.joins[line - 1] if 0 < line <= len(para.joins) else (0, ())
+        if "cierra frase" not in decision[1]:  # ya sumado: la pasada puede repetirse sin sumar dos veces
+            decision = (_closing_score(decision), decision[1] + ("cierra frase",))
+        if 0 < line <= len(para.joins):  # la decisión de verdad, también sin cortar: de ella aprende el umbral
+            para.joins = para.joins[:line - 1] + (decision,) + para.joins[line:]
+        if decision[0] >= threshold:
+            wanted.setdefault(id(para), []).append((*join[:7], decision))
     if not wanted:
         return blocks, 0
     out, added = [], 0
     for b in blocks:
+        total = sum(n for *_, n in b.lines) + len(b.lines) - 1
         cuts = []
         for join in wanted.get(id(b), ()):
-            at = cut_before(b.html, join[4])
+            # dónde se espera el corte (las letras de las líneas de antes): elige entre dos principios iguales
+            near = (sum(n for *_, n in b.lines[:join[6]]) + join[6]) / total if total > 0 else None
+            at = cut_before(b.html, join[4], near)
             if at is None:
-                b.doubtful += (join[4].strip()[:40],)
+                start = join[4].strip()[:40]
+                b.doubtful += (start,) * (start not in b.doubtful)  # la pasada puede repetirse
             else:
-                cuts.append((at, join[5], join[6]))
-        if not cuts:
+                cuts.append((at, join[5], join[6], join[7]))
+        cuts.sort()
+        # cada corte después del anterior también en las líneas: si no, el sitio hallado no es el de la línea
+        kept = []
+        for cut in cuts:
+            if kept and (cut[0] <= kept[-1][0] or cut[2] <= kept[-1][2]):
+                start = " ".join(_plain(replace(b, html=b.html[cut[0]:])).split())[:40]
+                b.doubtful += (start,) * (start not in b.doubtful)
+                continue
+            kept.append(cut)
+        if not kept:
             out.append(b)
             continue
-        cuts.sort()
         # cada trozo con su página y sus líneas del PDF (la del corte abre el trozo siguiente)
-        ends = [at for at, _, _ in cuts] + [len(b.html)]
-        firsts = [line for _, _, line in cuts] + [len(b.lines)]
+        # de atrás adelante: lo que split_html añade al final no mueve los cortes de antes
+        rest, pieces = b.html, []
+        for at, *_ in reversed(kept):
+            rest, tail = split_html(rest, at)
+            pieces.insert(0, tail)
+        pieces.insert(0, rest)
+        firsts = [line for _, _, line, _ in kept] + [len(b.lines)]
         # joins[i] es el salto antes de lines[i + 1]: el del corte pasa a ser el porqué del trozo que abre
-        out.append(replace(b, html=b.html[:ends[0]].rstrip(), rect=(), lines=b.lines[:firsts[0]],
-                           joins=b.joins[:firsts[0] - 1]))
-        for (at, page, line), end, last in zip(cuts, ends[1:], firsts[1:]):
-            score, reasons = b.joins[line - 1] if 0 < line <= len(b.joins) else (0, ())
-            out.append(replace(b, page=page, html=b.html[at + 1:end].strip(), rect=(), doubtful=(),
-                               lines=b.lines[line:last], why=(score, reasons + ("cierra frase",)),
-                               joins=b.joins[line:last - 1]))
+        out.append(replace(b, html=pieces[0], rect=(), lines=b.lines[:firsts[0]], joins=b.joins[:firsts[0] - 1]))
+        for (at, page, line, decision), piece, last in zip(kept, pieces[1:], firsts[1:]):
+            out.append(replace(b, page=page, html=piece, rect=(), doubtful=(), lines=b.lines[line:last],
+                               why=decision, joins=b.joins[line:last - 1]))
             added += 1
     return out, added
 
@@ -167,30 +212,30 @@ LEARN_RANGE, LEARN_MIN = range(1, 7), 5
 def edit_samples(old, new):
     """Lo que una corrección del editor enseña del motor: [(puntos, ¿era corte?)] de cada decisión del análisis en
     los bloques old que la edición cambió por new. Solo si las palabras siguen iguales (partir o unir párrafos):
-    con el texto cambiado no se sabe con seguridad dónde cae cada corte. Las de la segunda pasada no cuentan."""
+    con el texto cambiado no se sabe con seguridad dónde cae cada corte. Las notas no cuentan: no están en las
+    líneas del PDF y moverían la palabra en la que cae cada salto."""
     old, new = [b for b in old if b.kind == "p"], [b for b in new if b.kind == "p"]
-    if not old or [w for b in old for w in _plain(b).split()] != [w for b in new for w in _plain(b).split()]:
+    if not old or [w for b in old for w in body_text(b).split()] != [w for b in new for w in body_text(b).split()]:
         return []
     starts, at = set(), 0
     for b in new:
         starts.add(at)
-        at += len(_plain(b).split())
+        at += len(body_text(b).split())
     samples, at = [], 0
     for b in old:
-        whole = " ".join(_plain(b).split())
+        whole = body_text(b)
         decisions = [(at, b.why)] if b.why else []
         if b.lines and len(b.joins) == len(b.lines) - 1:
             heads = [i for i, c in enumerate(whole) if c != " " and (i == 0 or whole[i - 1] == " ")]
-            total = sum(n for *_, n in b.lines) + len(b.lines) - 1
-            letters = 0
-            for line, join in zip(b.lines, b.joins):
-                letters += line[-1] + 1
-                pos = letters * len(whole) / max(1, total)
-                word = min(range(len(heads)), key=lambda i: abs(heads[i] - pos), default=None)
-                if word is not None and abs(heads[word] - pos) <= 2:  # la línea empieza en esa palabra
+            # dónde empieza cada línea, como en el «Original»: con el span y las letras que el guion se lleva
+            lines_at, _, hyphen = _line_starts(b.lines, whole, b.joins, b.span)
+            for n, join in enumerate(b.joins, 1):
+                word = min(range(len(heads)), key=lambda i: abs(heads[i] - lines_at[n]), default=None)
+                # la línea empieza en esa palabra; tras un guion de partición, la palabra sigue: no es un corte
+                if word is not None and abs(heads[word] - lines_at[n]) <= 2 and n not in hyphen:
                     decisions.append((at + word, join))
         for spot, (score, reasons) in decisions:
-            if abs(score) != float("inf") and "cierra frase" not in reasons:
+            if abs(score) != float("inf"):
                 samples.append((score, spot in starts))
         at += len(whole.split())
     return samples
@@ -199,6 +244,7 @@ def edit_samples(old, new):
 def learned_threshold(samples, default=PARAGRAPH_SCORE):
     """El umbral con menos errores en las muestras (corte con menos puntos, o unión con los suficientes), si el de
     siempre falla al menos LEARN_MIN veces y el nuevo falla menos; si no, el de siempre."""
+    default = default if default in LEARN_RANGE else PARAGRAPH_SCORE
     errors = lambda t: sum((score < t) == cut for score, cut in samples)
     best = min(LEARN_RANGE, key=lambda t: (errors(t), abs(t - default)))
     return best if errors(default) >= LEARN_MIN and errors(best) < errors(default) else default
