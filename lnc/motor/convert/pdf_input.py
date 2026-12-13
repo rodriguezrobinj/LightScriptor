@@ -571,7 +571,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                     indented = not r.cap_inset and (r.x0 < profile.hang - body * 0.8 if profile.hang and not framed
                                                     else r.x0 > lo + (profile.indent or body * 0.8))
                     flush = (not framed and dialogue_left is not None and i not in apart
-                             and r.x0 <= dialogue_left[i % 2] + body * 0.8)
+                             and r.x0 <= dialogue_left[i % 2] + (profile.indent or body * 0.8))
                     # Línea centrada (carta, cartel, aviso): lejos de los dos márgenes y con el centro en el
                     # del texto. La última línea corta de un párrafo empieza en el margen: no cuenta.
                     width = hi - lo

@@ -57,7 +57,8 @@ def dialogue_indent(pages, profiles, body, inside_pages, skip=()):
             if not r.heading and abs(r.size - body) < 0.5 and id(r) not in inside and r.text.startswith(DIALOGUE_OPEN)]
     if len(rows) < DIALOGUE_INDENT_MIN or None in lefts:
         return None
-    indented = sum(r.x0 > lefts[i % 2] + body * 0.8 for r, i in rows)
+    # la sangría pequeña del perfil (0,4 em) también cuenta, como al abrir párrafo
+    indented = sum(r.x0 > lefts[i % 2] + (profiles[i].indent or body * 0.8) for r, i in rows)
     return tuple(lefts) if indented >= DIALOGUE_INDENT_SHARE * len(rows) else None
 
 
