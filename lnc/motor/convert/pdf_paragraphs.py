@@ -4,7 +4,7 @@ la dieron, y las uniones dudosas que avisa el informe de calidad."""
 import re
 from dataclasses import dataclass, replace
 
-from .markup import cut_before
+from .markup import _plain, cut_before
 
 
 PARAGRAPH_SCORE = 3
@@ -134,3 +134,48 @@ def resplit(blocks, joins):
                                joins=b.joins[line:last - 1]))
             added += 1
     return out, added
+
+
+# Aprender de las correcciones: el umbral que el perfil de un grupo de traducción puede mover, y cuántas
+# correcciones hacen falta antes de moverlo (con menos, una sola edición rara cambiaría todos sus libros)
+LEARN_RANGE, LEARN_MIN = range(1, 7), 5
+
+
+def edit_samples(old, new):
+    """Lo que una corrección del editor enseña del motor: [(puntos, ¿era corte?)] de cada decisión del análisis en
+    los bloques old que la edición cambió por new. Solo si las palabras siguen iguales (partir o unir párrafos):
+    con el texto cambiado no se sabe con seguridad dónde cae cada corte. Las de la segunda pasada no cuentan."""
+    old, new = [b for b in old if b.kind == "p"], [b for b in new if b.kind == "p"]
+    if not old or [w for b in old for w in _plain(b).split()] != [w for b in new for w in _plain(b).split()]:
+        return []
+    starts, at = set(), 0
+    for b in new:
+        starts.add(at)
+        at += len(_plain(b).split())
+    samples, at = [], 0
+    for b in old:
+        whole = " ".join(_plain(b).split())
+        decisions = [(at, b.why)] if b.why else []
+        if b.lines and len(b.joins) == len(b.lines) - 1:
+            heads = [i for i, c in enumerate(whole) if c != " " and (i == 0 or whole[i - 1] == " ")]
+            total = sum(n for *_, n in b.lines) + len(b.lines) - 1
+            letters = 0
+            for line, join in zip(b.lines, b.joins):
+                letters += line[-1] + 1
+                pos = letters * len(whole) / max(1, total)
+                word = min(range(len(heads)), key=lambda i: abs(heads[i] - pos), default=None)
+                if word is not None and abs(heads[word] - pos) <= 2:  # la línea empieza en esa palabra
+                    decisions.append((at + word, join))
+        for spot, (score, reasons) in decisions:
+            if abs(score) != float("inf") and "cierra frase" not in reasons:
+                samples.append((score, spot in starts))
+        at += len(whole.split())
+    return samples
+
+
+def learned_threshold(samples, default=PARAGRAPH_SCORE):
+    """El umbral con menos errores en las muestras (corte con menos puntos, o unión con los suficientes), si el de
+    siempre falla al menos LEARN_MIN veces y el nuevo falla menos; si no, el de siempre."""
+    errors = lambda t: sum((score < t) == cut for score, cut in samples)
+    best = min(LEARN_RANGE, key=lambda t: (errors(t), abs(t - default)))
+    return best if errors(default) >= LEARN_MIN and errors(best) < errors(default) else default

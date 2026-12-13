@@ -88,6 +88,7 @@ class Book:
     # [(índice en el análisis de antes, título)] de los títulos de solo ilustraciones que ya no se ponen (Witch 1:
     # «Insert»): con ellos una revisión hecha antes se traslada (app._migrate_dropped)
     dropped_titles: list = field(default_factory=list)
+    threshold: int = 3  # puntos para abrir párrafo con los que se analizó el PDF (perfil del grupo de traducción)
     # «Más datos…»: página de título y metadatos de catálogo (identificadores, nombres en japonés, colección)
     subtitle: str = ""
     franchise: str = ""          # colección por encima de la serie («Date A Live» sobre «Planet Mukuro»)

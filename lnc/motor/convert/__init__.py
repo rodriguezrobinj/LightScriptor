@@ -285,7 +285,7 @@ from .markup import (
 from .memo import MEMO_SIZE, _memo
 from .model import Block, Book, BookError, Row, SERIES_PARTICLES, VOLUME, _series_volume, combine
 from .pdf_annotate import annotate_pdf, page_words, word_edits
-from .pdf_paragraphs import PARAGRAPH_SCORE, why_text
+from .pdf_paragraphs import LEARN_RANGE, PARAGRAPH_SCORE, edit_samples, learned_threshold, why_text
 from .pdf_input import CREDIT_LETTERS, _credit_image, _credit_pages_as_images, analyze, uncredited
 from .pdf_layout import (
     BAND,

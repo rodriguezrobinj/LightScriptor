@@ -1059,3 +1059,39 @@ def test_review_migration_splits_paragraphs_the_old_analysis_joined():
     pages = {convert._plain(b): b.page for b in new.blocks}
     assert pages["Ella tampoco."] == 3 and pages["Kai no dijo nada."] == 2, pages  # los del PDF, no los de delante
     assert convert.split_joined(new, 0, len(new.blocks), "Nada que partir.") == "Nada que partir."
+
+
+def test_paragraph_profile_learns_from_corrections_of_a_group():
+    """«Aprende de mis correcciones»: lo que se parte o se une a mano en los libros de un grupo de traducción
+    («[BtoomT]» en el nombre) mueve el umbral de párrafo de ese grupo, y su siguiente libro se analiza con él. Con
+    pocas correcciones no se mueve; un libro con revisión guardada se analiza con el umbral de su revisión."""
+    from lnc.ventana import app
+    from lnc.util import sidefiles
+    old = sidefiles.SETTINGS
+    sidefiles.SETTINGS = TMP / f"perfil-{time_ns()}" / "ajustes.json"
+    try:
+        blocks = lambda: [convert.Block("p", 1, f"Frase {n} acaba aqui. Otra frase {n} sigue.",
+                                        lines=((1, 0, 0, 100, 10, 20), (1, 0, 10, 100, 20, 18)),
+                                        joins=((3 if n < 6 else 0, ("cabía",)),), why=(8, ("sangría",)))
+                          for n in range(8)]
+        # el usuario parte en dos los ocho párrafos por su segunda línea: cada unión del motor es un corte perdido
+        assert convert.learned_threshold([(3, True)] * 4) == convert.PARAGRAPH_SCORE  # pocas: no se mueve
+        old_blocks = blocks()
+        new_blocks = []
+        for b in old_blocks:
+            text = convert._plain(b)
+            first, second = text.split(" Otra ")
+            new_blocks += [convert.Block("p", 1, first), convert.Block("p", 1, "Otra " + second)]
+        samples = convert.edit_samples(old_blocks, new_blocks)
+        assert sorted(samples) == sorted([(8, True)] * 8 + [(3, True)] * 6 + [(0, True)] * 2), samples
+        pdf = TMP / "Libro - Volumen 02 [BtoomT].pdf"
+        assert app._group(pdf) == "BtoomT" and app._group(TMP / "Libro.pdf") == ""
+        group, threshold, fixes = app._learn(pdf, samples + [(2, False)] * 3 + [(-2, False)] * 20)
+        assert (group, fixes) == ("BtoomT", 2), (group, fixes)  # las de 0 puntos partidas: el umbral no las salva
+        assert threshold == convert.PARAGRAPH_SCORE, threshold
+        group, threshold, fixes = app._learn(pdf, [(2, True)] * 6 + [(1, False)] * 10 + [(8, True)] * 5)
+        assert threshold == 2 and app._threshold(TMP / "Libro - Volumen 03 [BtoomT].pdf") == 2, threshold
+        assert app._threshold(TMP / "Otro [Ajeno].pdf") == convert.PARAGRAPH_SCORE
+        assert app._threshold(pdf, {"threshold": 3}) == 3 and app._threshold(pdf, {}) == convert.PARAGRAPH_SCORE
+    finally:
+        sidefiles.SETTINGS = old

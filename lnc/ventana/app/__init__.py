@@ -202,6 +202,7 @@ from .paths import (
 from .preview import THUMBS_PER_TICK, THUMBS_TICK_S
 from .quality import _comment_block, _quality_summary, _word_count_fast
 from .review_migrate import build_anchors, migrate_by_anchors
+from .profiles import PROFILES_FILE, _group, _learn, _read_profiles, _threshold
 from .review import (
     AUTOSAVE_MS,
     _fingerprint,

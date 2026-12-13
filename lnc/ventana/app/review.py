@@ -19,6 +19,7 @@ from lnc.ventana.rows import ON
 from pathlib import Path
 from .constants import BLOCK_TOOLS, FONT_CHOICES, INHERITED, KIND_TAG, MORE_FIELDS
 from .paths import _font_file, _stored_image
+from .profiles import _learn
 from .review_migrate import build_anchors, migrate_by_anchors
 
 
@@ -292,12 +293,13 @@ def _remember_series(state):
         pass  # sin esto solo se hereda en la misma carpeta, como antes
 
 
-def _replay(book, state):
+def _replay(book, state, samples=None):
     """Vuelve a aplicar al libro recién analizado los cambios de bloques de una revisión, en su orden
     (cada uno cuenta los bloques tal como los dejó el anterior): textos editados [inicio, fin, texto],
     secciones movidas ["move", inicio, fin, destino], ilustraciones cambiadas ["image", bloque, archivo] y
     cabeceras de capítulo editadas ["head", bloque, archivo, antes, después] y títulos con formato ["title",
-    bloque, línea sin «# »]. Devuelve los aplicados."""
+    bloque, línea sin «# »]. Devuelve los aplicados. samples: lista a la que añadir lo que cada texto editado enseña
+    del motor de párrafos (convert.edit_samples), para el perfil del grupo."""
     done = []
     for edit in state.get("edits", []):
         try:
@@ -339,7 +341,10 @@ def _replay(book, state):
         except (TypeError, ValueError, IndexError):
             break  # el .json se puede editar a mano
         exact = len(edit) > 3  # de ahora: «<center>» escrito; una vieja reconoce el centrado sin él
+        old, size = book.blocks[start:end], len(book.blocks)
         convert.edit_section(book, start, end, text, _images(), exact=exact)
+        if samples is not None:
+            samples += convert.edit_samples(old, book.blocks[start:end + len(book.blocks) - size])
         done.append([start, end, text, *edit[3:4]])
     return done
 
@@ -460,7 +465,8 @@ class ReviewMixin:
                      editor_history=self.editor_history,
                      css_overrides=(self.text_editor.saved_css_overrides() if self.text_editor
                                     else dict(getattr(self.book, "css_overrides", None) or {})),
-                     faithful=bool(getattr(self.book, "origin", "")))  # revisión del EPUB leído por su HTML
+                     faithful=bool(getattr(self.book, "origin", "")),  # revisión del EPUB leído por su HTML
+                     threshold=self.book.threshold)  # el del análisis: al reabrir, los mismos párrafos
         raw_pristine = getattr(self, "pristine", None)
         pristine = raw_pristine[0] if isinstance(raw_pristine, (tuple, list)) and raw_pristine else ()
         state["anchors"] = build_anchors(self.book, pristine, state["rows"], self.edits, self.editor_at,
@@ -538,7 +544,10 @@ class ReviewMixin:
                 sidefiles.write_json(_review_path(self.pdf), state)
             except OSError:
                 pass  # se vuelve a trasladar la próxima vez
-        self.edits = _replay(self.book, state)
+        samples = []
+        self.edits = _replay(self.book, state, samples)
+        if from_disk and samples and not self.book.origin:  # lo que sus correcciones enseñan, al perfil del grupo
+            _learn(self.pdf, samples)
         if from_disk and not moved and len(self.edits) < len(state.get("edits") or []):
             # Un cambio que ya no encaja corta la lista: el próximo guardado perdería los de después; quedan en .bak
             # (una vez: abrir el libro de nuevo sin cambiar nada no llena la carpeta de copias iguales)
