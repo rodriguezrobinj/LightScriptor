@@ -2342,9 +2342,22 @@ def test_dialogue_indent_skips_two_column_pages():
 
     right = [SimpleNamespace(text=f"—Réplica {n}.", heading=False, size=11.0, x0=320.0) for n in range(12)]
     pages = [[SimpleNamespace(text="Texto normal.", heading=False, size=11.0, x0=72.0)], right]
-    profiles = [SimpleNamespace(left=72.0)] * 2
+    profiles = [SimpleNamespace(left=72.0, indent=0.0)] * 2
     assert pp.dialogue_indent(pages, profiles, 11.0, [{}, {}]) == (72, 72)  # sin saltarla, la creía sangrada
     assert pp.dialogue_indent(pages, profiles, 11.0, [{}, {}], skip={1}) is None
+
+
+def test_dialogue_indent_with_small_paragraph_indent():
+    """Un libro de sangría pequeña (0,4 em) que sangra sus diálogos lo dice igual: mide con la sangría del perfil y
+    no con 0,8 del cuerpo, que la daba por pegada al margen."""
+    from types import SimpleNamespace
+
+    from lnc.motor.convert import pdf_paragraphs as pp
+
+    rows = [SimpleNamespace(text=f"—Réplica {n}.", heading=False, size=11.0, x0=76.5) for n in range(12)]
+    pages = [[SimpleNamespace(text="Texto normal.", heading=False, size=11.0, x0=72.0)], rows]
+    profiles = [SimpleNamespace(left=72.0, indent=2.7)] * 2  # sangría de 4,5 pt, como _document_profile
+    assert pp.dialogue_indent(pages, profiles, 11.0, [{}, {}]) == (72, 72)
 
 
 def test_justified_short_line_ending_a_sentence_closes_the_paragraph():
