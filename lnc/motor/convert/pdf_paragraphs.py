@@ -22,7 +22,9 @@ CLOSING_WEIGHT = 3     # segunda pasada: en justificado, acabar la frase lejos d
 
 DIALOGUE_OPEN = ('—', '―', '─', '–', '«', '“', '"', '「')
 DASHES = "—―─–"
-DIALOGUE_CLOSE =('»', '”', '"', '’', '」')
+DIALOGUE_CLOSE = ('»', '”', '"', '’', '」')
+# tras ellos el aire separa aunque la línea llegue al margen («…adecuado"», Strange Grief 1; «conjeturo:», «cráneo—»)
+STOPS = DIALOGUE_CLOSE + (":", ";") + tuple(DASHES)
 SENTENCE_END = re.compile(r'[.!?…]["”»’」)\]]*$')
 SPEECH_TAG = re.compile(r'[!?,…]["”»’」)]*$')  # acotación tras «…a todos,"» o «…ocultarlo…”» (Kage 7)
 LINE_HYPHEN = re.compile(r'\w-$')
@@ -82,10 +84,13 @@ def decide(previous, row, room, *, indented, centered=False, spaced=False, style
     wrap = row.lead > 0 and not fits and not ended and not hyphen
     # Una línea llena hasta el margen que corta la frase porque la palabra no cabía es un ajuste: un poco más de aire
     # ahí es el interlineado irregular de la página (una letra más alta), no un párrafo. Con hueco al final o un
-    # diálogo delante o detrás, el aire sí separa (Roku 2: «…¡estás despedido! »» y «¡¿Eh?!»); tras dos puntos
-    # también: lo que sigue es una cita o una lista (Kage 7 WP, pág. 12: «…esto es lo que conjeturo:»)
+    # diálogo delante o detrás, el aire sí separa (Roku 2: «…¡estás despedido! »» y «¡¿Eh?!»). También tras dos
+    # puntos, punto y coma o una raya que deja la frase cortada (Kage 7 WP, pág. 12: «…lo que conjeturo:»; Strange
+    # Grief 4, pág. 347: «…su cráneo—»), y antes de una línea en mayúsculas («COVER DESIGN: ARBATEL», Eminence 7)
+    letters = [c for c in row.text if c.isalpha()]
+    shout = len(letters) >= 4 and all(c.isupper() for c in letters)
     spaced = spaced and (wide or not (wrap and room < 0.5 * row.size and not row.text.startswith(DIALOGUE_OPEN)
-                             and not previous.rstrip().endswith(DIALOGUE_CLOSE + (":",))))  # «…adecuado"» (Strange Grief 1)
+                                      and not shout and not previous.rstrip().endswith(STOPS)))
     opens = row.text.startswith(DIALOGUE_OPEN)
     closes = ended and previous.endswith(DIALOGUE_CLOSE)
     # «Ella dijo:» al pie y «—Entra.» arriba abre; tras la página, «dijo: “…”» puede ser una cita en la frase

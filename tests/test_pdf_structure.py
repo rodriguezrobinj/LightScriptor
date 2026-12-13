@@ -2290,6 +2290,24 @@ def test_paragraph_decision_reports_score_and_signals():
     assert pp.decide("sin cerrar", low, 90.0, indented=True) == pp.Decision(False, float("-inf"), ("minúscula",))
 
 
+def test_air_after_a_full_line_cut_short_or_before_capitals_opens_a_paragraph():
+    """Línea llena a media frase y algo de aire: sigue el párrafo si es un nombre («…desde la perspectiva de» /
+    «Subaru.», Re Zero 4), pero no tras una raya que corta la frase (Strange Grief 4, pág. 347), punto y coma
+    (Maryoku 4, pág. 91) ni ante una línea en mayúsculas («COVER DESIGN: ARBATEL», Eminence 7)."""
+    from types import SimpleNamespace
+
+    from lnc.motor.convert import pdf_paragraphs as pp
+
+    def opens(previous, text):
+        row = SimpleNamespace(text=text, lead=10.0, size=11.0, drop_cap=False)
+        return pp.decide(previous, row, 1.0, indented=False, spaced=True).new
+
+    assert not opens("el trato era extremo desde la perspectiva de", "Subaru. Después de su salvación")
+    assert opens("la espada estaba a punto de conectar con su cráneo—", "Lenguas de fuego cayendo del cielo")
+    assert opens("para la próxima generación de aventureros;", "Únete a las filas de la guardia")
+    assert opens("as I like to call them. English Discord", "COVER DESIGN: ARBATEL")
+
+
 def test_dialogue_indent_skips_two_column_pages():
     """Los diálogos de la columna derecha de una página a dos columnas no hacen creer que el libro sangra sus
     diálogos: esas páginas (y las del índice) no cuentan, como al medir los márgenes."""
