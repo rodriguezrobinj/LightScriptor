@@ -5,9 +5,13 @@ from importlib import import_module
 import logging
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import time
 import traceback
+
+from tests import REPO_ROOT
 
 
 MODULES = [
@@ -47,6 +51,99 @@ MODULES = [
     "test_translation",
     "test_external_tools",
 ]
+
+
+MOTOR = "test_pdf_*,test_epub_output,test_faithful_epub,test_docx_input,test_text_and_export," \
+        "test_export_and_delivery,test_quality_and_typography"
+# --cambios: prefijo de ruta → módulos que la prueban; manda el primero que encaja. Una ruta de código sin área
+# (lnc/qt, lnc/util, tests/helpers.py…) la usa todo: pide la suite entera.
+AREAS = [
+    ("lnc/motor/translate", "test_translation,test_editor_assistant,test_editor_source_text"),
+    ("lnc/motor/grammar", "test_quality_and_typography,test_external_tools,test_editor_review_tools"),
+    ("lnc/motor/upscale", "test_external_tools"),
+    ("lnc/motor/online_metadata", "test_window_series"),
+    ("lnc/motor/", MOTOR),
+    ("lnc/editor/websheet/", "test_web_*"),
+    ("lnc/editor/webview", "test_web_*"),
+    ("lnc/editor/", "test_editor_*,test_web_*"),
+    ("lnc/ventana/translation/", "test_translation"),
+    ("lnc/ventana/", "test_window_*,test_export_and_delivery,test_logging_and_workers"),
+    ("lnc/util/registro", "test_logging_and_workers"),
+    ("fonts/", "test_epub_output"),
+    ("dict/", "test_editor_spelling_and_marks"),
+]
+# Rutas que ninguna prueba lee.
+QUIET = ("docs/", ".github/", ".claude/", ".gitignore", "LICENSE", "LightScriptor.spec")
+
+
+def _git(*args, env=None):
+    return subprocess.run(["git", *args], cwd=REPO_ROOT, env=env, capture_output=True, check=True,
+                          text=True, encoding="utf-8").stdout
+
+
+def changed_files(base="master"):
+    """Lo que cambió respecto de base: commits de la rama, cambios sin commit y archivos nuevos."""
+    out = (_git("diff", "-z", "--name-only", f"{base}...HEAD") + _git("diff", "-z", "--name-only", "HEAD")
+           + _git("ls-files", "-z", "--others", "--exclude-standard"))
+    return {name for name in out.split("\0") if name}
+
+
+def patterns_for(files):
+    """Patrones de --solo que prueban esos archivos, o None si hace falta la suite entera."""
+    chosen = {"test_architecture"}  # barata, y vigila las capas que cualquier cambio puede romper
+    for name in files:
+        if name.startswith(QUIET) or name.endswith(".md"):
+            continue
+        if name.startswith("tests/test_") and name.endswith(".py"):
+            if (REPO_ROOT / name).exists():  # una borrada no es un patrón válido
+                chosen.add(Path(name).stem)
+            continue
+        area = next((modules for prefix, modules in AREAS if name.startswith(prefix)), None)
+        if area is None:
+            return None
+        chosen.update(area.split(","))
+    return ",".join(sorted(chosen))
+
+
+def tree_id():
+    """Hash de los archivos de trabajo (versionados y nuevos no ignorados) sin tocar el índice real; None sin git."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="lnepub-") as tmp:
+            index = Path(tmp) / "index"
+            # copia del índice real: conserva su caché de fechas y git no vuelve a leer cada archivo
+            index.write_bytes((REPO_ROOT / _git("rev-parse", "--git-path", "index").strip()).read_bytes())
+            env = {**os.environ, "GIT_INDEX_FILE": str(index)}
+            _git("add", "-A", env=env)
+            return _git("write-tree", env=env).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def _stamp():
+    """Archivo, dentro de .git, con el árbol con el que pasó la suite entera por última vez."""
+    return REPO_ROOT / _git("rev-parse", "--git-path", "lnc-suite-ok").strip()
+
+
+def slowest(lines, count=10):
+    """Las pruebas más lentas según las líneas «ok nombre 1.2s» / «FAIL nombre 1.2s»."""
+    times = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) == 3 and parts[0] in ("ok", "FAIL") and parts[2].endswith("s"):
+            try:
+                times.append((float(parts[2][:-1]), parts[1]))
+            except ValueError:
+                pass
+    times.sort(reverse=True)
+    return times[:count]
+
+
+def _print_slowest(lines):
+    top = slowest(lines)
+    if top:
+        print("\nMás lentas:")
+        for secs, name in top:
+            print(f"  {secs:6.1f} s  {name}")
 
 
 def _test_names(path):
@@ -97,9 +194,10 @@ def no_modal_dialogs():
     qtk._MessageBox._show = staticmethod(show)
 
 
-def _run_tests(part, parts, tests):
-    """Ejecuta una parte en este proceso. Devuelve cuántas pruebas fallaron."""
+def _run_tests(part, parts, tests, lines=None):
+    """Ejecuta una parte en este proceso. Devuelve cuántas pruebas fallaron; apunta sus resultados en lines."""
     failed = 0
+    lines = [] if lines is None else lines
     # El prefijo lnepub- permite que el hook de limpieza borre restos de una parte interrumpida.
     with tempfile.TemporaryDirectory(prefix="lnepub-test-", ignore_cleanup_errors=True) as tmp:
         temp = Path(tmp)
@@ -124,12 +222,15 @@ def _run_tests(part, parts, tests):
                     module.TMP = temp
                 modules[module_name] = module
         for module_name, name in selected:
+            start = time.perf_counter()
             try:
                 getattr(modules[module_name], name)()
-                print("ok", name, flush=True)
+                lines.append(f"ok {name} {time.perf_counter() - start:.1f}s")
+                print(lines[-1], flush=True)
             except Exception:
                 failed += 1
-                print("FAIL", name)
+                lines.append(f"FAIL {name} {time.perf_counter() - start:.1f}s")
+                print(lines[-1])
                 traceback.print_exc()
                 sys.stdout.flush()
     from PySide6.QtWidgets import QApplication
@@ -154,12 +255,9 @@ def _quiet_crashes():
         pass
 
 
-def _run_parallel(parts, tests, launcher, only):
+def _run_parallel(parts, tests, launcher, only, every=None):
     """Reparte la suite en parts procesos, cada uno con su propia carpeta temporal (TEMP): dos pruebas a la vez no
     ven los archivos de la otra. Muestra la salida de cada parte al acabar. Devuelve el código de salida."""
-    import subprocess
-    import time
-
     # la salida de las partes, a un archivo en cp1252: una letra que no cabe («❮») tiraba el lanzador y el resultado
     sys.stdout.reconfigure(errors="replace")
     start = time.time()
@@ -191,6 +289,8 @@ def _run_parallel(parts, tests, launcher, only):
             log.close()
             print(output, end="")
             lines = output.splitlines()
+            if every is not None:
+                every.extend(lines)
             ok_here = sum(line.startswith("ok ") for line in lines)
             failed_here = sum(line.startswith("FAIL ") for line in lines)
             ok, failed = ok + ok_here, failed + failed_here
@@ -208,12 +308,27 @@ def _run_parallel(parts, tests, launcher, only):
 
 def main(launcher):
     parser = argparse.ArgumentParser()
+    parser.add_argument("--cambios", action="store_true",
+                        help="solo los módulos de las áreas que cambiaron respecto de master (sin commit incluido)")
+    parser.add_argument("--si-hace-falta", action="store_true",
+                        help="la suite entera, salvo que ya pasara con estos mismos archivos")
     parser.add_argument("--parte", metavar="K/N")
     parser.add_argument("--paralelo", type=int, metavar="N")
     parser.add_argument("--solo", metavar="PRUEBA[,PRUEBA...]",
                         help="pruebas o módulos por nombre o patrón: test_a,test_pdf_*,tests/test_web_sheet_editing.py")
     args = parser.parse_args()
     tests = discover()
+    if args.cambios:
+        if args.solo is not None:
+            parser.error("--cambios y --solo no van juntos")
+        files = changed_files()
+        args.solo = patterns_for(files)
+        print("--cambios:", "toda la suite" if args.solo is None else args.solo, flush=True)
+    whole = args.solo is None and args.parte is None
+    tree = tree_id() if whole else None
+    if args.si_hace_falta and tree is not None and _stamp().is_file() and _stamp().read_text() == tree:
+        print("La suite entera ya pasó con estos mismos archivos: no se repite.")
+        return 0
     if args.solo is not None:
         tests, unknown = select(tests, args.solo)
         if unknown:
@@ -223,8 +338,15 @@ def main(launcher):
         part, parts = map(int, args.parte.split("/"))
         _quiet_crashes()
         return int(bool(_run_tests(part, parts, tests)))
-    default_parts = 1 if args.solo is not None else min(4, os.cpu_count() or 1)
+    # pocas pruebas en un proceso: arrancar cuatro (Qt, la app) cuesta más de lo que se gana
+    default_parts = 1 if len(tests) < 40 else min(4, os.cpu_count() or 1)
     parts = args.paralelo if args.paralelo is not None else default_parts
+    lines = []
     if parts > 1:
-        return _run_parallel(parts, tests, launcher, args.solo)
-    return int(bool(_run_tests(0, 1, tests)))
+        code = _run_parallel(parts, tests, launcher, args.solo, lines)
+    else:
+        code = int(bool(_run_tests(0, 1, tests, lines)))
+    _print_slowest(lines)
+    if code == 0 and tree is not None:
+        _stamp().write_text(tree)
+    return code
