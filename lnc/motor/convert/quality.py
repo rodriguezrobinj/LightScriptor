@@ -11,6 +11,7 @@ from lnc.util import registro
 
 from .language import CJK, _honorific_forms, _honorific_key, counted, glossary_fixes, honorific_fixes, numbered
 from .markup import ICON, NOTE, TAGS, _inline, cut_before, _letters, _line, _plain, _unhtml, _words_around, shown_text
+from .pdf_paragraphs import PARAGRAPH_SCORE
 from .sections import END_PUNCT, PART_TITLE, TOC_SKIPPED
 from .typography import (
     ENGLISH,
@@ -120,6 +121,7 @@ QUALITY_KINDS = [
     ("name-variant", "Nombre escrito de dos formas", "Menor"), ("broken-link", "Enlace interno roto", "Revisar"),
     ("title_case", "Mayúsculas de título al estilo inglés", "Menor"), ("merged", "Posible párrafo unido", "Revisar"),
     ("joined", "Posible párrafo unido (línea corta)", "Revisar"),
+    ("confidence", "Capítulo con cortes de párrafo dudosos", "Revisar"),
 ] +[(kind, title, "Menor") for kind, title, _, _, _ in TYPOS]
 
 
@@ -174,6 +176,31 @@ def _issue_span(issue, blocks):
     if issue.kind == "end":
         return lead + len(text) - len(text.split()[-1]), lead + len(text)
     return lead, lead + len(text)
+
+
+# Un capítulo avisa si al menos esta parte de sus decisiones de párrafo (y DOUBT_MIN) quedó justo en el umbral
+DOUBT_SHARE, DOUBT_MIN = 0.01, 4
+DOUBT_BOOK = 0.15  # o esta parte del libro entero: un solo aviso
+DOUBT_PROBLEM = ("En {} el PDF da pocas pistas de dónde acaba cada párrafo (sin sangría ni espacio de más): el "
+                 "análisis pudo unir o partir algunos de más.")
+DOUBT_SOLUTION = ("Repasa con «Editar texto…» (tecla E) junto al panel «Original»; la barra de abajo dice por qué "
+                  "se cortó cada párrafo.")
+
+
+def _doubts(blocks):
+    """(dudosas, decisiones) del motor en estos bloques. Dudosa: un corte justo en el umbral a media frase, o una
+    unión a un punto de ser corte. Un corte por «cabía» tras un punto casi siempre acierta (Farming Life, Oukoku).
+    Las de la segunda pasada («cierra frase») ya se comprobaron."""
+    doubtful = total = 0
+    for b in blocks:
+        for n, (score, reasons) in enumerate(([b.why] if b.why else []) + list(b.joins)):
+            if abs(score) == float("inf") or "cierra frase" in reasons:
+                continue
+            total += 1
+            opened = n == 0 and bool(b.why)
+            doubtful += (score == PARAGRAPH_SCORE and "frase abierta" in reasons if opened
+                         else score == PARAGRAPH_SCORE - 1)
+    return doubtful, total
 
 
 @registro.timed
@@ -389,6 +416,14 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
     many = {s for s, n in collections.Counter(unpaired_signs.values()).items() if n > UNPAIRED_STYLE}
     report = [i for i in report if not (i.kind == "unpaired" and unpaired_signs[i.block] in many)]
     last = None
+    # Todo el libro dudoso (Farming Life: sin sangría ni aire, cada corte por una sola pista): un aviso, no uno por capítulo
+    doubtful, total = _doubts(blocks)
+    whole = doubtful >= max(DOUBT_MIN, DOUBT_BOOK * total) and book.candidates
+    if whole:
+        k = min(book.candidates)
+        report.append(Issue("confidence", k, blocks[k].page, "Revisar",
+                            f"Libro con cortes de párrafo dudosos ({doubtful} de {total})", DOUBT_PROBLEM.format("el libro"),
+                            DOUBT_SOLUTION, _cut(_plain(blocks[k]).strip()), text=_plain(blocks[k]).strip()))
     for k, end in zip(heads, heads[1:]):
         title = _plain(blocks[k]).strip()
         if spanish:
@@ -415,6 +450,11 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
                                 "Si no es un capítulo, cámbialo a Subtítulo (tecla S) o quítalo (tecla Q) en la "
                                 "lista.", _cut(title + "\n" + " ".join(_plain(b) for b in blocks[k + 1:nxt]
                                                                       if b.kind == "p")), text=title))
+        doubtful, total = _doubts(blocks[k + 1:nxt])
+        if not whole and doubtful >= max(DOUBT_MIN, DOUBT_SHARE * total):
+            report.append(Issue("confidence", k, blocks[k].page, "Revisar",
+                                f"Capítulo con cortes de párrafo dudosos ({doubtful} de {total})",
+                                DOUBT_PROBLEM.format(f"«{title}»"), DOUBT_SOLUTION, _cut(title), text=title))
         m = re.match(r"Cap[ií]tulo (\d+)\b", numbered(title), re.I)
         if m:
             n = int(m[1])

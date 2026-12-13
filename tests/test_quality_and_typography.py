@@ -1532,3 +1532,17 @@ def test_quality_report_flags_doubtful_joins_in_justified_text():
     convert.edit_section(book, *first.edit, exact=True)
     paras = [b.html for b in book.blocks if b.kind == "p"]
     assert paras[:2] == ["Corta lejos del margen.", "<i>Naturalmente</i>, otra frase sigue."], paras
+
+
+def test_quality_report_flags_chapters_with_doubtful_paragraph_cuts():
+    """Un capítulo con varios cortes del motor justo en el umbral y a media frase (Re Zero 4: «…a alrededor de |
+    1.80m») avisa con el recuento; los cortes por «cabía» tras un punto o un diálogo cerrado no son dudosos."""
+    weak = (3, ("cabía", "frase abierta"))
+    sure = (3, ("cabía",))
+    first = [convert.Block("heading", 1, "Capítulo 1")] + [convert.Block("p", 1, f"Uno {n}", why=weak)
+                                                           for n in range(5)]
+    second = [convert.Block("heading", 2, "Capítulo 2")] + [convert.Block("p", 2, f"Dos {n}", why=sure,
+                                                                          joins=((0, ()),) * 3) for n in range(40)]
+    book = convert.Book("Libro", "", b"", first + second, [0, 6])
+    found = [(i.block, i.title) for i in convert.quality_report(book) if i.kind == "confidence"]
+    assert found == [(0, "Capítulo con cortes de párrafo dudosos (5 de 5)")], found
