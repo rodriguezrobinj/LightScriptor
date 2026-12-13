@@ -1202,3 +1202,60 @@ def test_annotated_pdf_marks_corrections_on_the_original_pages():
     assert kinds == [("Highlight", "")] * 4 + [("Text", "Añadido: Un párrafo que no estaba."),
                      ("Text", "Corregido: Me dio dos abrigos de seda fina."), ("Text", "Párrafo eliminado")], kinds
     assert not Path(convert.partial_path(out)).exists()
+
+
+def test_epub_title_styles_and_toc_styles_and_subtitles():
+    """«Estilo de los títulos» sobreescribe el h1 sin tocar el cuerpo, «Estilo del índice» da formato a contents.xhtml
+    y toc_subtitles=False oculta los subtítulos tanto en Contenido como en nav.xhtml y toc.ncx."""
+    B = convert.Block
+    book = convert.Book("Prueba", "", b"", [
+        B("heading", 1, "Capítulo 1: Comienzo"),
+        B("p", 1, "Primer párrafo del capítulo."),
+        B("heading", 1, "Escena primera"),
+        B("p", 1, "Segundo párrafo."),
+        B("heading", 2, "Capítulo 2: Desenlace"),
+        B("p", 2, "Último párrafo."),
+    ], [0, 2, 4])
+    chapters = [(0, "Capítulo 1: Comienzo"), (4, "Capítulo 2: Desenlace")]
+
+    out1 = TMP / "titulos-indice-1.epub"
+    convert.write_epub(book, chapters, out1, style="Clásico", title_style="Doble línea",
+                       toc_style="Novela ligera", toc_subtitles=True, contents=True)
+    css1 = epub_file(out1, "OEBPS/style.css")
+    toc1 = epub_file(out1, "OEBPS/contents.xhtml")
+    nav1 = epub_file(out1, "OEBPS/nav.xhtml")
+    assert "border-top: 1px solid #999999; border-bottom: 1px solid #999999" in css1, css1
+    assert "ol.toc { text-align: center; }" in css1, css1
+    assert "Escena primera" in toc1 and "Escena primera" in nav1, (toc1, nav1)
+    assert convert.check_epub(out1) == [], convert.check_epub(out1)
+
+    out2 = TMP / "titulos-indice-2.epub"
+    convert.write_epub(book, chapters, out2, style="Novela ligera", title_style="Barra lateral",
+                       toc_style="Con líneas", toc_subtitles=False, contents=True)
+    css2 = epub_file(out2, "OEBPS/style.css")
+    toc2 = epub_file(out2, "OEBPS/contents.xhtml")
+    nav2 = epub_file(out2, "OEBPS/nav.xhtml")
+    ncx2 = epub_file(out2, "OEBPS/toc.ncx")
+    assert "border-left: 3px solid #777777" in css2, css2
+    assert "ol.toc > li { margin: 0; padding: 0.45em 0; border-bottom: 1px solid #cccccc; }" in css2, css2
+    assert "Capítulo 1: Comienzo" in toc2 and "Escena primera" not in toc2, toc2
+    assert "Escena primera" not in nav2 and "Escena primera" not in ncx2, (nav2, ncx2)
+    assert convert.check_epub(out2) == [], convert.check_epub(out2)
+
+    # Todos los estilos de libro, de títulos y de índice generan CSS válido y EPUB sin errores
+    from lnc.editor import editor as sheet_editor
+    for style in convert.STYLES:
+        assert sheet_editor.validate_css(convert.STYLES[style]) == [], style
+    for ts in convert.TITLE_STYLE_CHOICES:
+        assert sheet_editor.validate_css(convert.TITLE_STYLES[ts]) == [], ts
+    for tcs in convert.TOC_STYLE_CHOICES:
+        assert sheet_editor.validate_css(convert.TOC_STYLES[tcs]) == [], tcs
+    out3 = TMP / "titulos-indice-3.epub"
+    convert.write_epub(book, chapters, out3, style="Fantasía", title_style="Ornamentado",
+                       toc_style="Tarjetas", separator="— ❖ —", contents=True)
+    css3 = epub_file(out3, "OEBPS/style.css")
+    assert 'content: "❖"' in css3 and "h1.toc::after { content: none; }" in css3, css3
+    assert "rgba(128, 128, 128, 0.08)" in css3, css3
+    assert convert.check_epub(out3) == [], convert.check_epub(out3)
+
+

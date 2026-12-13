@@ -126,7 +126,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    font="", reading=False, kepub=False, hyphenate=False, alts=None, progress=None, fit=None,
                    whole_words=False, css_extra="", synopsis=False, title_image=None, logo="", endnotes=False,
                    note_style="1", heading_font="", box_style="Sencillo", horizontal=True, preview=False,
-                   separator_icon="", stamp=False, indent_all=False):
+                   separator_icon="", stamp=False, indent_all=False, title_style="Según el estilo",
+                   toc_style="Clásico", toc_subtitles=True):
     """Escribe el libro leído por read_epub copiando su EPUB original (book.origin) y parcheando solo lo que cambió:
     un XHTML sin cambios sale con los mismos bytes. Mismas opciones que convert.write_epub; style, font y separator
     con ORIGINAL (o vacíos) dejan el aspecto del original; indent_all no: su CSS es suyo. stamp: como en write_epub, cada elemento con data-lnc."""
@@ -404,8 +405,10 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             if new != text:
                 texts[name] = new
 
-        # Hoja de la app sobre el original: solo si se eligió otro aspecto
+        # Hoja de la app sobre el original: solo si se eligió otro aspecto o un estilo de títulos propio
         css = "" if style in (ORIGINAL, "", None) else convert.BASE_CSS + convert.STYLES.get(style, "")
+        if title_style and title_style != "Según el estilo":
+            css += convert.TITLE_STYLES.get(title_style, "")
         if not css and any(convert.MARKUP_CLASS.search(text) for text in texts.values()):
             css = convert.MARKUP_CSS  # versalitas, recuadros… escritos en el editor: el original no trae sus reglas
         fonts = {}
@@ -460,7 +463,9 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     texts[name] = text.replace("</head>", link + "</head>", 1)
 
         # Páginas de la app: van en lnc/ con su propia hoja
-        page_css = convert.BASE_CSS + (convert.STYLES.get(style) or convert.STYLES["Clásico"]) + convert.BOX_STYLES.get(box_style, "")
+        page_css = (convert.BASE_CSS + (convert.STYLES.get(style) or convert.STYLES["Clásico"])
+                    + convert.TITLE_STYLES.get(title_style, "") + convert.TOC_STYLES.get(toc_style, "")
+                    + convert.BOX_STYLES.get(box_style, ""))
         pages = []  # (ruta, texto) en el orden en que van tras la portada
         if synopsis and convert._rich(book.description):
             pages.append((f"{lnc}/sinopsis.xhtml", convert._xhtml("Sinopsis", '<h1 id="titulo">Sinopsis</h1>\n' + "\n".join(

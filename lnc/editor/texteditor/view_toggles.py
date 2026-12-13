@@ -88,6 +88,7 @@ class ViewTogglesMixin:
         self.nav.clear()
         self.glossary_tree.clear()
         self.notes_tree.clear()
+        self.toc_tree.clear()
         self.files.clear()
         self.nav_box.setVisible(bool(self.app.settings.get("editor_nav")))
         self.sync_nav_tab()
@@ -104,7 +105,7 @@ class ViewTogglesMixin:
             self.disarm_painter()
         keep = (self.undo_btn, self.redo_btn, self.edit_group)
         for n in range(self.ribbon_pages.count()):
-            if self.ribbon_tabs.tabText(n) == "Vista":  # Vista sigue activa con el código; Tabla está al final
+            if self.ribbon_tabs.tabText(n) in ("Vista", "Diseño"):  # Vista y Diseño siguen activas con el código
                 continue
             page = self.ribbon_pages.widget(n)
             page.setEnabled(True)

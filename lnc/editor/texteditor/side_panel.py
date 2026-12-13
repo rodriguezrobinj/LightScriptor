@@ -2,6 +2,7 @@
 
 import contextlib
 import copy
+import html
 import io
 import re
 import time
@@ -224,8 +225,11 @@ class SidePanelMixin:
     def draw_web(self, text=None):
         """El capítulo de la hoja escrito como irá al EPUB (con lo cambiado y sin guardar) y dibujado por Chromium en
         el tamaño del dispositivo de la ventana, en la página del párrafo del cursor. Con la hoja web, lo escrito en
-        ella (text)."""
-        if self.closed or not self.web_shown() or not self.current or self.current[0] < 0:
+        ella (text). En «Contenido» dibuja la tabla de contenido del libro."""
+        if self.closed or not self.web_shown() or not self.current:
+            return
+        if self.current[0] < 0:
+            self.draw_web_contents()
             return
         if self.web_on and text is None:
             self.web.call("dump", done=lambda d: self.draw_web(self.web_text(d) or editor.dump(self.sheet.document())))
@@ -279,6 +283,54 @@ class SidePanelMixin:
             self.note_scripts((override or {}).get(path) or zipfile.ZipFile(io.BytesIO(data)).read(path))
         self.side_web.show_file(data, path, size, self.side_dark, override=override)
 
+    def draw_web_contents(self):
+        """Pestaña EPUB en «Contenido»: dibuja contents.xhtml con los títulos actuales (renombrados incluidos) y las
+        opciones de índice del libro (estilo, minutos de lectura y subtítulos)."""
+        from lnc.ventana.rows import OFF, ON
+        book, tree = self.app.book, self.app.tree
+        renamed = dict(self.renamed)
+        renamed.update(self.heading_texts(self.sheet.document()))
+        rows = []
+        for i in tree.get_children():
+            k = int(i)
+            kind = tree.set(i, "inc")
+            if book.blocks[k].kind == "heading" and kind in (ON, OFF):
+                raw = renamed.get(k)
+                title = convert._plain(convert.Block("heading", book.blocks[k].page, raw)) if raw else tree.set(i, "title")
+                rows.append((k, kind, title, book.blocks[k].page))
+        blocks, chapters = [], []
+        include_body = bool(self.app.reading_var.get())
+        heads = [k for k, _, _, _ in rows]
+        for idx, (k, kind, title, page) in enumerate(rows):
+            if kind == ON:
+                chapters.append((len(blocks), title))
+            blocks.append(convert.Block("heading", page, html.escape(title)))
+            if include_body:
+                nxt = heads[idx + 1] if idx + 1 < len(heads) else len(book.blocks)
+                blocks.extend(b for b in book.blocks[k + 1:nxt] if b.kind == "p")
+        part = convert.Book(book.title, "", book.cover, blocks, [],
+                            css_overrides=dict(book.css_overrides or {}))
+        options = self.app.write_options([])
+        options.update(shrink=False, trim=False, epub2=False, credits=False, contents=True, synopsis=False,
+                       logo="", kepub=False, preview=True)
+        try:
+            convert.write_epub(part, chapters, self.web_path, **options)
+            data = Path(self.web_path).read_bytes()
+        except Exception:
+            sidefiles.log_error(traceback.format_exc())
+            self.page_label.setText("Sin vista del índice")
+            return
+        self.fit_epub_box()
+        if self.epub_device in DEVICES:
+            width, height = DEVICES[self.epub_device]
+            size = (round(width * 16 / 11), round(height * 16 / 11))
+        else:
+            size = None
+        self.epub_drawn, self.epub_stale, self.epub_lines = None, False, None
+        self.side_web.show_file(data, "OEBPS/contents.xhtml", size, self.side_dark)
+        if not self.app.contents_var.get():
+            self.page_label.setText("Índice desactivado (vista previa)")
+
     def note_scripts(self, page):
         """La vista no ejecuta el JavaScript del libro (seguridad): si el capítulo lo trae, se dice una vez, para que
         nadie crea que el EPUB lo perdió (lo conserva)."""
@@ -290,7 +342,7 @@ class SidePanelMixin:
     def mark_epub(self):
         """Pestaña EPUB: el párrafo del cursor recuadrado como en el panel del original, y a la vista. Se busca por sus
         letras (un párrafo repetido, por su orden); una ilustración, por su número en el capítulo."""
-        if not self.web_shown():
+        if not self.web_shown() or not self.current or self.current[0] < 0:
             return
         block = self.sheet.textCursor().block()
         anchor = editor.row_start(block)  # en una tabla (nativa o Word), la línea sellada la lleva la primera celda
@@ -363,6 +415,8 @@ class SidePanelMixin:
     def tag_epub(self):
         """Tras dibujar la pestaña EPUB: cada párrafo suyo con su n.º en la hoja (webview.TAG_JS), y cómo era cada
         párrafo entonces: lo que se escriba luego va al suyo al momento (patch_epub)."""
+        if not self.current or self.current[0] < 0:
+            return
         blocks = list(self.blocks())
         # como epub_key, con las letras de cada párrafo una sola vez: párrafo a párrafo tardaba segundos
         ghost = self.ghost_title()
@@ -385,7 +439,12 @@ class SidePanelMixin:
         """Lo escrito, en su párrafo de la pestaña EPUB al momento (sin rehacer el capítulo, que tarda): cada párrafo
         de la hoja que cambió desde que se dibujó, como irá (reemplazos y tipografía). Con párrafos de más o de menos
         espera a draw_web."""
-        if not self.web_shown() or self.epub_lines is None:
+        if not self.web_shown():
+            return
+        if self.current and self.current[0] < 0:
+            self.later("web", 300, self.draw_web)
+            return
+        if self.epub_lines is None:
             return
         lines = self.sheet.all_lines()
         if len(lines) != len(self.epub_lines):

@@ -79,9 +79,10 @@ class NavigatorMixin:
         self.nav_tabs.addTab("Capítulo")
         self.nav_tabs.addTab("Glosario")
         self.nav_tabs.addTab("Notas")
+        self.nav_tabs.addTab("Índice")
         self.nav_tabs.setDrawBase(False)
         saved_tab = self.app.settings.get("editor_nav_tab", 0)
-        if saved_tab not in (0, 1, 2):
+        if saved_tab not in (0, 1, 2, 3):
             saved_tab = 0
         self.nav_tabs.setCurrentIndex(saved_tab)
         self.nav_tabs.currentChanged.connect(self.on_nav_tab_changed)
@@ -132,6 +133,14 @@ class NavigatorMixin:
         self.notes_tree.itemActivated.connect(self.notes_go)
         column.addWidget(self.notes_tree, 1)
 
+        # «Índice»: tabla de contenido navegable de capítulos y subtítulos del libro
+        self.toc_tree = QTreeWidget()
+        self.toc_tree.setHeaderHidden(True)
+        self.toc_tree.setMinimumWidth(200)
+        self.toc_tree.itemClicked.connect(self.toc_go)
+        self.toc_tree.itemActivated.connect(self.toc_go)
+        column.addWidget(self.toc_tree, 1)
+
         shown = bool(self.app.settings.get("editor_nav"))
         self.nav_box.setVisible(shown)
         self.sync_nav_tab(shown)
@@ -153,9 +162,10 @@ class NavigatorMixin:
         self.nav.setVisible(shown and tab == 0)
         self.glossary_panel.setVisible(shown and tab == 1)
         self.notes_tree.setVisible(shown and tab == 2)
+        self.toc_tree.setVisible(shown and tab == 3)
 
     def on_nav_tab_changed(self, index):
-        """Cambia entre «Capítulo», «Glosario» y «Notas» y recuerda la pestaña elegida."""
+        """Cambia entre «Capítulo», «Glosario», «Notas» e «Índice» y recuerda la pestaña elegida."""
         self.app.settings["editor_nav_tab"] = index
         self.app.save_settings()
         shown = not self.nav_box.isHidden()
@@ -166,6 +176,8 @@ class NavigatorMixin:
             self.refresh_glossary(recount=True)  # lo escrito desde la última vez cambia las cuentas
         elif index == 2:
             self.refresh_notes()
+        elif index == 3:
+            self.refresh_toc()
         else:
             self.refill_nav()
 
@@ -182,6 +194,8 @@ class NavigatorMixin:
                 self.refresh_glossary(recount=True)
             elif self.nav_tabs.currentIndex() == 2:
                 self.refresh_notes()
+            elif self.nav_tabs.currentIndex() == 3:
+                self.refresh_toc()
             else:
                 self.refill_nav()
 
@@ -461,6 +475,45 @@ class NavigatorMixin:
         self.sheet.setTextCursor(found)
         self.sheet.ensureCursorVisible()
         self.focus_page()
+
+    def refresh_toc(self):
+        """Pestaña «Índice»: tabla de contenido completa del libro (capítulos y subtítulos) con salto directo."""
+        if not hasattr(self, "toc_tree") or not shiboken6.isValid(self.toc_tree):
+            return
+        tree = self.toc_tree
+        tree.clear()
+        bold = QFont(tree.font())
+        bold.setWeight(QFont.Weight.DemiBold)
+        parent = None
+        for title, start, end, sub in self.sections:
+            if start < 0:
+                item = QTreeWidgetItem(tree, [title])
+                item.setFont(0, bold)
+                item.setData(0, Qt.ItemDataRole.UserRole, (start, end))
+                continue
+            shown = self.renamed.get(start)
+            label = convert._plain(convert.Block("heading", 0, shown)) if shown else title
+            if sub and parent is not None:
+                item = QTreeWidgetItem(parent, [label])
+                parent.setExpanded(True)
+            else:
+                item = QTreeWidgetItem(tree, [label])
+                item.setFont(0, bold)
+                parent = item
+            item.setToolTip(0, label)
+            item.setData(0, Qt.ItemDataRole.UserRole, (start, end))
+            if self.current == (start, end):
+                tree.setCurrentItem(item)
+
+    def toc_go(self, item):
+        """Clic en una fila de «Índice»: abre el capítulo o subtítulo correspondiente en el editor."""
+        target = item.data(0, Qt.ItemDataRole.UserRole)
+        if not target:
+            return
+        if self.current != target:
+            self.open_section(*target)
+        else:
+            self.focus_page()
 
     def nav_go(self, item):
         number = item.data(0, Qt.ItemDataRole.UserRole)

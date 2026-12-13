@@ -44,6 +44,7 @@ from .chapter_session import ChapterSessionMixin
 from .code_view import CodeViewMixin
 from .commands import CommandsMixin
 from .css_panel import CssPanelMixin
+from .design import DesignMixin
 from .epub_device import EPUB_DEVICES, EPUB_FREE, EpubDeviceMixin, _EpubStage
 from .frame_tools import FrameToolsMixin
 from .language_tools import LanguageToolsMixin
@@ -66,6 +67,7 @@ DRAFT_MS = 5000  # el editor escribe su borrador este tiempo después del primer
 
 class TextEditor(
     RibbonMixin,
+    DesignMixin,
     FrameToolsMixin,
     ChapterPickerMixin,
     ViewTogglesMixin,
@@ -496,6 +498,7 @@ class TextEditor(
         sheet.dark = bool(app.dark)
         sheet.box_style = app.box_style_var.get()
         self.sync_indent_all()
+        self.sync_design_controls()
         # «Todo el libro» (Opciones → Editor): [(inicio, fin)] del capítulo de cada paso de deshacer y de rehacer, en
         # orden; cada capítulo sigue con su deshacer de Qt (book_step)
         self.book_undo, self.book_redo, self._batch_undo = [], [], None
@@ -509,6 +512,8 @@ class TextEditor(
             self.open_section(start, end, int(item))
             if not self.nav_box.isHidden() and self.nav_tabs.currentIndex() == 1:
                 self.refresh_glossary()
+            elif not self.nav_box.isHidden() and self.nav_tabs.currentIndex() == 3:
+                self.refresh_toc()
             self.recover_draft()
             if self.option("editor_resume"):
                 self.offer_resume()

@@ -1416,3 +1416,86 @@ def test_nav_notes_tab_goes_to_the_right_one_of_two_equal_notes():
         editor.win.done(0)
         window.close()
     assert block == "Dos[Nota: Igual.].", block
+
+
+def test_editor_design_tab_titles_separators_and_toc():
+    """La pestaña «Diseño» cambia estilo de títulos, separadores e índice de contenido desde el editor, sincroniza con
+    el menú Insertar → Separador y la ventana principal, permite saltar con «Ver índice» y navega por «Índice» en F9."""
+    B = convert.Block
+    blocks = [
+        B("heading", 1, "Capítulo 1: Inicio"),
+        B("p", 1, "Párrafo uno."),
+        B("heading", 1, "Subtítulo uno"),
+        B("p", 1, "Párrafo dos."),
+        B("heading", 2, "Capítulo 2: Final"),
+        B("p", 2, "Párrafo tres."),
+    ]
+    root, window, ed = editor_on(blocks, [0, 4])
+    try:
+        # 1. Cambiar estilo de títulos, fuente de títulos, separador y opciones de índice en «Diseño»
+        ed.design_title_style_box.setCurrentText("Novela ligera")
+        ed.design_title_style_box.activated.emit(ed.design_title_style_box.currentIndex())
+        ed.design_heading_font_box.setCurrentText("Eagle Lake")
+        ed.design_heading_font_box.activated.emit(ed.design_heading_font_box.currentIndex())
+        ed.design_separator_box.setCurrentText("✦")
+        ed.design_separator_box.activated.emit(ed.design_separator_box.currentIndex())
+        ed.design_toc_style_box.setCurrentText("Con líneas")
+        ed.design_toc_style_box.activated.emit(ed.design_toc_style_box.currentIndex())
+        ed.design_reading_box.setChecked(True)
+        ed.design_toc_subtitles_box.setChecked(False)
+
+        assert window.title_style_var.get() == "Novela ligera"
+        assert window.heading_font_var.get() == "Eagle Lake"
+        assert window.separator_var.get() == "✦"
+        assert window.toc_style_var.get() == "Con líneas"
+        assert window.reading_var.get() is True
+        assert window.toc_subtitles_var.get() is False
+
+        # Desactivar «Página Contenido» deshabilita estilo del índice y minutos, pero deja subtítulos activo
+        ed.design_contents_box.setChecked(False)
+        assert not window.contents_var.get()
+        assert not ed.design_toc_style_box.isEnabled() and not ed.design_reading_box.isEnabled()
+        assert ed.design_toc_subtitles_box.isEnabled()
+        ed.design_contents_box.setChecked(True)
+        assert ed.design_toc_style_box.isEnabled() and ed.design_reading_box.isEnabled()
+
+        # 2. Separadores vive en una sola sección («Diseño»): el menú de «Insertar ▾» sincroniza el combo
+        actions = {a.text(): a for a in ed.break_btn.menu().actions() if a.text()}
+        actions["Separadores del libro como icono"].trigger()
+        assert window.separator_var.get() == "Icono del original"
+        assert ed.design_separator_box.currentText() == "Icono del original"
+        ed.design_separator_box.setCurrentText("❖")
+        ed.design_separator_box.activated.emit(ed.design_separator_box.currentIndex())
+        assert window.separator_var.get() == "❖"
+        assert ed.design_separator_box.currentText() == "❖"
+        insertar_idx = next(i for i in range(ed.ribbon_tabs.count()) if ed.ribbon_tabs.tabText(i) == "Insertar")
+        assert ed.break_btn not in ed.ribbon_pages.widget(insertar_idx).findChildren(type(ed.break_btn))
+
+        # 3. «Ver índice» abre la sección «Contenido» (-1, -1)
+        ed.open_toc_section()
+        assert ed.current == (-1, -1)
+
+        # 4. Panel izquierdo (F9) → pestaña «Índice» lista los capítulos y salta al capítulo elegido
+        ed.toggle_nav()
+        ed.nav_tabs.setCurrentIndex(3)
+        labels = [ed.toc_tree.topLevelItem(i).text(0) for i in range(ed.toc_tree.topLevelItemCount())]
+        assert "Contenido" in labels and "Capítulo 1: Inicio" in labels and "Capítulo 2: Final" in labels, labels
+        cap2 = next(ed.toc_tree.topLevelItem(i) for i in range(ed.toc_tree.topLevelItemCount())
+                    if ed.toc_tree.topLevelItem(i).text(0) == "Capítulo 2: Final")
+        ed.toc_tree.itemClicked.emit(cap2, 0)
+        assert ed.current == (4, 6), ed.current
+
+        # 5. Reutilización del editor (spare_editor): mantiene sincronizados los controles de «Diseño»
+        ed.win.done(0)
+        window.title_style_var.set("Doble línea")
+        window.toc_style_var.set("Compacto")
+        again = window.edit_text()
+        try:
+            assert again.design_title_style_box.currentText() == "Doble línea"
+            assert again.design_toc_style_box.currentText() == "Compacto"
+            assert again.design_separator_box.currentText() == "❖"
+        finally:
+            again.win.done(0)
+    finally:
+        window.close()
+

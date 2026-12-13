@@ -32,7 +32,8 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "separator": "Separadores", "separator_icon": "Icono del separador", "font": "Fuente", "font_file": "Archivo de fuente", "profile": "Perfil",
                 "typography": "Limpieza tipográfica", "gray": "Imágenes en gris", "shrink": "Reducir imágenes",
                 "shrink_size": "Tamaño de las imágenes", "trim": "Recortar márgenes blancos",
-                "credits": "Página de título y créditos", "reading": "Minutos de lectura", "contents": "Índice", "epub2": "EPUB 2",
+                "credits": "Página de título y créditos", "reading": "Minutos de lectura", "contents": "Índice",
+                "toc_style": "Estilo del índice", "toc_subtitles": "Subtítulos en el índice", "epub2": "EPUB 2",
                 "horizontal": "Texto en horizontal",
                 "kepub": "Formato Kobo (KEPUB)", "hyphenate": "Partir palabras con guiones",
                 "indent_all": "Sangría en todos los párrafos",
@@ -50,7 +51,8 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "isbn": "ISBN", "asin": "ASIN", "source_url": "Enlace de la fuente",
                 "revised": "Última corrección", "links": "Enlaces",
                 "synopsis": "Página de sinopsis",
-                "endnotes": "Notas al final del libro", "note_style": "Llamada de nota", "heading_font": "Letra de los títulos",
+                "endnotes": "Notas al final del libro", "note_style": "Llamada de nota", "title_style": "Estilo de los títulos",
+                "heading_font": "Letra de los títulos",
                 "heading_font_file": "Archivo de fuente de títulos", "box_style": "Estilo de recuadros", "logo": "Logo",
                 "title_image": "Ilustración de la página de título"}
 
