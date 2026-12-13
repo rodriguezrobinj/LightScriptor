@@ -71,7 +71,7 @@ def _remojibake(text):
 
 
 # Raya de diálogo que abre frase a media línea, tras un fin de frase: otro párrafo que el PDF unió.
-# Las mismas rayas que DIALOGUE_OPEN de pdf_profile, «─» (U+2500) incluida
+# Las mismas rayas que DIALOGUE_OPEN de pdf_paragraphs, «─» (U+2500) incluida
 DIALOGUE_INSIDE = re.compile(r"([.!?…][»”\"’)]*)\s+([—―–─])\s?(?=[¡¿A-ZÁÉÍÓÚÑ])")
 # Lo mismo en la línea del editor, con etiquetas en medio: el corte va tras el signo y sus cierres
 DIALOGUE_INSIDE_LINE = re.compile(
