@@ -620,7 +620,8 @@ def test_window_keeps_a_copy_of_a_review_that_no_longer_matches():
     window.close()
     review = app._review_path(window.pdf)
     state = json.loads(review.read_text(encoding="utf-8"))
-    state["blocks"] += 1  # como si otra versión del análisis hubiera dado otros bloques
+    state["blocks"] += 1  # como si otra versión del análisis hubiera dado otros bloques sin anclas compatibles
+    state.pop("anchors", None)
     review.write_text(json.dumps(state), encoding="utf-8")
 
     root, window = visible_window()
@@ -941,3 +942,90 @@ def test_review_with_an_edit_that_no_longer_fits_keeps_a_copy():
     backup = review.with_name(review.name + ".bak")
     assert backup.is_file() and json.loads(backup.read_text(encoding="utf-8"))["edits"] == state["edits"]
     assert not review.with_name(review.name + ".2.bak").exists()
+
+
+def test_review_migrates_by_content_anchors_when_block_count_changes():
+    """Si una nueva versión del analizador parte o añade bloques (cambia len(blocks)), las anclas guardadas en
+    la revisión permiten recuperar títulos renombrados, tipos de fila, ediciones de texto y posición del editor."""
+    import json
+    from dataclasses import replace
+
+    from lnc.ventana import app
+
+    root, window = visible_window()
+    window.pdf = make_novel()
+    book = convert.analyze(window.pdf)
+    window.show_book(book)
+    ch1 = first_title(window)
+    ch2 = next(i for i in window.tree.get_children() if window.is_title(i) and i != ch1)
+    window.set_kind(ch1, app.OFF)
+    window.tree.set(ch2, "title", "Capítulo 2: Desenlace")
+    para = next(k for k, b in enumerate(window.book.blocks) if b.kind == "p" and "Ella" in convert._plain(b))
+    window.apply_edits([(para, para + 1, "Ella respiró hondo antes de entrar.")], ch1)
+    window.editor_at = para
+    window.save_review()
+    window.close()
+
+    # Simulamos un análisis nuevo que añade dos párrafos al principio (desplaza todos los índices en +2)
+    shifted = convert.analyze(TMP / "novela.pdf")
+    extra = [convert.Block("p", 1, "Párrafo nuevo detectado por el analizador."),
+             convert.Block("p", 1, "Otro párrafo extra.")]
+    shifted = replace(shifted, blocks=extra + shifted.blocks, candidates=[c + 2 for c in shifted.candidates])
+
+    root, window = visible_window()
+    window.pdf = TMP / "novela.pdf"
+    window.show_book(shifted)
+    status = window.status.text()
+    ch1_new = str(int(ch1) + 2)
+    ch2_new = str(int(ch2) + 2)
+    kind1 = window.tree.set(ch1_new, "inc")
+    title2 = window.tree.set(ch2_new, "title")
+    texts = [convert._plain(b) for b in window.book.blocks]
+    at = window.editor_at
+    window.close()
+    saved = json.loads(app._review_path(TMP / "novela.pdf").read_text(encoding="utf-8"))
+    assert status.startswith("Revisión anterior recuperada"), status
+    assert kind1 == app.OFF and title2 == "Capítulo 2: Desenlace", (kind1, title2)
+    assert "Ella respiró hondo antes de entrar." in texts, texts
+    assert at is not None and texts[at] == "Ella respiró hondo antes de entrar.", (at, texts)
+    assert saved["blocks"] == len(shifted.blocks), saved["blocks"]
+
+
+
+def test_review_anchors_refuse_ambiguous_short_lines_and_build_incrementally():
+    """Una línea corta repetida («—¿Eh?») solo se traslada si lo de delante la distingue; si no, la migración se
+    rechaza en vez de caer en su gemela. Las anclas del autoguardado se calculan solo para los cambios nuevos."""
+    from lnc.ventana.app import review_migrate as rm
+
+    def book_of(*texts):
+        blocks = [convert.Block("heading", 1, "Capítulo 1")]
+        blocks += [convert.Block("p", 1 + n // 4, t) for n, t in enumerate(texts)]
+        return convert.Book(title="Libro", author="", cover=b"", blocks=blocks, candidates=[0])
+
+    texts = ("Rina abrió la puerta.", "—¿Eh?", "Kai la miró sin entender nada.", "—¿Eh?")
+    book = book_of(*texts)
+    pristine = list(book.blocks)
+    edits = [[4, 5, "—¿Eh? ¿Qué pasa?"]]
+    anchors = rm.build_anchors(book, pristine, {}, edits, None)
+    shifted = book_of("Línea nueva del analizador.", *texts)  # todo se desplaza un bloque
+    moved = rm.migrate_by_anchors({"rows": {}, "edits": edits, "anchors": anchors}, shifted)
+    assert moved and moved["edits"] == [[5, 6, "—¿Eh? ¿Qué pasa?"]], moved  # la gemela de delante dice otra cosa
+
+    twins = book_of("Rina abrió la puerta.", "—¿Eh?", "Rina abrió la puerta.", "—¿Eh?")  # ni el contexto las separa
+    first = anchors["edits"][0]
+    blind = dict(anchors, edits=[dict(first, start={**first["start"], "ctx": "rina abrió la puerta."})])
+    assert rm.migrate_by_anchors({"rows": {}, "edits": edits, "anchors": blind}, twins) is None
+
+    # Caché: añadir cambios reutiliza el libro de trabajo; deshacer (lista más corta) lo rehace. Mismo resultado.
+    cache, seq = {}, [[1, 2, "Rina abrió la puerta despacio."], [3, 4, "Kai la miró."], ["title", 0, "Uno"]]
+    for n in range(1, len(seq) + 1):
+        assert rm.build_anchors(book, pristine, {}, seq[:n], None, cache=cache) == \
+            rm.build_anchors(book, pristine, {}, seq[:n], None)
+    work = cache["work"]
+    rm.build_anchors(book, pristine, {}, seq + [[2, 3, "—¿Ah?"]], None, cache=cache)
+    assert cache["work"] is work  # solo se aplicó el cambio nuevo
+    assert rm.build_anchors(book, pristine, {}, seq[:1], None, cache=cache) == \
+        rm.build_anchors(book, pristine, {}, seq[:1], None)
+    assert cache["work"] is not work
+    # el libro de la ventana no se toca
+    assert [convert._plain(b) for b in book.blocks][1:] == list(texts)

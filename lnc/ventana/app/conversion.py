@@ -24,8 +24,10 @@ def _analyze(pdf, progress=None):
     proceso de trabajo: en la ventana congelaban al abrir (Kage 5: 2,4 s las repetidas; Nageki 1: 0,9 s el informe;
     Strange Grief 1: 0,8 s leer sus 30 primeras páginas buscando el índice)."""
     book = convert.analyze(pdf, progress)
-    # Word: su vista previa es un EPUB escrito aquí; en la ventana congelaba al abrir. Antes de la revisión: el original
-    preview = convert.docx_preview(book) if str(pdf).lower().endswith(".docx") else None
+    # Word / texto: su vista previa es un EPUB escrito aquí; en la ventana congelaba al abrir. Antes de la revisión: el original
+    needs_epub_preview = (Path(pdf).is_dir()
+                          or str(pdf).lower().endswith((".docx", ".txt", ".md", ".markdown", ".html", ".htm")))
+    preview = convert.docx_preview(book) if needs_epub_preview else None
     _fit_review(pdf, book)
     doc = convert.open_pdf(pdf, preview=preview)
     if doc is not None:
@@ -78,6 +80,22 @@ def _write_pdf(book, chapters, out, removed, options, size, progress=None):
     return []
 
 
+def _write_docx(book, chapters, out, removed, options, progress=None):
+    """convert.write_docx en el proceso de trabajo."""
+    convert.write_docx(book, chapters, out, removed=removed, typography=options.get("typography", False),
+                       replacements=options.get("replacements", ()), breaks=options.get("breaks", ()),
+                       progress=progress)
+    return []
+
+
+def _write_text(book, chapters, out, removed, options, markdown=False, progress=None):
+    """convert.write_text en el proceso de trabajo."""
+    convert.write_text(book, chapters, out, markdown=markdown, removed=removed,
+                       typography=options.get("typography", False), replacements=options.get("replacements", ()),
+                       breaks=options.get("breaks", ()), progress=progress)
+    return []
+
+
 def _write_checked(book, chapters, out, removed, options, progress=None):
     """write_epub y, en el mismo proceso de trabajo, check_epub: devuelve los problemas del EPUB."""
     convert.write_epub(book, chapters, out, removed=removed, progress=progress, **options)
@@ -91,7 +109,7 @@ def _cover_image(doc, choice, book=None):
     ("image", k), la ilustración del bloque k; ("text", ""), la dibujada con los datos del libro."""
     kind, value = choice
     if kind == "text":
-        return convert.text_cover(book)
+        return convert.text_cover(book, style=value or "Clásico")
     if kind == "page":
         if doc is None:
             raise convert.BookError("Este formato no tiene páginas fijas para tomar como portada.")

@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLay
 
 from lnc.motor import convert, translate
 from lnc.qt import qtk, theme
-from lnc.qt.qtk import messagebox
+from lnc.qt.qtk import filedialog, messagebox
 
 
 MARKUP = re.compile(r"</?(?:i|b|sup|sc)>")  # cursiva y negrita de section_text: en la lista no se leen las etiquetas
@@ -292,11 +292,82 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
                 grid.removeRow(n)
             titles()
 
+        def import_csv():
+            chosen = filedialog.askopenfilename(filetypes=[("CSV o TSV", "*.csv *.tsv *.txt")], parent=box)
+            if not chosen:
+                return
+            try:
+                loaded = translate.import_glossary_csv(chosen)
+            except OSError as e:
+                messagebox.showerror("Importar glosario", f"No se pudo leer el archivo: {e.strerror or e}", parent=box)
+                return
+            existing = {(terms.item(r, 0).text().strip().casefold() if terms.item(r, 0) else "")
+                        for r in range(terms.rowCount())}
+            added = 0
+            for a, b in loaded:
+                if a.casefold() not in existing:
+                    add_term(a, b)
+                    existing.add(a.casefold())
+                    added += 1
+            titles()
+            status.setText(f"Glosario: {convert.counted(added, 'término importado', 'términos importados')}.")
+
+        def export_csv():
+            chosen = filedialog.asksaveasfilename(filetypes=[("CSV", "*.csv"), ("TSV", "*.tsv")],
+                                                  initialfile="glosario.csv", parent=box)
+            if not chosen:
+                return
+            delim = "\t" if chosen.lower().endswith(".tsv") else ","
+            pairs = [(terms.item(r, 0).text().strip() if terms.item(r, 0) else "",
+                      terms.item(r, 1).text().strip() if terms.item(r, 1) else "")
+                     for r in range(terms.rowCount())]
+            try:
+                translate.export_glossary_csv(pairs, chosen, delimiter=delim)
+            except OSError as e:
+                messagebox.showerror("Exportar glosario", f"No se pudo guardar: {e.strerror or e}", parent=box)
+                return
+            status.setText(f"Glosario exportado ({convert.counted(len(pairs), 'término')}).")
+
+        def export_tmx():
+            chosen = filedialog.asksaveasfilename(filetypes=[("Memoria TMX", "*.tmx")],
+                                                  initialfile="memoria.tmx", parent=box)
+            if not chosen:
+                return
+            out = chosen if chosen.lower().endswith(".tmx") else chosen + ".tmx"
+            try:
+                n = translate.export_memory_tmx(done, out, src=src.currentData(), dst=dst.currentData())
+            except OSError as e:
+                messagebox.showerror("Exportar memoria", f"No se pudo guardar: {e.strerror or e}", parent=box)
+                return
+            status.setText(f"Memoria TMX exportada ({convert.counted(n, 'párrafo')}).")
+
+        def import_tmx():
+            chosen = filedialog.askopenfilename(filetypes=[("Memoria TMX", "*.tmx")], parent=box)
+            if not chosen:
+                return
+            try:
+                entries = translate.import_memory_tmx(chosen, dst=dst.currentData())
+            except Exception as e:
+                messagebox.showerror("Importar memoria", f"No se pudo leer el archivo TMX: {e}", parent=box)
+                return
+            added = 0
+            for s_text, t_text, s_lang, d_lang in entries:
+                code = translate.key(s_text)
+                if code not in done:
+                    done[code] = {"text": t_text, "hand": False, "src": s_lang, "dst": d_lang,
+                                  "source": s_text, "memory": True}
+                    added += 1
+            if added:
+                fill()
+            status.setText(f"Memoria TMX: {convert.counted(added, 'párrafo importado', 'párrafos importados')}.")
+
         tabs.addTab(page(explain("Cada término se traduce siempre así («Witch Cult» → «Culto de la Bruja»). Lo usa "
                                  "la IA; Google y DeepL no. Pasa a los demás tomos de la serie. Doble clic en una "
                                  "celda para cambiarla."),
                          qtk.row(term_search, 1, qtk.button("Añadir término", lambda: new_row(terms, add_term)),
-                              qtk.button("Quitar", lambda: remove(terms))), terms), "")
+                              qtk.button("Quitar", lambda: remove(terms)),
+                              qtk.button("Importar CSV…", import_csv), qtk.button("Exportar CSV…", export_csv),
+                              qtk.button("Importar TMX…", import_tmx), qtk.button("Exportar TMX…", export_tmx)), terms), "")
 
         # Personajes
         people = table(["Personaje", "Cómo es, cómo habla y a quién trata de tú o de usted"])

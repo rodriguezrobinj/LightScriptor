@@ -141,7 +141,7 @@ def _replace(html_text, rules):
     for k in range(0, len(parts), 2):
         for pattern, new, regex in rules:
             if not regex:
-                parts[k] = pattern.sub(lambda _: new, parts[k])
+                parts[k] = pattern.sub(lambda _, repl=new: repl, parts[k])
                 continue
             # La regex ve el texto sin entidades («;» no rompe «&amp;») y lo que sale se escapa:
             # una plantilla «\074script\076» no mete etiquetas en el EPUB

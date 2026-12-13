@@ -718,3 +718,55 @@ def test_window_data_panel_date_picker_opens_and_fills_date():
     assert look == wanted, (look, wanted)
     assert after_pick == ("2025-11-07", False), after_pick
     assert year_only == ("2024", True), year_only
+
+
+def test_ranobedb_parse_and_translate_synopsis():
+    """RanobeDB devuelve metadatos por volumen (fecha, ISBN, autor, ilustrador, sinopsis) y prioriza el tomo pedido;
+    translate_synopsis_text traduce la sinopsis usando el motor configurado o Google gratis."""
+    from lnc.motor import translate
+    from lnc.motor import online_metadata
+
+    payload = {
+        "books": [
+            {"title": "Serie Vol. 1", "title_orig": "シリーズ 1", "c_release_date": 20230115, "isbn": "9780000000001",
+             "description": "First volume.", "editions": [{"staff": [{"role_type": "author", "romaji": "Autor A"}]}]},
+            {"title": "Serie Vol. 2", "title_orig": "シリーズ 2", "c_release_date": 20230620, "isbn": "9780000000002",
+             "description": "Second<br/>volume.", "editions": [{"staff": [
+                 {"role_type": "author", "romaji": "Autor A"},
+                 {"role_type": "artist", "romaji": "Ilustrador B"},
+             ]}]},
+        ]
+    }
+    found = online_metadata._parse_ranobedb_books(payload, volume="2")
+    assert len(found) == 2 and found[0]["title"] == "Serie Vol. 2"
+    assert found[0]["date"] == "2023-06-20" and found[0]["isbn"] == "9780000000002"
+    assert found[0]["author"] == "Autor A" and found[0]["illustrator"] == "Ilustrador B"
+    assert found[0]["description"] == "Second\nvolume." and found[0]["source"] == "RanobeDB"
+
+    # Forma real de /api/v0/book/{id}: el ISBN va en releases[].isbn13 y la búsqueda solo trae id y títulos
+    detail = {"id": 7, "lang": "en", "title": "Serie Vol. 3", "c_release_date": 20240101, "description": "Third.",
+              "editions": [{"staff": [{"role_type": "author", "romaji": "Autor A"}]}],
+              "releases": [{"lang": "ja", "format": "print", "isbn13": "9784000000000"},
+                           {"lang": "en", "format": "digital", "isbn13": "9781000000001"},
+                           {"lang": "en", "format": "print", "isbn13": "9781000000002"}]}
+    saved_get = online_metadata._get_json
+    online_metadata._get_json = lambda url, timeout=15: (
+        {"books": [{"id": 7, "title": "Serie Vol. 3"}]} if "/books?" in url else {"book": detail})
+    try:
+        found = online_metadata.lookup_ranobedb("Serie", "3")
+    finally:
+        online_metadata._get_json = saved_get
+    assert found[0]["isbn"] == "9781000000002" and found[0]["author"] == "Autor A", found
+    assert found[0]["description"] == "Third." and found[0]["date"] == "2024-01-01", found
+
+    saved_tr = translate.translate
+    translate.translate = lambda name, texts, src, dst, **kw: [f"[{dst}] {t}" for t in texts]
+    try:
+        out = online_metadata.translate_synopsis_text("Line one.\n\nLine two.", {}, dst="es")
+        # Motor elegido sin clave: traduce Google y lo dice, para que la ventana avise
+        fallback = online_metadata.translate_synopsis_text("Hola.", {"engine": "OpenAI (ChatGPT)", "keys": {}}, dst="es")
+    finally:
+        translate.translate = saved_tr
+    assert out == ("[es] Line one.\n\n[es] Line two.", online_metadata.GOOGLE), out
+    assert fallback == ("[es] Hola.", online_metadata.GOOGLE), fallback
+

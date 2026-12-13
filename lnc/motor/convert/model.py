@@ -136,8 +136,12 @@ def combine(parts, title):
         offset = len(blocks) + 2  # título del tomo y su portada
         chapters.append((len(blocks), book.title))
         candidates.append(len(blocks))
-        # sin portada, un bloque vacío que no se escribe: así todos los tomos se desplazan igual
-        blocks += [Block("heading", 1, html.escape(book.title)), Block("image", 1, image=book.cover, keep=bool(book.cover))]
+        # Sin portada (Word, Markdown), el autor ocupa su sitio: una portadilla solo con el título sería un capítulo
+        # vacío para check_epub. Sin autor tampoco, un bloque vacío que no se escribe: así todos se desplazan igual
+        second = (Block("image", 1, image=book.cover) if book.cover
+                  else Block("p", 1, html.escape(book.author), align="center") if book.author.strip()
+                  else Block("image", 1, image=b"", keep=False))
+        blocks += [Block("heading", 1, html.escape(book.title)), second]
         blocks += book.blocks
         chapters += [(k + offset, t) for k, t in part_chapters]
         candidates += [k + offset for k in book.candidates]

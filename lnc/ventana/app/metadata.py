@@ -44,6 +44,7 @@ from lnc.ventana.rows import ON
 from pathlib import Path
 from .constants import KIND_TAG, MORE_FIELDS
 from .delivery import _sent_text
+from lnc.motor.online_metadata import lookup_ranobedb, translate_synopsis_text
 from .paths import _epub_name, _in_cloud, _out, _sources
 from .review import _read_review, _review_path
 
@@ -319,8 +320,10 @@ class MetadataMixin:
         self.titles_btn = _menu_button("Títulos", titles)
         # Reemplazos y Glosario son herramientas del libro, no metadatos: viven en el menú Herramientas
         grid.addLayout(_row(_button("Portada…", self.choose_cover), self.titles_btn,
-                            _button("Más datos…", self.edit_more_data), 1), 8, 0, 1, 4)
-        grid.addLayout(_row(self.cover_label, 1, _button("Buscar en internet (AniList)…", self.search_online)),
+                            _button("Más datos…", self.edit_more_data),
+                            _button("Traducir sinopsis", self.translate_synopsis), 1), 8, 0, 1, 4)
+        grid.addLayout(_row(self.cover_label, 1, _button("RanobeDB (volumen)…", self.search_ranobedb),
+                            _button("Buscar en internet (AniList)…", self.search_online)),
                        9, 0, 1, 4)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
@@ -572,24 +575,60 @@ class MetadataMixin:
         if self.run(_lookup, (series,), lambda found: self.pick_online(found, series, then, purpose=purpose), busy="Buscando…"):
             self.status.setText(f"Buscando «{series}» en AniList…")
 
-    def pick_online(self, found, series, then=None, purpose=""):
-        """Lista de lo que encontró AniList: doble clic o Aceptar lleva la serie a then (apply_online: rellena
-        los campos vacíos)."""
+    def search_ranobedb(self):
+        """Busca metadatos por volumen (fecha, ISBN, título, sinopsis) en RanobeDB."""
+        series = (self.series_var.get() or self.title_var.get()).strip()
+        if not series:
+            messagebox.showinfo("RanobeDB", "Escribe primero la serie o el título del libro.")
+            return
+        volume = self.volume_var.get().strip()
+        if self.run(lookup_ranobedb, (series, volume),
+                    lambda found: self.pick_online(found, series, self.apply_online, source="RanobeDB"),
+                    busy="Buscando en RanobeDB…"):
+            self.status.setText(f"Buscando «{series}» en RanobeDB…")
+
+    def translate_synopsis(self):
+        """Traduce la sinopsis actual al idioma del libro usando el motor configurado (o Google gratis)."""
+        text = self.description.strip()
+        if not text:
+            messagebox.showinfo("Traducir sinopsis", "No hay sinopsis que traducir.")
+            return
+        dst = (self.lang_var.get() or "es").split("-")[0].lower()
+        prefs = self.settings.get("translate") or {}
+
+        chosen = str(prefs.get("engine") or "")
+
+        def apply_translated(result):
+            text, engine = result
+            if text:
+                self.description = text
+                self.autosave()
+                # el texto salió a Google sin que el usuario lo eligiera: que lo sepa
+                self.status.setText("Sinopsis traducida" if engine == chosen else
+                                    f"Sinopsis traducida con {engine}: "
+                                    + (f"«{chosen}» no tiene clave guardada" if chosen else "no hay motor elegido en Traducir"))
+
+        if self.run(translate_synopsis_text, (text, prefs, dst), apply_translated, busy="Traduciendo sinopsis…"):
+            self.status.setText("Traduciendo sinopsis…")
+
+    def pick_online(self, found, series, then=None, purpose="", source="AniList"):
+        """Lista de lo que encontró AniList o RanobeDB: doble clic o Aceptar lleva el resultado a then."""
         then = then or self.apply_online
         self.status.setText("")
         if not found:
-            messagebox.showinfo("Buscar en internet", f"AniList no encontró «{series}» entre las novelas ligeras.\n\n"
+            messagebox.showinfo("Buscar en internet", f"{source} no encontró «{series}» entre las novelas ligeras.\n\n"
                                 "Prueba a escribir en Serie el nombre en japonés romanizado o en inglés.")
             return
         self.close_tools(["online_window"])  # la búsqueda nueva sustituye a la anterior
-        title = "Página de personajes: elige la serie" if purpose == "characters" else "Resultados de AniList"
+        title = "Página de personajes: elige la serie" if purpose == "characters" else f"Resultados de {source}"
         hint = ("Busco los personajes en AniList. ¿Cuál es la serie de este libro?" if purpose == "characters"
-                else f"AniList encontró {convert.counted(len(found), 'serie parecida', 'series parecidas')} "
-                     f"a «{series}». Elige la de este libro: de ella salen los datos.")
+                else f"{source} encontró {convert.counted(len(found), 'resultado parecido', 'resultados parecidos')} "
+                     f"a «{series}». Elige el de este libro: de él salen los datos.")
         win, column = self.dialog(title)
         column.addWidget(_label(hint, "muted"))
-        # La más parecida primero y elegida: AniList ordena por popularidad y ponía delante otra serie del autor
-        found = sorted(found, key=lambda item: -_title_score(series, item))
+        # La más parecida primero y elegida (AniList ordena por popularidad; RanobeDB ya prioriza el volumen)
+        if source == "AniList":
+            found = sorted(found, key=lambda item: -_title_score(series, item))
         box = QListWidget()
         box.setWordWrap(True)  # los nombres largos en dos líneas, no con barra horizontal
         box.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -609,32 +648,35 @@ class MetadataMixin:
 
         box.itemDoubleClicked.connect(lambda _: pick())
         column.addLayout(_row(1, _button("Aceptar", pick, "primary"), _button("Cancelar", win.close)))
-        self.show_late(win, "La búsqueda en AniList")
+        self.show_late(win, f"La búsqueda en {source}")
         self.online_window = win, box, pick
 
     def apply_online(self, item):
         """Solo rellena lo vacío: lo escrito a mano o leído del PDF no se pisa."""
+        source = item.get("source") or "AniList"
         fill = [(label, var, item[key]) for key, label, var in (
             ("author", "Autor", self.author_var), ("illustrator", "Ilustrador/a", self.illustrator_var),
             ("original_title", "Título original", self.original_title_var), ("subjects", "Géneros", self.subjects_var),
+            ("date", "Fecha", self.date_var), ("isbn", "ISBN", self.isbn_var),
             ("romaji_title", "Título romanizado", self.romaji_title_var),
             ("author_native", "Autor en japonés", self.author_native_var),
             ("illustrator_native", "Ilustrador en japonés", self.illustrator_native_var))
             if item.get(key) and not var.get().strip()]
-        description = item["description"] if item["description"] and not self.description.strip() else ""
+        description = item["description"] if item.get("description") and not self.description.strip() else ""
         if not fill and not description:
-            messagebox.showinfo("Datos de AniList", "No hay nada que rellenar: esos datos ya están en la ventana.")
+            messagebox.showinfo(f"Datos de {source}", "No hay nada que rellenar: esos datos ya están en la ventana.")
             return
         lines = [f"{label}: {value}" for label, _, value in fill]
         if description:
-            lines.append(f"Sinopsis (en inglés, puedes cambiarla en «Sinopsis…»): {description[:100]}…")
-        if not messagebox.askyesno("Datos de AniList", "Se rellenarán los campos vacíos:\n\n" + "\n".join(lines)):
+            note = "en inglés, puedes traducirla con «Traducir sinopsis»" if source == "AniList" else "puedes traducirla con «Traducir sinopsis»"
+            lines.append(f"Sinopsis ({note}): {description[:100]}…")
+        if not messagebox.askyesno(f"Datos de {source}", "Se rellenarán los campos vacíos:\n\n" + "\n".join(lines)):
             return
         for _, var, value in fill:
             var.set(value)
         if description:
             self.description = description
-        self.status.setText("Datos tomados de AniList")
+        self.status.setText(f"Datos tomados de {source}")
 
     def series_panel(self):
         """Los tomos de la carpeta con su estado; doble clic abre uno."""

@@ -58,6 +58,8 @@ OPTIONS = (
            "Comillas «», puntos suspensivos, raya de diálogo y espacios, al estilo RAE."),
     Option("Texto", "hyphenate", "check", "Partir palabras con guiones (Kindle)",
            "El Kindle apenas parte palabras en español: sin esto el texto justificado queda con huecos."),
+    Option("Texto", "indent_all", "check", "Sangría en todos los párrafos",
+           "Aplica sangría también al primer párrafo tras un título o separador de escena (igual que en el editor)."),
     Option("Texto", "horizontal", "check", "Texto en horizontal (EPUB japoneses)",
            "Un EPUB japonés escrito en vertical sale de izquierda a derecha, como un libro en español."),
     Option("Texto", "autocase", "check", "Corregir las mayúsculas al abrir si vienen en MAYÚSCULAS",
@@ -126,6 +128,8 @@ OPTIONS = (
     Option("Ortografía", "words", "words", "Palabras añadidas al diccionario",
            "Las de «Añadir al diccionario»: valen para este libro y los demás tomos de su serie. Quita la que se "
            "añadió por error."),
+    Option("Ortografía", "spell_dict", "file", "Diccionario Hunspell propio (.dic)",
+           "Archivo .dic con su .aff al lado (p. ej. español latinoamericano es_MX o inglés en_US). Vacío: español integrado."),
     Option("Ortografía", "grammar", "grammar", "Revisión de gramática",
            "Dónde corre LanguageTool al pulsar «Revisar gramática» en el Informe de calidad. En este equipo es "
            "privado y sin límites; languagetool.org no descarga nada, pero el texto sale del equipo y va más lento."),
@@ -142,7 +146,8 @@ OPTIONS = (
 BOOK_KEYS = tuple(o.key for o in OPTIONS if o.category in CATEGORIES[BOOK] and o.kind != SECTION) + ("font_file",)
 
 
-FILE_TYPES = {"logo": ("Imagen", "*.png *.jpg *.jpeg"), "heading_font_file": ("Fuente", "*.ttf *.otf")}
+FILE_TYPES = {"logo": ("Imagen", "*.png *.jpg *.jpeg"), "heading_font_file": ("Fuente", "*.ttf *.otf"),
+              "spell_dict": ("Diccionario Hunspell", "*.dic")}
 NUMBERS = {"shrink_size": (400, 4000, 100), "editor_zoom": (50, 200, 10), "recent_max": (3, 30, 1)}  # mín, máx, paso
 # Opciones y subfilas con etiqueta a la izquierda: comparten un único ancho para no saltar al cambiar de página
 LABELLED_KINDS = ("choice", "language", "number", "folder", "file", "grammar")

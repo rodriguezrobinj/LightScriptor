@@ -94,7 +94,26 @@ SHEET_JS = DIFF_JS + r"""
   // Lo quitado («Mostrar cambios») son nodos en la hoja: fuera antes de cada edición, que el deshacer de Chromium
   // no los vea; el repintado tras escribir los vuelve a poner
   var exec = document.execCommand.bind(document);
-  document.execCommand = function () { lncClearDiff(sheet); return exec.apply(null, arguments); };
+  function notify() { console.log('lnc-event'); }
+  function runCmd(cmd, val) {
+    lncClearDiff(sheet);
+    var ok = exec(cmd, false, val === undefined ? null : val);
+    if (!ok && cmd === 'insertText' && typeof val === 'string') {
+      var s = window.getSelection();
+      if (s && s.rangeCount) {
+        var r = s.getRangeAt(0);
+        r.deleteContents();
+        var tn = document.createTextNode(val);
+        r.insertNode(tn);
+        r.setStartAfter(tn); r.collapse(true);
+        s.removeAllRanges(); s.addRange(r);
+        ok = true;
+      }
+    }
+    notify();
+    return ok;
+  }
+  document.execCommand = function (cmd, _ui, val) { return runCmd(cmd, val); };
   sheet.addEventListener('beforeinput', function () { lncClearDiff(sheet); }, true);
   document.execCommand('defaultParagraphSeparator', false, 'p');
   document.execCommand('styleWithCSS', false, false);
@@ -111,7 +130,7 @@ SHEET_JS = DIFF_JS + r"""
   sheet.addEventListener('mousedown', function (e) {
     var t = e.target.nodeType === 1 ? e.target : e.target.parentElement, o = t && t.closest('.lnc-obj');
     picked = o && o.parentNode === sheet ? o : null;
-    if (picked) { lnc.hereAt = index(picked); lnc.placeHere(false); }
+    if (picked) { lnc.hereAt = index(picked); lnc.placeHere(false); notify(); }
   }, true);
   // Retroceso o Supr junto a una ilustración o un separador (o con él elegido): Chromium lo quitaba y además unía los
   // párrafos de alrededor (o borraba una letra del de abajo y lo dejaba); la hoja de Qt quita solo el objeto (el
@@ -133,6 +152,7 @@ SHEET_JS = DIFF_JS + r"""
     if (!obj || obj.nodeType !== 1 || !obj.classList.contains('lnc-obj') || obj.parentNode !== sheet) return;
     e.preventDefault();
     lnc.wanted = 'objeto ' + (back ? 'atrás ' : 'delante ') + keptIndex(obj);
+    notify();
   }
   sheet.addEventListener('keydown', function (e) { var was = picked; picked = null; objectKey(e, was); }, true);
   // Borde entre dos celdas de una fila arrastrado: los anchos los pone la hoja de Qt, con su deshacer (el sondeo recoge
@@ -166,6 +186,7 @@ SHEET_JS = DIFF_JS + r"""
     var total = widths.reduce(function (s, w) { return s + w; }, 0);
     lnc.wanted = 'anchos ' + keptIndex(drag.row) + ' ' + widths.map(function (w) { return (100 * w / total).toFixed(1); }).join('-');
     drag = null;
+    notify();
   }, true);
   function index(b) { return Array.prototype.indexOf.call(sheet.children, b); }
   // Hijos que realmente se vuelcan a la hoja de Qt (salta párrafos vacíos <p><br/></p> para no desfasar índices)
@@ -765,9 +786,9 @@ SHEET_JS = DIFF_JS + r"""
     var s = window.getSelection(), at = s.rangeCount ? s.getRangeAt(0).startContainer : null;
     var c = at && (at.nodeType === 1 ? at : at.parentElement).closest('.lnc-cell');
     lnc.hereCell = c ? Array.prototype.indexOf.call(b.querySelectorAll('.lnc-cell'), c) : -1;
-    lnc.hereAt = index(b); lnc.placeHere(false);
+    lnc.hereAt = index(b); lnc.placeHere(false); notify();
   });
-  sheet.addEventListener('input', function () { lnc.placeHere(false); });
+  sheet.addEventListener('input', function () { lnc.placeHere(false); notify(); });
   addEventListener('resize', function () { lnc.placeHere(false); });
   try { new ResizeObserver(function () { lnc.placeHere(false); }).observe(sheet); } catch (e) {}
   if (document.fonts) document.fonts.ready.then(function () { lnc.placeHere(false); });

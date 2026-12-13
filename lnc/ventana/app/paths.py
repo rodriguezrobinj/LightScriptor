@@ -108,20 +108,22 @@ def _sources(folder):
     found = []
     for path in sorted(Path(folder).iterdir()):
         suffix = path.suffix.lower()
-        if suffix in (".pdf", ".docx") or (
+        if suffix in (".pdf", ".docx", ".md", ".markdown") or (
             suffix == ".epub" and not path.stem.endswith(" (LNC)")
             and not path.name.lower().endswith(".kepub.epub")
-            and not any(path.with_suffix(ext).exists() for ext in (".pdf", ".PDF", ".docx", ".DOCX"))
+            and not any(path.with_suffix(ext).exists()
+                        for ext in (".pdf", ".PDF", ".docx", ".DOCX", ".md", ".MD"))
         ):
             found.append(path)
     return [path for path in found if path.is_file()]
 
 
 def _dropped_pdf(mime):
-    """El primer .pdf, .epub o .docx/.doc de lo que se suelta sobre la ventana; None si no hay ninguno."""
+    """El primer libro compatible (.pdf, .epub, .docx/.doc, .md, .html) de lo que se suelta sobre la ventana."""
+    exts = (".pdf", ".epub", ".docx", ".doc", ".md", ".markdown", ".html", ".htm")
     for url in mime.urls() if mime.hasUrls() else []:
         path = url.toLocalFile()
-        if path.lower().endswith((".pdf", ".epub", ".docx", ".doc")) and Path(path).is_file():
+        if path.lower().endswith(exts) and Path(path).is_file():
             return path
     return None
 

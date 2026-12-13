@@ -532,7 +532,7 @@ def test_window_result_dialog_phone_and_calibre():
     try:
         app.subprocess.Popen = lambda args, **kw: launched.append(args)
         for found in (None, "C:/Calibre2/calibre.exe"):
-            app.delivery._calibre = lambda: found
+            app.delivery._calibre = lambda f=found: f
             window.result_dialog(str(out))
             buttons = {b.text(): b for b in window.result_window.findChildren(QPushButton)}
             more = next(b for b in window.result_window.findChildren(QToolButton) if b.text() == "Más")

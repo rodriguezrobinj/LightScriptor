@@ -19,7 +19,7 @@
 
 ---
 
-**LightScriptor** transforma archivos **PDF** de novelas ligeras (especialmente traducciones al español) en libros **EPUB** con texto fluido que se adaptan con limpieza a cualquier pantalla —celular, e-reader, tablet o computadora—, y también permite **abrir y editar archivos EPUB existentes sin pérdida** de su maquetación original.
+**LightScriptor** transforma archivos **PDF**, **Word (`.docx`)**, texto plano (`.txt`), **Markdown (`.md`)** y **HTML** de novelas ligeras (especialmente traducciones al español) en libros **EPUB** con texto fluido que se adaptan con limpieza a cualquier pantalla —celular, e-reader, tablet o computadora—, y también permite **abrir y editar archivos EPUB existentes sin pérdida** de su maquetación original.
 
 Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisis automático del diseño, OCR para títulos gráficos, edición visual tipo Word con vista previa real en Chromium, corrección ortográfica y de calidad, traducción asistida por IA o traductores clásicos, gestión de series y exportación lista para cada lector.
 
@@ -105,13 +105,13 @@ Ve a la sección de [**Releases**](https://github.com/rodriguezrobinj/LightScrip
 
 ### Instalador (recomendado)
 1. Descarga **`LightScriptor_<versión>_x64-setup.exe`** y ejecútalo.
-2. Por defecto instala para tu usuario (sin pedir permisos de administrador), crea el acceso directo en el Menú Inicio y registra la app en **«Abrir con…»** para archivos PDF y EPUB.
+2. Por defecto instala para tu usuario (sin pedir permisos de administrador), crea el acceso directo en el Menú Inicio y registra la app en **«Abrir con…»** para archivos PDF, EPUB y Word (`.docx`).
 3. Tus preferencias, memoria de series y cachés se guardan en `%APPDATA%\LightScriptor` (migrando automáticamente desde `%APPDATA%\PDF a EPUB` si actualizas desde una versión anterior) y se conservan al actualizar.
 4. **Actualizaciones automáticas**: la aplicación comprueba una vez al día si hay una versión nueva en GitHub (configurable en **Opciones › Inicio** y manual en **Herramientas › Buscar actualizaciones…**), verifica su suma `SHA-256` contra `SHA256SUMS.txt` y aplica el instalador automáticamente.
 
 ### Versión portable (sin instalación)
 1. Descarga **`LightScriptor-portable.zip`** y descomprime la carpeta completa en cualquier ubicación (incluida una memoria USB), manteniendo `LightScriptor.exe` junto a su carpeta `_internal`.
-2. Ejecuta **`LightScriptor.exe`** y arrastra un archivo **PDF** o **EPUB** a la ventana.
+2. Ejecuta **`LightScriptor.exe`** y arrastra un archivo **PDF**, **EPUB**, **Word (`.docx`)**, **TXT** o **Markdown** a la ventana.
 
 > [!NOTE]
 > **Aviso de Windows SmartScreen**: al no estar firmado con un certificado comercial, Windows puede mostrar *«Windows protegió su PC»*. Pulsa **Más información** y luego **Ejecutar de todas formas**. El primer arranque puede tardar unos segundos.
@@ -125,8 +125,8 @@ Ve a la sección de [**Releases**](https://github.com/rodriguezrobinj/LightScrip
 
 ## Perfiles y formatos
 
-- **Formatos de entrada**: `PDF`, `EPUB` (EPUB 2, EPUB 3 y EPUB japoneses).
-- **Formatos de salida**: `EPUB 3`, `EPUB 2`, `KEPUB` (`.kepub.epub` para Kobo) y `PDF maquetado` (`A5`, `e-reader 6″`, `A4`).
+- **Formatos de entrada**: `PDF`, `EPUB` (EPUB 2, EPUB 3 y EPUB japoneses), `Word (.docx)`, `TXT`, `Markdown (.md)`, `HTML` y carpetas de capítulos.
+- **Formatos de salida**: `EPUB 3`, `EPUB 2`, `KEPUB` (`.kepub.epub` para Kobo), `PDF maquetado` (`A5`, `e-reader 6″`, `A4`), `Word (.docx)`, `TXT` y `Markdown (.md)`.
 
 | Perfil | Formato | Imágenes | Partición silábica (`pyphen`) | Uso recomendado |
 | :--- | :--- | :--- | :---: | :--- |

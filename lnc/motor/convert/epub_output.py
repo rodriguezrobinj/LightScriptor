@@ -63,6 +63,19 @@ from .sections import skipped
 from .storage import partial_path
 from .typography import _hyphenate, _replace, _rules, _typography
 
+# Perfil de salida -> opciones que fija; la ventana (Opciones) y la línea de comandos usan esta misma tabla
+OUTPUT_PROFILES = {
+    "Móvil": {"gray": False, "shrink": True, "shrink_size": 1200, "epub2": False, "kepub": False, "hyphenate": False},
+    "E-reader de tinta": {"gray": True, "shrink": True, "shrink_size": 1400, "epub2": False, "kepub": False,
+                          "hyphenate": False},
+    "Tablet": {"gray": False, "shrink": True, "shrink_size": 2000, "epub2": False, "kepub": False, "hyphenate": False},
+    # Kindle en color: Amazon convierte el EPUB y la app del móvil y el Colorsoft lo muestran
+    "Kindle": {"gray": False, "shrink": True, "shrink_size": 1600, "epub2": False, "kepub": False, "hyphenate": True},
+    "Kobo": {"gray": True, "shrink": True, "shrink_size": 1400, "epub2": False, "kepub": True, "hyphenate": False},
+    "Lector antiguo (EPUB 2)": {"gray": False, "shrink": True, "shrink_size": 1400, "epub2": True, "kepub": False,
+                                "hyphenate": False},
+}
+
 
 @registro.timed
 def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False, style="Clásico", contents=True,

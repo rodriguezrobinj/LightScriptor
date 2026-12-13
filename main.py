@@ -1,5 +1,12 @@
-"""Arranque de LightScriptor: python main.py [libro]. El código está en lnc/."""
-from lnc.ventana import app
+"""Arranque de LightScriptor: python main.py [libro | subcomando CLI]. El código está en lnc/."""
+import sys
 
 if __name__ == "__main__":
+    from lnc.motor import cli
+
+    if cli.is_cli_argv(sys.argv[1:]):
+        cli.console()
+        sys.exit(cli.main(sys.argv[1:]))
+    from lnc.ventana import app
+
     app.main()

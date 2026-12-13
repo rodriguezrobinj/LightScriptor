@@ -94,6 +94,15 @@ def open_pdf(path, jpx=None, memory=False, preview=None):
         except Exception:
             logging.getLogger("convert").exception("Vista previa del Word «%s»", Path(path).name)
             return None
+    if path and (Path(path).is_dir() or str(path).lower().endswith((".txt", ".md", ".markdown", ".html", ".htm"))):
+        try:
+            if preview is None:
+                from .text_input import read_text
+                preview = docx_preview(read_text(path))
+            return _open_docx_preview(preview)
+        except Exception:
+            logging.getLogger("convert").exception("Vista previa de texto «%s»", Path(path).name)
+            return None
     preview = _preview_epub(path) if str(path).lower().endswith(".epub") else None
     if preview:
         doc = pymupdf.open(stream=preview, filetype="epub")

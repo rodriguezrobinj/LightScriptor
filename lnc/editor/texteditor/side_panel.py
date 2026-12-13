@@ -87,6 +87,8 @@ class SidePanelMixin:
         view.failed.connect(self.web_failed)
         view.menu_at.connect(self.web_menu)
         view.died.connect(self.web_died)
+        if hasattr(view, "changed"):
+            view.changed.connect(self.poll_web)
         view.moved.connect(lambda: self.web_tab() and self.show_web_page(view))
         for key, action in (("F7", lambda: self.next_change()), ("F8", lambda: self.next_issue()),
                             ("Alt+F7", lambda: self.next_misspelling()),

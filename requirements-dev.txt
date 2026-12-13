@@ -1,0 +1,3 @@
+# Herramientas de desarrollo y análisis estático (igual que en CI)
+ruff==0.14.10
+pip-audit==2.9.0

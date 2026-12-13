@@ -32,8 +32,8 @@ def test_editor_code_validates_sheet_values_before_replacing_text():
         code = ["<p>primero</p>", invalid + "</p>", "<p>último</p>"]
         errors = editor.validate_html(code)
         assert len(errors) == 1 and errors[0][0] == 2 and message in errors[0][1], errors
-        for apply in (lambda: editor.from_code("\n".join(code)),
-                      lambda: sheet.set_text(f"primero\n\n{invalid}\n\núltimo")):
+        for apply in (lambda c=code: editor.from_code("\n".join(c)),
+                      lambda inv=invalid: sheet.set_text(f"primero\n\n{inv}\n\núltimo")):
             try:
                 apply()
             except ValueError as error:

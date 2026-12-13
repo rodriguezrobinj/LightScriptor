@@ -88,23 +88,71 @@ def to_jpeg(data):
     return _jpeg(_rgb(pix, alpha=False), 90)
 
 
-def text_cover(book):
-    """Portada dibujada con serie, volumen, título y autor, para cuando el PDF no trae una buena. El color
-    del fondo sale de la serie: todos los tomos de una serie comparten color."""
+COVER_STYLES = ("Clásico", "Oscuro", "Minimalista", "Fantasía")
+
+
+def crop_cover_2_3(data, focus="top"):
+    """Recorta una imagen a proporción editorial estándar 2:3 (ancho:alto) centrando o priorizando la parte superior."""
+    with Image.open(io.BytesIO(data)) as im:
+        im = im.convert("RGB")
+        w, h = im.size
+        target_ratio = 2 / 3
+        ratio = w / max(1, h)
+        if abs(ratio - target_ratio) < 0.01:
+            out = io.BytesIO()
+            im.save(out, "JPEG", quality=92)
+            return out.getvalue()
+        if ratio > target_ratio:
+            new_w = max(1, round(h * target_ratio))
+            x0 = 0 if focus == "left" else (w - new_w if focus == "right" else (w - new_w) // 2)
+            box = (x0, 0, x0 + new_w, h)
+        else:
+            new_h = max(1, round(w / target_ratio))
+            y0 = 0 if focus == "top" else (h - new_h if focus == "bottom" else (h - new_h) // 2)
+            box = (0, y0, w, y0 + new_h)
+        cropped = im.crop(box)
+        out = io.BytesIO()
+        cropped.save(out, "JPEG", quality=92)
+        return out.getvalue()
+
+
+def text_cover(book, style="Clásico", seal=""):
+    """Portada dibujada con serie, volumen, título y autor, en varios estilos (COVER_STYLES). El color
+    del fondo en Clásico/Fantasía sale de la serie: todos los tomos de una serie comparten color."""
+    style = style if style in COVER_STYLES else "Clásico"
     hue = zlib.crc32((book.series or book.title).encode()) % 360 / 360
     with pymupdf.open() as doc:
         page = doc.new_page(width=600, height=900)
-        page.draw_rect(page.rect, color=None, fill=colorsys.hls_to_rgb(hue, 0.22, 0.45))
-        page.insert_font("bold", fontfile=str(FONT_DIR / "literata-700-normal.ttf"))
+        if style == "Oscuro":
+            bg, fg, accent = (0.09, 0.10, 0.14), (0.95, 0.94, 0.90), (0.82, 0.68, 0.36)
+        elif style == "Minimalista":
+            bg, fg, accent = (0.96, 0.95, 0.92), (0.12, 0.12, 0.14), (0.45, 0.43, 0.40)
+        elif style == "Fantasía":
+            bg, fg, accent = colorsys.hls_to_rgb(hue, 0.18, 0.50), (0.98, 0.95, 0.86), (0.86, 0.72, 0.40)
+        else:
+            bg, fg, accent = colorsys.hls_to_rgb(hue, 0.22, 0.45), (1, 1, 1), (1, 1, 1)
+        page.draw_rect(page.rect, color=None, fill=bg)
+        if style in ("Oscuro", "Fantasía"):
+            page.draw_rect(pymupdf.Rect(28, 28, 572, 872), color=accent, width=2.0)
+            if style == "Fantasía":
+                page.draw_rect(pymupdf.Rect(38, 38, 562, 862), color=accent, width=0.8)
+        title_font = FONT_DIR / ("eaglelake-400-normal.ttf" if style == "Fantasía" else "literata-700-normal.ttf")
+        if not title_font.is_file():
+            title_font = FONT_DIR / "literata-700-normal.ttf"
+        page.insert_font("bold", fontfile=str(title_font))
         page.insert_font("text", fontfile=str(FONT_DIR / "literata-400-normal.ttf"))
         top = " · ".join(filter(None, [book.series, book.volume and f"Volumen {book.volume}"]))
-        for rect, text, font, size in (((50, 110, 550, 260), top, "text", 30),
-                                       ((50, 300, 550, 680), book.title, "bold", 64),
-                                       ((50, 740, 550, 850), book.author, "text", 28)):
+        badge = seal or getattr(book, "publisher", "") or ""
+        boxes = [((50, 110, 550, 260), top, "text", 30),
+                 ((50, 300, 550, 660), book.title, "bold", 64),
+                 ((50, 710, 550, 795), book.author, "text", 28)]
+        if badge and style != "Clásico":
+            boxes.append(((50, 805, 550, 855), badge, "text", 18))
+        for rect, text, font, size in boxes:
             while text and size > 10 and page.insert_textbox(rect, text, fontname=font, fontsize=size,
-                                                             color=(1, 1, 1), align=1) < 0:
+                                                             color=fg, align=1) < 0:
                 size -= 4  # no cabe: nada se escribió, se prueba más pequeño
-        page.draw_line((200, 285), (400, 285), color=(1, 1, 1), width=1.5)
+        page.draw_line((200, 285), (400, 285), color=accent, width=1.5)
         return _jpeg(page.get_pixmap(matrix=pymupdf.Matrix(2, 2)), 90)
 
 

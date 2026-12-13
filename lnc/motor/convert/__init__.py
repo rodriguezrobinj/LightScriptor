@@ -32,8 +32,10 @@ from lnc.util import registro
 
 from .document_io import PREVIEW_CHARS, PREVIEW_TABLE, _preview_epub, _svg_size, docx_preview, open_pdf
 from .docx_input import docx_cover, read_docx
+from .docx_output import write_docx, write_text
+from .text_input import TEXT_EXTS, create_blank_file, new_blank_book, read_text
 from .epub_checks import IMAGE_MAGIC, XHTML, _zip_path, check_accessibility, check_epub
-from .epub_output import write_epub
+from .epub_output import OUTPUT_PROFILES, write_epub
 from .epub_render import (
     AFTERWORD,
     APPLE_OPTIONS,
@@ -76,6 +78,7 @@ from .epub_render import (
 )
 from .fonts import FONTS, FONT_DIR, HEADING_FONTS, HEADING_FONT_CHOICES, _needed_chars, _subset_font, logger
 from .images import (
+    COVER_STYLES,
     GRAY_GAMMA,
     SHRINK,
     _gray,
@@ -86,6 +89,7 @@ from .images import (
     _shrink,
     _spread,
     _trim,
+    crop_cover_2_3,
     duplicate_images,
     image_key,
     is_wide,
@@ -115,6 +119,7 @@ from .language import (
     _name_forms,
     _one_edit,
     _roman,
+    available_dictionaries,
     body_words,
     counted,
     glossary_fixes,
@@ -123,6 +128,7 @@ from .language import (
     numbered,
     proper_names,
     reading_minutes,
+    set_dictionary,
     spanish_case,
     spell_candidate,
     spell_skip,

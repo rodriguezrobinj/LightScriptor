@@ -1,19 +1,33 @@
 """Traducción automática del libro, párrafo a párrafo, sin interfaz: Google (gratis), DeepL o una IA."""
-import base64
 import collections
 import difflib
-import ctypes
 import hashlib
 import html
 import json
 import re
-import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from lnc.motor import convert
+from lnc.motor.translate_crypto import _DPAPI_UI_FORBIDDEN, _Blob, _dpapi, kept_key, protect, unprotect  # noqa: F401  (re-export)
+from lnc.motor.translate_extras import (
+    abort_requests,
+    estimate_cost,
+    export_glossary_csv,
+    export_memory_tmx,
+    extract_usage,
+    format_usage,
+    import_glossary_csv,
+    import_memory_tmx,
+    is_cancelled,
+    register_response,
+    report_usage,
+    set_cancel_event,
+    set_usage_sink,
+    unregister_response,
+)
 from lnc.util import registro
 
 # Nombre visible -> tipo de API, URL base y modelo por defecto (los modelos se pueden cambiar en la ventana)
@@ -59,6 +73,10 @@ class TranslateError(Exception):
     code, detail = 0, ""  # del error HTTP: _chat mira si la API rechazó un parámetro opcional
 
 
+class TranslateCancelled(TranslateError):
+    """Petición cancelada por el usuario al pausar o cerrar la ventana."""
+
+
 class _Mismatch(Exception):
     """La IA no devolvió un párrafo por cada uno de la entrada."""
 
@@ -70,7 +88,11 @@ def _sleep(seconds):
 def _post(url, headers, body):
     request = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"} | headers)
     with urllib.request.urlopen(request, timeout=180) as response:
-        return json.loads(response.read().decode("utf-8"))
+        register_response(response)
+        try:
+            return json.loads(response.read().decode("utf-8"))
+        finally:
+            unregister_response(response)
 
 
 def _get(url, headers=None):
@@ -347,6 +369,8 @@ def _request(name, call, tip="", model=""):
     """Hace la petición con reintentos ante límites de uso y cortes de red; los demás fallos, en español. tip: qué
     hacer si el motor sigue sin responder. model: el pedido, para decir si es él lo que no existe."""
     for attempt in range(RETRIES + 1):
+        if is_cancelled():
+            raise TranslateCancelled("Traducción pausada.")
         try:
             return call()
         except urllib.error.HTTPError as e:
@@ -370,10 +394,16 @@ def _request(name, call, tip="", model=""):
             if wait.isdigit() and attempt < RETRIES:  # el servidor dice cuánto: ni antes (otro 429) ni mucho después
                 _sleep(min(int(wait), 60))
                 continue
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+            if is_cancelled():
+                raise TranslateCancelled("Traducción pausada.") from e
             reason = str(getattr(e, "reason", e) or type(e).__name__)
         except ValueError as e:  # una página de aviso o de captcha en vez de la respuesta
+            if is_cancelled():
+                raise TranslateCancelled("Traducción pausada.") from e
             raise TranslateError(f"{name} devolvió una respuesta que no se entiende.{tip}") from e
+        if is_cancelled():
+            raise TranslateCancelled("Traducción pausada.")
         if attempt < RETRIES:
             _sleep(2 ** attempt * 2)
     raise TranslateError(f"No se pudo traducir con {name}: {reason}. Revisa la conexión y vuelve a "
@@ -548,6 +578,7 @@ def _chat(name, engine, system, user, api_key, model, base, cached=""):
                                                     {"model": model, "max_tokens": 8192, "system": whole,
                                                      "messages": [{"role": "user", "content": user}]} | extra),
                                 model=model)
+                report_usage(data)
                 return "".join(part.get("text", "") for part in data.get("content", ()))
             data = _request(name, lambda: _post(f"{base}/chat/completions",
                                                 {"Authorization": f"Bearer {api_key}"} if api_key else {},
@@ -556,6 +587,7 @@ def _chat(name, engine, system, user, api_key, model, base, cached=""):
                                                                "content": system + ("\n\n" + cached if cached else "")},
                                                               {"role": "user", "content": user}]} | extra),
                             model=model)
+            report_usage(data)
             return data["choices"][0]["message"]["content"] or ""
         except TranslateError as e:
             # Modelos que no admiten temperatura (los de razonamiento) o servidores sin modo JSON: sin eso vale igual
@@ -848,61 +880,3 @@ def models(name, api_key="", base=""):
         return sorted({str(m["id"]).removeprefix("models/") for m in data["data"] if m.get("id")})
     except (TypeError, KeyError, AttributeError):
         raise TranslateError(f"{name} devolvió una lista de modelos que no se entiende.") from None
-
-
-# Claves API cifradas con DPAPI de Windows: solo este usuario en este equipo las puede leer.
-# CRYPTPROTECT_UI_FORBIDDEN (0x01) evita que Windows abra diálogos en el proceso de trabajo o en pruebas.
-_DPAPI_UI_FORBIDDEN = 0x01
-
-
-class _Blob(ctypes.Structure):
-    _fields_ = [("size", ctypes.c_ulong), ("data", ctypes.POINTER(ctypes.c_char))]
-
-
-def _dpapi(data, protect):
-    if sys.platform != "win32":
-        raise OSError("DPAPI solo está disponible en Windows.")
-    crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
-    blob_ptr = ctypes.POINTER(_Blob)
-    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
-    kernel32.LocalFree.restype = ctypes.c_void_p
-    fn = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
-    fn.argtypes = [blob_ptr, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                   ctypes.c_void_p, ctypes.c_ulong, blob_ptr]
-    fn.restype = ctypes.c_int
-    buffer = ctypes.create_string_buffer(data, len(data))
-    source, out = _Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char))), _Blob()
-    try:
-        if not fn(ctypes.byref(source), None, None, None, None, _DPAPI_UI_FORBIDDEN, ctypes.byref(out)):
-            raise OSError("DPAPI")
-        try:
-            return ctypes.string_at(out.data, out.size)
-        finally:
-            if out.data and out.size:
-                ctypes.memset(out.data, 0, out.size)  # limpia la clave descifrada antes de liberar
-            kernel32.LocalFree(ctypes.cast(out.data, ctypes.c_void_p))
-    finally:
-        if data:
-            ctypes.memset(buffer, 0, len(data))
-
-
-def protect(text):
-    """Clave API cifrada, en base64, para guardarla en las preferencias."""
-    registro.secret(text)
-    return base64.b64encode(_dpapi(text.encode("utf-8"), True)).decode("ascii") if text else ""
-
-
-def kept_key(stored, typed):
-    """Lo que se guarda como clave: typed, cifrada. Con el campo vacío se borra solo la de este equipo: en modo
-    portable, la de otro PC (que aquí no se lee y el campo muestra vacío) se conserva. Lanza OSError sin DPAPI."""
-    if typed:
-        return protect(typed)
-    return "" if unprotect(stored) else (stored or "")
-
-
-def unprotect(data):
-    """La clave guardada con protect; "" si no se puede leer (otro usuario u otro equipo)."""
-    try:
-        return registro.secret(_dpapi(base64.b64decode(data), False).decode("utf-8") if data else "")
-    except (OSError, ValueError, AttributeError):
-        return ""
