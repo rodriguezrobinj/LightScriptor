@@ -1095,3 +1095,29 @@ def test_paragraph_profile_learns_from_corrections_of_a_group():
         assert app._threshold(pdf, {"threshold": 3}) == 3 and app._threshold(pdf, {}) == convert.PARAGRAPH_SCORE
     finally:
         sidefiles.SETTINGS = old
+
+
+def test_review_summary_tells_what_each_reviewed_book_gets_with_this_version():
+    """«Libros revisados con esta versión…»: cada libro con revisión, analizado de nuevo sin escribir nada, dice si
+    sus párrafos siguen igual, cuántos cambios se aplican y si su revisión ya no encaja."""
+    from lnc.ventana import app
+    from lnc.util import sidefiles
+
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 100, "Capitulo 1: Inicio", 20, "helv"), (72, 140, "La espada brillaba.", 11, "cour"),
+                      (72, 168, "Otro parrafo del capitulo.", 11, "cour")])
+    good, stale, bare = (TMP / f"{name}-{time_ns()}.pdf" for name in ("resumen", "resumen-viejo", "resumen-sin"))
+    for pdf in (good, stale, bare):
+        doc.save(pdf)
+    book = convert.analyze(good)
+    para = next(k for k, b in enumerate(book.blocks) if b.html == "Otro parrafo del capitulo.")
+    review = lambda pdf, blocks: {"pdf": app._fingerprint(pdf), "blocks": blocks, "rows": {},
+                                  "edits": [[para, para + 1, "Otro parrafo, corregido."]]}
+    sidefiles.write_json(app._review_path(good), review(good, len(book.blocks)))
+    sidefiles.write_json(app._review_path(stale), review(stale, len(book.blocks) + 5))
+    before = app._review_path(good).read_text(encoding="utf-8")
+    rows = dict(app._review_summary([str(good), str(stale), str(bare)]))
+    assert rows == {good.stem: "mismos párrafos que antes · 1 de 1 cambios aplicados",
+                    stale.stem: "su revisión ya no encaja: al abrirlo se aparta en .bak y se conservan título, "
+                                "serie y portada"}, rows
+    assert app._review_path(good).read_text(encoding="utf-8") == before  # no escribe nada

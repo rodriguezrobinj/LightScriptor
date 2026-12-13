@@ -121,6 +121,8 @@ from .conversion import (
     WATCH_MS,
     _all_caps,
     _analyze,
+    _annotate,
+    _review_summary,
     _batch,
     _batch_partials,
     _cover_image,

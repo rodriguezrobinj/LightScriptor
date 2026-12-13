@@ -20,6 +20,7 @@ from .constants import BLOCK_TOOLS, BOOK_FIELDS, BOOK_TOOLS, EPUB_DEFAULTS, LOG,
 from .conversion import (
     _all_caps,
     _annotate,
+    _review_summary,
     _analyze,
     _batch,
     _batch_partials,
@@ -378,6 +379,22 @@ class FilesMixin:
         self.run(_write_docx, (self.book, chapters, out, removed, self.write_options(breaks)),
                  lambda problems: self.saved(out, problems), report=True, busy="Exportando a Word…",
                  partial=[convert.partial_path(out)])
+
+    def review_summary(self):
+        """Herramientas → «Libros revisados con esta versión…»: los recientes con revisión, analizados de nuevo
+        sin guardar nada, con lo que cambió en cada uno (mismos párrafos, revisión trasladada o apartada)."""
+        pdfs = [p for p in self.settings.get("recent", []) if isinstance(p, str) and Path(p).is_file()
+                and _read_review(p)]
+        if not pdfs:
+            messagebox.showinfo("Libros revisados", "Ningún libro reciente tiene una revisión guardada.")
+            return
+
+        def done(rows):
+            text = "\n\n".join(f"• {name}: {what}" for name, what in rows) or "Nada que revisar."
+            self.status.setText(f"Revisados {convert.counted(len(rows), 'libro', 'libros')} con esta versión")
+            messagebox.showinfo("Libros revisados con esta versión", text)
+
+        self.run(_review_summary, (pdfs,), done, report=True, busy="Revisando los libros con esta versión…")
 
     def export_annotated(self):
         """Una copia del PDF original con las correcciones del libro anotadas, para enviarlas al grupo de traducción."""

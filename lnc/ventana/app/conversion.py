@@ -89,6 +89,35 @@ def _write_docx(book, chapters, out, removed, options, progress=None):
     return []
 
 
+def _review_summary(pdfs, progress=None):
+    """«Libros revisados con esta versión…» en el proceso de trabajo: cada libro con revisión, analizado con esta
+    versión y con su revisión encajada como al abrirlo, sin escribir nada. [(nombre, qué pasa)]."""
+    rows = []
+    for n, pdf in enumerate(pdfs):
+        if progress:
+            progress(n / max(1, len(pdfs)))
+        saved = _read_review(pdf)
+        if not saved:
+            continue
+        name = Path(pdf).stem
+        try:
+            book = convert.analyze(pdf, threshold=_threshold(pdf, saved))
+            _fit_review(pdf, book)
+            state = _review_for(pdf, book)
+            if state is None:
+                rows.append((name, "su revisión ya no encaja: al abrirlo se aparta en .bak y se conservan título, "
+                                   "serie y portada"))
+                continue
+            before, wanted, done = saved.get("blocks"), len(state.get("edits") or []), len(_replay(book, state))
+        except (convert.BookError, OSError, ValueError) as e:
+            rows.append((name, f"no se pudo analizar: {e}"))
+            continue
+        change = ("mismos párrafos que antes" if state.get("blocks") == before
+                  else f"análisis distinto ({before} → {state.get('blocks')} bloques), revisión trasladada")
+        rows.append((name, f"{change} · {done} de {wanted} cambios aplicados"))
+    return rows
+
+
 def _annotate(book, pdf, out, progress=None):
     """convert.annotate_pdf en el proceso de trabajo: devuelve cuántas notas puso."""
     return convert.annotate_pdf(book, pdf, out, progress)

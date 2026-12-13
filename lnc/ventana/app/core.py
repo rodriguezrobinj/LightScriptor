@@ -295,6 +295,7 @@ class App(
         tools.addAction("Nuevo libro desde cero…", self.new_book)
         tools.addAction("Abrir carpeta de capítulos…", self.open_chapters_folder)
         tools.addAction("Panel de serie…", self.series_panel)
+        tools.addAction("Libros revisados con esta versión…", self.review_summary)
         tools.addAction("Volumen recopilatorio…", self.omnibus)
         tools.addAction("Vigilar una carpeta…", self.watch_folder)
         tools.addSeparator()
