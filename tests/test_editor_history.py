@@ -1915,3 +1915,33 @@ def test_window_editor_status_says_why_the_paragraph_opened():
     window.close()
     assert first.endswith("· corte: sangría, aire (10 puntos)"), first
     assert "corte" not in second and "corte" not in edited, (second, edited)
+
+
+def test_window_editor_click_on_original_line_goes_to_that_sentence():
+    """Un clic en una línea del panel «Original» lleva el cursor de la hoja a esa línea del párrafo (al principio de
+    su primera palabra), no solo al párrafo: con las líneas del PDF que guardó el análisis (Block.lines)."""
+    from lnc.ventana import app
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QTextCursor
+    rows = ["Me dio dos abrigos de lana gruesa.", "A primera vista eran iguales y", "Naturalmente no lo eran."]
+    root, window = visible_window()
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 100, "Capitulo uno", 11, "helv")] + [(72, 130 + 14 * i, t, 11, "helv")
+                                                                for i, t in enumerate(rows)])
+    window.pdf = TMP / f"clic-linea-{time_ns()}.pdf"
+    doc.save(window.pdf)
+    lines = tuple((1, *doc[0].search_for(t)[0], len(t)) for t in rows)
+    window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capitulo uno"),
+                                                     convert.Block("p", 1, " ".join(rows), lines=lines)], [0]))
+    window.tree.selection_set("0")
+    editor = app.TextEditor(window, "0", *window.section_bounds(0))
+    editor.sheet.setTextCursor(QTextCursor(editor.sheet.document().findBlockByNumber(1)))
+    editor.drawn = None
+    editor.draw_source()
+    third = lines[2]
+    editor.pick_source(QPoint(round((third[1] + 20) * editor.page_zoom), round((third[2] + 5) * editor.page_zoom)))
+    cursor = editor.sheet.textCursor()
+    after = cursor.block().text()[cursor.positionInBlock():]
+    editor.win.done(0)
+    window.close()
+    assert after == rows[2], after

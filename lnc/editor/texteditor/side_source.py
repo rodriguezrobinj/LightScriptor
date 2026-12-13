@@ -268,6 +268,14 @@ class SideSourceMixin:
                     self.page_cache[k] = index
                     self.go_block(k)
             return
+        # Con las líneas del PDF (Block.lines): la hoja va a la línea pulsada, no solo a su párrafo
+        for _, start, end, _ in self.sections:
+            for k in range(start, end):
+                for n, line in enumerate(blocks[k].lines):
+                    if line[0] == index + 1 and (pymupdf.Rect(line[1:5]) + (-2, -2, 2, 2)).contains(point):
+                        self.go_block(k)
+                        self.cursor_to_letter(k, sum(ln[-1] + 1 for ln in blocks[k].lines[:n]))
+                        return
         last = None  # último párrafo de la página anterior: puede seguir en esta
         for _, start, end, _ in self.sections:
             for k in range(start, end):
@@ -283,6 +291,18 @@ class SideSourceMixin:
             box = self.continuation(blocks[last])
             if box and (box + (-4, -4, 4, 4)).contains(point):
                 self.go_block(last)
+
+    def cursor_to_letter(self, k, letters):
+        """El cursor de la hoja, en su párrafo, al principio de la palabra que cae en la letra letters del texto del
+        bloque k (a escala: la hoja puede tener el párrafo algo cambiado)."""
+        cursor = self.sheet.textCursor()
+        text, whole = cursor.block().text(), len(" ".join(convert._plain(self.app.book.blocks[k]).split()))
+        at = min(len(text), round(letters * len(text) / max(1, whole)))
+        while 0 < at < len(text) and not text[at - 1].isspace():
+            at -= 1
+        cursor.setPosition(cursor.block().position() + at)
+        self.sheet.setTextCursor(cursor)
+        self.sheet.ensureCursorVisible()
 
     def box_text(self, index, box):
         """Texto del PDF en la franja de box de la página index (a lo ancho de la página: la primera línea del
