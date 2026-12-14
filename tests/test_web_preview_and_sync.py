@@ -46,8 +46,14 @@ def test_web_preview_full_page_illustration_fills_its_own_page():
                                   "var r=e.getBoundingClientRect();var pad=parseFloat(e.style.paddingTop)||0;"
                                   "return JSON.stringify([r.top+scrollY+pad, r.height-pad, innerHeight, innerWidth,"
                                   "r.width]);})()") or "[]")
+        view.mark("", "#ff8800", line=2)  # el cursor de la hoja en la ilustración: la vista va a su página
+        wait_for(lambda: js(view, "window.lncMarked ? 1 : 0") == 1)
+        focus = json.loads(js(view, "JSON.stringify([Math.round(document.scrollingElement.scrollTop),"
+                                    "window.lncMarked.tagName.toLowerCase()])") or "[]")
         view.close()
     top, height, page, width, wide = box
+    # entera a la vista, sin el hueco de arriba, y el recuadro en el dibujo (no en el hueco: salía como una raya)
+    assert abs(focus[0] - top) <= 1 and focus[1] == "svg", (focus, box)
     off = top % page
     assert top > 0 and min(off, page - off) < 1 and abs(height - page) < 1, box  # en el borde de una página, entera
     assert abs(wide - width) < 1 and paged[0] >= 2, (box, paged)  # sin los márgenes del texto

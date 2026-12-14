@@ -251,9 +251,16 @@ MARK_JS = FIND_JS + """
     b = lncFind(t, nth);
   }
   if (!b) return false;
-  b.style.outline = '2px solid ' + color; b.style.outlineOffset = '3px';
+  // Ilustración a página completa (PAGE_JS): su página entera a la vista y el recuadro en el dibujo; centrada, salía
+  // medio hueco de arriba con el recuadro como una raya
+  var whole = b.classList && b.classList.contains('pagina-completa') ? b : null;
+  if (whole) b = whole.querySelector('svg') || whole;
+  b.style.outline = '2px solid ' + color; b.style.outlineOffset = whole ? '-2px' : '3px';
   window.lncMarked = b;
-  b.scrollIntoView({block: 'center'});
+  if (whole)
+    window.scrollTo(0, whole.getBoundingClientRect().top + window.scrollY + (parseFloat(whole.style.paddingTop) || 0));
+  else
+    b.scrollIntoView({block: 'center'});
   return true;
 })(%s, %s, %s, %s, %s)
 """
