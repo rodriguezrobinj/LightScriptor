@@ -17,7 +17,6 @@ from .svg import icon_html, trace_svg
 # Tipografía de libro impreso, común a todos los estilos: partición de palabras (el idioma ya va en
 # cada página), sin sangría tras un título, separador o ilustración, y sin líneas sueltas.
 BASE_CSS = """body { margin: 0 4%; line-height: 1.5; }
-body.pagina { margin: 0; padding: 0; }
 p { margin: 0 0 0.4em; orphans: 2; widows: 2; -webkit-hyphens: auto; hyphens: auto; overflow-wrap: break-word; word-wrap: break-word; }
 h1, h2, h3, h4, h5, h6, li, blockquote { overflow-wrap: break-word; word-wrap: break-word; }
 h1, h2 { -webkit-hyphens: none; hyphens: none; page-break-after: avoid; }
@@ -32,6 +31,7 @@ svg.brk-icono { vertical-align: middle; max-width: 80%; }
 h1 + p, h2 + p, p.brk + p, hr.brk + p, div.brk-gap + p, div.brk-img + p, div.img + p { text-indent: 0; }
 div.img { text-align: center; margin: 0; page-break-before: always; page-break-after: always; }
 div.img img { max-width: 100%; max-height: 95vh; }
+body.pagina { margin: 0; padding: 0; }
 div.img.img-left, div.img.img-left > p, div.img.img-left > div { text-align: left; }
 div.img.img-right, div.img.img-right > p, div.img.img-right > div { text-align: right; }
 div.img.img-justify img { width: 100%; height: auto; max-height: none; }
