@@ -1236,7 +1236,8 @@ def test_epub_full_page_illustrations_get_their_own_page():
         page = epub_file(out, f"OEBPS/{name}")
         assert 'viewBox="0 0 30 40"' in page and "<image" in page and 'name="viewport"' in page, page
         # un lector que no hace página fija (Readest) la centra en la página, no pegada arriba
-        assert re.search(r"<style[^>]*>html, body, body > section \{ height: 100%", page), page
+        assert re.search(r"<style[^>]*>html, body, section \{ height: 100%", page), page
+        assert ">" not in re.search(r"<style[^>]*>(.*?)</style>", page).group(1), page  # Readest lo escapa y la tira
         assert re.search(rf'<item id="[^"]+" href="{name}"[^>]*properties="svg"', opf), opf
     first, second = epub_file(out, "OEBPS/sec002.xhtml"), epub_file(out, "OEBPS/sec002-2.xhtml")
     assert "Antes de la ilustración." in first and "<img" not in first, first
@@ -1326,3 +1327,20 @@ def test_epub_title_styles_and_toc_styles_and_subtitles():
     assert convert.check_epub(out3) == [], convert.check_epub(out3)
 
 
+
+
+def test_epub_without_contents_page_links_no_toc_outside_the_spine():
+    # Con «Índice» apagado, el punto de referencia y el <guide> del índice iban a nav.xhtml, que no está en el
+    # spine: epubcheck lo da por error (RSC-011)
+    book = convert.Book("Sin índice", "", b"", [convert.Block("p", 1, "Texto.")], [])
+    for epub2 in (False, True):
+        out = TMP / f"sin-indice-{epub2}.epub"
+        convert.write_epub(book, [], out, contents=False, epub2=epub2)
+        assert convert.check_epub(out) == [], convert.check_epub(out)
+        opf = epub_file(out, "OEBPS/content.opf")
+        spine = set(re.findall(r'<itemref idref="([^"]+)"', opf))
+        in_spine = {href for ident, href in re.findall(r'<item id="([^"]+)" href="([^"]+)"', opf) if ident in spine}
+        linked = re.findall(r'<reference [^>]*href="([^"#]+)', opf)
+        if not epub2:
+            linked += re.findall(r'<a epub:type="[^"]+" href="([^"#]+)', epub_file(out, "OEBPS/nav.xhtml"))
+        assert linked and set(linked) <= in_spine, (epub2, linked, in_spine)
