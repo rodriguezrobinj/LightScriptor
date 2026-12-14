@@ -248,6 +248,7 @@ class App(
         self.contents_var = qtk.Var(True)  # página «Contenido» tras la portada, con capítulos y subtítulos
         self.toc_style_var = qtk.Var("Clásico")  # aspecto de la página «Contenido» (convert.TOC_STYLES)
         self.toc_subtitles_var = qtk.Var(True)  # subtítulos en «Contenido» y en el índice del lector
+        self.full_page_var = qtk.Var(False)  # cada ilustración sola, a pantalla completa (write_epub full_page)
         self.contents_var.listeners.append(lambda: self.book is not None and self.contents_row())  # su fila
         self.echoes_var = qtk.Var(False)  # ecos en el informe: muchos avisos de estilo, solo si se piden
         self.hyphenate_var = qtk.Var(False)  # guiones blandos: el Kindle apenas parte palabras en español

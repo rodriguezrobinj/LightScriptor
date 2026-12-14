@@ -127,10 +127,11 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    whole_words=False, css_extra="", synopsis=False, title_image=None, logo="", endnotes=False,
                    note_style="1", heading_font="", box_style="Sencillo", horizontal=True, preview=False,
                    separator_icon="", stamp=False, indent_all=False, title_style="Según el estilo",
-                   toc_style="Clásico", toc_subtitles=True):
+                   toc_style="Clásico", toc_subtitles=True, full_page=False):
     """Escribe el libro leído por read_epub copiando su EPUB original (book.origin) y parcheando solo lo que cambió:
     un XHTML sin cambios sale con los mismos bytes. Mismas opciones que convert.write_epub; style, font y separator
-    con ORIGINAL (o vacíos) dejan el aspecto del original; indent_all no: su CSS es suyo. stamp: como en write_epub, cada elemento con data-lnc."""
+    con ORIGINAL (o vacíos) dejan el aspecto del original; indent_all no: su CSS es suyo. full_page no se usa
+    (shortcut: las ilustraciones quedan donde las puso el original; partir sus XHTML si se pide para EPUB de entrada). stamp: como en write_epub, cada elemento con data-lnc."""
     rules = convert._rules(replacements)
     separator = convert.separator_choice(separator)  # «Original del PDF» de antes: el adorno como icono
     hyphenate = hyphenate and not whole_words and lang.split("-")[0].lower() == "es"

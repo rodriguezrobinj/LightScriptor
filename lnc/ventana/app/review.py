@@ -443,6 +443,7 @@ class ReviewMixin:
                 "font_file": self.font_file_var, "epub2": self.epub2_var, "reading": self.reading_var, "profile": self.profile_var,
                 "horizontal": self.horizontal_var,
                 "contents": self.contents_var, "toc_style": self.toc_style_var, "toc_subtitles": self.toc_subtitles_var,
+                "full_page": self.full_page_var,
                 "autocase": self.autocase_var, "kepub": self.kepub_var,
                 "hyphenate": self.hyphenate_var, "indent_all": self.indent_all_var, "whole_words": self.whole_words_var, "pdf_size": self.pdf_size_var,
                 **{name: getattr(self, f"{name}_var") for name, _ in MORE_FIELDS},

@@ -1443,7 +1443,9 @@ def test_editor_design_tab_titles_separators_and_toc():
         ed.design_toc_style_box.activated.emit(ed.design_toc_style_box.currentIndex())
         ed.design_reading_box.setChecked(True)
         ed.design_toc_subtitles_box.setChecked(False)
+        ed.design_full_page_box.setChecked(True)
 
+        assert window.full_page_var.get() is True and window.write_options([])["full_page"] is True
         assert window.title_style_var.get() == "Novela ligera"
         assert window.heading_font_var.get() == "Eagle Lake"
         assert window.separator_var.get() == "✦"
@@ -1489,11 +1491,13 @@ def test_editor_design_tab_titles_separators_and_toc():
         ed.win.done(0)
         window.title_style_var.set("Doble línea")
         window.toc_style_var.set("Compacto")
+        window.full_page_var.set(False)
         again = window.edit_text()
         try:
             assert again.design_title_style_box.currentText() == "Doble línea"
             assert again.design_toc_style_box.currentText() == "Compacto"
             assert again.design_separator_box.currentText() == "❖"
+            assert not again.design_full_page_box.isChecked()
         finally:
             again.win.done(0)
     finally:

@@ -1204,6 +1204,61 @@ def test_annotated_pdf_marks_corrections_on_the_original_pages():
     assert not Path(convert.partial_path(out)).exists()
 
 
+def test_epub_full_page_illustrations_get_their_own_page():
+    """full_page: cada ilustración centrada va en su propio archivo del spine, a pantalla completa (SVG que la
+    encaja y página fija en EPUB 3), y el capítulo sigue en otro archivo; el índice, las notas y la lista de páginas
+    apuntan al archivo donde quedó su ancla. Sin la opción, o en la pestaña EPUB del editor (stamp), no se parte."""
+    B = convert.Block
+    blocks = [B("image", 1, image=jpeg(30, 40)),  # lámina a color del principio: «Ilustraciones»
+              B("heading", 2, "Capítulo 1"), B("p", 2, "Antes de la ilustración."),
+              B("image", 3, image=jpeg(30, 40)),
+              B("heading", 4, "Escena dos"), B("p", 4, 'Después<span class="nota">Una nota.</span> de ella.'),
+              B("image", 4, image=jpeg(20, 20), align="left"),  # colocada a mano junto al texto: se queda
+              B("p", 5, "Fin.")]
+    book = convert.Book("Prueba", "", jpeg(10, 10), blocks, [1, 4])
+    chapters = [(1, "Capítulo 1")]
+    plain_out = TMP / "pagina-completa-no.epub"
+    convert.write_epub(book, chapters, plain_out)
+    with zipfile.ZipFile(plain_out) as z:
+        assert not [n for n in z.namelist() if "-" in Path(n).name and n.endswith(".xhtml")], z.namelist()
+
+    out = TMP / "pagina-completa.epub"
+    convert.write_epub(book, chapters, out, full_page=True, contents=True)
+    assert convert.check_epub(out) == [], convert.check_epub(out)
+    opf = epub_file(out, "OEBPS/content.opf")
+    spine = re.findall(r'<itemref idref="([^"]+)"([^>]*)/>', opf)
+    hrefs = dict(re.findall(r'<item id="([^"]+)" href="([^"]+)"', opf))
+    order = [hrefs[i] for i, _ in spine]
+    fixed = {hrefs[i] for i, props in spine if "rendition:layout-pre-paginated" in props}
+    assert order[order.index("sec002.xhtml"):] == ["sec002.xhtml", "sec002-1.xhtml", "sec002-2.xhtml"], order
+    assert fixed == {"sec001.xhtml", "sec002-1.xhtml"}, (fixed, order)
+    for name in fixed:
+        page = epub_file(out, f"OEBPS/{name}")
+        assert 'viewBox="0 0 30 40"' in page and "<image" in page and 'name="viewport"' in page, page
+        assert re.search(rf'<item id="[^"]+" href="{name}"[^>]*properties="svg"', opf), opf
+    first, second = epub_file(out, "OEBPS/sec002.xhtml"), epub_file(out, "OEBPS/sec002-2.xhtml")
+    assert "Antes de la ilustración." in first and "<img" not in first, first
+    assert "Escena dos" in second and 'class="img img-left"' in second and "Fin." in second, second
+    assert 'href="#nota1"' in second and 'id="nota1"' in second, second  # la llamada y su nota, juntas
+    nav = epub_file(out, "OEBPS/nav.xhtml")
+    assert re.search(r'href="sec002-2\.xhtml#t\d+"', nav) and 'href="sec002-2.xhtml#pg4"' in nav, nav
+
+    old = TMP / "pagina-completa-epub2.epub"
+    convert.write_epub(book, chapters, old, full_page=True, epub2=True)
+    assert convert.check_epub(old) == [], convert.check_epub(old)
+    assert "rendition:" not in epub_file(old, "OEBPS/content.opf")
+
+    stamped = TMP / "pagina-completa-editor.epub"
+    convert.write_epub(book, chapters, stamped, full_page=True, stamp=True, preview=True)
+    with zipfile.ZipFile(stamped) as z:
+        assert "OEBPS/sec002-1.xhtml" not in z.namelist(), z.namelist()
+    # …pero la pestaña EPUB del editor la enseña igual: un bloque del tamaño de la vista, sellado con su bloque
+    view = epub_file(stamped, "OEBPS/sec002.xhtml")
+    whole = re.search(r'<div data-lnc="3" class="img pagina-completa" style="[^"]*100vh[^"]*">(.*?)</div>', view)
+    assert whole and 'viewBox="0 0 30 40"' in whole[1], view
+    assert 'data-lnc="6" class="img img-left"' in view, view  # la colocada a mano, como siempre
+
+
 def test_epub_title_styles_and_toc_styles_and_subtitles():
     """«Estilo de los títulos» sobreescribe el h1 sin tocar el cuerpo, «Estilo del índice» da formato a contents.xhtml
     y toc_subtitles=False oculta los subtítulos tanto en Contenido como en nav.xhtml y toc.ncx."""

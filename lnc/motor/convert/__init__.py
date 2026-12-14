@@ -60,6 +60,8 @@ from .epub_render import (
     _chapter_heading,
     _file_as,
     _fit_style,
+    _full_page,
+    _full_page_block,
     _isbn,
     _kepub,
     _links,

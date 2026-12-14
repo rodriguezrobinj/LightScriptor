@@ -17,6 +17,7 @@ from .svg import icon_html, trace_svg
 # Tipografía de libro impreso, común a todos los estilos: partición de palabras (el idioma ya va en
 # cada página), sin sangría tras un título, separador o ilustración, y sin líneas sueltas.
 BASE_CSS = """body { margin: 0 4%; line-height: 1.5; }
+body.pagina { margin: 0; padding: 0; }
 p { margin: 0 0 0.4em; orphans: 2; widows: 2; -webkit-hyphens: auto; hyphens: auto; overflow-wrap: break-word; word-wrap: break-word; }
 h1, h2, h3, h4, h5, h6, li, blockquote { overflow-wrap: break-word; word-wrap: break-word; }
 h1, h2 { -webkit-hyphens: none; hyphens: none; page-break-after: avoid; }
@@ -595,6 +596,47 @@ def _fit_style(data, page):
     scale = min(1, page[0] * 0.78 / width, page[1] * 0.85 / height)  # dentro de los márgenes de MuPDF (~8 %)
     return f' style="width: {width * scale:.0f}px; height: {height * scale:.0f}px"'
 
+
+def _page_svg(src, data, alt):
+    """(SVG que encaja la ilustración en lo que lo contiene sin deformarla, ancho, alto), o None si no se puede medir."""
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            width, height = im.size
+    except Exception:
+        return None
+    if not width or not height:
+        return None
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" '
+            f'width="100%" height="100%" viewBox="0 0 {width} {height}" preserveAspectRatio="xMidYMid meet">'
+            f'<title>{html.escape(alt)}</title><image width="{width}" height="{height}" xlink:href="{src}"/></svg>',
+            width, height)
+
+
+def _full_page_block(src, data, alt):
+    """La ilustración a página completa dentro del capítulo, para la pestaña EPUB del editor (un solo archivo, con
+    desplazamiento): un bloque del ancho y alto de la vista, fuera de los márgenes, como su página en el lector."""
+    drawn = _page_svg(src, data, alt)
+    if not drawn:
+        return f'<div class="img"><img src="{src}" alt="{html.escape(alt)}"/></div>'
+    return ('<div class="img pagina-completa" style="width: 100vw; height: 100vh; margin: 0 0 0 calc(50% - 50vw); '
+            f'display: flex; align-items: center; justify-content: center">{drawn[0]}</div>')
+
+
+def _full_page(src, data, alt, title, lang, epub2=False, kind=None, fit=None):
+    """Página de una ilustración sola, a pantalla completa como una página del PDF: un SVG del tamaño de la imagen
+    que el lector encaja sin márgenes, con el viewport de su página fija (EPUB 3). Con fit (la vista previa de MuPDF,
+    que deja el SVG al 100 % pequeño en una esquina) o una imagen que no se puede medir, la <img> de siempre."""
+    drawn = None if fit else _page_svg(src, data, alt)
+    if not drawn:
+        sized = _fit_style(data, fit) if fit else ""
+        body = f'<div class="img"><img src="{src}" alt="{html.escape(alt)}"{sized}/></div>'
+        return _xhtml(title, body, lang, epub2, kind)
+    svg, width, height = drawn
+    page = _xhtml(title, svg, lang, epub2, kind).replace("<body", '<body class="pagina"', 1)
+    if epub2:
+        return page
+    return page.replace('<meta charset="utf-8"/>',
+                        f'<meta charset="utf-8"/><meta name="viewport" content="width={width}, height={height}"/>', 1)
 
 def _metadata(book, epub2=False):
     """Metadatos del OPF salvo identificador, título, idioma, fecha de cambio y accesibilidad: personas (una por

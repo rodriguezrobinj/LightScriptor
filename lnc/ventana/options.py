@@ -57,6 +57,10 @@ OPTIONS = (
     Option("Aspecto", "note_style", "choice", "Llamada de nota", "Cómo se ve el número de la nota en el texto."),
     Option("Aspecto", "box_style", "choice", "Estilo de recuadros",
            "«Pantalla de juego»: fondo negro, brillo azul y letra blanca, como las ventanas de opciones de un juego."),
+    Option("Aspecto", "full_page", "check", "Ilustraciones a página completa",
+           "Cada ilustración centrada va sola en su página, a pantalla completa y sin márgenes, como en el PDF. "
+           "Apple Books, Kobo y Thorium la muestran como página fija; en Kindle llena la pantalla. "
+           "No cambia un EPUB de entrada."),
     Option("Texto", "typography", "check", "Limpieza tipográfica",
            "Comillas «», puntos suspensivos, raya de diálogo y espacios, al estilo RAE."),
     Option("Texto", "hyphenate", "check", "Partir palabras con guiones (Kindle)",

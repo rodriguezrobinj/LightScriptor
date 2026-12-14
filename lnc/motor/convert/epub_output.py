@@ -27,6 +27,8 @@ from .epub_render import (
     _chapter_heading,
     _fit_style,
     _kepub,
+    _full_page,
+    _full_page_block,
     _metadata,
     _rich,
     _section_kind,
@@ -86,8 +88,11 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                progress=None, fit=None, whole_words=False, css_extra="", synopsis=False, title_image=None, logo="",
                endnotes=False, note_style="1", heading_font="", box_style="Sencillo", horizontal=True, preview=False,
                separator_icon="", stamp=False, indent_all=False, title_style="Según el estilo", toc_style="Clásico",
-               toc_subtitles=True):
+               toc_subtitles=True, full_page=False):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
+    full_page: cada ilustración centrada va sola en su archivo, a pantalla completa (_full_page), y el
+    capítulo sigue en otro (sec005-1.xhtml…); con stamp (la pestaña EPUB del editor, que dibuja un archivo) no se
+    parte: la ilustración es un bloque del tamaño de la vista (_full_page_block).
     horizontal: un EPUB japonés en vertical sale de izquierda a derecha (faithful.HORIZONTAL_CSS).
     preview: para la vista previa de una sección: un EPUB de entrada se copia sin las imágenes que no usa.
     removed: índices de títulos cuya sección se quita (agradecimientos, enlaces del grupo…).
@@ -179,11 +184,14 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     for n, (title, is_chapter, _) in enumerate(sections, 1):
         if is_chapter:
             chapter_file.setdefault(title, f"sec{n:03d}.xhtml")
-    subtitles = {}  # archivo -> [(ancla, título escapado)]: subentradas del índice
+    subtitles = {}  # archivo de la sección -> [(archivo del ancla, ancla, título escapado)]: subentradas del índice
+    more, fixed, trimmed = {}, set(), set()  # sección -> [(archivo, xhtml)] tras el suyo; páginas fijas; ya recortadas
     pages, marked = [], set()  # [(archivo, página)] de la lista de páginas; páginas ya marcadas
     noted = 0  # notas al pie escritas: numeración seguida en todo el libro, ids únicos
     for n, (title, is_chapter, blocks) in enumerate(sections, 1):
-        name = f"sec{n:03d}.xhtml"
+        name = here = f"sec{n:03d}.xhtml"  # here: el archivo que se escribe; con full_page cambia tras cada ilustración
+        kinds[name] = _section_kind(title, is_chapter)
+        chunks = []  # [(archivo, partes o (src, imagen, alt), es_ilustración)] ya cerrados de esta sección
         # quote=False: la limpieza tipográfica ve las comillas («"Hola"» -> «“Hola”»), no &quot;
         heading = fix(styled[n]) if n in styled else fix(html.escape(title, quote=False))
         parts = [_chapter_heading(heading).replace("<h1", '<h1 id="titulo"', 1)] if is_chapter else []
@@ -203,7 +211,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         def noteref(m):
             nonlocal noted
             noted += 1
-            notes.append((noted, m[1]))
+            notes.append((noted, m[1], here))
             kind = "" if epub2 else ' epub:type="noteref" role="doc-noteref"'
             where = "notas.xhtml" if endnotes else ""
             return f'<a class="nref"{kind} href="{where}#nota{noted}" id="ref{noted}">{note_mark(noted)}</a>'
@@ -213,8 +221,21 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
             if pending is None or epub2:
                 return ""
             page, pending = pending, None
-            pages.append((name, page))
+            pages.append((here, page))
             return f'<span epub:type="pagebreak" role="doc-pagebreak" id="pg{page}" title="{page}"></span>'
+
+        def flush_notes():
+            """Las notas de lo escrito hasta aquí: a «Notas» (endnotes) o al final de este archivo, junto a su llamada.
+            Los lectores con notas emergentes (Kobo, Kindle, Apple Books) ocultan el aside y lo muestran al tocar la
+            llamada; los demás lo dejan al final, con enlace de vuelta."""
+            done = list(notes)
+            notes.clear()
+            if endnotes:
+                all_notes.extend(done)
+                return []
+            tag, kind = ("div", "") if epub2 else ("aside", ' epub:type="footnote" role="doc-footnote"')
+            return [f'<{tag}{kind} class="nota" id="nota{k}"><p><a href="#ref{k}">{note_mark(k)}</a>'
+                    f'{"." if note_style == "1" else ""} {text}</p></{tag}>' for k, text, _ in done]
 
         def paragraph(b, frame=False):
             body = NOTE.sub(noteref, ICON.sub(icon_file, fix(b.html, dashes=not frame)))
@@ -265,6 +286,23 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                 for i, data in enumerate(_spread(b.image, b.layout) if b.layout else [b.image]):
                     ext = "png" if data[:4] == b"\x89PNG" else "jpg"  # PNG si trae transparencia
                     src = f"img/b{k:05d}{'_' + str(i) if b.layout else ''}.{ext}"  # por bloque: una página puede tener varias
+                    centered = b.align not in ("left", "right", "justify")
+                    if full_page and stamp and centered:  # la pestaña EPUB del editor: un archivo, sin partir
+                        images[src] = data
+                        parts.append(_full_page_block(src, data, alt))
+                        continue
+                    if full_page and centered:
+                        if trim:  # recortada ya aquí: su página lleva el tamaño de la imagen que va en el libro
+                            data = _trim(data)
+                            trimmed.add(src)
+                        images[src] = data
+                        parts += flush_notes()
+                        if parts:  # lo de antes de la ilustración, en su archivo
+                            chunks.append((here, parts, False))
+                            here = f"sec{n:03d}-{len(chunks)}.xhtml"
+                        chunks.append((here, (src, data, alt), True))
+                        here, parts = f"sec{n:03d}-{len(chunks)}.xhtml", []
+                        continue
                     images[src] = data
                     sized = "" if b.align == "justify" else (_fit_style(data, fit) if fit else "")
                     cls = f"img img-{b.align}" if b.align in ("left", "right", "justify") else "img"
@@ -276,7 +314,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                 level = b.tag if b.tag in HEADING_TAGS - {"h1"} else "h2"  # «Título 3» del editor: <h3>
                 parts.append(f'{mark()}<{level} id="t{k}">{NOTE.sub(noteref, fix(b.html))}</{level}>')  # fuera: el título queda limpio
                 # en el índice, texto solo: <i> no vale en el <text> del NCX y la nota no es del título
-                subtitles.setdefault(name, []).append((f"t{k}", TAGS.sub("", NOTE.sub("", fix(b.html)))))
+                subtitles.setdefault(name, []).append((here, f"t{k}", TAGS.sub("", NOTE.sub("", fix(b.html)))))
             else:
                 if framed[at]:
                     bullet = _plain(b)[:1] in BULLETS  # un apartado nuevo del recuadro («◆ Equipment») se separa
@@ -310,21 +348,25 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
             if framed[at] and (at == len(blocks) - 1 or not framed[at + 1]
                                or (box_kind(blocks[at + 1][1].align), box_border(blocks[at + 1][1].align)) != frame_key):
                 parts.append("</div>")
-        # Los lectores con notas emergentes (Kobo, Kindle, Apple Books) ocultan el aside y lo muestran
-        # al tocar la llamada; los demás lo dejan al final de la sección, con enlace de vuelta.
-        tag, kind = ("div", "") if epub2 else ("aside", ' epub:type="footnote" role="doc-footnote"')
-        if endnotes:
-            all_notes += [(k, text, name) for k, text in notes]
-        else:
-            parts += [f'<{tag}{kind} class="nota" id="nota{k}"><p><a href="#ref{k}">{note_mark(k)}</a>'
-                      f'{"." if note_style == "1" else ""} {text}</p></{tag}>' for k, text in notes]
-        kinds[name] = _section_kind(title, is_chapter)
+        parts += flush_notes()
+        if parts or not chunks:
+            chunks.append((here, parts, False))
         shell = book.blocks[firsts[name]].shell if name in firsts else ()
-        if shell and not shell[0] and not epub2:  # cabecera editada (EPUB 3: en EPUB 2 no valdría)
-            page = BAD_XML.sub("", shell[1] + "\n".join(parts) + shell[2])
-        else:
-            page = _xhtml(html.unescape(heading), "\n".join(parts), lang, epub2, kinds[name])
-        files[name] = link_targets(page, chapter_file.get)
+        for at, (where, content, whole) in enumerate(chunks):
+            if whole:
+                page = _full_page(*content, html.unescape(heading), lang, epub2, kinds[name], fit)
+                fixed.add(where)
+            elif shell and not shell[0] and not epub2 and not at:
+                # cabecera editada (EPUB 3: en EPUB 2 no valdría); shortcut: solo en el primer archivo de texto, los
+                # que siguen a una ilustración a página completa llevan la de siempre
+                page = BAD_XML.sub("", shell[1] + "\n".join(content) + shell[2])
+            else:
+                page = _xhtml(html.unescape(heading), "\n".join(content), lang, epub2, kinds[name])
+            page = link_targets(page, chapter_file.get)
+            if at:
+                more.setdefault(name, []).append((where, page))
+            else:
+                files[name] = page
 
     title_src = logo_src = ""  # ilustración de la página de título y logo, si van
     # por su image_key: el índice del bloque cambia al editar, la ilustración no
@@ -362,6 +404,10 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     # un separador hecho icono es SVG dentro del XHTML: EPUB 3 pide la propiedad svg en su archivo
     manifest += [f'<item id="s{k}" href="{name}" media-type="application/xhtml+xml"'
                  f'{" properties=\"svg\"" if not epub2 and "<svg" in files[name] else ""}/>' for k, name in enumerate(files)]
+    ids = {name: f"s{k}" for k, name in enumerate(files)}
+    manifest += [f'<item id="{ids[name]}p{j}" href="{where}" media-type="application/xhtml+xml"'
+                 f'{" properties=\"svg\"" if not epub2 and "<svg" in page else ""}/>'
+                 for name in files for j, (where, page) in enumerate(more.get(name, ()), 1)]
     manifest += [f'<item id="i{k}" href="{src}" media-type="image/{"png" if src.endswith(".png") else "jpeg"}"/>'
                  for k, src in enumerate(images)]
     fonts = {}  # ruta en el EPUB -> archivo de la carpeta fonts
@@ -400,13 +446,20 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         ("credits", "credits.xhtml", credits), ("logo", "logo.xhtml", bool(logo_src)),
         ("contents", "contents.xhtml", contents)]
     spine = ['<itemref idref="cover"/>']
+
+    def refs(name):
+        """Las entradas del spine de una sección: su archivo y los que siguen a sus ilustraciones a página completa,
+        que en EPUB 3 son de página fija: Apple Books, Kobo y Thorium las muestran sin márgenes."""
+        own = [(ids[name], name)] + [(f"{ids[name]}p{j}", where) for j, (where, _) in enumerate(more.get(name, ()), 1)]
+        props = ' properties="rendition:layout-pre-paginated rendition:spread-none"'
+        return [f'<itemref idref="{ident}"{props if where in fixed and not epub2 else ""}/>' for ident, where in own]
     for ident, href, on in extra:
         if on and href in files:
-            spine.append(f'<itemref idref="s{list(files).index(href)}"/>')
+            spine += refs(href)
         elif on:
             manifest.append(f'<item id="{ident}" href="{href}" media-type="application/xhtml+xml"/>')
             spine.append(f'<itemref idref="{ident}"/>')
-    spine += [f'<itemref idref="s{k}"/>' for k, name in enumerate(files) if name not in front]
+    spine += [ref for name in files if name not in front for ref in refs(name)]
     if endnotes:
         manifest.append('<item id="notas" href="notas.xhtml" media-type="application/xhtml+xml"/>')
         spine.append('<itemref idref="notas"/>')
@@ -441,7 +494,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     for (name, sec) in zip(files, sections):
         t = sec[0]
         subs = subtitles.get(name, []) if toc_subtitles else []
-        children = "".join(f'<li><a href="{name}#{anchor}">{text}</a></li>' for anchor, text in subs)
+        children = "".join(f'<li><a href="{where}#{anchor}">{text}</a></li>' for where, anchor, text in subs)
         children = f"<ol>{children}</ol>" if subs else ""
         items.append(f'<li><a href="{name}">{fix(html.escape(t, quote=False))}</a>{children}</li>')
         minutes = reading_minutes([b for _, b in sec[2]]) if reading else 0
@@ -450,10 +503,10 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         order += 1  # playOrder: el capítulo antes que sus subtítulos, todos correlativos
         point = (f'<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{fix(html.escape(t, quote=False))}</text></navLabel>'
                  f'<content src="{name}"/>')
-        for anchor, text in subs:
+        for where, anchor, text in subs:
             order += 1
             point += (f'<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{text}</text></navLabel>'
-                      f'<content src="{name}#{anchor}"/></navPoint>')
+                      f'<content src="{where}#{anchor}"/></navPoint>')
         points.append(point + "</navPoint>")
     # El índice del lector también lleva las páginas preliminares, en el orden del libro; toc.ncx no: es el índice
     # del PDF (write_pdf) y su «Contenido» numera solo la lectura
@@ -504,7 +557,9 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         for k, text, where in all_notes) + "\n</ol>", lang, epub2, ("backmatter", "endnotes", "doc-endnotes"))
 
     # Solo se escriben estas páginas: sus caracteres (y los del índice y las notas) son los que necesita la fuente.
-    written = [cover, nav, *files.values()]
+    pieces = dict(files)  # todos los archivos de las secciones, los que siguen a una ilustración incluidos
+    pieces.update((where, page) for name in files for where, page in more.get(name, ()))
+    written = [cover, nav, *pieces.values()]
     if contents:
         written.append(contents_page)
     written.extend(page for on, _, page in ((credits, "credits.xhtml", credits_page),
@@ -536,16 +591,16 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
             if cover_data[:4] == b"\x89PNG":  # ilustración con transparencia como portada: cover.jpg es JPEG
                 cover_data = _jpeg(_rgb(pymupdf.Pixmap(cover_data), alpha=False), 90)
             z.writestr("OEBPS/cover.jpg", cover_data)
-            total, done = len(files) + len(images) + 1, 1
+            total, done = len(pieces) + len(images) + 1, 1
             if progress:
                 progress(done, total)
-            for name, text in files.items():
-                z.writestr(f"OEBPS/{name}", _kepub(text) if kepub else text)
+            for name, text in pieces.items():  # una página fija no tiene frases que contar: sin koboSpan
+                z.writestr(f"OEBPS/{name}", _kepub(text) if kepub and name not in fixed else text)
                 done += 1
                 if progress:
                     progress(done, total)
             for src, data in images.items():
-                data = _trim(data) if trim else data
+                data = _trim(data) if trim and src not in trimmed else data
                 data = _gray(data) if gray else data
                 z.writestr(f"OEBPS/{src}", _shrink(data, limit) if limit else data)
                 done += 1
