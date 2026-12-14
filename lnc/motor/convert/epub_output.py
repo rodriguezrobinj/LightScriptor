@@ -439,7 +439,6 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     # El CSS propio del editor, detrás: gana sobre el de la app y Estilo, Letra y Perfil siguen cambiándolo
     css += (book.css_overrides or {}).get("OEBPS/style.css", "")
     manifest += [f'<item id="f{k}" href="{src}" media-type="application/vnd.ms-opentype"/>' for k, src in enumerate(fonts)]
-    toc_page = "contents.xhtml" if contents else "nav.xhtml"
     # Orden de la referencia (Sigil): portada, sinopsis, láminas, página de título, logo, índice, lectura, notas
     front = [next(iter(files))] if sections and sections[0][0] == "Ilustraciones" else []
     extra = [("synopsis", "sinopsis.xhtml", synopsis)] + [(name, name, True) for name in front] + [
@@ -484,7 +483,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
 </spine>
 <guide>
 <reference type="cover" title="Portada" href="cover.xhtml"/>
-{'' if epub2 and not contents else f'<reference type="toc" title="Índice" href="{toc_page}"/>'}
+{'<reference type="toc" title="Índice" href="contents.xhtml"/>' if contents else ''}
 <reference type="text" title="Inicio de la lectura" href="{reading_start}"/>
 </guide>
 </package>
@@ -518,7 +517,8 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     items, shown, points = "\n".join(items), "\n".join(shown), "\n".join(points)
     # Puntos de referencia: los botones "Ir a la portada / al índice / al inicio" de los lectores
     marks = [("cover", "cover.xhtml", "Portada")] + [("titlepage", "credits.xhtml", "Página de título")] * bool(credits)
-    marks += [("toc", toc_page, "Índice"), ("bodymatter", reading_start, "Inicio de la lectura")]
+    # Sin página «Contenido», ninguna: nav.xhtml no está en el spine y enlazarlo es un error de epubcheck (RSC-011)
+    marks += [("toc", "contents.xhtml", "Índice")] * bool(contents) + [("bodymatter", reading_start, "Inicio de la lectura")]
     for etype, label in (("prologue", "Prólogo"), ("epilogue", "Epílogo"), ("afterword", "Palabras del autor")):
         found = next((name for name in files if kinds[name][1] == etype), None)
         marks += [(etype, found, label)] if found else []

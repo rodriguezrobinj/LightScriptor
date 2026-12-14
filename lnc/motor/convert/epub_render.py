@@ -635,8 +635,9 @@ def _full_page(src, data, alt, title, lang, epub2=False, kind=None, fit=None):
     svg, width, height = drawn
     page = _xhtml(title, svg, lang, epub2, kind).replace("<body", '<body class="pagina"', 1)
     # La página entera de alto, como las portadas de Calibre: un lector que la maqueta como texto (Readest, sin
-    # página fija) dejaba el SVG de su alto natural, pegado arriba; así queda centrado en la página
-    page = page.replace("</head>", '<style type="text/css">html, body, body > section { height: 100%; margin: 0; '
+    # página fija) dejaba el SVG de su alto natural, pegado arriba; así queda centrado en la página. Sin «>»: Readest
+    # reescribe el <style> como «&gt;» y descartaba la regla entera (la ilustración ancha quedaba arriba)
+    page = page.replace("</head>", '<style type="text/css">html, body, section { height: 100%; margin: 0; '
                                    'padding: 0; } svg { display: block; }</style></head>', 1)
     if epub2:
         return page
