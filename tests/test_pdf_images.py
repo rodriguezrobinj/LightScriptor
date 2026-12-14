@@ -725,6 +725,34 @@ def test_symbol_font_suits_are_scene_breaks_not_chapters():
     assert breaks == ["♠♠", "♠♠"] and "ªª" not in headings, (breaks, headings)
 
 
+def test_command_sign_breaks_and_status_frame_rows():
+    """Devidan 2: el separador de escena es un «⌘» centrado (Cambria Math, 14 pt) y salía como párrafo. Las fichas de
+    estado van entre dos filas iguales «◇ ◇ ◇» al margen izquierdo, a pocas líneas: son el marco de la ficha, no
+    dos cortes de escena, y quedan como texto; dos fichas seguidas comparten la fila del medio."""
+    doc = pymupdf.open()
+    page = add_page(doc, 1, [(72, 100, "Capitulo 1: Inicio", 20, "helv"),
+                             (92, 140, line("Primera linea del primer parrafo", 57), 11, "cour"),
+                             (72, 154, "fin del primer parrafo.", 11, "cour"),
+                             (92, 230, line("Primera linea del segundo parrafo", 57), 11, "cour"),
+                             (72, 244, "fin del segundo parrafo.", 11, "cour"),
+                             (72, 310, "Nombre: Ana", 11, "cour"),
+                             (72, 330, "Edad: 19 anos", 11, "cour"),
+                             (72, 365, "Nombre: Bea", 11, "cour"),
+                             (92, 400, line("Primera linea del tercer parrafo", 57), 11, "cour"),
+                             (72, 414, "fin del tercer parrafo.", 11, "cour")])
+    page.insert_font(fontname="sym", fontfile=str(convert.SYMBOLS_TTF))
+    page.insert_text((290, 190), "⌘", fontsize=14, fontname="sym")
+    for y in (280, 345, 382):
+        page.insert_text((72, y), "◇ ◇ ◇ ◇", fontsize=11, fontname="sym")
+    path = TMP / "ficha.pdf"
+    doc.save(path)
+    blocks = convert.analyze(path).blocks
+    breaks = [b.html for b in blocks if b.kind == "break"]
+    frame = [b.html for b in blocks if b.kind == "p" and "◇" in b.html]
+    assert breaks == ["⌘"], breaks
+    assert len(frame) == 3, [b.html for b in blocks]
+
+
 def test_links_and_centered_paragraphs_reach_the_epub():
     """El editor escribe enlaces (<a href="https://…">) y párrafos centrados (<center> delante): llegan a los
     bloques y al EPUB, que check_epub no da por roto, y section_text los devuelve igual. Una edición vieja de

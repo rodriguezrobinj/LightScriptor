@@ -26,7 +26,7 @@ from lnc.qt import qtk, theme
 from lnc.qt.qtk import Dialog, filedialog, messagebox
 from lnc.qt.qtk import button as _button, label as _label, row as _row
 
-from . import frames, tables
+from . import frames, separators, tables
 
 
 class CommandsMixin:
@@ -252,6 +252,18 @@ class CommandsMixin:
             self.web_to_sheet(lambda: self.frame_dialog(synced=True))
             return
         frames.show(self, existing or self.sheet.frame_at())
+        self.update_tools()
+
+    def separators_dialog(self, synced=False):
+        """Analizador de separadores y párrafos del libro (separators.show)."""
+        if self.web_on and not synced:
+            self.flush_web(lambda: (self.web_done(), self.separators_dialog(synced=True), self.load_web(active=True)))
+            return
+        if self.code.isVisible():
+            self.toggle_code()
+            if self.code.isVisible():
+                return
+        separators.show(self)
         self.update_tools()
 
     def note_dialog(self, note=None):

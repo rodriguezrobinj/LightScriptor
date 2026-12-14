@@ -101,6 +101,8 @@ def to_code(text):
             opening = prefix
         elif prefix == "# ":
             opening = "<h1>"
+        elif prefix == convert.BREAK or (not prefix and bare and convert.SCENE_BREAK.fullmatch(bare)):
+            opening = '<p class="brk">'
         else:
             opening = code_opening(align_of(line))
         out.append(f"{opening}{inner}</{convert.OPENING.match(opening)[1]}>")
@@ -182,10 +184,19 @@ def _read_line(line, kept=()):
     text = convert.line_unescape(convert.NOTE.sub(r"[Nota: \1]", inner).replace(convert.SC_OPEN, "<sc>")
                                  .replace(convert.SC_CLOSE, "</sc>"))
     opening = f"<{tag}{attrs}>"
-    prefix = (opening if opening in kept else "" if opening == "<p>" else "# " if opening == "<h1>" else
-              convert.align_prefix(code_align(opening)) or opening)
     if tag != "pre":
         text = text.strip()
+    if opening in kept:
+        prefix = opening
+    elif opening == '<p class="brk">':
+        plain_scene = bool(text) and "<" not in text and "&lt;" not in text and bool(convert.SCENE_BREAK.fullmatch(text))
+        prefix = "" if not text or plain_scene else convert.BREAK
+    elif opening == "<p>":
+        prefix = "<p>" if (text and convert.SCENE_BREAK.fullmatch(text)) else ""
+    elif opening == "<h1>":
+        prefix = "# "
+    else:
+        prefix = convert.align_prefix(code_align(opening)) or opening
     result = prefix + (convert.HASH + text[1:] if not prefix and text.startswith("# ") else text)
     validate_line(result)
     return result

@@ -30,6 +30,7 @@ MODULES = [
     "test_window_series",
     "test_window_search_and_commands",
     "test_editor_sheet",
+    "test_editor_separators",
     "test_editor_frames",
     "test_editor_frame_tools",
     "test_editor_picture_actions",

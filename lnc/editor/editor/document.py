@@ -45,6 +45,7 @@ from .formats import (
     OPENING,
     ORIGINAL,
     RIGHTED,
+    SCENE,
     SOURCE,
     SPACE,
     STACK,
@@ -293,7 +294,9 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
         centered, right = side_of(align) == "center", side_of(align) == "right"
         listed = align[5:] if align.startswith("list-") else None
         framed = i in frames
-        scene = not raw and not token and bool(bare) and bool(convert.SCENE_BREAK.fullmatch(bare))
+        explicit_scene = not raw and not token and line.startswith(convert.BREAK)
+        scene = explicit_scene or (not raw and not token and not opened and not heading and not align and not framed
+                                   and bool(bare) and bool(convert.SCENE_BREAK.fullmatch(bare)))
         ruler = not raw and bool(convert.RULE_LINE.fullmatch(bare))  # <hr>: se ve como una raya
         drawn = pictures.get(f"título {k}") if heading and k is not None else None
         special = bool(token or heading or scene or centered or framed or right or listed or opened or ruler)
@@ -312,6 +315,8 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
                     f.setProperty(IMG_ALIGN, img_align)
             elif scene or centered:
                 f.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            if explicit_scene:
+                f.setProperty(SCENE, True)
             if centered or right:
                 align_format(f, "center" if centered else "right")
             if framed:
@@ -436,13 +441,15 @@ def _plain_lines(block, bare=False):
     (el de una celda)."""
     f = block.blockFormat()
     heading = bool(f.property(HEADING))
+    scene = False if bare else bool(f.property(SCENE))
     img_align = "" if bare else (f.property(IMG_ALIGN) or "")
     side = "center" if f.property(CENTERED) else "right" if f.property(RIGHTED) else ""
     kind, border = f.property(FRAME_KIND) or "", f.property(FRAME_BORDER) or ""
     align = (convert.frame_align(side, kind, border) if f.property(FRAMED)
              else f"list-{list_style(block)}" if block.textList() else side)
     opening = None if bare else f.property(OPENING)
-    prefix = "" if bare else opening if opening else "# " if heading else convert.align_prefix(align)
+    prefix = ("" if bare else convert.BREAK if scene else opening if opening else "# " if heading
+              else convert.align_prefix(align))
     para = paragraph_look(opening)[0] if opening else {}
     out, seq = [], []
 
@@ -634,11 +641,23 @@ def source_of(block):
     return int(value) if value is not None else None
 
 
+def is_scene_block(block):
+    """¿Es un separador de escena escrito (explícito con <separador> o solo símbolos sin etiqueta <p>)?"""
+    f = block.blockFormat()
+    if f.property(SCENE):
+        return True
+    if (f.property(OPENING) or f.property(HEADING) or f.property(FRAMED) or f.property(CENTERED)
+            or f.property(RIGHTED) or block.textList() or objects_of(block)):
+        return False
+    bare = block.text().strip()
+    return bool(bare) and bool(convert.SCENE_BREAK.fullmatch(bare))
+
+
 def _is_text(block):
     """Párrafo de texto normal (ni título, ni objeto, ni separador escrito, ni vacío)."""
     bare = block.text().strip()
     return (bool(bare) and not block.blockFormat().property(HEADING) and not objects_of(block)
-            and not convert.SCENE_BREAK.fullmatch(bare))
+            and not is_scene_block(block))
 
 
 def _matches(text, words):

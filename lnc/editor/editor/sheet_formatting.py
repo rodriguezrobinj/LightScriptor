@@ -14,6 +14,7 @@ from .document import (
     align_format,
     block_look,
     frame_format,
+    is_scene_block,
     objects_of,
     original_of,
     shape_format,
@@ -64,7 +65,8 @@ def _plain_opening(block, old):
     su id, por los enlaces que llegan a él), que sustituye a la del original: con "" faithful dejaba su clase."""
     loaded = convert.OPENING.match(original_of(block) or "")
     if not loaded:
-        return ""
+        bare = block.text().strip()
+        return "<p>" if bare and convert.SCENE_BREAK.fullmatch(bare) else ""
     ident = re.search(r'\sid\s*=\s*"[^"]*"', old) or re.search(r'\sid\s*=\s*"[^"]*"', loaded[0])
     return f"<p{ident[0] if ident else ''}>"
 
@@ -439,7 +441,8 @@ class FormattingMixin:
             f = block.blockFormat()
             old = f.property(OPENING) or ""
             tag = (convert.OPENING.match(old) or [None, "p"])[1].lower()
-            if not objects_of(block) and block.text().strip() and not f.property(HEADING) and tag == "p":
+            if (not objects_of(block) and block.text().strip() and not f.property(HEADING)
+                    and not is_scene_block(block) and tag == "p"):
                 new = opening or _plain_opening(block, old)
                 if old != new:
                     changes.append((block, old, new))
@@ -506,7 +509,8 @@ class FormattingMixin:
             new = old or "<p>"
             for key, value in decls.items():
                 new = _with_style(new, key, value)
-            if new == "<p>" and not convert.OPENING.match(original_of(block) or ""):
+            if (new == "<p>" and not convert.OPENING.match(original_of(block) or "")
+                    and not (block.text().strip() and convert.SCENE_BREAK.fullmatch(block.text().strip()))):
                 new = ""  # de un PDF y sin nada en su style: sin etiqueta, como al cargarlo
             if new == old or (not old and new == "<p>"):
                 continue
@@ -825,9 +829,7 @@ class FormattingMixin:
         first, last = doc.findBlock(cursor.selectionStart()), doc.findBlock(cursor.selectionEnd())
         blocks, block = [], first
         while block.isValid():
-            bare = block.text().strip()
-            if (not block.blockFormat().property(HEADING) and not objects_of(block)
-                    and not (bare and convert.SCENE_BREAK.fullmatch(bare))):
+            if not block.blockFormat().property(HEADING) and not objects_of(block) and not is_scene_block(block):
                 blocks.append(block)
             if block == last:
                 break

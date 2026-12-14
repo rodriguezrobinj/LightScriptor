@@ -14,7 +14,7 @@ from .memo import _memo
 from .model import Block
 
 
-SCENE_BREAK = re.compile(r"[\s☆★*＊◆◇●○■□♦♢※✦✧❖◈•·#~◎◯♠♣♥♤♧♡◊_]+")  # «_____» (Easygoing, Bell T)
+SCENE_BREAK = re.compile(r"[\s☆★*＊◆◇●○■□♦♢※✦✧❖◈•·#~◎◯♠♣♥♤♧♡◊_⌘]+")  # «_____» (Easygoing, Bell T), «⌘» (Devidan 2)
 
 TAGS = re.compile(r"<[^>]+>")
 BREAK_TAG = re.compile(r"<br\b[^>]*>", re.I)
@@ -64,8 +64,8 @@ _EVENT_ATTR = re.compile(r'\s+on[a-z]+\s*=\s*"[^"<>]*"', re.I)
 # «<b>» escrito como texto: en la línea del editor va como «&lt;b>»; sin escapar se tomaba por negrita y se perdía.
 # Solo delante de un nombre que la línea entiende (en línea, de párrafo o un prefijo: <center>); «<Habilidad>» va tal cual
 _LINE_NAMES = sorted(set(RAW_TAG_NAMES) | {"a", "sc", "center", "marco", "derecha", "izquierda", "justificado",
-                                           "tabla", "lista", "p", "li", "div", "blockquote", "dd", "dt", "pre",
-                                           "table"} | {f"h{n}" for n in range(1, 7)},
+                                           "separador", "tabla", "lista", "p", "li", "div", "blockquote", "dd", "dt",
+                                           "pre", "table"} | {f"h{n}" for n in range(1, 7)},
                      key=len, reverse=True)
 _AHEAD = r"(?=/?(?:" + "|".join(_LINE_NAMES) + r")(?![\w:.-]))"
 LITERAL_LT, ESCAPED_LT = re.compile("<" + _AHEAD), re.compile("&lt;" + _AHEAD)
@@ -107,6 +107,7 @@ LINK_MARK = re.compile(r'&lt;a href="(https?://[^"\s<>]+)"&gt;(.*?)&lt;/a&gt;')
 CENTER = "<center>"  # al principio de una línea del editor: párrafo centrado (carta, cartel)
 FRAME = "<marco>"  # al principio de una línea del editor: párrafo dentro de un recuadro (ventana de estado)
 RIGHT = "<derecha>"  # al principio de una línea del editor: párrafo a la derecha (firma de una carta)
+BREAK = "<separador>"  # al principio de una línea del editor: separador de escena explícito (conserva su texto)
 # Alineación de una ilustración/imagen en section_text (centrada es la de siempre, sin prefijo). «A la derecha» usa
 # el mismo prefijo que un párrafo (RIGHT): split_image_token mira antes si tras él viene una marca de ilustración
 IMAGE_ALIGNS = {"left": "<izquierda>", "right": RIGHT, "justify": "<justificado>"}
@@ -238,7 +239,7 @@ ALIGN_PREFIX = ({"center": CENTER, "right": RIGHT, "table": "<tabla>", "table-he
 # «<marco …>» con cualquier tipo, lado, borde y colores: los colores no caben en ALIGN_PREFIX
 FRAME_PREFIX = re.compile(r"<marco((?: (?:" + "|".join((*BOX_KINDS, "centro", "derecha", *FRAME_BORDERS, NO_GLOW))
                           + r"|" + FRAME_COLOR.pattern + r"))*)>")
-_LINE_PREFIXES = ("# ", *ALIGN_PREFIX.values())  # los de split_prefix, en su orden: se mira miles de veces por capítulo
+_LINE_PREFIXES = ("# ", BREAK, *ALIGN_PREFIX.values())  # los de split_prefix, en su orden: se mira miles de veces por capítulo
 # Opciones de una tabla del editor, en este orden: alineación del texto (sin ella, a la izquierda) y bordes quitados.
 # Van en la alineación de cada fila («table-head:centro sin-verticales») y en su prefijo («<tabla cabecera centro …>»).
 # La alineación es de la fila entera (TABLE_ALIGNS) o de cada celda, una letra por celda: «alinear-icd»
@@ -729,12 +730,14 @@ def edit_section(book, start, end, text, folder=None, exact=False):
                         break
     # Párrafo cambiado en su sitio, uno por uno (errata, traducción): sigue siendo el mismo del PDF y conserva
     # su página y su recuadro. Unir o partir párrafos no cuadra uno a uno y toma la página del anterior.
-    origin = {}
+    origin, break_origin = {}, {}
     baseline = [_strip_section_line(_line(old[k], k)) for k in range(start, end)]
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, baseline, lines, autojunk=False).get_opcodes():
         if op == "replace" and i2 - i1 == j2 - j1:
             origin |= {j1 + n: (start + i1 + n, old[start + i1 + n]) for n in range(i2 - i1)
                        if old[start + i1 + n].kind in ("p", "heading")}
+            break_origin |= {j1 + n: old[start + i1 + n] for n in range(i2 - i1)
+                             if old[start + i1 + n].kind in ("p", "break")}
     # Con el mismo texto en otro sitio (una fila nueva encima lo desplaza), la pareja por posición se equivoca
     bare = [" ".join(html.unescape(re.sub(r"<[^>]*>", "", line.removeprefix("# "))).split()) for line in lines]
     origin = {j: (k, was) for j, (k, was) in origin.items() if bare[j] == (words := " ".join(_plain(was).split()))
@@ -775,6 +778,9 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             if k is not None:
                 kept[k] = start + len(new)
             new.append(old[k] if k is not None else Block("break", page, "", tag="hr"))
+        elif line.startswith(BREAK):
+            body = line[len(BREAK):].strip()
+            new.append(Block("break", page, _inline(body) if body else "* * *"))
         elif SCENE_BREAK.fullmatch(line):
             new.append(Block("break", page, html.escape(line, quote=False)))
         else:
@@ -802,6 +808,11 @@ def edit_section(book, start, end, text, folder=None, exact=False):
                 bullet = _plain(was)[:1]
                 if bullet in BULLETS and _plain(now)[:1] not in BULLETS:
                     now.html = f"{bullet} {now.html}"
+        elif j in break_origin and not (m or line in same) and new[-1].kind != break_origin[j].kind:
+            was = break_origin[j]
+            page = new[-1].page = was.page
+            if not new[-1].rect and was.rect:
+                new[-1].rect = was.rect
         elif (new[-1].kind in ("p", "heading") and not (m or line in same)
               and (twins := plains.get(" ".join(_plain(new[-1]).split())))):
             was, now = twins.pop(0), new[-1]
