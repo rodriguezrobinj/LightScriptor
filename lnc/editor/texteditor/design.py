@@ -122,6 +122,7 @@ class DesignMixin:
         self.design_full_page_box.setToolTip(
             "Cada ilustración centrada va sola en su página, a pantalla completa y sin márgenes, como en el PDF")
         self.design_full_page_box.toggled.connect(self.set_design_full_page)
+        self.compact.append((self.design_full_page_box, "Página completa", "Completa", 1))  # si la cinta no cabe
         group("Ilustraciones", [self.design_full_page_box])
 
     def _fill_design_separator_box(self):
