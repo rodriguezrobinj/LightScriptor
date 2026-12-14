@@ -1235,6 +1235,8 @@ def test_epub_full_page_illustrations_get_their_own_page():
     for name in fixed:
         page = epub_file(out, f"OEBPS/{name}")
         assert 'viewBox="0 0 30 40"' in page and "<image" in page and 'name="viewport"' in page, page
+        # un lector que no hace página fija (Readest) la centra en la página, no pegada arriba
+        assert re.search(r"<style[^>]*>html, body, body > section \{ height: 100%", page), page
         assert re.search(rf'<item id="[^"]+" href="{name}"[^>]*properties="svg"', opf), opf
     first, second = epub_file(out, "OEBPS/sec002.xhtml"), epub_file(out, "OEBPS/sec002-2.xhtml")
     assert "Antes de la ilustración." in first and "<img" not in first, first
