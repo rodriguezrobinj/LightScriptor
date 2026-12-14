@@ -59,7 +59,7 @@ def _write_options(state, breaks=()):
             "horizontal": bool(state.get("horizontal", True)),
             "contents": bool(state.get("contents", True)), "hyphenate": bool(state.get("hyphenate")),
             "toc_style": tcs if (tcs := str(state.get("toc_style", "Clásico"))) in convert.TOC_STYLES else "Clásico",
-            "toc_subtitles": bool(state.get("toc_subtitles", True)),
+            "toc_subtitles": bool(state.get("toc_subtitles", True)), "full_page": bool(state.get("full_page")),
             "indent_all": bool(state.get("indent_all")), "breaks": list(breaks),
             "synopsis": bool(state.get("synopsis", True)), "endnotes": bool(state.get("endnotes")),
             "note_style": note if (note := str(state.get("note_style", "1"))) in convert.NOTE_STYLES else "1",
