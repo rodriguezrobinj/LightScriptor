@@ -28,6 +28,7 @@ from .epub_render import (
     _fit_style,
     _kepub,
     _full_page,
+    _full_page_block,
     _metadata,
     _rich,
     _section_kind,
@@ -90,7 +91,8 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                toc_subtitles=True, full_page=False):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     full_page: cada ilustración centrada va sola en su archivo, a pantalla completa (_full_page), y el
-    capítulo sigue en otro (sec005-1.xhtml…); no en la pestaña EPUB del editor (stamp), que dibuja un archivo.
+    capítulo sigue en otro (sec005-1.xhtml…); con stamp (la pestaña EPUB del editor, que dibuja un archivo) no se
+    parte: la ilustración es un bloque del tamaño de la vista (_full_page_block).
     horizontal: un EPUB japonés en vertical sale de izquierda a derecha (faithful.HORIZONTAL_CSS).
     preview: para la vista previa de una sección: un EPUB de entrada se copia sin las imágenes que no usa.
     removed: índices de títulos cuya sección se quita (agradecimientos, enlaces del grupo…).
@@ -284,7 +286,12 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                 for i, data in enumerate(_spread(b.image, b.layout) if b.layout else [b.image]):
                     ext = "png" if data[:4] == b"\x89PNG" else "jpg"  # PNG si trae transparencia
                     src = f"img/b{k:05d}{'_' + str(i) if b.layout else ''}.{ext}"  # por bloque: una página puede tener varias
-                    if full_page and not stamp and b.align not in ("left", "right", "justify"):
+                    centered = b.align not in ("left", "right", "justify")
+                    if full_page and stamp and centered:  # la pestaña EPUB del editor: un archivo, sin partir
+                        images[src] = data
+                        parts.append(_full_page_block(src, data, alt))
+                        continue
+                    if full_page and centered:
                         if trim:  # recortada ya aquí: su página lleva el tamaño de la imagen que va en el libro
                             data = _trim(data)
                             trimmed.add(src)
