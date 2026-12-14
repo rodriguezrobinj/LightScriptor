@@ -324,16 +324,20 @@ class PreviewMixin:
     def device_image(self, page, dark):
         """Página del EPUB en la pantalla del dispositivo. Una de maquetación fija (Kadokawa: 716×1024, o el doble
         si es una ilustración a dos páginas) no se adapta al tamaño elegido: el lector la encaja entera en la
-        pantalla, con bandas de papel, y así se ve."""
+        pantalla, con bandas de papel, y así se ve. Una página con solo una ilustración, igual: la ilustración."""
         width, height = DEVICES[self.device_var.get()]
-        if abs(page.rect.width - width) < 1 and abs(page.rect.height - height) < 1:
+        # Solo una ilustración (write_epub full_page, Kadokawa): sin los márgenes que MuPDF pone a toda página
+        pics = [] if page.get_text().strip() else page.get_image_info()
+        area = pymupdf.Rect(pics[0]["bbox"]) & page.rect if len(pics) == 1 else page.rect
+        area = area if not area.is_empty else page.rect
+        if area == page.rect and abs(page.rect.width - width) < 1 and abs(page.rect.height - height) < 1:
             return self.render(page, dark)[0]
         box_w, box_h = self.box_size()
         zoom = min(box_w / width, box_h / height)
         screen = QImage(round(width * zoom), round(height * zoom), QImage.Format.Format_RGB32)
         screen.fill(QColor(theme.DARK["sheet"] if dark else "white"))
-        scale = min(screen.width() / page.rect.width, screen.height() / page.rect.height)
-        image = qtk.qimage(_page_pixmap(page, pymupdf.Matrix(scale, scale), dark))
+        scale = min(screen.width() / area.width, screen.height() / area.height)
+        image = qtk.qimage(_page_pixmap(page, pymupdf.Matrix(scale, scale), dark, clip=area))
         painter = QPainter(screen)
         painter.drawImage((screen.width() - image.width()) // 2, (screen.height() - image.height()) // 2, image)
         painter.end()

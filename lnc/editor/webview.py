@@ -103,8 +103,8 @@ img, svg, video { -webkit-user-drag: none !important; max-width: 100%% !importan
 .pagina-completa > svg { max-height: 100vh !important; }
 """
 # Ilustración a página completa (convert._full_page_block): empieza en una «página» de la vista (un alto de ventana
-# desde arriba) y la llena entera, como su página en el lector; las imágenes que cargan después la mueven: se recoloca
-# (sin ResizeObserver: cambiar el margen desde él avisaba de un bucle)
+# desde arriba) y la llena entera, como su página en el lector; las imágenes y letras que cargan después la mueven: se
+# recoloca, y MARK_JS la recoloca antes de ir (sin ResizeObserver: cambiar el margen desde él avisaba de un bucle)
 PAGE_JS = """
 (function () {
   function align() {
@@ -117,10 +117,11 @@ PAGE_JS = """
     });
   }
   if (!window.lncPages) {
-    window.lncPages = true;
+    window.lncPages = align;
     addEventListener('load', align);
     addEventListener('resize', align);
-    document.querySelectorAll('img').forEach(function (i) { if (!i.complete) i.addEventListener('load', align); });
+    if (document.fonts) document.fonts.ready.then(align);  // la letra incrustada llega tarde y alarga el texto
+    document.querySelectorAll('img, image').forEach(function (i) { if (!i.complete) i.addEventListener('load', align); });
   }
   align();
   return true;
@@ -252,13 +253,18 @@ MARK_JS = FIND_JS + """
   }
   if (!b) return false;
   // Ilustración a página completa (PAGE_JS): su página entera a la vista y el recuadro en el dibujo; centrada, salía
-  // medio hueco de arriba con el recuadro como una raya
+  // medio hueco de arriba con el recuadro como una raya. Con alguna en el capítulo, la vista va por páginas, como el
+  // lector: centrar un párrafo dejaba media ilustración debajo
+  if (typeof window.lncPages === 'function') window.lncPages();
+  var paged = !!document.querySelector('.pagina-completa');
   var whole = b.classList && b.classList.contains('pagina-completa') ? b : null;
   if (whole) b = whole.querySelector('svg') || whole;
   b.style.outline = '2px solid ' + color; b.style.outlineOffset = whole ? '-2px' : '3px';
   window.lncMarked = b;
   if (whole)
     window.scrollTo(0, whole.getBoundingClientRect().top + window.scrollY + (parseFloat(whole.style.paddingTop) || 0));
+  else if (paged)
+    window.scrollTo(0, Math.floor((b.getBoundingClientRect().top + window.scrollY) / window.innerHeight) * window.innerHeight);
   else
     b.scrollIntoView({block: 'center'});
   return true;

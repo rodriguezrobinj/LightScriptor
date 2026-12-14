@@ -102,10 +102,10 @@ def match_key(text):
     return re.sub(r"\W+", "", text.translate(convert.PREVIEW_TABLE)).lower()
 
 
-def page_pixmap(page, matrix, dark=False):
-    """Pixmap de una página; dark: como el modo oscuro de los lectores, invierte el papel y el texto, no las
-    ilustraciones."""
-    pix = page.get_pixmap(matrix=matrix)
+def page_pixmap(page, matrix, dark=False, clip=None):
+    """Pixmap de una página (o de su parte clip); dark: como el modo oscuro de los lectores, invierte el papel y el
+    texto, no las ilustraciones."""
+    pix = page.get_pixmap(matrix=matrix, clip=clip)
     if dark:
         art = pymupdf.Pixmap(pix, 0)  # copia, sin alfa como pix (copy exige el mismo)
         pix.invert_irect()

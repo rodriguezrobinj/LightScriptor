@@ -50,6 +50,16 @@ def test_web_preview_full_page_illustration_fills_its_own_page():
         wait_for(lambda: js(view, "window.lncMarked ? 1 : 0") == 1)
         focus = json.loads(js(view, "JSON.stringify([Math.round(document.scrollingElement.scrollTop),"
                                     "window.lncMarked.tagName.toLowerCase()])") or "[]")
+        # el cursor en el párrafo de antes: su página, como el lector, no centrado con media ilustración debajo
+        view.mark("", "#ff8800", line=1)
+        wait_for(lambda: js(view, "window.lncMarked && window.lncMarked.tagName == 'P' ? 1 : 0") == 1)
+        before = js(view, "document.scrollingElement.scrollTop / innerHeight")
+        # la letra incrustada llega tarde y alarga el texto de antes: al ir a la ilustración se recoloca
+        js(view, "document.querySelector('p').style.paddingTop = '37px'")
+        view.mark("", "#ff8800", line=2)
+        wait_for(lambda: js(view, "window.lncMarked && window.lncMarked.tagName == 'svg' ? 1 : 0") == 1)
+        late = json.loads(js(view, "(function(){var s=window.lncMarked.getBoundingClientRect();"
+                                   "return JSON.stringify([s.top, scrollY / innerHeight]);})()") or "[]")
         view.close()
     top, height, page, width, wide = box
     # entera a la vista, sin el hueco de arriba, y el recuadro en el dibujo (no en el hueco: salía como una raya)
@@ -57,6 +67,8 @@ def test_web_preview_full_page_illustration_fills_its_own_page():
     off = top % page
     assert top > 0 and min(off, page - off) < 1 and abs(height - page) < 1, box  # en el borde de una página, entera
     assert abs(wide - width) < 1 and paged[0] >= 2, (box, paged)  # sin los márgenes del texto
+    assert abs(before - round(before)) < 0.01, before
+    assert abs(late[0]) <= 1 and abs(late[1] - round(late[1])) < 0.01, late
 
 
 def test_web_preview_paginates_with_the_whole_css():
