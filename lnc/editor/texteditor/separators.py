@@ -7,8 +7,8 @@ import unicodedata
 from dataclasses import dataclass, field
 
 import shiboken6
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QKeySequence, QPixmap, QShortcut, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -52,6 +52,8 @@ _WRAPPED_SEP = re.compile(
     r"^([\-–—_~*=+·•・/\\|─━═▬❖✦✧★☆◆◇●○■□♦♢※✿❀❄❦⁂#]{1,12})\s*(.{1,24}?)\s*\1$"
 )
 # Diálogo español normal: raya seguida de letra o signo de apertura
+DRAWN_TIP = ("Un adorno dibujado del original es siempre separador: su aspecto (el dibujo, un icono o el del estilo) "
+             "se elige en «Diseño → Separadores»")
 _DIALOGUE_START = re.compile(r"^[—–-]\s*[¿¡«\"“'‘A-Za-zÁÉÍÓÚÜÑáéíóúüñ]")
 _SENTENCE_END = (".", "?", "!", ":", ",", ";", "»", "”", '"')
 
@@ -72,6 +74,7 @@ class Occurrence:
     before: str = ""        # párrafo anterior para vista previa en contexto
     after: str = ""         # párrafo siguiente para vista previa en contexto
     centered: bool = False  # True si el párrafo va centrado
+    image: bytes = b""      # adorno dibujado (separador con imagen): sus bytes, para la vista previa
 
 
 @dataclass
@@ -81,6 +84,8 @@ class Variant:
     reason: str
     occurrences: list = field(default_factory=list)
     decision: str | None = None  # "separator" | "paragraph" | None (sin cambios en variantes mixtas)
+    label: str = ""              # nombre visible si no es el texto (adorno dibujado)
+    image: bytes = b""           # adorno dibujado: siempre separador, su aspecto se elige en «Diseño → Separadores»
 
     @property
     def sep_count(self):
@@ -187,6 +192,14 @@ def _snippet(text, limit=180):
     return clean if len(clean) <= limit else clean[:limit].rstrip() + "…"
 
 
+def _drawn_entry(blk, k, block_num):
+    """Entrada de un separador dibujado (un adorno con imagen): se agrupa por su dibujo y no cambia a párrafo."""
+    return {"eligible": True, "is_separator": True, "block_num": block_num, "source_k": k, "page": blk.page,
+            "raw_line": f"[Separador {k}]", "markup_body": "", "plain": "", "image": blk.image,
+            "key": "dibujo:" + convert.image_key(blk.image), "centered": True, "has_rich_ref": False,
+            "ctx": "[Adorno dibujado]"}
+
+
 def _section_items(ed, title, start, end):
     """Recorre una sección (hoja abierta o bloques del libro) y devuelve (entradas, separadores_de_imagen).
     Cada entrada es un dict con datos del bloque; los que no son convertibles van con eligible=False solo para contexto."""
@@ -217,7 +230,7 @@ def _section_items(ed, title, start, end):
                         blk = book.blocks[int(arg)]
                         if blk.image:
                             image_breaks += 1
-                            entries.append({"eligible": False, "ctx": "[Separador dibujado]"})
+                            entries.append(_drawn_entry(blk, int(arg), bnum))
                         else:
                             markup_body = convert.line_unescape(blk.html).strip() or "* * *"
                             plain = convert._plain(blk).strip() or "* * *"
@@ -276,7 +289,7 @@ def _section_items(ed, title, start, end):
                 entries.append({"eligible": False, "ctx": "———"})
             elif blk.image:
                 image_breaks += 1
-                entries.append({"eligible": False, "ctx": "[Separador dibujado]"})
+                entries.append(_drawn_entry(blk, k, None))
             else:
                 markup_body = convert.line_unescape(blk.html).strip() or "* * *"
                 plain = convert._plain(blk).strip() or "* * *"
@@ -353,6 +366,9 @@ def analyze_book(ed, extra_keys=()):
             if not item["eligible"] or not item["key"]:
                 continue
             key = item["key"]
+            if item.get("image"):
+                reasons.setdefault(key, "Adorno dibujado del original")
+                continue
             if item["is_separator"]:
                 reasons.setdefault(key, "Separador actual del libro")
                 continue
@@ -369,6 +385,7 @@ def analyze_book(ed, extra_keys=()):
 
     # Reunir TODAS las apariciones de cada clave seleccionada (también si una está como separador y otra como párrafo)
     grouped = {key: Variant(key=key, reason=why) for key, why in reasons.items()}
+    drawn = 0  # los adornos dibujados se nombran por orden de aparición: «Adorno dibujado 1», «2»…
     for title, section, entries in all_sections:
         for idx, item in enumerate(entries):
             if not item["eligible"] or item["key"] not in grouped:
@@ -377,11 +394,15 @@ def analyze_book(ed, extra_keys=()):
                 continue
             before = entries[idx - 1]["ctx"] if idx > 0 else ""
             after = entries[idx + 1]["ctx"] if idx + 1 < len(entries) else ""
-            grouped[item["key"]].occurrences.append(Occurrence(
+            var = grouped[item["key"]]
+            if item.get("image") and not var.image:
+                drawn += 1
+                var.image, var.label = item["image"], f"Adorno dibujado {drawn}"
+            var.occurrences.append(Occurrence(
                 section=section, chapter=title, block_num=item["block_num"], source_k=item["source_k"],
                 page=item["page"], is_separator=item["is_separator"], raw_line=item["raw_line"],
                 markup_body=item["markup_body"], plain=item["plain"], key=item["key"],
-                before=before, after=after, centered=item["centered"],
+                before=before, after=after, centered=item["centered"], image=item.get("image", b""),
             ))
 
     variants = [v for v in grouped.values() if v.occurrences]
@@ -710,7 +731,7 @@ def show(ed):
         else:
             text = "No se encontraron separadores de texto ni párrafos candidatos"
         if analysis["image_breaks"]:
-            text += f" · {convert.counted(analysis['image_breaks'], 'separador con imagen', 'separadores con imagen')} (no editables)"
+            text += f" · {convert.counted(analysis['image_breaks'], 'adorno dibujado', 'adornos dibujados')}"
         summary_lbl.setText(text)
 
         cur = analysis["cursor"]
@@ -761,7 +782,7 @@ def show(ed):
 
     def set_decision(var, decision):
         """Fija la decisión de var ('separator' | 'paragraph') y refresca tabla, detalle y vista previa."""
-        if var is None or decision not in ("separator", "paragraph"):
+        if var is None or decision not in ("separator", "paragraph") or (var.image and decision == "paragraph"):
             return
         var.decision = decision
         if var in state["visible"]:
@@ -787,15 +808,16 @@ def show(ed):
         var = state["selected"]
         has = var is not None
         sep_btn.setEnabled(has)
-        para_btn.setEnabled(has)
+        para_btn.setEnabled(has and not var.image)
+        para_btn.setToolTip(DRAWN_TIP if has and var.image else "Tratar todas las apariciones de esta variante como párrafo normal")
         sep_btn.setChecked(has and var.decision == "separator")
         para_btn.setChecked(has and var.decision == "paragraph")
         if not has:
             detail_title.setText("Sin variante seleccionada")
             detail_meta.setText("Usa «+ Párrafo del cursor» si quieres convertir un párrafo concreto del texto.")
             return
-        detail_title.setText(_snippet(var.key, 60))
-        detail_title.setToolTip(var.key)
+        detail_title.setText(var.label or _snippet(var.key, 60))
+        detail_title.setToolTip(var.label or var.key)
         parts = [var.reason]
         if var.current_role == "mixed":
             parts.append(f"actualmente {convert.counted(var.sep_count, 'separador', 'separadores')} y "
@@ -823,6 +845,14 @@ def show(ed):
                            if sep_choice == "Según el estilo" else sep_choice)
             preview_caption.setText(f"Vista previa como separador (estilo actual: «{shown_style}»)")
             center_html = _preview_separator_html(ed, occ)
+            if occ.image and sep_choice in ("Imagen del original", "Icono del original", convert.ORIGINAL):
+                # el dibujo tal cual: así sale en el EPUB con esta opción
+                preview.document().addResource(QTextDocument.ResourceType.ImageResource, QUrl("lnc:dibujo"),
+                                               QImage.fromData(occ.image))
+                center_html = '<p class="sep"><img src="lnc:dibujo" height="28"/></p>'
+            elif occ.image:
+                preview_caption.setText(f"Vista previa: el adorno dibujado sale como «{shown_style}» con el "
+                                        "separador elegido (Diseño → Separadores)")
         else:
             preview_caption.setText("Vista previa como párrafo normal")
             center_html = f'<p class="para">{html.escape(occ.plain)}</p>'
@@ -842,7 +872,7 @@ def show(ed):
         picked = 0
         if var is not None:
             for n, occ in enumerate(var.occurrences):
-                role = "Separador" if occ.is_separator else "Párrafo"
+                role = "Adorno dibujado" if occ.image else "Separador" if occ.is_separator else "Párrafo"
                 ctx = _snippet(occ.before or occ.after, 55)
                 tail = f" · «{ctx}»" if ctx else ""
                 item = QListWidgetItem(f"{occ.chapter} · pág. {occ.page} · {role}{tail}")
@@ -868,8 +898,10 @@ def show(ed):
         for r, var in enumerate(rows):
             if keep_key is not None and var.key == keep_key:
                 picked_row = r
-            it_text = QTableWidgetItem(_snippet(var.key, 48))
-            it_text.setToolTip(f"{var.key}\n{var.reason}")
+            it_text = QTableWidgetItem(var.label or _snippet(var.key, 48))
+            it_text.setToolTip(f"{var.label or var.key}\n{var.reason}")
+            if var.image:
+                it_text.setIcon(QIcon(QPixmap.fromImage(QImage.fromData(var.image))))
             it_role = QTableWidgetItem(role_label(var.current_role))
             it_role.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             if var.current_role == "separator":
@@ -896,6 +928,9 @@ def show(ed):
                 btn.setStyleSheet("padding: 2px 8px; font-size: 8.5pt;")
             b_sep.setChecked(var.decision == "separator")
             b_para.setChecked(var.decision == "paragraph")
+            if var.image:
+                b_para.setEnabled(False)
+                b_para.setToolTip(DRAWN_TIP)
             b_sep.clicked.connect(lambda _=False, v=var: set_decision(v, "separator"))
             b_para.clicked.connect(lambda _=False, v=var: set_decision(v, "paragraph"))
             box = QHBoxLayout(cell)

@@ -105,7 +105,8 @@ def test_separator_candidate_heuristics():
 
 
 def test_separator_analyzer_groups_variants_and_skips_non_candidates():
-    """Agrupa variantes en capítulos abiertos y sin abrir, ignorando recuadros, tablas, <hr/> y separadores de imagen."""
+    """Agrupa variantes en capítulos abiertos y sin abrir, ignorando recuadros, tablas y <hr/>; los separadores
+    dibujados salen por su dibujo, fijos como separador."""
     B = convert.Block
     blocks = [
         B("heading", 1, "Capítulo 1"),
@@ -117,7 +118,7 @@ def test_separator_analyzer_groups_variants_and_skips_non_candidates():
         B("p", 1, "— — —"),  # tras una tabla: prueba que las celdas no desplazan el bloque destino
         B("p", 1, "==========", align="frame:juego"),  # raya dentro de recuadro: no debe salir
         B("break", 1, "", tag="hr"),  # raya HTML: no es separador de escena
-        B("break", 1, "", image=JPEG),  # separador dibujado con imagen: no editable como texto
+        B("break", 1, "", image=JPEG),  # separador dibujado: sale en la lista, pero no pasa a párrafo
         B("p", 1, "—…"),  # diálogo silencioso: no debe salir
         B("p", 1, "Cambio", align="center"),  # línea corta centrada repetida en cap 2
         B("break", 1, "* * *"),
@@ -135,6 +136,8 @@ def test_separator_analyzer_groups_variants_and_skips_non_candidates():
         info = separators.analyze_book(ed)
         by_key = {v.key: v for v in info["variants"]}
         assert info["image_breaks"] == 1, info
+        drawn = by_key.pop("dibujo:" + convert.image_key(JPEG))  # el adorno dibujado sale, fijo como separador
+        assert drawn.label == "Adorno dibujado 1" and drawn.current_role == "separator" and drawn.image == JPEG
         assert set(by_key) == {"— — —", "* * *", "○○○", "Cambio"}, set(by_key)
 
         assert by_key["— — —"].current_role == "paragraph" and len(by_key["— — —"].occurrences) == 3
@@ -374,3 +377,33 @@ def test_separator_conversion_in_faithful_epub():
         assert "<p>* * *</p>" in xhtml, xhtml
     finally:
         window.close()
+
+
+def test_separator_dialog_lists_drawn_ornaments_as_fixed_separators():
+    """Un libro cuyos separadores son adornos dibujados (Nageki): «Analizar…» los lista agrupados por su dibujo, con
+    su número de apariciones, siempre como separador («Párrafo» desactivado) y sin cambios que aplicar."""
+    B = convert.Block
+    blocks = [B("heading", 1, "Capítulo 1"), B("p", 1, "Escena uno."), B("break", 1, "", image=JPEG),
+              B("p", 1, "Escena dos."), B("heading", 2, "Capítulo 2"), B("p", 2, "Otra."),
+              B("break", 2, "", image=JPEG), B("p", 2, "Fin.")]
+    _, window, ed = editor_on(blocks, [0, 4])
+    seen = {}
+    try:
+        def look():
+            parts = ed.separators_window.parts
+            [drawn] = parts["analysis"]["variants"]
+            table = parts["table"]
+            seen.update(label=table.item(0, 0).text(), count=table.item(0, 2).text(),
+                        para=parts["para_btn"].isEnabled(), summary=parts["summary"].text())
+            parts["set_decision"](drawn, "paragraph")  # no se deja: sigue siendo separador
+            seen.update(decision=drawn.decision, ok=parts["ok"].isEnabled(), preview=parts["preview"].toPlainText())
+            parts["cancel"].click()
+
+        QTimer.singleShot(0, look)
+        ed.separators_btn.click()
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert seen["label"] == "Adorno dibujado 1" and seen["count"] == "2", seen
+    assert not seen["para"] and seen["decision"] == "separator" and not seen["ok"], seen
+    assert "no editables" not in seen["summary"] and "2 adornos dibujados" in seen["summary"], seen
