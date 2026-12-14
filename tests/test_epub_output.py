@@ -1252,6 +1252,11 @@ def test_epub_full_page_illustrations_get_their_own_page():
     convert.write_epub(book, chapters, stamped, full_page=True, stamp=True, preview=True)
     with zipfile.ZipFile(stamped) as z:
         assert "OEBPS/sec002-1.xhtml" not in z.namelist(), z.namelist()
+    # …pero la pestaña EPUB del editor la enseña igual: un bloque del tamaño de la vista, sellado con su bloque
+    view = epub_file(stamped, "OEBPS/sec002.xhtml")
+    whole = re.search(r'<div data-lnc="3" class="img pagina-completa" style="[^"]*100vh[^"]*">(.*?)</div>', view)
+    assert whole and 'viewBox="0 0 30 40"' in whole[1], view
+    assert 'data-lnc="6" class="img img-left"' in view, view  # la colocada a mano, como siempre
 
 
 def test_epub_title_styles_and_toc_styles_and_subtitles():

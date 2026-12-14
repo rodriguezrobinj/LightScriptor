@@ -23,6 +23,36 @@ from tests.helpers import (
 TMP = None
 
 
+def test_web_preview_full_page_illustration_fills_its_own_page():
+    """«Página completa» en la pestaña EPUB del editor (stamp): la ilustración empieza en una página de la vista y
+    la llena entera, aunque el párrafo de antes acabe a media página y tenga margen debajo."""
+    from lnc.qt import qtk
+    B = convert.Block
+    blocks = [B("heading", 1, "Capítulo 1"), B("p", 1, "Un párrafo que acaba a media página."),
+              B("image", 2, image=jpeg(30, 40)), B("p", 3, "Lo que sigue.")]
+    out = TMP / "pagina-completa-vista.epub"
+    convert.write_epub(convert.Book("Libro", "", jpeg(10, 10), blocks, [0]), [(0, "Capítulo 1")], out,
+                       full_page=True, stamp=True, preview=True, contents=False)
+    with with_chromium() as webview:
+        qtk.app()
+        view = webview.EpubView()
+        view.resize(300, 400)
+        view.show()
+        paged = []
+        view.paged.connect(paged.append)
+        view.show_file(out.read_bytes(), "OEBPS/sec001.xhtml", (180, 240))
+        assert wait_for(lambda: paged), "Chromium no cargó la sección"
+        box = json.loads(js(view, "(function(){var e=document.querySelector('.pagina-completa');"
+                                  "var r=e.getBoundingClientRect();var pad=parseFloat(e.style.paddingTop)||0;"
+                                  "return JSON.stringify([r.top+scrollY+pad, r.height-pad, innerHeight, innerWidth,"
+                                  "r.width]);})()") or "[]")
+        view.close()
+    top, height, page, width, wide = box
+    off = top % page
+    assert top > 0 and min(off, page - off) < 1 and abs(height - page) < 1, box  # en el borde de una página, entera
+    assert abs(wide - width) < 1 and paged[0] >= 2, (box, paged)  # sin los márgenes del texto
+
+
 def test_web_preview_paginates_with_the_whole_css():
     """Chromium dibuja la sección con todo el CSS del libro, también lo que la hoja del editor no sabe (p + p), con
     su fuente incrustada, seguida y con barra de desplazamiento (una página: lo que cabe en la vista); go() baja una

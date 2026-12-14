@@ -100,6 +100,31 @@ html { margin: 0 !important; padding: 0 !important; }
 body { box-sizing: border-box !important; margin: 0 !important; padding: %(pad_y)spx %(pad_x)spx !important; }
 img, svg, video { -webkit-user-drag: none !important; max-width: 100%% !important;
                   max-height: calc(100vh - %(pad_y2)spx) !important; object-fit: contain; }
+.pagina-completa > svg { max-height: 100vh !important; }
+"""
+# Ilustración a página completa (convert._full_page_block): empieza en una «página» de la vista (un alto de ventana
+# desde arriba) y la llena entera, como su página en el lector; las imágenes que cargan después la mueven: se recoloca
+# (sin ResizeObserver: cambiar el margen desde él avisaba de un bucle)
+PAGE_JS = """
+(function () {
+  function align() {
+    var h = window.innerHeight;
+    document.querySelectorAll('.pagina-completa').forEach(function (e) {
+      // relleno arriba y no margen: el margen se juntaba con el del párrafo de antes y quedaba corto
+      var top = e.getBoundingClientRect().top + window.scrollY;
+      var gap = (h - top % h) % h;
+      if (Math.abs(gap - (parseFloat(e.style.paddingTop) || 0)) > 0.5) e.style.paddingTop = gap + 'px';
+    });
+  }
+  if (!window.lncPages) {
+    window.lncPages = true;
+    addEventListener('load', align);
+    addEventListener('resize', align);
+    document.querySelectorAll('img').forEach(function (i) { if (!i.complete) i.addEventListener('load', align); });
+  }
+  align();
+  return true;
+})()
 """
 # Hoja web en modo oscuro: como DARK, sobre la hoja (recuadros, tablas diseñadas, resaltados y colores de texto intactos)
 SHEET_DARK = """
@@ -589,9 +614,9 @@ if AVAILABLE:
             self.page().runJavaScript(CLICK_JS, WORLD)
             self.page().runJavaScript(NOTE_JS, WORLD)
             script = ("(function(){var s=document.createElement('style');s.textContent=%s;"
-                      "(document.head||document.documentElement).appendChild(s);"
+                      "(document.head||document.documentElement).appendChild(s);%s;"
                       "return Math.max(1,Math.ceil(document.documentElement.scrollHeight/window.innerHeight));})()"
-                      % json.dumps(css))
+                      % (json.dumps(css), PAGE_JS.strip()))
             self.page().runJavaScript(script, WORLD, _alive(self, self._paged))
 
         def _paged(self, pages):
