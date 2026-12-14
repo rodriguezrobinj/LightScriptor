@@ -118,6 +118,12 @@ class DesignMixin:
               [self.design_contents_box, self.design_toc_style_box, self.design_toc_open_btn],
               [self.design_reading_box, self.design_toc_subtitles_box])
 
+        self.design_full_page_box = QCheckBox("Página completa")
+        self.design_full_page_box.setToolTip(
+            "Cada ilustración centrada va sola en su página, a pantalla completa y sin márgenes, como en el PDF")
+        self.design_full_page_box.toggled.connect(self.set_design_full_page)
+        group("Ilustraciones", [self.design_full_page_box])
+
     def _fill_design_separator_box(self):
         """Rellena el combo de separadores conservando un separador personalizado si el libro tiene uno."""
         current = convert.separator_choice(self.app.separator_var.get())
@@ -165,6 +171,8 @@ class DesignMixin:
             self.design_reading_box.setChecked(bool(app.reading_var.get()))
         with QSignalBlocker(self.design_toc_subtitles_box):
             self.design_toc_subtitles_box.setChecked(bool(app.toc_subtitles_var.get()))
+        with QSignalBlocker(self.design_full_page_box):
+            self.design_full_page_box.setChecked(bool(app.full_page_var.get()))
         with QSignalBlocker(self.design_toc_style_box):
             toc_style = app.toc_style_var.get()
             self.design_toc_style_box.setCurrentText(toc_style if toc_style in convert.TOC_STYLES else "Clásico")
@@ -273,6 +281,13 @@ class DesignMixin:
             return
         self.app.toc_subtitles_var.set(on)
         self._apply_design_change("Subtítulos incluidos en el índice" if on else "Solo capítulos en el índice")
+
+    def set_design_full_page(self, on):
+        on = bool(on)
+        if self.closed or bool(self.app.full_page_var.get()) == on:
+            return
+        self.app.full_page_var.set(on)
+        self._apply_design_change("Ilustraciones a página completa" if on else "Ilustraciones dentro del texto")
 
     def set_design_toc_style(self, style):
         if self.closed or not style or self.app.toc_style_var.get() == style:

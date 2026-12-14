@@ -34,6 +34,7 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "shrink_size": "Tamaño de las imágenes", "trim": "Recortar márgenes blancos",
                 "credits": "Página de título y créditos", "reading": "Minutos de lectura", "contents": "Índice",
                 "toc_style": "Estilo del índice", "toc_subtitles": "Subtítulos en el índice", "epub2": "EPUB 2",
+                "full_page": "Ilustraciones a página completa",
                 "horizontal": "Texto en horizontal",
                 "kepub": "Formato Kobo (KEPUB)", "hyphenate": "Partir palabras con guiones",
                 "indent_all": "Sangría en todos los párrafos",
