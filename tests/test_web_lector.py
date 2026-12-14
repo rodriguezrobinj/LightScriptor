@@ -296,3 +296,66 @@ def test_editor_epub_long_separator_stays_single_line_without_overflow():
     assert raw == "[1,1,1]", raw
     assert ov == [0] and btn_hidden, (ov, btn_hidden)
     assert ov_f == [0] and btn_hidden_f, (ov_f, btn_hidden_f)
+
+
+def test_editor_epub_paginated_flow_turns_whole_pages():
+    """«Paginado» en la pestaña EPUB: el capítulo en columnas de una pantalla, como un lector; ‹ › y la barra pasan
+    de página en página de lado, el párrafo marcado lleva a su página y la elección se recuerda."""
+    from lnc.ventana import app
+
+    body = '<section epub:type="chapter"><h1>Capítulo 1</h1>' + "".join(
+        f"<p>Párrafo {n} con bastante texto repetido para que el capítulo ocupe varias páginas del lector.</p>"
+        for n in range(1, 70)) + "</section>"
+    src = _epub_with_body("lector-paginado", body)
+    with with_chromium():
+        root, window = visible_window()
+        try:
+            window.pdf = src
+            window.show_book(convert.analyze(src))
+            k = next(c for c in window.book.candidates if window.book.blocks[c].title.startswith("Capítulo 1"))
+            window.tree.selection_set(str(k))
+            window.settings["editor_web"] = False
+            window.settings["editor_flow"] = "continuo"
+            ed = app.TextEditor(window, str(k), *window.section_bounds(k))
+            root.update()
+            ed.win.showNormal()
+            ed.win.resize(1366, 760)
+            ed.side_tabs.setCurrentIndex(1)
+            view = ed.side_web
+            assert wait_for(lambda: view.loads > 0 and view.pages > 1, 15), "EPUB no cargó"
+            labels = [ed.flow_combo.itemText(i) for i in range(ed.flow_combo.count())]
+            scrolled_pages = view.pages
+            loads = view.loads
+            ed.flow_combo.setCurrentIndex(ed.flow_combo.findData("paginado"))
+            assert wait_for(lambda: view.loads > loads and view.pages > 0, 15), "Paginado no recargó"
+            root.update()
+            columns = js(view, "getComputedStyle(document.documentElement).columnFill")
+            paged_pages = view.pages
+            wide = []
+            view.overflows(wide.append)  # el <body> partido en columnas no cuenta como más ancho que el lector
+            wait_for(lambda: wide, 5)
+            ed.step_page(1)
+            wait_for(lambda: js(view, "window.scrollX") > 0, 5)
+            second = [js(view, f"window.{name}") for name in ("scrollX", "innerWidth", "scrollY")]
+            bar_second = (view.bar.value(), view.bar.pageStep())
+            # el último párrafo: su página es la última, y marcarlo la trae entera
+            last = js(view, "window.lncPageOf(document.querySelectorAll('p')[document.querySelectorAll('p').length-1])")
+            line = js(view, "document.querySelectorAll('p')[document.querySelectorAll('p').length-1].getAttribute('data-lnc')")
+            view.mark("", "#ff0000", line=int(line))
+            wait_for(lambda: js(view, "Math.round(window.scrollX / window.innerWidth)") == last, 5)
+            marked = js(view, "Math.round(window.scrollX / window.innerWidth)")
+            saved = window.settings.get("editor_flow")
+            ed.win.done(0)
+            again = app.TextEditor(window, str(k), *window.section_bounds(k))
+            remembered = (again.flow_combo.currentData(), again.side_web.paginated)
+            again.win.done(0)
+        finally:
+            window.close()
+
+    assert labels == ["Continuo", "Paginado"], labels
+    assert columns == "auto" and paged_pages > 1, (columns, paged_pages, scrolled_pages)
+    assert wide == [0], wide
+    assert second[0] == second[1] and second[2] == 0, second  # una pantalla de lado, nada hacia abajo
+    assert bar_second[0] == bar_second[1], bar_second  # la barra cuenta la página como un alto de ventana
+    assert last == paged_pages - 1 and marked == last, (last, paged_pages, marked)
+    assert saved == "paginado" and remembered == ("paginado", True), (saved, remembered)

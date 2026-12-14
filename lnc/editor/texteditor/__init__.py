@@ -55,7 +55,7 @@ from . import assistant, css_panel, design, epub_device, frame_tools, frames, la
 from .assistant import ASSISTANT_ACTIONS, AssistantMixin
 from .css_panel import CSS_DEFAULT_WIDTH, CSS_MIN_WIDTH, CSS_PREVIEW_MS, CssPanelMixin
 from .design import DesignMixin
-from .epub_device import EPUB_DEVICES, EPUB_FREE, EpubDeviceMixin, _EpubStage
+from .epub_device import EPUB_DEVICES, EPUB_FLOWS, EPUB_FREE, EPUB_PAGED, EpubDeviceMixin, _EpubStage
 from .frame_tools import FrameToolsMixin
 from .history import (
     HISTORY_KEPT,

@@ -9,6 +9,8 @@ from lnc.ventana.pages import DEVICES
 EPUB_FREE = "Libre"
 # (etiqueta visible, clave en DEVICES o «Libre»): la prima doble se ve mejor que la comilla recta de DEVICES
 EPUB_DEVICES = [("Móvil", "Móvil"), ("E-reader 6″", 'E-reader 6"'), ("Tablet", "Tablet"), (EPUB_FREE, EPUB_FREE)]
+EPUB_PAGED = "paginado"
+EPUB_FLOWS = [("Continuo", "continuo"), ("Paginado", EPUB_PAGED)]  # (etiqueta, clave en settings['editor_flow'])
 
 
 class _EpubStage(QWidget):
@@ -78,6 +80,17 @@ class EpubDeviceMixin:
         self.app.settings["editor_device"] = key
         self.app.save_settings()
         self.fit_epub_box()
+        if self.web_shown():
+            self.draw_web()
+
+    def epub_flow_changed(self, index):
+        """Cambio de desplazamiento en la pestaña EPUB (continuo o paginado): se recuerda y se vuelve a dibujar."""
+        if self.flow_combo is None or index < 0:
+            return
+        key = self.flow_combo.itemData(index)
+        self.side_web.paginated = key == EPUB_PAGED
+        self.app.settings["editor_flow"] = key
+        self.app.save_settings()
         if self.web_shown():
             self.draw_web()
 
