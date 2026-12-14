@@ -608,7 +608,9 @@ class ChapterSessionMixin:
             prefix = convert.IMAGE_ALIGNS.get(img_align, "") if block.kind != "break" else ""
             return f"{prefix}[{'Separador' if block.kind == 'break' else 'Imagen'} {self.sheet.store_picture(block.image)}]"
         text = html.unescape(convert.TAGS.sub("", block.html)).strip()
-        return text if text and convert.SCENE_BREAK.fullmatch(text) else "* * *"
+        if not text:
+            return "* * *"
+        return text if convert.SCENE_BREAK.fullmatch(text) else f"{convert.BREAK}{text}"
 
     def cancel(self, _=None, asked=False):
         if self.web_on and not asked:  # lo último escrito en la web cuenta: se pregunta a la hoja antes

@@ -330,6 +330,17 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
         apart = toc_pages | columns.keys()  # índice y dos columnas: fuera de márgenes y sangría de diálogos
         profiles, indent_style = _document_profile(pages, body, inside_pages, apart)
         dialogue_left = dialogue_indent(pages, profiles, body, inside_pages, apart)
+        # Devidan 2: dos filas iguales de símbolos al margen izquierdo y a pocas líneas enmarcan una ficha de estado;
+        # un corte de escena va centrado o lejos del siguiente. Dos fichas seguidas comparten la fila del medio
+        flat = [(i, r) for i, rows in enumerate(pages) if i not in apart for r in rows]
+        borders = set()
+        for k, (i, r) in enumerate(flat):
+            if not r.text.strip() or not SCENE_BREAK.fullmatch(r.text) or abs(r.x0 - profiles[i].left) > 2:
+                continue
+            twin = next((t for j, t in flat[k + 1:k + 17] if t.text.strip() == r.text.strip()
+                         and abs(t.x0 - profiles[j].left) <= 2), None)
+            if twin is not None:
+                borders |= {id(r), id(twin)}
         digests, last_boxes = {}, []
         previous_table, table_tail, table_header = None, None, None
         for i, (page, rows) in enumerate(zip(doc, pages)):
@@ -523,7 +534,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                 figure = None
                 # Las líneas en blanco nunca son separador de escena, en ningún libro: en Maryoku 2 el aire de un
                 # subtítulo salía como ❖. Solo cuentan los símbolos y los adornos
-                if SCENE_BREAK.fullmatch(r.text):  # solo símbolos: separador aunque vaya en letra de título (Mitsuha 6)
+                if SCENE_BREAK.fullmatch(r.text) and id(r) not in borders:  # solo símbolos: separador aunque vaya en letra de título (Mitsuha 6)
                     blocks.append(Block("break", num, r.html, rect=_rect([r])))  # guarda el texto original ("☆", "* * *")
                     para = None
                 elif r.heading:

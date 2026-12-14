@@ -11,6 +11,7 @@ from .document import (
     align_format,
     block_look,
     frame_format,
+    is_scene_block,
     list_style,
     objects_of,
     unframe_format,
@@ -70,7 +71,7 @@ def _is_paintable(block):
     """True si el bloque admite copiar/pegar formato (texto o título; nunca vacío, objeto ni separador)."""
     bare = block.text().strip()
     return (bool(bare) and not objects_of(block)
-            and not convert.SCENE_BREAK.fullmatch(bare) and not convert.RULE_LINE.fullmatch(bare))
+            and not is_scene_block(block) and not convert.RULE_LINE.fullmatch(bare))
 
 
 class PainterMixin:

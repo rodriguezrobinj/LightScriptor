@@ -8,7 +8,17 @@ from lnc.qt import theme
 from lnc.qt.qtk import u16
 
 from .changes import Changes, group_changes, mark_changes, original_group, removed_pieces, settle, watch_groups
-from .document import _matches, block_lines, compared, deleted_paragraphs, format_spans, objects_of, plain_line, removed_text
+from .document import (
+    _matches,
+    block_lines,
+    compared,
+    deleted_paragraphs,
+    format_spans,
+    is_scene_block,
+    objects_of,
+    plain_line,
+    removed_text,
+)
 from .formats import BOOK_LOOK, FRAMED, FRAME_BORDER, FRAME_KIND, HEADING, LEVEL, MONO, NOTE, SIZES
 from .table_doc import GAME_BG, GAME_INK, cell_blocks, row_cells, row_start, table_of, table_options
 
@@ -176,7 +186,7 @@ class Look(QSyntaxHighlighter):
             f.setProperty(QTextFormat.Property.FontSizeAdjustment, 1 if subtitle else 2)
             f.setForeground(self.color("subheading" if subtitle else "heading"))  # el tamaño solo no los distinguía
             self.setFormat(0, at(len(text)), f)
-        elif text.strip() and convert.SCENE_BREAK.fullmatch(text.strip()):
+        elif is_scene_block(block):
             f = QTextCharFormat()
             f.setForeground(self.color("scene"))
             self.setFormat(0, at(len(text)), f)

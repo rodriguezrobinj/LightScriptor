@@ -76,9 +76,15 @@ class DesignMixin:
              ("Separadores del libro como icono", self.icon_separators),
              ("Icono propio desde una imagen…", self.own_icon_separator)])
 
+        self.separators_btn = tool(
+            "Analizar…",
+            "Analizar posibles separadores en todo el libro y decidir por cada variante si es separador o párrafo",
+            self.separators_dialog, glyph="scene", level=1)
+        self.separators_btn.setAccessibleName("Analizar separadores y párrafos")
+
         group("Separadores",
               [self.design_separator_box],
-              [self.break_btn])
+              [self.break_btn, self.separators_btn])
 
         # Grupo «Índice de contenido»: página Contenido, estilo visual, subtítulos, minutos y acceso directo
         self.design_toc_style_box = compact_combo(8)

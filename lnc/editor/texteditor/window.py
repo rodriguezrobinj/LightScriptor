@@ -441,6 +441,7 @@ class TextEditor(
         self.matches_popup, self.matches_window, self.saved_window = None, None, None
         self.changes_window, self.stats_window, self.file_view = None, None, None
         self.snippets_window, self.table_window, self.frame_window = None, None, None
+        self.separators_window = None
         self.plan_kept, self.toc_ignored = 0, False
         self.pages = {}  # (inicio, fin) -> {"doc", "look", "lines"} de cada sección visitada
         self.renamed = {}  # {bloque: título} renombrado en una hoja: las demás lo toman al abrirse (enter_titles)

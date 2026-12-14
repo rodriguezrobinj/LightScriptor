@@ -150,6 +150,7 @@ from .markup import (
     BORDER_SIDES,
     BOX_INLINE,
     BOX_KINDS,
+    BREAK,
     BULLETS,
     CELL_ALIGN,
     CELL_ALIGNS,
