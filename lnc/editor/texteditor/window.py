@@ -45,7 +45,7 @@ from .code_view import CodeViewMixin
 from .commands import CommandsMixin
 from .css_panel import CssPanelMixin
 from .design import DesignMixin
-from .epub_device import EPUB_DEVICES, EPUB_FREE, EpubDeviceMixin, _EpubStage
+from .epub_device import EPUB_DEVICES, EPUB_FLOWS, EPUB_FREE, EPUB_PAGED, EpubDeviceMixin, _EpubStage
 from .frame_tools import FrameToolsMixin
 from .language_tools import LanguageToolsMixin
 from .navigation_history import NavigationHistoryMixin
@@ -214,7 +214,7 @@ class TextEditor(
         self.side_tabs.addTab("Original")
         self.side_web = self.web = None
         self.epub_box = self.epub_stage = self.web_box = None
-        self.device_box = self.device_combo = self.overflow_btn = None
+        self.device_box = self.device_combo = self.flow_combo = self.overflow_btn = None
         self.epub_device = None
         from lnc.editor import webview
         has_web = webview.available()
@@ -269,8 +269,19 @@ class TextEditor(
             self.device_combo.setCurrentIndex(max(0, self.device_combo.findData(self.epub_device)))
             self.device_combo.setToolTip("Tamaño de lector simulado en la vista previa del EPUB")
             self.device_combo.currentIndexChanged.connect(self.epub_device_changed)
+            # Desplazamiento de la vista: seguido hacia abajo, o de página en página como un lector
+            self.flow_combo = QComboBox()
+            for label_text, key in EPUB_FLOWS:
+                self.flow_combo.addItem(label_text, key)
+            flow = app.settings.get("editor_flow")
+            self.flow_combo.setCurrentIndex(max(0, self.flow_combo.findData(flow)))
+            self.side_web.paginated = self.flow_combo.currentData() == EPUB_PAGED
+            self.flow_combo.setToolTip("Desplazamiento de la vista previa del EPUB: continuo, hacia abajo, o "
+                                       "paginado, de página en página como en un lector")
+            self.flow_combo.currentIndexChanged.connect(self.epub_flow_changed)
             self.device_box = QWidget()
-            self.device_box.setLayout(_row(_label("Lector:", "muted"), self.device_combo, spacing=theme.SPACE["tight"]))
+            self.device_box.setLayout(_row(_label("Lector:", "muted"), self.device_combo, self.flow_combo,
+                                           spacing=theme.SPACE["tight"]))
             self.device_box.hide()
             self.overflow_btn = _button("", self.goto_epub_overflow, "warn")
             self.overflow_btn.setFlat(True)

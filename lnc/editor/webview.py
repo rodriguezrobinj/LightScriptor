@@ -102,12 +102,62 @@ img, svg, video { -webkit-user-drag: none !important; max-width: 100%% !importan
                   max-height: calc(100vh - %(pad_y2)spx) !important; object-fit: contain; }
 .pagina-completa > svg { max-height: 100vh !important; }
 """
+# Paginado, como un lector: el capítulo en columnas de una pantalla de ancho, que se pasan de lado. Los márgenes de la
+# página, en el relleno del <html> (se repite en cada columna); la ilustración a página completa, en su columna
+PAGED = """
+html { box-sizing: border-box !important; height: 100vh !important; margin: 0 !important;
+       padding: %(pad_y)spx %(pad_x)spx !important; column-width: calc(100vw - %(pad_x2)spx) !important;
+       column-gap: %(pad_x2)spx !important; column-fill: auto !important; overflow: hidden !important; }
+body { margin: 0 !important; padding: 0 !important; }
+img, svg, video { -webkit-user-drag: none !important; max-width: 100%% !important; break-inside: avoid;
+                  max-height: calc(100vh - %(pad_y2)spx) !important; object-fit: contain; }
+.pagina-completa { break-before: column; break-after: column; height: calc(100vh - %(pad_y2)spx) !important;
+                   padding: 0 !important; }
+.pagina-completa > svg { max-height: 100%% !important; }
+"""
+# La posición de la vista, para la barra de Qt, ‹ › y «Página n de m»: paginada va de lado, pero se cuenta como si
+# fuera hacia abajo (una página = un alto de ventana), así lo de fuera no distingue un modo del otro. La rueda pasa
+# de página en página
+FLOW_JS = """
+(function (paged) {
+  window.lncPaged = paged;
+  function W() { return window.innerWidth || 1; }
+  function H() { return window.innerHeight || 1; }
+  window.lncTop = function () { return paged ? Math.round(window.scrollX / W()) * H() : window.scrollY; };
+  window.lncHeight = function () {
+    var e = document.documentElement;
+    return paged ? Math.max(1, Math.round(e.scrollWidth / W())) * H() : e.scrollHeight;
+  };
+  window.lncTo = function (v) {
+    if (paged) window.scrollTo(Math.max(0, Math.round(v / H())) * W(), 0); else window.scrollTo(0, v);
+  };
+  window.lncPageOf = function (el) {  // +1: el borde izquierdo de una columna cae justo en su página
+    var r = el.getBoundingClientRect();
+    return paged ? Math.floor((r.left + window.scrollX + 1) / W()) : Math.floor((r.top + window.scrollY) / H());
+  };
+  if (paged && !window.lncWheel) {
+    window.lncWheel = true;
+    var last = 0;
+    addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var d = e.deltaY || e.deltaX, now = Date.now();
+      if (!d || now - last < 250) return;  // un panel táctil manda muchos: uno por página
+      last = now;
+      window.lncTo(window.lncTop() + (d > 0 ? H() : -H()));
+    }, {passive: false});
+  }
+  return true;
+})(%s)
+"""
+# Ir a la posición v de la barra, también en la hoja web (sin FLOW_JS)
+SCROLL_TO = "(window.lncTo || function (v) { window.scrollTo(0, v); })"
 # Ilustración a página completa (convert._full_page_block): empieza en una «página» de la vista (un alto de ventana
 # desde arriba) y la llena entera, como su página en el lector; las imágenes y letras que cargan después la mueven: se
 # recoloca, y MARK_JS la recoloca antes de ir (sin ResizeObserver: cambiar el margen desde él avisaba de un bucle)
 PAGE_JS = """
 (function () {
   function align() {
+    if (window.lncPaged) return;  // en columnas, break-before ya la pone en su página
     var h = window.innerHeight;
     document.querySelectorAll('.pagina-completa').forEach(function (e) {
       // relleno arriba y no margen: el margen se juntaba con el del párrafo de antes y quedaba corto
@@ -142,9 +192,11 @@ SCROLL_JS = """
   if (window.lncScroll) return true;
   window.lncScroll = true;
   function report() {
-    console.log('lnc-scroll ' + Math.round(window.scrollY) + ' ' +
-                Math.round(document.documentElement.scrollHeight) + ' ' + window.innerHeight);
+    var top = window.lncTop ? window.lncTop() : window.scrollY;
+    var height = window.lncHeight ? window.lncHeight() : document.documentElement.scrollHeight;
+    console.log('lnc-scroll ' + Math.round(top) + ' ' + Math.round(height) + ' ' + window.innerHeight);
   }
+  window.lncReport = report;  // paginada, el alto del cuerpo no cambia al cargar: go() avisa
   addEventListener('scroll', report, {passive: true});
   addEventListener('resize', report);
   try { new ResizeObserver(report).observe(document.body || document.documentElement); } catch (e) {}
@@ -211,7 +263,9 @@ NOTE_JS = """
       'box-shadow:0 4px 16px rgba(0,0,0,0.35);border:1px solid ' + (dark ? '#555' : '#bbb') + ';' +
       'background:' + (dark ? '#222' : '#fff') + ';color:' + (dark ? '#ddd' : '#222') + ';';
     document.documentElement.appendChild(box);  // fuera del <body>: el modo oscuro no la vuelve transparente
-    var left = Math.max(8, Math.min(r.left - root.left - 20, document.documentElement.clientWidth - box.offsetWidth - 8));
+    var base = window.lncPaged ? Math.floor((r.left - root.left) / window.innerWidth) * window.innerWidth : 0;
+    var left = Math.max(base + 8, Math.min(r.left - root.left - 20,
+                                           base + document.documentElement.clientWidth - box.offsetWidth - 8));
     box.style.left = left + 'px';
     box.style.top = (r.bottom - root.top + 6) + 'px';
     var below = r.bottom + 6 + box.offsetHeight;
@@ -261,7 +315,9 @@ MARK_JS = FIND_JS + """
   if (whole) b = whole.querySelector('svg') || whole;
   b.style.outline = '2px solid ' + color; b.style.outlineOffset = whole ? '-2px' : '3px';
   window.lncMarked = b;
-  if (whole)
+  if (window.lncPaged)
+    window.lncTo(window.lncPageOf(whole || b) * window.innerHeight);
+  else if (whole)
     window.scrollTo(0, whole.getBoundingClientRect().top + window.scrollY + (parseFloat(whole.style.paddingTop) || 0));
   else if (paged)
     window.scrollTo(0, Math.floor((b.getBoundingClientRect().top + window.scrollY) / window.innerHeight) * window.innerHeight);
@@ -330,10 +386,16 @@ OVERFLOW_JS = """
   for (var i = 0; i < all.length; i++) {
     var e = all[i];
     var tag = (e.tagName || '').toUpperCase();
-    if (skip[tag] || (e.closest && e.closest('#lnc-note'))) continue;
+    // la ilustración a página completa llena el ancho a propósito (paginada, al cargar aún no está en su columna)
+    if (skip[tag] || (e.closest && e.closest('#lnc-note, .pagina-completa'))) continue;
     var r = e.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) continue;
-    var wide = r.right + sx > limit + 1;
+    // paginada, cada trozo contra su columna: un elemento partido entre páginas (el <body>) mide todas juntas
+    var parts = window.lncPaged ? e.getClientRects() : [r], wide = false;
+    for (var k = 0; k < parts.length; k++) {
+      var col = window.lncPaged ? Math.floor((parts[k].left + sx + 1) / window.innerWidth) * window.innerWidth : 0;
+      if (parts[k].right + sx - col > limit + 1) wide = true;
+    }
     if (!wide && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1) {
       var cs = getComputedStyle(e);
       var ov = cs.overflowX || cs.overflow || 'visible';
@@ -360,7 +422,8 @@ GOTO_OVERFLOW_JS = """
            || document.querySelector('[data-lnc-overflow="' + i + '"]')
            || document.querySelector('[data-lnc-overflow]');
   if (!el) return false;
-  el.scrollIntoView({block: 'center', inline: 'nearest'});
+  if (window.lncPaged) window.lncTo(window.lncPageOf(el) * window.innerHeight);
+  else el.scrollIntoView({block: 'center', inline: 'nearest'});
   return true;
 })(%s)
 """
@@ -486,7 +549,7 @@ if AVAILABLE:
             settings.setAttribute(QWebEngineSettings.WebAttribute.ShowScrollBars, False)  # la de Qt, fuera
             self.bar = QScrollBar(Qt.Orientation.Vertical)
             self.bar.setRange(0, 0)
-            self.bar.valueChanged.connect(lambda v: self.page().runJavaScript(f"window.scrollTo(0, {v})", WORLD))
+            self.bar.valueChanged.connect(lambda v: self.page().runJavaScript(f"{SCROLL_TO}({v})", WORLD))
             self.page().scrolled.connect(self._scrolled)
             self.page().note.connect(self._note)
             self.scale = 1.0  # el zoom de quien la mira (− y +), sobre el del tamaño del lector
@@ -494,6 +557,7 @@ if AVAILABLE:
             self.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # solo se mira: el teclado sigue en la lista
             self.page().setBackgroundColor(Qt.GlobalColor.white)
             self.size_, self.dark, self.page_, self.pages, self.target = (300, 400), False, 0, 0, None
+            self.paginated = False  # «Paginado»: columnas de lado, como un lector; si no, seguido hacia abajo
             self._want_end = False  # al cargar por el final (page < 0), reajustar si imágenes/fuentes crecen el alto
             self.loads = 0  # páginas ya cargadas y medidas: quien pasa de capítulo sabe cuándo ha llegado el nuevo
             # Lo que se ve de antes tapa la página mientras carga la nueva: sin el blanco de una web que recarga
@@ -568,7 +632,7 @@ if AVAILABLE:
             self.page_ = min(self.pages - 1, round(top / max(1, view)))
             if self._want_end and height > view and top < height - view:
                 self._want_end = False
-                self.page().runJavaScript("document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight;", WORLD)
+                self.page().runJavaScript(f"{SCROLL_TO}(1e9)", WORLD)
             self.moved.emit()
 
         def _note(self, href):
@@ -621,14 +685,16 @@ if AVAILABLE:
                 return
             w, h = self.size_ if self.size_ is not None else (max(self.width(), 1), max(self.height(), 1))
             pad_x, pad_y = round(w * 0.06), round(h * 0.04)
-            css = SCROLLED % {"pad_x": pad_x, "pad_y": pad_y, "pad_y2": pad_y * 2}
+            css = (PAGED if self.paginated else SCROLLED) % {"pad_x": pad_x, "pad_y": pad_y, "pad_x2": pad_x * 2,
+                                                              "pad_y2": pad_y * 2}
             css += DARK if self.dark else ""
+            self.page().runJavaScript(FLOW_JS % json.dumps(self.paginated), WORLD)
             self.page().runJavaScript(SCROLL_JS, WORLD)
             self.page().runJavaScript(CLICK_JS, WORLD)
             self.page().runJavaScript(NOTE_JS, WORLD)
             script = ("(function(){var s=document.createElement('style');s.textContent=%s;"
                       "(document.head||document.documentElement).appendChild(s);%s;"
-                      "return Math.max(1,Math.ceil(document.documentElement.scrollHeight/window.innerHeight));})()"
+                      "return Math.max(1,Math.ceil(window.lncHeight()/window.innerHeight));})()"
                       % (json.dumps(css), PAGE_JS.strip()))
             self.page().runJavaScript(script, WORLD, _alive(self, self._paged))
 
@@ -644,7 +710,8 @@ if AVAILABLE:
 
         def go(self, n):
             self.page_ = max(0, min(n, self.pages - 1))
-            self.page().runJavaScript(f"document.scrollingElement.scrollTop = {self.page_} * window.innerHeight;", WORLD,
+            self.page().runJavaScript(f"{SCROLL_TO}({self.page_} * window.innerHeight);"
+                                      "window.lncReport && window.lncReport();", WORLD,
                                       _alive(self, lambda _: self.unveil()))
 
         def step(self, delta):
@@ -656,7 +723,8 @@ if AVAILABLE:
             script = ("(function(t){var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);var n;"
                       "while((n=w.nextNode())){var i=n.data.indexOf(t);if(i>=0){var r=document.createRange();"
                       "r.setStart(n,i);r.setEnd(n,i+Math.min(t.length,n.data.length-i));var b=r.getBoundingClientRect();"
-                      "return Math.floor((b.top+document.scrollingElement.scrollTop)/window.innerHeight);}}return 0;})"
+                      "return window.lncPaged?Math.floor((b.left+window.scrollX+1)/window.innerWidth):"
+                      "Math.floor((b.top+document.scrollingElement.scrollTop)/window.innerHeight);}}return 0;})"
                       "(%s)" % json.dumps(text))
             self.page().runJavaScript(script, WORLD, _alive(self, lambda n: done(int(n or 0))))
 
