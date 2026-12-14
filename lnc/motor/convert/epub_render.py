@@ -597,6 +597,11 @@ def _fit_style(data, page):
     return f' style="width: {width * scale:.0f}px; height: {height * scale:.0f}px"'
 
 
+# Márgenes de página de MuPDF (2em a los lados, 3em arriba y abajo) con la letra de 11 de la vista previa
+# (preview.py): solo @page los quita, y valdría para todas las páginas. shortcut: con otra letra, medirlos de nuevo
+MUPDF_MARGINS = (22, 33)
+
+
 def _page_svg(src, data, alt):
     """(SVG que encaja la ilustración en lo que lo contiene sin deformarla, ancho, alto), o None si no se puede medir."""
     try:
@@ -626,8 +631,16 @@ def _full_page(src, data, alt, title, lang, epub2=False, kind=None, fit=None):
     """Página de una ilustración sola, a pantalla completa como una página del PDF: un SVG del tamaño de la imagen
     que el lector encaja sin márgenes, con el viewport de su página fija (EPUB 3). Con fit (la vista previa de MuPDF,
     que deja el SVG al 100 % pequeño en una esquina) o una imagen que no se puede medir, la <img> de siempre."""
-    drawn = None if fit else _page_svg(src, data, alt)
-    if not drawn:
+    drawn = _page_svg(src, data, alt)
+    if fit and drawn:  # MuPDF: de lado a lado y centrada en el alto que dejan sus márgenes de página
+        side, top = MUPDF_MARGINS
+        room = fit[1] - 2 * top
+        scale = min(fit[0] / drawn[1], room / drawn[2])
+        width, height = drawn[1] * scale, drawn[2] * scale
+        body = (f'<div class="img" style="margin: 0 -{side}px; padding-top: {(room - height) / 2:.0f}px">'
+                f'<img src="{src}" alt="{html.escape(alt)}" style="width: {width:.0f}px; height: {height:.0f}px"/></div>')
+        return _xhtml(title, body, lang, epub2, kind).replace("<body", '<body class="pagina"', 1)
+    if fit or not drawn:
         sized = _fit_style(data, fit) if fit else ""
         body = f'<div class="img"><img src="{src}" alt="{html.escape(alt)}"{sized}/></div>'
         return _xhtml(title, body, lang, epub2, kind)
