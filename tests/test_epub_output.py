@@ -1248,16 +1248,15 @@ def test_epub_full_page_illustrations_get_their_own_page():
     assert convert.check_epub(old) == [], convert.check_epub(old)
     assert "rendition:" not in epub_file(old, "OEBPS/content.opf")
 
-    # La vista previa de la ventana (MuPDF, fit): la página de la ilustración la lleva de lado a lado y centrada en
-    # el alto que dejan los márgenes de MuPDF; antes salía pequeña, como dentro del texto
+    # La vista previa de la ventana (MuPDF, fit) escribe la misma página fija que el libro: preview.device_image la
+    # encaja en la pantalla sin los márgenes de MuPDF (antes una <img> en una página del dispositivo, con ellos)
     shown = TMP / "pagina-completa-mupdf.epub"
     convert.write_epub(convert.Book("Prueba", "", jpeg(10, 10), [B("image", 1, image=jpeg(300, 400))], []), [],
                        shown, full_page=True, contents=False, fit=(360, 640), preview=True)
-    with pymupdf.open(shown) as doc:
-        doc.layout(width=360, height=640, fontsize=11)
-        [x0, y0, x1, y1] = next(info["bbox"] for n in range(doc.page_count) for info in doc[n].get_image_info()
-                                if info["width"] == 300)
-    assert x0 <= 1 and x1 >= 359 and abs((y0 + y1) / 2 - 320) <= 8, (x0, y0, x1, y1)
+    with zipfile.ZipFile(shown) as z:
+        pages = [z.read(n).decode() for n in z.namelist() if n.endswith(".xhtml")]
+    page = next(text for text in pages if 'viewBox="0 0 300 400"' in text)
+    assert "<img" not in page and 'name="viewport"' in page, page
 
     stamped = TMP / "pagina-completa-editor.epub"
     convert.write_epub(book, chapters, stamped, full_page=True, stamp=True, preview=True)

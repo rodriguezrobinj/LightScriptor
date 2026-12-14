@@ -433,6 +433,35 @@ def test_window_device_preview_and_dark_mode():
     assert light > 600 and dark < 150, (light, dark)
 
 
+def test_window_full_page_illustration_fills_the_device_preview():
+    """«Ilustraciones a página completa»: en la vista previa la ilustración salía con los márgenes de página de MuPDF
+    alrededor (papel blanco a los cuatro lados). Ahora llena la pantalla del lector, como en él: con la forma del
+    E-reader (3:4), de borde a borde, también en modo oscuro."""
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 300, 400), False)
+    pix.set_rect(pix.irect, (200, 30, 30))
+    picture = pix.tobytes("jpeg")
+    root, window = visible_window()
+    window.show_book(convert.Book("Libro", "", b"", [
+        convert.Block("heading", 1, "Cap 1"), convert.Block("p", 1, "Texto antes. " * 60),
+        convert.Block("image", 2, image=picture), convert.Block("p", 3, "Texto después. " * 60)], [0]))
+    window.full_page_var.set(True)
+    window.device_var.set('E-reader 6"')
+    window.update_preview()
+    corners = {}
+    for dark in (False, True):
+        window.dark_var.set(dark)
+        window.tree.selection_set("0")
+        root.update()
+        while window.epub_page < window.epub_pages - 1 and not window.epub_load(window.epub_page).get_image_info():
+            window.epub_step(1)
+        image = window.epub_view.image
+        corners[dark] = [image.pixelColor(x, y).getRgb()[:3] for x, y in
+                         ((3, 3), (image.width() - 4, 3), (3, image.height() - 4), (image.width() - 4, image.height() - 4))]
+    window.close()
+    for dark, colors in corners.items():
+        assert all(r > 150 and g < 90 for r, g, _ in colors), (dark, colors)  # rojo de la ilustración, no papel
+
+
 def test_window_dark_mode_keeps_illustrations():
     """Modo oscuro de las vistas previas (PDF y EPUB): invierte papel y texto, no las ilustraciones."""
     doc = pymupdf.open()
