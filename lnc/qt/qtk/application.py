@@ -292,7 +292,10 @@ def caption_event(window, kind, message):
         rect.left += side
         rect.right -= side
         rect.bottom -= foot
-        if window.isMaximized():  # maximizada, Windows la saca un borde de la pantalla también por arriba
+        # Maximizada, Windows la saca un borde de la pantalla también por arriba. Lo dice Windows (IsZoomed), no
+        # Qt: al arrastrarla desde maximizada, Qt aún la creía maximizada, quedaba un borde arriba fuera del área de
+        # la ventana y Windows dibujaba en él su barra con sus botones (la barra fantasma)
+        if user32.IsZoomed(msg.hWnd):
             rect.top += foot
         return True, 0
     if msg.message == 0x0084:  # WM_NCHITTEST
