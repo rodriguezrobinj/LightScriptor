@@ -102,6 +102,11 @@ def test_separator_candidate_heuristics():
     ]
     for text, centered in negatives:
         assert not separators.classify_candidate(text, centered), f"Falso positivo: {text!r}"
+    # «000…0!» no casa y no tarda: el patrón de «oOo» retrocedía exponencial (ReDoS, CodeQL)
+    import time
+    start = time.perf_counter()
+    assert not separators._CLASSIC_WORD_SEP.fullmatch("0" * 40 + "!")
+    assert time.perf_counter() - start < 0.5
 
 
 def test_separator_analyzer_groups_variants_and_skips_non_candidates():
