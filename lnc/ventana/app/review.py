@@ -309,7 +309,7 @@ def _replay(book, state, samples=None):
                     break
                 try:
                     if _stored_image(path):  # otra ruta (de red, de una revisión ajena) no se abre
-                        _swap_image(book, k, convert.load_cover(path))
+                        _swap_image(book, k, convert.load_picture(path))
                 except ValueError:
                     pass  # la imagen ya no está: se queda la del PDF, y el cambio se recuerda por si vuelve
                 done.append(["image", k, path])

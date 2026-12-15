@@ -23,7 +23,10 @@ from .epub_render import (
     TITLE_STYLES,
     TOC_STYLES,
     _accessibility,
-    indent_everywhere,
+    file_key,
+    merge_edits,
+    own_css,
+    indent_css,
     _chapter_heading,
     _fit_style,
     _kepub,
@@ -88,8 +91,10 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                progress=None, fit=None, whole_words=False, css_extra="", synopsis=False, title_image=None, logo="",
                endnotes=False, note_style="1", heading_font="", box_style="Sencillo", horizontal=True, preview=False,
                separator_icon="", stamp=False, indent_all=False, title_style="Según el estilo", toc_style="Clásico",
-               toc_subtitles=True, full_page=False):
+               toc_subtitles=True, full_page=False, before=()):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
+    before: los bloques del libro de antes de book, cuando book es un capítulo suelto (la vista del editor): sus
+    imágenes, anclas, notas y marcas de página siguen la numeración del libro entero, como en su EPUB.
     full_page: cada ilustración centrada va sola en su archivo, a pantalla completa (_full_page), y el
     capítulo sigue en otro (sec005-1.xhtml…); con stamp (la pestaña EPUB del editor, que dibuja un archivo) no se
     parte: la ilustración es un bloque del tamaño de la vista (_full_page_block).
@@ -110,10 +115,10 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     epub2: paquete EPUB 2 para lectores antiguos. reading: minutos de lectura en la página "Contenido".
     kepub: secciones en formato Kobo (_kepub); el archivo debe acabar en .kepub.epub.
     hyphenate: guiones blandos en los párrafos (_hyphenate), solo en libros en español.
-    indent_all: sangría en todos los párrafos, también tras un título o separador (indent_everywhere).
+    indent_all: sangría en todos los párrafos, también tras un título o separador; sin él, en ninguno (indent_css).
     whole_words: ninguna palabra se parte con guion al final de línea; la que no cabe pasa entera a la siguiente.
-    alts: {image_key: descripción} de las ilustraciones que describió el usuario; las demás, «Ilustración de
-    «capítulo»». Con los metadatos de accesibilidad (EPUB 3), el lector de pantalla las anuncia.
+    alts: {image_key: descripción} de las ilustraciones que describió el usuario; las demás van sin descripción
+    (alt=""): el lector de pantalla las salta como decorativas, en vez de leer un texto que no dice nada.
     Cada página del PDF deja una marca invisible (page-list): el lector puede mostrar su número.
     progress(hechos, total): avanza por sección e ilustración escritas (reducir las imágenes es lo lento).
     fit: (ancho, alto) de la página de la vista previa: cada ilustración lleva un tamaño que cabe en ella
@@ -132,7 +137,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         from lnc.motor import faithful
         if not epub2:
             return faithful.write_faithful(book, chapters, out_path, **{
-                k: v for k, v in locals().items() if k not in ("book", "chapters", "out_path", "faithful", "epub2")})
+                k: v for k, v in locals().items() if k not in ("book", "chapters", "out_path", "faithful", "epub2", "before")})
         book = faithful.flattened(book)
     rules = _rules(replacements)
     hyphenate = hyphenate and not whole_words and lang.split("-")[0].lower() == "es"
@@ -186,8 +191,9 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
             chapter_file.setdefault(title, f"sec{n:03d}.xhtml")
     subtitles = {}  # archivo de la sección -> [(archivo del ancla, ancla, título escapado)]: subentradas del índice
     more, fixed, trimmed = {}, set(), set()  # sección -> [(archivo, xhtml)] tras el suyo; páginas fijas; ya recortadas
-    pages, marked = [], set()  # [(archivo, página)] de la lista de páginas; páginas ya marcadas
-    noted = 0  # notas al pie escritas: numeración seguida en todo el libro, ids únicos
+    pages, marked = [], {b.page for b in before}  # [(archivo, página)] de la lista de páginas; páginas ya marcadas
+    noted = sum(len(NOTE.findall(b.html)) for b in before)  # notas al pie escritas: numeración seguida, ids únicos
+    first = len(before)  # n.º en el libro del primer bloque: el de los nombres de imágenes y anclas
     for n, (title, is_chapter, blocks) in enumerate(sections, 1):
         name = here = f"sec{n:03d}.xhtml"  # here: el archivo que se escribe; con full_page cambia tras cada ilustración
         kinds[name] = _section_kind(title, is_chapter)
@@ -200,7 +206,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         if n in drawn:  # el dibujo del PDF en lugar del texto; el nombre queda para el índice y los lectores de voz
             k, data = drawn[n]
             data = title_picture(data, title)  # traducido o corregido: el dibujo dice el título de ahora
-            src = f"img/t{k:05d}.{'png' if data[:4] == b'\x89PNG' else 'jpg'}"
+            src = f"img/t{k + first:05d}.{'png' if data[:4] == b'\x89PNG' else 'jpg'}"
             images[src] = data
             parts = [f'<h1 class="imagen" id="titulo"><img src="{src}" alt="{html.escape(title)}"/></h1>']
         if stamp and is_chapter:  # el título del capítulo es su primer bloque
@@ -282,10 +288,10 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                 parts.append(f'<{tag} class="lista" style="list-style-type: {listed[at]}">')
             own = len(parts)  # los elementos de este bloque, sin los de recuadro y lista que lo envuelven
             if b.kind == "image":
-                alt = (alts or {}).get(image_key(b.image)) or (f"Ilustración de «{title}»" if is_chapter else "Ilustración")
+                alt = (alts or {}).get(image_key(b.image)) or ""
                 for i, data in enumerate(_spread(b.image, b.layout) if b.layout else [b.image]):
                     ext = "png" if data[:4] == b"\x89PNG" else "jpg"  # PNG si trae transparencia
-                    src = f"img/b{k:05d}{'_' + str(i) if b.layout else ''}.{ext}"  # por bloque: una página puede tener varias
+                    src = f"img/b{k + first:05d}{'_' + str(i) if b.layout else ''}.{ext}"  # por bloque: una página puede tener varias
                     centered = b.align not in ("left", "right", "justify")
                     if full_page and stamp and centered:  # la pestaña EPUB del editor: un archivo, sin partir
                         images[src] = data
@@ -308,13 +314,13 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                     cls = f"img img-{b.align}" if b.align in ("left", "right", "justify") else "img"
                     parts.append(f'<div class="{cls}"><img src="{src}" alt="{html.escape(alt)}"{sized}/></div>')
             elif b.kind == "break" or k in breaks:
-                parts.append(_separator(b if b.kind == "break" else Block("break", b.page), k, style, separator, images,
+                parts.append(_separator(b if b.kind == "break" else Block("break", b.page), k + first, style, separator, images,
                                         separator_icon))
             elif b.kind == "heading":  # título que no es capítulo: subtítulo ("El lado de la bruja")
                 level = b.tag if b.tag in HEADING_TAGS - {"h1"} else "h2"  # «Título 3» del editor: <h3>
-                parts.append(f'{mark()}<{level} id="t{k}">{NOTE.sub(noteref, fix(b.html))}</{level}>')  # fuera: el título queda limpio
+                parts.append(f'{mark()}<{level} id="t{k + first}">{NOTE.sub(noteref, fix(b.html))}</{level}>')  # fuera: el título queda limpio
                 # en el índice, texto solo: <i> no vale en el <text> del NCX y la nota no es del título
-                subtitles.setdefault(name, []).append((here, f"t{k}", TAGS.sub("", NOTE.sub("", fix(b.html)))))
+                subtitles.setdefault(name, []).append((here, f"t{k + first}", TAGS.sub("", NOTE.sub("", fix(b.html)))))
             else:
                 if framed[at]:
                     bullet = _plain(b)[:1] in BULLETS  # un apartado nuevo del recuadro («◆ Equipment») se separa
@@ -392,7 +398,8 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     meta = _metadata(book, epub2)
     if not epub2:
         meta.append(f'<meta property="dcterms:modified">{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}</meta>')
-        meta += _accessibility(bool(images))
+        described = any(b.kind == "image" and image_key(b.image) in (alts or {}) for b in book.blocks)
+        meta += _accessibility(bool(images), described)
     nav_props, cover_props = ("", "") if epub2 else (' properties="nav"', ' properties="cover-image"')
     manifest = [] if epub2 else [f'<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml"{nav_props}/>']
     manifest += [  # EPUB 2 no tiene nav.xhtml: su índice es toc.ncx
@@ -414,8 +421,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     css = BASE_CSS + STYLES.get(style, STYLES["Clásico"])  # «Original» rehecho (EPUB 2): el clásico
     css += TITLE_STYLES.get(title_style, "")
     css += TOC_STYLES.get(toc_style, "")
-    if indent_all:
-        css = indent_everywhere(css)
+    css = indent_css(css, indent_all)  # sin sangría salvo «Sangría en todos los párrafos»
     if whole_words:  # el PDF maquetado por MuPDF partía «mu-jer», «cue-ro» con hyphens: auto
         css += "p { -webkit-hyphens: none; hyphens: none; }\n"
     if font in FONTS:
@@ -436,8 +442,25 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                 'h1, h1 span, h2 { font-family: "Titulos", serif; font-weight: normal; }\n')
     css += BOX_STYLES.get(box_style, "")
     css += css_extra
-    # El CSS propio del editor, detrás: gana sobre el de la app y Estilo, Letra y Perfil siguen cambiándolo
-    css += (book.css_overrides or {}).get("OEBPS/style.css", "")
+    # El CSS propio del editor, detrás: gana sobre el de la app y Estilo, Letra y Perfil siguen cambiándolo; una hoja
+    # completa (con las reglas de la app tocadas o quitadas) la sustituye entera
+    css = own_css(css, (book.css_overrides or {}).get("OEBPS/style.css", ""))
+    own = book.css_overrides or {}
+
+    def mine(name, text):
+        """Un archivo editado a mano en el explorador del editor (la portada, una página de ilustración). Si la app
+        escribe ahora otra cosa en ese nombre que cuando se editó (own[name + "#base"]), lo editado se lleva a lo
+        nuevo (merge_edits); si ya no casa (otro capítulo o ilustración), va el de la app."""
+        if name == "OEBPS/style.css" or name not in own:
+            return text
+        base = own.get(name + "#base")
+        if base is None or base == text:
+            return own[name]
+        if re.fullmatch(r"[0-9a-f]{16}", base):  # revisión de antes: solo su huella
+            return own[name] if base == file_key(text.encode("utf-8")) else text
+        merged = merge_edits(base.split("\n"), own[name].split("\n"), text.split("\n"))
+        return text if merged is None else "\n".join(merged)
+
     manifest += [f'<item id="f{k}" href="{src}" media-type="application/vnd.ms-opentype"/>' for k, src in enumerate(fonts)]
     # Orden de la referencia (Sigil): portada, sinopsis, láminas, página de título, logo, índice, lectura, notas
     front = [next(iter(files))] if sections and sections[0][0] == "Ilustraciones" else []
@@ -574,19 +597,20 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED if preview else zipfile.ZIP_DEFLATED) as z:
             z.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
             z.writestr("META-INF/container.xml", CONTAINER)
-            z.writestr("OEBPS/content.opf", BAD_XML.sub("", opf))  # metadatos pegados con controles
+            z.writestr("OEBPS/content.opf", mine("OEBPS/content.opf", BAD_XML.sub("", opf)))  # controles pegados fuera
             if not epub2:  # en EPUB 2 el índice es toc.ncx
-                z.writestr("OEBPS/nav.xhtml", nav)
+                z.writestr("OEBPS/nav.xhtml", mine("OEBPS/nav.xhtml", nav))
             if contents:
-                z.writestr("OEBPS/contents.xhtml", contents_page)
+                z.writestr("OEBPS/contents.xhtml", mine("OEBPS/contents.xhtml", contents_page))
             for on, name, text in ((credits, "credits.xhtml", credits_page), (synopsis, "sinopsis.xhtml", synopsis_page),
                                    (logo_src, "logo.xhtml", logo_page), (endnotes, "notas.xhtml", notes_page)):
                 if on:
+                    text = mine(f"OEBPS/{name}", text)
                     z.writestr(f"OEBPS/{name}", _kepub(text) if kepub else text)
             z.writestr("META-INF/com.apple.ibooks.display-options.xml", APPLE_OPTIONS)
-            z.writestr("OEBPS/toc.ncx", BAD_XML.sub("", ncx))
+            z.writestr("OEBPS/toc.ncx", mine("OEBPS/toc.ncx", BAD_XML.sub("", ncx)))
             z.writestr("OEBPS/style.css", css)
-            z.writestr("OEBPS/cover.xhtml", cover)
+            z.writestr("OEBPS/cover.xhtml", mine("OEBPS/cover.xhtml", cover))
             cover_data = _shrink(book.cover, limit) if limit and book.cover else book.cover
             if cover_data[:4] == b"\x89PNG":  # ilustración con transparencia como portada: cover.jpg es JPEG
                 cover_data = _jpeg(_rgb(pymupdf.Pixmap(cover_data), alpha=False), 90)
@@ -595,6 +619,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
             if progress:
                 progress(done, total)
             for name, text in pieces.items():  # una página fija no tiene frases que contar: sin koboSpan
+                text = mine(f"OEBPS/{name}", text)
                 z.writestr(f"OEBPS/{name}", _kepub(text) if kepub and name not in fixed else text)
                 done += 1
                 if progress:

@@ -1,5 +1,6 @@
 """Cinta de herramientas y selector de capítulos."""
 
+import re
 import threading
 import time
 
@@ -366,8 +367,10 @@ class RibbonMixin:
             ("Quitar la lista", lambda: self.do("set_list", None))])
         self.justify_btn = tool("", "Justificar el párrafo: el texto llega a los dos márgenes", lambda: self.do("toggle_justify"),
                                 True, glyph="justify")
-        indent = tool("Sangría", "Con o sin sangría en la primera línea del párrafo", lambda: self.do("toggle_indent"),
-                      icon="indent")
+        # Marcado si el párrafo del cursor sale con sangría en el EPUB; «Sangría en todos» es del libro: en «Diseño»
+        self.indent_btn = tool("Sangría", "Pone o quita la sangría de la primera línea de los párrafos elegidos. "
+                               "Marcado: el párrafo del cursor la lleva", lambda: self.do("toggle_indent", *self.indent_rule()),
+                               True, icon="indent")
         group("Párrafo", [self.style, self.left_btn, self.center_btn, self.right_btn, self.justify_btn],
               [self.frame_btn, self.list_btn,
                tool("Unir", "Une el párrafo con el siguiente: arregla uno partido por un salto de página (Ctrl+J)",
@@ -388,19 +391,7 @@ class RibbonMixin:
             ("Espacio abajo", lambda: self.on_sheet(lambda: self.sheet.set_spacing(False, True))),
             ("Espacio arriba y abajo", lambda: self.on_sheet(lambda: self.sheet.set_spacing(True, True)))],
             icon="spacing")
-        # Del libro entero, no del párrafo: va al CSS del EPUB (indent_everywhere), la hoja no cambia
-        self.indent_all_box = QCheckBox("Sangría\nen todos")
-        self.indent_all_box.setToolTip(
-            "Sangría en la primera línea de todos los párrafos del libro, también del primero tras un título, "
-            "subtítulo, separador o ilustración (como piden las normas APA). Títulos, separadores, ilustraciones, "
-            "tablas, recuadros, notas y párrafos centrados no la llevan. Desmarcada, decide el estilo del libro")
-        self.indent_all_box.toggled.connect(self.set_indent_all)
-        indent_all = QVBoxLayout()
-        indent_all.setContentsMargins(theme.SPACE["gap"], 0, 0, 0)
-        indent_all.addStretch(1)
-        indent_all.addWidget(self.indent_all_box)
-        indent_all.addStretch(1)
-        group("Sangría y saltos", [indent, indent_all, spacing, tool("Salto de\nlínea", "Nueva línea dentro del mismo párrafo, como "
+        group("Sangría y saltos", [self.indent_btn, spacing, tool("Salto de\nlínea", "Nueva línea dentro del mismo párrafo, como "
                                                          "en una carta o un poema (Mayús+Intro)",
                                                          lambda: self.do("insert_line_break"), icon="newline",
                                                          short="Salto")])
@@ -744,9 +735,32 @@ class RibbonMixin:
         self.app.save_review()
         self._redraw_css_previews()
         self.app.update_preview()
+        self.apply_indent_rule()
+
+    def apply_indent_rule(self):
+        """La hoja dibuja la sangría con la regla del libro de ahora («Sangría en todos», estilo): sus capítulos
+        abiertos también."""
+        self.sheet.indent_rule = self.indent_rule()
+        for page in self.pages.values():
+            self.sheet.refresh_indents(page["doc"])
+        self.update_tools()
+
+    def indent_rule(self):
+        """(text-indent de un párrafo normal, ¿sin él tras un título?) con el CSS que llevará el libro: estilo,
+        «Sangría en todos» y lo escrito en la pestaña CSS (convert.paragraph_indent). Un EPUB de entrada, su CSS."""
+        book = self.app.book
+        if book.origin:
+            css = editor.formats.CSS
+            return (css.props("p", []).get("text-indent", "0") if css else "0"), False
+        app = self.app
+        css = convert.indent_css(convert.BASE_CSS + convert.STYLES.get(app.style_var.get(), convert.STYLES["Clásico"])
+                                 + convert.TITLE_STYLES.get(app.title_style_var.get(), "")
+                                 + convert.TOC_STYLES.get(app.toc_style_var.get(), ""), app.indent_all_var.get())
+        return convert.paragraph_indent(convert.own_css(css, (book.css_overrides or {}).get("OEBPS/style.css", "")))
 
     def sync_indent_all(self):
         """La casilla, con la opción del libro abierto; un EPUB de entrada conserva su CSS: no se puede usar."""
+        self.sheet.indent_rule = self.indent_rule()
         with QSignalBlocker(self.indent_all_box):
             self.indent_all_box.setChecked(bool(self.app.indent_all_var.get()))
         self.indent_all_box.setEnabled(not self.app.book.origin)
@@ -936,6 +950,7 @@ class RibbonMixin:
             self.center_btn.setChecked(align == "center")
             self.right_btn.setChecked(align == "right")
             self.justify_btn.setChecked(align == "justify")
+            self.indent_btn.setChecked(not re.fullmatch(r"(0(\.0+)?px)?", st.get("indent") or ""))  # computado: «24px»
             return
         f = self.sheet.currentCharFormat()
         self.bold_btn.setChecked(f.fontWeight() >= QFont.Weight.DemiBold)
@@ -954,3 +969,4 @@ class RibbonMixin:
         self.center_btn.setChecked(self.sheet.is_centered())
         self.right_btn.setChecked(self.sheet.is_right())
         self.frame_btn.setChecked(self.sheet.is_framed())
+        self.indent_btn.setChecked(self.sheet.has_indent(*self.indent_rule()))

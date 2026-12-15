@@ -1,4 +1,4 @@
-"""Panel acoplable no modal para editar hojas CSS con vista previa en vivo."""
+"""Ventana no modal para editar las hojas CSS del libro, enteras, con vista previa en vivo."""
 
 import os
 import traceback
@@ -6,30 +6,37 @@ import zipfile
 
 import shiboken6
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import QApplication, QFrame, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QSplitter, QVBoxLayout, QWidget
 
 from lnc.editor import editor
 from lnc.motor import convert
 from lnc.qt import theme
-from lnc.qt.qtk import button as _button, label as _label, messagebox, row as _row
+from lnc.qt.qtk import Dialog, button as _button, label as _label, messagebox, row as _row
 from lnc.util import sidefiles
 from lnc.util.sidefiles import file_size as _file_size
 
 
 CSS_VALIDATE_MS = 180
 CSS_PREVIEW_MS = 400
-CSS_DEFAULT_WIDTH = 420
-CSS_MIN_WIDTH = 260
 
 
 class CssPanelMixin:
-    """Edita archivos .css del libro en un panel acoplado con vista previa en vivo."""
+    """Edita archivos .css del libro en su ventana, como los demás archivos del explorador, con vista previa."""
 
     def css_panel_widget(self):
-        """Crea el contenedor acoplable de CSS (vacío y oculto hasta abrir un .css del explorador)."""
+        """Crea la ventana de CSS (vacía y oculta hasta abrir un .css del explorador): no modal, la hoja sigue
+        usable detrás. La ✕ y Esc preguntan si hay cambios sin guardar."""
         panel = self.css_panel = QFrame()
-        panel.setMinimumWidth(CSS_MIN_WIDTH)
+        win = self.css_window = Dialog(self.win)
+        win.setWindowTitle("Hoja de estilo")
+        win.resize(1150, 700)
+        win.on_reject = self.close_css_window
+        # los atajos de la ventana del editor no llegan a esta: Ir a la línea, también aquí
+        QShortcut(QKeySequence("Ctrl+G"), win, self.goto_position).setAutoRepeat(False)
+        holder = QVBoxLayout(win)
+        holder.setContentsMargins(0, 0, 0, 0)
+        holder.addWidget(panel)
         column = QVBoxLayout(panel)
         pad = theme.SPACE["pad"]
         gap = theme.SPACE["tight"]
@@ -59,6 +66,7 @@ class CssPanelMixin:
         self._css_errors = []
         self.css_panel.parts = {}
         self.css_panel.hide()
+        self.css_window.hide()
 
     def _clear_css_widgets(self):
         """Vacía los widgets internos al cerrar o cambiar de archivo: cerrado no deja botones ocultos en la ventana."""
@@ -77,13 +85,15 @@ class CssPanelMixin:
                         child.widget().setParent(None)
                         child.widget().deleteLater()
         self._css_code = None
-        self._css_reference = None
+        self._css_view = None
         self._css_header = None
         self._css_status = None
 
     def open_css_panel(self, path, data=None):
         """Abre path (.css) en el panel acoplado. Si ya hay otro .css con cambios sin guardar, pregunta antes."""
         if self._css_path == path and not self.css_panel.isHidden():
+            self.css_window.raise_()  # abierta detrás del editor: al frente
+            self.css_window.activateWindow()
             if self._css_code is not None and shiboken6.isValid(self._css_code):
                 self._css_code.setFocus()
             return True
@@ -109,9 +119,22 @@ class CssPanelMixin:
         overrides = self.app.book.css_overrides
         whole = data.decode("utf-8", "replace")
         size = _file_size(len(data))
-        # Un PDF: la app rehace su hoja con Estilo, Letra y Perfil; lo propio va detrás (write_epub) y gana
-        # sobre ella sin congelarla. Un EPUB de entrada: su hoja es suya, se sustituye entera
+        # Un PDF: la app rehace su hoja con Estilo, Letra y Perfil; lo que se añade al final va detrás (write_epub) y
+        # la sigue dejando cambiar; si se tocan o quitan sus reglas, el libro usa la hoja entera (convert.FULL_CSS).
+        # Un EPUB de entrada: su hoja es suya, se sustituye entera
         layered = not self.app.book.origin
+        if layered:
+            mine = overrides.get(path, "")
+            if mine.startswith(convert.FULL_CSS):
+                app_css = (self.app_file(path) or b"").decode("utf-8", "replace")
+                current_css = mine[len(convert.FULL_CSS):]
+            else:
+                app_css = whole[:len(whole) - len(mine)] if mine and whole.endswith(mine) else whole
+                current_css = app_css + mine
+            original_css = app_css
+        else:
+            original_css = whole
+            current_css = overrides.get(path, original_css)
         self._stop_css_timers()
         self._clear_css_widgets()
 
@@ -119,39 +142,36 @@ class CssPanelMixin:
         header = self._css_header = _label(f"{path} · {size}", "muted")
         header.setWordWrap(False)
         header.setToolTip(path)
-        close_btn = _button("✕", self.cancel_css_panel)
-        close_btn.setToolTip("Cerrar panel de CSS (descarta cambios sin guardar)")
-        column.addLayout(_row(header, 1, close_btn))
+        column.addLayout(_row(header, 1))
+        if layered:
+            hint = _label("Todo el CSS del libro. Lo que añades al final va detrás del de la app, que sigue cambiando "
+                          "con Estilo, Letra y Perfil; si cambias o quitas sus reglas, el libro usa esta hoja entera "
+                          "(«Restablecer» vuelve a la de la app).", "muted")
+            hint.setWordWrap(True)
+            column.addWidget(hint)
 
         code = editor.CssEdit(theme.code_colors(self.app.dark))
         self.bind_find_keys(code)
-        reference = None
-        if layered:
-            original_css, current_css = "", overrides.get(path, "")  # «Restablecer»: sin CSS propio
-            reference = editor.CssEdit(theme.code_colors(self.app.dark))
-            reference.setPlainText(whole[:len(whole) - len(current_css)] if current_css
-                                   and whole.endswith(current_css) else whole)
-            reference.setReadOnly(True)
-            halves = QSplitter(Qt.Orientation.Vertical)
-            for caption, widget in (("CSS de la app: cambia con Estilo, Letra y Perfil (solo lectura)", reference),
-                                    ("Tu CSS: va detrás del de la app y gana sobre él", code)):
-                half = QWidget()
-                half_col = QVBoxLayout(half)
-                half_col.setContentsMargins(0, 0, 0, 0)
-                half_col.addWidget(_label(caption, "muted"))
-                half_col.addWidget(widget, 1)
-                halves.addWidget(half)
-            column.addWidget(halves, 1)
-        else:
-            original_css = whole
-            current_css = overrides.get(path, original_css)
+        view = self._css_view = self.preview_view()
+        if view is None:
             column.addWidget(code, 1)
+        else:
+            halves = QSplitter(Qt.Orientation.Horizontal)
+            halves.addWidget(code)
+            box = QWidget()
+            box_row = QHBoxLayout(box)
+            box_row.setContentsMargins(0, 0, 0, 0)
+            box_row.addWidget(view, 1)
+            box_row.addWidget(view.bar)
+            halves.addWidget(box)
+            halves.setSizes([650, 450])
+            column.addWidget(halves, 1)
 
         status_btn = self._css_status = _button(f"{theme.ICONS['ok']} CSS válido", self._goto_css_error, "ok")
         status_btn.setFlat(True)
         fmt_btn = _button("Formatear", self.format_css_panel)
         reset_btn = _button("Restablecer", self.reset_css_panel)
-        reset_btn.setToolTip("Vacía tu CSS: queda solo el de la app" if layered
+        reset_btn.setToolTip("Vuelve al CSS de la app, sin tus cambios" if layered
                              else "Vuelve al CSS original del libro")
         save_btn = _button("Guardar", self.save_css_panel, "primary")
         cancel_btn = _button("Cancelar", self.cancel_css_panel)
@@ -170,7 +190,7 @@ class CssPanelMixin:
         self._css_had_override = path in overrides
         self._css_saved_override = overrides.get(path)
         self._css_code = code
-        self._css_reference = reference
+        self.css_window.setWindowTitle(path.rsplit("/", 1)[-1])
 
         self.css_panel.setProperty("path", path)
         self.css_panel.parts = {
@@ -180,59 +200,54 @@ class CssPanelMixin:
             "reset": reset_btn,
             "save": save_btn,
             "cancel": cancel_btn,
-            "close": close_btn,
             "check": self.check_css_panel,
             "preview": self.apply_css_preview,
-            "reference": reference,
+            "view": view,
             "header": header,
         }
         self.check_css_panel()
         self._show_css_panel()
+        self.show_css_preview()
         code.setFocus()
         self.sync_navigation_history()
         return True
 
     def _show_css_panel(self):
-        """Muestra el panel acoplado con el ancho guardado en ajustes."""
-        width = self.css_panel_width()
+        """Muestra la ventana de CSS delante del editor."""
         self.css_panel.show()
-        if not shiboken6.isValid(self.split):
-            return
-        sizes = self.split.sizes()
-        if len(sizes) != 5:
-            return
-        total = sum(sizes) or self.split.width()
-        if total <= 0:
-            return
-        left_fixed = sizes[0] + sizes[1]
-        avail = max(CSS_MIN_WIDTH, total - left_fixed)
-        # Reserva espacio para la hoja (mín. 360) y el panel lateral si caben
-        max_css = max(CSS_MIN_WIDTH, avail - 560) if avail > 560 + CSS_MIN_WIDTH else max(CSS_MIN_WIDTH, avail // 3)
-        css_w = min(width, max_css)
-        rest = max(0, avail - css_w)
-        left_w = max(360, rest // 2) if rest >= 560 else max(rest - rest // 3, min(360, rest))
-        side_w = max(0, rest - left_w)
-        self.split.setSizes([sizes[0], sizes[1], left_w, css_w, side_w])
+        self.css_window.show()
+        self.css_window.raise_()
+        self.css_window.activateWindow()
 
-    def css_panel_width(self):
-        """Ancho recordado del panel de CSS en settings['editor_css_width']."""
-        saved = self.app.settings.get("editor_css_width", CSS_DEFAULT_WIDTH)
+    def css_value(self, text):
+        """Lo que va a css_overrides con el CSS text de la ventana (None: nada propio). Un PDF: lo añadido al final
+        de la hoja de la app, o la hoja entera (convert.FULL_CSS) si se tocaron sus reglas."""
+        if text == self._css_original:
+            return None
+        if not self._css_layered:
+            return text
+        if text.startswith(self._css_original):
+            return text[len(self._css_original):]
+        return convert.FULL_CSS + text
+
+    def show_css_preview(self):
+        """La vista previa de la ventana de CSS: el archivo del capítulo abierto con el CSS que se escribe."""
+        view = self._css_view
+        if view is None or not shiboken6.isValid(view) or self._css_code is None:
+            return
+        book = self.app.book
+        start = self.current[0] if self.current else None
+        page = next((p for p, k in self.file_sections.items() if k == start), None) or next(
+            (p for p, k in sorted(self.file_sections.items(), key=lambda item: item[1]) if k >= 0), None)
+        if page is None:
+            return
         try:
-            width = int(saved)
-        except (TypeError, ValueError):
-            width = CSS_DEFAULT_WIDTH
-        return max(CSS_MIN_WIDTH, width)
-
-    def save_css_width(self):
-        """Guarda el ancho del panel de CSS al mover el divisor o cerrarlo."""
-        if self.closed or not hasattr(self, "css_panel") or not shiboken6.isValid(self.css_panel):
+            with open(book.origin or self.files_path, "rb") as f:
+                data = f.read()
+        except OSError:
             return
-        if self.css_panel.isHidden():
-            return
-        width = self.css_panel.width()
-        if width >= CSS_MIN_WIDTH and self.app.settings.get("editor_css_width") != width:
-            self.app.settings["editor_css_width"] = width
-            self.app.save_settings()
+        view.show_file(data, page, self.file_size_for_preview(), self.side_dark,
+                       override={self._css_path: self._css_code.toPlainText().encode("utf-8")}, keep=view.loads > 0)
 
     def _stop_css_timers(self):
         if hasattr(self, "_css_val_timer") and shiboken6.isValid(self._css_val_timer):
@@ -279,7 +294,7 @@ class CssPanelMixin:
         self.check_css_panel()
 
     def reset_css_panel(self):
-        """Vuelve al CSS original del libro (o vacía el CSS propio en un PDF)."""
+        """Vuelve al CSS original del libro (o al de la app en un PDF, sin lo propio)."""
         if self._css_code is None or not shiboken6.isValid(self._css_code):
             return
         if self._css_code.toPlainText() != self._css_original:
@@ -322,12 +337,14 @@ class CssPanelMixin:
         if text == self._css_applied:
             return False
         overrides = self.app.book.css_overrides
-        if text == self._css_original:
+        value = self.css_value(text)
+        if value is None:
             overrides.pop(self._css_path, None)
         else:
-            overrides[self._css_path] = text
+            overrides[self._css_path] = value
         self._css_applied = text
         self._redraw_css_previews()
+        self.show_css_preview()
         return True
 
     def _redraw_css_previews(self):
@@ -339,6 +356,7 @@ class CssPanelMixin:
         if self.web_shown():
             self.draw_web()
         self.reload_web_for_css()
+        self.apply_indent_rule()  # «p { text-indent: … }» escrito a mano: la hoja lo dibuja
 
     def save_css_panel(self):
         """Persiste el CSS editado en book.css_overrides, guarda la revisión y actualiza las vistas."""
@@ -355,10 +373,11 @@ class CssPanelMixin:
                 self._css_code.goto_line(errs[0][0])
                 return False
         overrides = self.app.book.css_overrides
-        if text == self._css_original:
+        value = self.css_value(text)
+        if value is None:
             overrides.pop(path, None)
         else:
-            overrides[path] = text
+            overrides[path] = value
         self._css_initial = text
         self._css_applied = text
         self._css_had_override = path in overrides
@@ -405,17 +424,24 @@ class CssPanelMixin:
         return True
 
     def _hide_css_panel(self):
-        self.save_css_width()
         self._stop_css_timers()
         self._css_path = None
         if hasattr(self, "css_panel") and shiboken6.isValid(self.css_panel):
             self.css_panel.hide()
+            self.css_window.hide()
             self._clear_css_widgets()
             self.sync_navigation_history()
             self.update_status()
 
+    def close_css_window(self):
+        """La ✕ o Esc de la ventana de CSS: pregunta si hay cambios sin guardar; si no, la cierra sin más."""
+        if self.css_panel_dirty():
+            self.confirm_close_css()
+        else:
+            self.cancel_css_panel()
+
     def confirm_close_css(self):
-        """Si el panel de CSS tiene cambios sin guardar, pregunta si guardarlos. False si el usuario cancela."""
+        """Si la ventana de CSS tiene cambios sin guardar, pregunta si guardarlos. False si el usuario cancela."""
         if not self.css_panel_dirty():
             return True
         name = self._css_path.rsplit("/", 1)[-1]
@@ -430,6 +456,6 @@ class CssPanelMixin:
     def recolor_css_panel(self, dark):
         """Actualiza los colores de sintaxis del panel de CSS al cambiar de tema."""
         colors = theme.code_colors(dark)
-        for widget in (getattr(self, "_css_code", None), getattr(self, "_css_reference", None)):
-            if widget is not None and shiboken6.isValid(widget):
-                widget.set_colors(colors)
+        widget = getattr(self, "_css_code", None)
+        if widget is not None and shiboken6.isValid(widget):
+            widget.set_colors(colors)

@@ -282,8 +282,8 @@ class CommandsMixin:
     def hidden_title_dialog(self):
         """«Título oculto…»: el nombre del capítulo nuevo (el del de ahora, para empezar) y va antes del cursor."""
         def run():
-            if not self.current or self.current[0] < 0:  # «Contenido», la lista de capítulos: solo se renombra
-                self.tell("El título oculto va en un capítulo del libro, no en «Contenido»")
+            if not self.current or self.current[0] < 0:  # «Portada» o «Contenido»: no son capítulos
+                self.tell("El título oculto va en un capítulo del libro, no en «Portada» ni en «Contenido»")
                 return
             row = next((s for s in self.sections if s[1:3] == self.current), None)
             name, ok = QInputDialog.getText(self.win, "Título oculto", "Nombre del capítulo en el índice (no se ve "

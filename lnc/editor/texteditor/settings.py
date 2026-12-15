@@ -13,6 +13,9 @@ STYLES = ["Normal", "Capítulo", "Subtítulo", "Título 3", "Título 4", "Cita"]
 
 FRONT = "Inicio del libro"                           # lo que va antes del primer capítulo, en el editor
 TOC_PAGE = "Contenido"  # en el editor, la página de títulos: cambiar uno renombra su capítulo (sección -1..-1)
+COVER_PAGE = "Portada"  # en el editor, la portada del libro, solo para ver (sección -2..-2)
+COVER = (-2, -2)
+CONTENTS = (-1, -1)
 CHAPTER_WIDTHS = (300, 180, 170, 140)  # botón de capítulo del editor en cada nivel de la cinta (fit_ribbon)
 GLYPH = 24                                           # px del glifo de un botón grande de la cinta, como en Word
 SMALL_GLYPH = 16                                     # px del glifo de un botón pequeño de la cinta

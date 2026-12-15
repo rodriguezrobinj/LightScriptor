@@ -409,12 +409,15 @@ def test_editor_goto_code_line_and_status_follow_html_and_css():
         with patch.object(qtk, "ask_line", return_value="2"):
             QTest.keyClick(css, Qt.Key.Key_G, Qt.KeyboardModifier.ControlModifier)
         assert css.textCursor().blockNumber() == 1 and ed.status.text() == "Línea 2, columna 1"
+        ed.win.activateWindow()  # el CSS va en su ventana: se vuelve a la del editor como con un clic
         ed.code.setFocus()
+        root.update()
         assert ed.status.text() == "Línea 3, columna 1"
         ed.toggle_code()
         assert "párrafo" in ed.status.text()
         ed.toggle_focus()
         ed.back_btn.click()
+        root.update()
         assert not ed.focused and ed.css_panel_focused()
         assert ed.status.text() == "Línea 1, columna 1"
     finally:
@@ -1121,7 +1124,9 @@ def test_window_editor_whole_removals_in_every_view():
     gone, _ = run(everything)
     assert sheet == {"OBJ": (["Tres cuatro."], "")}, sheet
     assert web == [[2, "Tres cuatro.", 2, ""]], web
-    assert code == {'<img src="ilustracion-3.jpg" alt=""/>': (["<p>Tres cuatro.</p>"], "")}, code
+    # la línea de la ilustración, como en el EPUB (en sub-líneas: solo lleva etiquetas)
+    assert code == {'<div class="img">\u2028      <img src="img/b00002.png" alt=""/>\u2028</div>':
+                    (["<p>Tres cuatro.</p>"], "")}, code
     assert retyped == {}, retyped
     assert late == code, late
     assert empty == {"Siete.": (["Cinco seis."], "")}, empty

@@ -123,13 +123,36 @@ FLOW_JS = """
   window.lncPaged = paged;
   function W() { return window.innerWidth || 1; }
   function H() { return window.innerHeight || 1; }
+  // Con columnas, el relleno derecho del <html> no cuenta para el desplazamiento: la última página no llegaba a su
+  // sitio y su ilustración salía corrida. Una marca al final de la última columna le da el ancho que falta; solo
+  // avanza (quitarla para medir recortaba el desplazamiento) y se quita al cambiar el tamaño, que repagina
+  function pages() {
+    var e = document.documentElement, end = document.getElementById('lnc-fin');
+    var n = Math.max(1, Math.round(e.scrollWidth / W()));
+    if (!end) {
+      end = document.createElement('div');
+      end.id = 'lnc-fin';
+      e.appendChild(end);
+    }
+    end.style.cssText = 'position:absolute;top:0;width:1px;height:1px;left:' + (n * W() - 1) + 'px';
+    return n;
+  }
+  if (paged && !window.lncFit) {
+    window.lncFit = true;
+    addEventListener('resize', function () {
+      var end = document.getElementById('lnc-fin');
+      if (end) end.remove();
+    });
+  }
   window.lncTop = function () { return paged ? Math.round(window.scrollX / W()) * H() : window.scrollY; };
   window.lncHeight = function () {
-    var e = document.documentElement;
-    return paged ? Math.max(1, Math.round(e.scrollWidth / W())) * H() : e.scrollHeight;
+    return paged ? pages() * H() : document.documentElement.scrollHeight;
   };
   window.lncTo = function (v) {
-    if (paged) window.scrollTo(Math.max(0, Math.round(v / H())) * W(), 0); else window.scrollTo(0, v);
+    if (paged) {
+      pages();
+      window.scrollTo(Math.max(0, Math.round(v / H())) * W(), 0);
+    } else window.scrollTo(0, v);
   };
   window.lncPageOf = function (el) {  // +1: el borde izquierdo de una columna cae justo en su página
     var r = el.getBoundingClientRect();
@@ -191,10 +214,28 @@ SCROLL_JS = """
 (function () {
   if (window.lncScroll) return true;
   window.lncScroll = true;
+  // La primera letra a la vista: [n.º de su nodo de texto, posición]. Con otro lector u otro desplazamiento, la
+  // página nueva vuelve a ella (PLACE_PAGE_JS) y no al principio del capítulo
+  function place() {
+    if (!document.body || !document.caretRangeFromPoint) return [-1, 0];
+    var W = window.innerWidth, H = window.innerHeight;
+    for (var y = 4; y < H; y += 12) for (var x = 1; x < 4; x++) {
+      var r = document.caretRangeFromPoint(W * x / 4, y), node = r && r.startContainer;
+      if (!node || node.nodeType !== 3 || !node.data.trim()) continue;
+      // en el margen de la página, el punto da la letra más cercana de cualquier columna: solo una a la vista
+      var b = r.getBoundingClientRect();
+      if (b.right <= 0 || b.left >= W || b.bottom <= 0 || b.top >= H) continue;
+      var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), n = 0;
+      while (w.nextNode()) { if (w.currentNode === node) return [n, r.startOffset]; n++; }
+    }
+    return [-1, 0];
+  }
   function report() {
     var top = window.lncTop ? window.lncTop() : window.scrollY;
     var height = window.lncHeight ? window.lncHeight() : document.documentElement.scrollHeight;
-    console.log('lnc-scroll ' + Math.round(top) + ' ' + Math.round(height) + ' ' + window.innerHeight);
+    var at = place();
+    console.log('lnc-scroll ' + Math.round(top) + ' ' + Math.round(height) + ' ' + window.innerHeight + ' ' +
+                at[0] + ' ' + at[1]);
   }
   window.lncReport = report;  // paginada, el alto del cuerpo no cambia al cargar: go() avisa
   addEventListener('scroll', report, {passive: true});
@@ -203,6 +244,20 @@ SCROLL_JS = """
   report();
   return true;
 })()
+"""
+# Página de la letra que recordó SCROLL_JS (place), o -1 si ya no está
+PLACE_PAGE_JS = """
+(function (n, off) {
+  var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), node = null;
+  for (var i = 0; i <= n && w.nextNode(); i++) node = w.currentNode;
+  if (!node || i <= n) return -1;
+  var r = document.createRange();
+  r.setStart(node, Math.min(off, node.data.length));
+  r.setEnd(node, Math.min(off + 1, node.data.length));
+  var b = r.getClientRects()[0] || r.getBoundingClientRect();
+  return window.lncPaged ? Math.floor((b.left + window.scrollX + 1) / window.innerWidth)
+                         : Math.floor((b.top + window.scrollY) / window.innerHeight);
+})(%s, %s)
 """
 # Clic en un párrafo de la vista del EPUB (solo se mira): su texto, para llevar ahí la hoja y las demás vistas
 CLICK_JS = """
@@ -293,7 +348,7 @@ window.lncFind = function (t, nth) {
 };
 """
 MARK_JS = FIND_JS + """
-(function (t, color, nth, img, line) {
+(function (t, color, nth, img, line, reveal) {
   if (!document.body) return false;  // a medio cargar: la marca llega con la página
   if (window.lncMarked) { window.lncMarked.style.outline = ''; window.lncMarked = null; }
   var b = null;
@@ -313,8 +368,11 @@ MARK_JS = FIND_JS + """
   var paged = !!document.querySelector('.pagina-completa');
   var whole = b.classList && b.classList.contains('pagina-completa') ? b : null;
   if (whole) b = whole.querySelector('svg') || whole;
-  b.style.outline = '2px solid ' + color; b.style.outlineOffset = whole ? '-2px' : '3px';
+  // la ilustración llena la página de borde a borde: el recuadro, bien dentro (a −2 px asomaba 1 px a las de al lado)
+  b.style.outline = '2px solid ' + color; b.style.outlineOffset = whole ? '-6px' : '3px';
   window.lncMarked = b;
+  if (!reveal)
+    return true;
   if (window.lncPaged)
     window.lncTo(window.lncPageOf(whole || b) * window.innerHeight);
   else if (whole)
@@ -324,7 +382,7 @@ MARK_JS = FIND_JS + """
   else
     b.scrollIntoView({block: 'center'});
   return true;
-})(%s, %s, %s, %s, %s)
+})(%s, %s, %s, %s, %s, %s)
 """
 # Cada párrafo de la vista del EPUB con el n.º de su párrafo en la hoja (data-lnc-b), buscado como en FIND_JS pero de
 # una vez: items [[n.º, letras, n.º de los que también las tienen, línea sellada o -1]]. Así lo escrito se pone al momento (PATCH_JS)
@@ -489,6 +547,7 @@ if AVAILABLE:
         lined = Signal(int)  # línea (data-lnc) del elemento pulsado, en una vista sellada (CLICK_JS)
         paint_due = Signal()  # la hoja web pide repintar marcas (con JavascriptEnabled=False, setTimeout no corre)
         sheet_event = Signal()  # la hoja web avisa al instante de selección, edición o petición (reduce el sondeo)
+        place = None  # (n.º de nodo de texto, posición) de la primera letra a la vista (SCROLL_JS)
 
         def acceptNavigationRequest(self, url, nav_type, is_main_frame):
             scheme = url.scheme().lower()
@@ -515,7 +574,8 @@ if AVAILABLE:
                 elif message.startswith("lnc-click "):
                     self.clicked.emit(message[len("lnc-click "):])
                 elif message.startswith("lnc-scroll "):
-                    top, height, view = (int(x) for x in message.split()[1:4])
+                    top, height, view, *place = (int(x) for x in message.split()[1:6])
+                    self.place = tuple(place) if len(place) == 2 and place[0] >= 0 else None
                     self.scrolled.emit(top, height, view)
                 elif (level == QWebEnginePage.JavaScriptConsoleMessageLevel.ErrorMessageLevel
                       and not message.startswith("Refused to")):  # lo que la CSP frena del libro: buscado, no un fallo
@@ -559,6 +619,9 @@ if AVAILABLE:
             self.size_, self.dark, self.page_, self.pages, self.target = (300, 400), False, 0, 0, None
             self.paginated = False  # «Paginado»: columnas de lado, como un lector; si no, seguido hacia abajo
             self._want_end = False  # al cargar por el final (page < 0), reajustar si imágenes/fuentes crecen el alto
+            self.restore = None  # la letra a la que vuelve la carga en curso (show_file con keep)
+            self.keeping = False  # avisando de una carga que volvió a su sitio: mark() no desplaza la vista
+            self.anchor = None  # (letra, página) a la que volvió la última carga con keep
             self.loads = 0  # páginas ya cargadas y medidas: quien pasa de capítulo sabe cuándo ha llegado el nuevo
             # Lo que se ve de antes tapa la página mientras carga la nueva: sin el blanco de una web que recarga
             self.cover = QLabel(self)
@@ -595,9 +658,15 @@ if AVAILABLE:
             """Quita lo tapado por hold() cuando Chromium ya dibujó la página nueva."""
             QTimer.singleShot(60, self.cover, self.cover.hide)
 
-        def show_file(self, data, path, size, dark=False, page=0, find=None, override=None):
+        def show_file(self, data, path, size, dark=False, page=0, find=None, override=None, keep=False):
             """Muestra path del EPUB data (bytes) como en un lector de size (None: tamaño libre del panel);
-            page: la página (-1: la última); find: un texto que buscar, y se va a su página. override: {ruta: bytes}."""
+            page: la página (-1: la última); find: un texto que buscar, y se va a su página. override: {ruta: bytes}.
+            keep: el mismo capítulo con otro lector o desplazamiento, en la página de la letra que se veía arriba."""
+            # La letra de la que se volvió la última vez, mientras se siga en esa página: la primera a la vista tras
+            # volver es otra de más arriba, y cada cambio de lector retrocedía hasta el principio del capítulo
+            anchor = self.anchor[0] if self.anchor and self.anchor[1] == self.page_ else self.page().place
+            self.restore = anchor if keep and self.loads else None
+            self.anchor = None
             self.hold()
             self.zip.load(data)
             for name, raw in (override or {}).items():
@@ -662,7 +731,7 @@ if AVAILABLE:
             letras) y lo trae a la vista; con image, la ilustración n.º image. text None quita el recuadro. En una
             vista sellada (convert._stamp) solo cuenta line, la línea del capítulo: -1 quita el recuadro."""
             self.page().runJavaScript(MARK_JS % (json.dumps(text), json.dumps(color), int(nth), int(image),
-                                                 int(line)), WORLD)
+                                                 int(line), json.dumps(not self.keeping)), WORLD)
 
         def overflows(self, done, color=None):
             """Busca y marca los elementos que se salen a lo ancho; done(cuántos)."""
@@ -705,8 +774,22 @@ if AVAILABLE:
                 self.find_page(self.target, lambda n: (self.go(n), self.paged.emit(self.pages)))
                 self.target = None
                 return
+            if self.restore:
+                place, self.restore = self.restore, None
+                self.page().runJavaScript(PLACE_PAGE_JS % place, WORLD, _alive(self, lambda n: self._kept(n, place)))
+                return
             self.go(self.pages - 1 if self.page_ < 0 else self.page_)
             self.paged.emit(self.pages)
+
+        def _kept(self, n, place):
+            """La página de la letra que se veía antes de rehacer la vista; quien marca el cursor no la mueve."""
+            self.go(int(n) if isinstance(n, (int, float)) and n >= 0 else 0)
+            self.anchor = (place, self.page_) if isinstance(n, (int, float)) and n >= 0 else None
+            self.keeping = True
+            try:
+                self.paged.emit(self.pages)
+            finally:
+                self.keeping = False
 
         def go(self, n):
             self.page_ = max(0, min(n, self.pages - 1))

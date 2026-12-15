@@ -1,5 +1,7 @@
 """Convenciones de XHTML, estilos, metadatos y marcado Kobo para escribir EPUB."""
 
+import difflib
+import hashlib
 import html
 import io
 import re
@@ -104,10 +106,23 @@ div.logo img { width: 54%; }
 AFTER_BREAK = next(rule for rule in BASE_CSS.splitlines(keepends=True) if rule.startswith("h1 + p,"))
 
 
+def indent_css(css, everywhere=False):
+    """Sangría de los párrafos del libro: sin ella en ninguno, lo de siempre, o en todos con «Sangría en todos los
+    párrafos» (como pide APA), también el primero tras un título, separador o ilustración. Centrados, recuadros,
+    notas y tablas llevan clase propia y siguen sin ella; un párrafo con text-indent en su style conserva el suyo."""
+    return css.replace(AFTER_BREAK, "") + f"p {{ text-indent: {'1.5em' if everywhere else '0'}; }}\n"
+
+
 def indent_everywhere(css):
-    """«Sangría en todos los párrafos» (como pide APA): también el primero tras un título, separador o ilustración,
-    y en el estilo Moderno. Centrados, recuadros, notas y tablas llevan clase propia y siguen sin ella."""
-    return css.replace(AFTER_BREAK, "") + "p { text-indent: 1.5em; }\n"
+    return indent_css(css, True)
+
+
+def paragraph_indent(css):
+    """(text-indent de un párrafo normal, ¿el primero tras un título va sin él?) según css: la última regla de «p»
+    que lo dice; así el editor dibuja también lo que se escriba a mano en el CSS del libro."""
+    values = re.findall(r"(?:^|[},])\s*p\s*\{[^}]*?text-indent:\s*([^;}\s]+)", css, re.M)
+    after = re.search(r"\bh1\s*\+\s*p\b[^{]*\{[^}]*text-indent:\s*0", css)
+    return (values[-1] if values else "0"), bool(after)
 
 
 # Lo que el editor escribe con clases propias (versalitas, recuadro, centrar, listas): un EPUB de entrada no trae sus
@@ -447,12 +462,58 @@ def _separator(block, index, style, choice, images, icon=""):
 
 
 
-def _accessibility(illustrated):
+# Marca de una hoja de estilo completa del editor: sustituye a la de la app (sin ella, lo propio va detrás)
+FULL_CSS = "/* LightScriptor: hoja completa */\n"
+
+
+def file_key(data):
+    """Huella de un archivo escrito por la app: un archivo editado a mano se usa solo sobre el mismo de entonces."""
+    return hashlib.sha1(data).hexdigest()[:16]
+
+
+def merge_edits(base, mine, theirs):
+    """theirs con lo cambiado de base a mine (texto o lista de líneas): un archivo editado a mano sobre lo que la app
+    escribía entonces, llevado a lo que escribe ahora. None si un cambio cae donde theirs ya no es como base."""
+    if mine == base:
+        return theirs
+    if theirs == base:
+        return mine
+    where = {}  # posición en base -> en theirs, de lo que sigue igual
+    for a, b, n in difflib.SequenceMatcher(None, base, theirs, autojunk=False).get_matching_blocks():
+        where.update((a + i, b + i) for i in range(n))
+    out, done = theirs[:0], 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, base, mine, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        if i2 > i1:  # lo cambiado de base sigue entero y seguido en theirs
+            if any(i not in where for i in range(i1, i2)) or where[i2 - 1] - where[i1] != i2 - 1 - i1:
+                return None
+            t1, t2 = where[i1], where[i2 - 1] + 1
+        else:  # algo nuevo entre base[i1 - 1] y base[i1]: va delante del segundo, o detrás del primero
+            right = where.get(i1) if i1 < len(base) else len(theirs)
+            left = where.get(i1 - 1) if i1 > 0 else -1
+            if right is None and left is None:
+                return None
+            t1 = t2 = right if right is not None else left + 1
+        if t1 < done:
+            return None
+        out += theirs[done:t1] + mine[j1:j2]
+        done = t2
+    return out + theirs[done:]
+
+
+def own_css(css, extra):
+    """La hoja de la app css con el CSS propio extra: detrás, o en su lugar si es una hoja completa (FULL_CSS)."""
+    return extra[len(FULL_CSS):] if extra.startswith(FULL_CSS) else css + extra
+
+
+def _accessibility(illustrated, described=False):
     """Metadatos de accesibilidad de EPUB 3 (schema.org): las tiendas los piden desde la Ley Europea de
-    Accesibilidad. Sin dcterms:conformsTo: nadie ha verificado el libro contra WCAG."""
-    features = ["tableOfContents", "readingOrder", "structuralNavigation"] + (["alternativeText"] if illustrated else [])
+    Accesibilidad. Sin dcterms:conformsTo: nadie ha verificado el libro contra WCAG. described: alguna ilustración
+    lleva descripción del usuario (si no, no se anuncia texto alternativo)."""
+    features = ["tableOfContents", "readingOrder", "structuralNavigation"] + (["alternativeText"] if described else [])
     summary = ("Texto que se adapta a la pantalla, con índice, capítulos navegables y un orden de lectura lógico. "
-               + ("Las ilustraciones llevan una descripción breve. " if illustrated else "")
+               + ("Las ilustraciones descritas llevan una descripción breve. " if described else "")
                + "Sin destellos, movimiento ni sonido.")
     return ([f'<meta property="schema:accessMode">{mode}</meta>' for mode in ["textual"] + ["visual"] * illustrated]
             + ['<meta property="schema:accessModeSufficient">textual</meta>']
@@ -608,7 +669,8 @@ def _page_svg(src, data, alt):
         return None
     return (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" '
             f'width="100%" height="100%" viewBox="0 0 {width} {height}" preserveAspectRatio="xMidYMid meet">'
-            f'<title>{html.escape(alt)}</title><image width="{width}" height="{height}" xlink:href="{src}"/></svg>',
+            + (f'<title>{html.escape(alt)}</title>' if alt else "")  # sin descripción: decorativa, sin título
+            + f'<image width="{width}" height="{height}" xlink:href="{src}"/></svg>',
             width, height)
 
 

@@ -26,7 +26,7 @@ from lnc.ventana.pages import (
 )
 from lnc.qt.theme import MARK_COLORS
 
-from .settings import WEB_TAB
+from .settings import CONTENTS, COVER, WEB_TAB
 from .web import websheet_text_file
 
 
@@ -222,53 +222,64 @@ class SidePanelMixin:
         self.side_zoom.blockSignals(False)
         self.zoom_label.setText(f"{zoom} %")
 
-    def draw_web(self, text=None):
+    def chapter_epub(self, text, out, stamp=True):
+        """El capítulo de la hoja con el texto text, escrito en out como irá al EPUB y sellado por líneas
+        (convert._stamp; sin stamp, en sus archivos como en el libro): (bytes del EPUB, ruta de su archivo de texto,
+        {ruta: bytes} que lo sustituye o None). Imágenes, notas y marcas de página, numeradas como en el libro."""
+        from lnc.editor import webview
+        book, (start, end) = self.app.book, self.current
+        draft = copy.copy(book)  # el libro con este capítulo como está en la hoja; el de la ventana no se toca
+        draft.blocks, draft.candidates = list(book.blocks), list(book.candidates)
+        convert.edit_section(draft, start, end, text, editor.objects.IMAGES, exact=True)
+        stop = end + len(draft.blocks) - len(book.blocks)
+        # Con un EPUB, también el archivo de sus notas (notas.xhtml): sin él, la vista previa quitaba el enlace de
+        # cada llamada y la nota emergente no salía
+        here = book.blocks[start].src[0] if book.origin and book.blocks[start].src else ""
+        wanted = {faithful._resolve(here, m[1]) for m in re.finditer(r'href="([^"#:]+)#', text)} - {here}
+        notes = [b for b in book.blocks if here and b.src and b.src[0] in wanted]
+        # solo las hojas de estilo propias: un archivo editado a mano es de otra sección (los nombres cambian aquí)
+        styles = {k: v for k, v in (book.css_overrides or {}).items() if k.lower().endswith(".css")}
+        part = convert.Book(book.title, "", book.cover, draft.blocks[start:stop] + notes, [], origin=book.origin,
+                            vertical=book.vertical, css_overrides=styles)
+        first = part.blocks[0] if part.blocks else None
+        chapters = [(0, self.app.tree.set(str(start), "title") if self.app.tree.exists(str(start))
+                     else convert._plain(first))] if first is not None and first.kind == "heading" else []
+        options = self.app.write_options([])
+        options.update(shrink=False, trim=False, epub2=False, credits=False, contents=False, synopsis=False,
+                       logo="", kepub=False, preview=True, stamp=stamp, before=draft.blocks[:start])
+        convert.write_epub(part, chapters, out, **options)
+        data = Path(out).read_bytes()
+        path, override = webview.section_path(data), None
+        # Un capítulo de varios archivos (portadilla de página fija y texto, como en los EPUB de Kadokawa): todos
+        # en una página, sobre el de texto, que trae su hoja de estilo
+        mine = {b.src[0] for b in part.blocks[:stop - start] if b.src}
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            _, _, items, order, _ = faithful.package(z)
+            spine = [items[i][0] for i in order if "html" in items[i][1] and items[i][0] in mine]
+            base = websheet_text_file(part.blocks[:stop - start])
+            if len(spine) > 1 and base in spine:
+                files = {name: z.read(name) for name in spine}
+                path, override = base, {base: webview.merge_files(files, spine, base)}
+        return data, path, override
+
+    def draw_web(self, text=None, keep=False):
         """El capítulo de la hoja escrito como irá al EPUB (con lo cambiado y sin guardar) y dibujado por Chromium en
         el tamaño del dispositivo de la ventana, en la página del párrafo del cursor. Con la hoja web, lo escrito en
-        ella (text). En «Contenido» dibuja la tabla de contenido del libro."""
+        ella (text). En «Contenido» dibuja la tabla de contenido del libro. keep: otro lector o desplazamiento, en la
+        parte del capítulo que se veía."""
         if self.closed or not self.web_shown() or not self.current:
             return
         if self.current[0] < 0:
-            self.draw_web_contents()
+            self.draw_web_contents(keep)
             return
         if self.web_on and text is None:
-            self.web.call("dump", done=lambda d: self.draw_web(self.web_text(d) or editor.dump(self.sheet.document())))
+            self.web.call("dump", done=lambda d: self.draw_web(self.web_text(d) or editor.dump(self.sheet.document()),
+                                                               keep))
             return
-        from lnc.editor import webview
-        book, (start, end) = self.app.book, self.current
         self.epub_drawn, self.epub_stale = self.sheet.all_lines(), False  # lo escrito después lo pone patch_epub
         text = "\n\n".join(line for lines in self.epub_drawn for line in lines) if text is None else text
-        draft = copy.copy(book)  # el libro con este capítulo como está en la hoja; el de la ventana no se toca
-        draft.blocks, draft.candidates = list(book.blocks), list(book.candidates)
         try:
-            convert.edit_section(draft, start, end, text, editor.objects.IMAGES, exact=True)
-            stop = end + len(draft.blocks) - len(book.blocks)
-            # Con un EPUB, también el archivo de sus notas (notas.xhtml): sin él, la vista previa quitaba el enlace de
-            # cada llamada y la nota emergente no salía
-            here = book.blocks[start].src[0] if book.origin and book.blocks[start].src else ""
-            wanted = {faithful._resolve(here, m[1]) for m in re.finditer(r'href="([^"#:]+)#', text)} - {here}
-            notes = [b for b in book.blocks if here and b.src and b.src[0] in wanted]
-            part = convert.Book(book.title, "", book.cover, draft.blocks[start:stop] + notes, [], origin=book.origin,
-                                vertical=book.vertical, css_overrides=dict(book.css_overrides or {}))
-            first = part.blocks[0] if part.blocks else None
-            chapters = [(0, self.app.tree.set(str(start), "title") if self.app.tree.exists(str(start))
-                         else convert._plain(first))] if first is not None and first.kind == "heading" else []
-            options = self.app.write_options([])
-            options.update(shrink=False, trim=False, epub2=False, credits=False, contents=False, synopsis=False,
-                           logo="", kepub=False, preview=True, stamp=True)
-            convert.write_epub(part, chapters, self.web_path, **options)
-            data = Path(self.web_path).read_bytes()
-            path, override = webview.section_path(data), None
-            # Un capítulo de varios archivos (portadilla de página fija y texto, como en los EPUB de Kadokawa): todos
-            # en una página, sobre el de texto, que trae su hoja de estilo
-            mine = {b.src[0] for b in part.blocks[:stop - start] if b.src}
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                _, _, items, order, _ = faithful.package(z)
-                spine = [items[i][0] for i in order if "html" in items[i][1] and items[i][0] in mine]
-                base = websheet_text_file(part.blocks[:stop - start])
-                if len(spine) > 1 and base in spine:
-                    files = {name: z.read(name) for name in spine}
-                    path, override = base, {base: webview.merge_files(files, spine, base)}
+            data, path, override = self.chapter_epub(text, self.web_path)
         except Exception:
             sidefiles.log_error(traceback.format_exc())
             self.page_label.setText("Sin vista del EPUB")
@@ -281,11 +292,33 @@ class SidePanelMixin:
             size = None
         with contextlib.suppress(KeyError, zipfile.BadZipFile):
             self.note_scripts((override or {}).get(path) or zipfile.ZipFile(io.BytesIO(data)).read(path))
-        self.side_web.show_file(data, path, size, self.side_dark, override=override)
+        self.side_web.show_file(data, path, size, self.side_dark, override=override, keep=keep)
 
-    def draw_web_contents(self):
-        """Pestaña EPUB en «Contenido»: dibuja contents.xhtml con los títulos actuales (renombrados incluidos) y las
+    def draw_web_contents(self, keep=False):
+        """Pestaña EPUB en «Portada» (cover.xhtml) o «Contenido»: dibuja contents.xhtml con los títulos actuales (renombrados incluidos) y las
         opciones de índice del libro (estilo, minutos de lectura y subtítulos)."""
+        data = self.contents_epub()
+        if data is None:
+            self.page_label.setText("Sin vista del índice")
+            return
+        self.fit_epub_box()
+        if self.epub_device in DEVICES:
+            width, height = DEVICES[self.epub_device]
+            size = (round(width * 16 / 11), round(height * 16 / 11))
+        else:
+            size = None
+        self.epub_drawn, self.epub_stale, self.epub_lines = None, False, None
+        self.side_web.show_file(data, self.special_file(), size, self.side_dark, keep=keep)
+        if self.current == CONTENTS and not self.app.contents_var.get():
+            self.page_label.setText("Índice desactivado (vista previa)")
+
+    def special_file(self):
+        """Archivo del EPUB de la sección sin capítulo: OEBPS/cover.xhtml en «Portada», contents.xhtml en «Contenido»."""
+        return "OEBPS/cover.xhtml" if self.current == COVER else "OEBPS/contents.xhtml"
+
+    def contents_epub(self):
+        """EPUB (bytes) con la página «Contenido» (OEBPS/contents.xhtml) como irá al libro, con los títulos de la hoja;
+        None si no se pudo escribir. La dibujan las pestañas EPUB y Hoja web, y «Código HTML» enseña su código."""
         from lnc.ventana.rows import OFF, ON
         book, tree = self.app.book, self.app.tree
         renamed = dict(self.renamed)
@@ -315,21 +348,10 @@ class SidePanelMixin:
                        logo="", kepub=False, preview=True)
         try:
             convert.write_epub(part, chapters, self.web_path, **options)
-            data = Path(self.web_path).read_bytes()
+            return Path(self.web_path).read_bytes()
         except Exception:
             sidefiles.log_error(traceback.format_exc())
-            self.page_label.setText("Sin vista del índice")
-            return
-        self.fit_epub_box()
-        if self.epub_device in DEVICES:
-            width, height = DEVICES[self.epub_device]
-            size = (round(width * 16 / 11), round(height * 16 / 11))
-        else:
-            size = None
-        self.epub_drawn, self.epub_stale, self.epub_lines = None, False, None
-        self.side_web.show_file(data, "OEBPS/contents.xhtml", size, self.side_dark)
-        if not self.app.contents_var.get():
-            self.page_label.setText("Índice desactivado (vista previa)")
+            return None
 
     def note_scripts(self, page):
         """La vista no ejecuta el JavaScript del libro (seguridad): si el capítulo lo trae, se dice una vez, para que
@@ -540,7 +562,7 @@ class SidePanelMixin:
         self.mark_epub()
         lines, h, f = self.code_parts() if self.code.isVisible() else ([], 0, 0)
         if self.code.isVisible() and "\n".join(lines[h:f]) == self.code_text:  # sin editar: las líneas casan
-            block = self.code.document().findBlockByNumber(h + self.web_index(self.sheet.textCursor().block()))
+            block = self.code.document().findBlockByNumber(h + self.code_row(self.web_index(self.sheet.textCursor().block())))
             if block.isValid() and block != self.code.textCursor().block():
                 self.code.setTextCursor(QTextCursor(block))
                 self.code.centerCursor()
@@ -615,10 +637,43 @@ class SidePanelMixin:
             if target is not None:
                 self.go_block(target)
             return
+        if self.page_by_page():
+            self.go_page(self.page + delta)
+            return
         here, starts = self.app.book.blocks[self.source_block()].page, self.page_starts()
         pages = [p for p in starts if (p > here if delta > 0 else p < here)]
         if pages:
             self.go_block(starts[min(pages) if delta > 0 else max(pages)])
+
+    def page_by_page(self):
+        """◀ ▶ del original van página a página por todo el PDF: portada e índice incluidos, que no son párrafos
+        del libro. No con un Word (sus páginas no son las de los bloques) ni sin página a la vista."""
+        doc = self.app.pdf_doc
+        return (doc is not None and not self.app.book.origin and getattr(doc, "docx_pages", None) is None
+                and not self.scroll.isHidden() and bool(self.shown) and self.shown[0] in ("page", "image")
+                and 0 <= self.page < doc.page_count)
+
+    def go_page(self, index):
+        """El panel a la página index (desde 0) del PDF y la hoja a lo que sale de ella: el primer párrafo que
+        empieza allí, «Contenido» en el índice impreso, «Portada» en la de la portada. Una página sin nada del libro
+        (en blanco, créditos quitados) se enseña sin mover la hoja."""
+        if not 0 <= index < self.app.pdf_doc.page_count:
+            return
+        starts = self.page_starts()
+        toc = {num - 1 for num, _, why in self.app.book.skipped if why == convert.TOC_SKIPPED}
+        bounds = {tuple(s[1:3]) for s in self.sections}
+        if index + 1 in starts:
+            self.go_block(starts[index + 1])
+        elif index in toc and CONTENTS in bounds:
+            if self.current != CONTENTS:
+                self.open_section(*CONTENTS)
+        elif index == self.app.cover_page() and COVER in bounds:
+            if self.current != COVER:
+                self.open_section(*COVER)
+        if self.page != index or not self.shown or self.shown[0] != "page":  # la página tal cual, sin recuadro
+            self.box, self.more, self.source_edits, self.source_changes = None, None, ([], 0), []
+            self.show_page(index)
+            self.update_status()
 
     def go_block(self, k):
         """La hoja al párrafo del bloque k, abriendo su capítulo si es otro, y el panel lo dibuja."""

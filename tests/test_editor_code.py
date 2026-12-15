@@ -17,6 +17,8 @@ from tests.helpers import (
 )
 
 TMP = None
+# El primer párrafo de una página en «Código HTML» lleva su marca de página, como en el EPUB
+PG1 = '<p><span epub:type="pagebreak" role="doc-pagebreak" id="pg1" title="1"></span>'
 
 
 def test_editor_code_validates_sheet_values_before_replacing_text():
@@ -633,7 +635,7 @@ def test_editor_ribbon_writes_clean_html():
     assert link == 'Ver <a href="https://ejemplo.com">la web</a> hoy.', link
     assert title == "<h3>Párrafo del PDF.", title
     assert quote == "<blockquote>Párrafo del PDF.", quote
-    assert justified == '<p style="text-align: justify; text-indent: 0">Párrafo del PDF.', justified
+    assert justified == '<p style="text-align: justify; text-indent: 1.5em">Párrafo del PDF.', justified  # sin sangría de por sí
     assert epub == '<p class="no-indent" style="text-align: justify">Párrafo del EPUB.', epub
     assert ruby.endswith('<ruby>EPUB<rp>(</rp><rt>i-pab</rt><rp>)</rp></ruby>.<br/>Otra línea'), ruby
     assert undone == before, undone
@@ -744,7 +746,8 @@ def test_window_editor_code_view_reaches_the_book():
     finally:
         app.messagebox.showwarning = original
         window.close()
-    assert '<p class="no-indent">Las <i>leyendas</i>' in code and "<h2 id=\"p1\">Parte uno</h2>" in code, code
+    # el código del XHTML del libro, como en sus archivos: sus etiquetas (<em>), no las de la hoja
+    assert '<p class="no-indent">Las <em>leyendas</em>' in code and "<h2 id=\"p1\">Parte uno</h2>" in code, code
     assert spaced, "los párrafos del código, pegados"
     assert sheet_after and still_code and warned and "no se cierra" in warned[0], (sheet_after, still_code, warned)
     assert "Tercero <i>cambiado</i>." in html_now, [h for h in html_now if "Tercero" in h]
@@ -799,7 +802,7 @@ def test_editor_code_view_whole_page_with_editable_head():
         first = ed.code.document().findBlockByNumber(6)
         from lnc.editor import editor
         level = ed.code.fontMetrics().horizontalAdvance(editor.INDENT)  # de la letra que haya: 3 niveles
-        indented = first.text() == "<h1>Capítulo 1</h1>" and level > 0 and first.blockFormat().leftMargin() == 3 * level
+        indented = first.text() == '<h1 id="titulo">Capítulo 1</h1>' and level > 0 and first.blockFormat().leftMargin() == 3 * level
         family = ed.code.font().family()
         ed.code.setPlainText(ed.code.code().replace('<meta charset="utf-8"/>', '<meta charset="utf-8"/><meta '
                                                     'name="lnc" content="sí"/>'))
@@ -935,7 +938,8 @@ def test_editor_code_view_autocompletes():
     editor.win.done(0)
     window.close()
     assert popup and first.startswith("<i>   Cursiva"), (popup, first)
-    assert line == '<p>El gato duerme. <i>ya</i> <b class="sc">fin</b></p>', line
+    assert line == ('<p><span epub:type="pagebreak" role="doc-pagebreak" id="pg1" title="1"></span>El gato duerme. '
+                    '<i>ya</i> <b class="sc">fin</b></p>'), line
     assert shown.startswith("El gato duerme. ya fin"), shown
 
 
@@ -1032,7 +1036,7 @@ def test_editor_code_view_new_line_keeps_the_cursor():
     editor.win.done(0)
     window.close()
     assert at == (3, 0), at
-    assert lines == ["<h1>Capítulo 1</h1>", "<p>Uno.</p>", "<p>Dos.</p>", "<p>Nueva</p>"], lines
+    assert lines == ['<h1 id="titulo">Capítulo 1</h1>', PG1 + "Uno.</p>", "<p>Dos.</p>", "<p>Nueva</p>"], lines
     assert sheet == ["Capítulo 1", "Uno.", "Dos.", "Nueva"], sheet
 
 
@@ -1061,7 +1065,7 @@ def test_editor_code_view_keeps_a_half_written_tag_when_the_sheet_changes():
     kept, undo = code_body(editor), code.document().isUndoAvailable()
     editor.win.done(0)
     window.close()
-    assert typed[1] == "<p>Uno.</p", typed
+    assert typed[1] == PG1 + "Uno.</p", typed
     assert kept == typed and undo, (kept, undo)
 
 
@@ -1177,7 +1181,7 @@ def test_code_comments_leave_the_sheet_and_book():
         cursor.setPosition(last.position() + last.length() - 1, QTextCursor.MoveMode.KeepAnchor)
         ed.code.setTextCursor(cursor)
         QTest.keyClick(ed.code, Qt.Key.Key_Slash, Qt.KeyboardModifier.ControlModifier)
-        assert "<!-- <p>Uno.</p>\n<p>Dos.</p> -->" in ed.code.code()
+        assert f"<!-- {PG1}Uno.</p>\n<p>Dos.</p> -->" in ed.code.code()
         assert ed.validate_code() == []
         assert wait_for(lambda: "Uno." not in ed.sheet.content() and "Dos." not in ed.sheet.content())
         ed.toggle_code()
@@ -1332,9 +1336,9 @@ def test_css_editor_keeps_own_css_of_a_pdf_book_in_a_new_editor():
 
 
 def test_css_editor_own_css_of_a_pdf_book_goes_after_the_app_css():
-    """Libro de PDF: el CSS propio sustituía style.css entero y Estilo o Letra dejaban de cambiar el EPUB. Ahora el
-    editor muestra el de la app de solo lectura y edita solo lo propio, que va detrás: gana sobre el de la app y
-    las opciones siguen cambiándolo."""
+    """Libro de PDF: el CSS propio sustituía style.css entero y Estilo o Letra dejaban de cambiar el EPUB. Ahora la
+    ventana muestra la hoja entera, editable; lo añadido al final se guarda aparte y va detrás de la de la app:
+    gana sobre ella y las opciones siguen cambiándola."""
     from lnc.ventana import app
 
     root, window = visible_window()
@@ -1347,12 +1351,14 @@ def test_css_editor_own_css_of_a_pdf_book_goes_after_the_app_css():
         ed.toggle_files()
         ed.show_file("OEBPS/style.css")
         parts = ed.css_panel.parts
-        start = parts["code"].toPlainText(), parts["reference"].isReadOnly(), parts["reference"].toPlainText()
-        parts["code"].setPlainText("p { text-indent: 3em; }\n")
+        start = parts["code"].toPlainText()
+        editable = not parts["code"].isReadOnly()
+        parts["code"].setPlainText(start + "p { text-indent: 3em; }\n")
         parts["save"].click()
         root.update()
-        ed.show_file("OEBPS/style.css")  # de nuevo: lo propio, sin repetir el de la app
-        again = ed.css_panel.parts["code"].toPlainText(), ed.css_panel.parts["reference"].toPlainText()
+        ed.show_file("OEBPS/style.css")  # de nuevo: la hoja entera con lo propio al final, sin repetirlo
+        again = ed.css_panel.parts["code"].toPlainText()
+        own = window.book.css_overrides.get("OEBPS/style.css")
     finally:
         ed.win.done(0)
     sheets = {}
@@ -1362,8 +1368,9 @@ def test_css_editor_own_css_of_a_pdf_book_goes_after_the_app_css():
         convert.write_epub(window.book, chapters, out, style=style)
         sheets[style] = epub_file(out, "OEBPS/style.css")
     window.close()
-    assert start[0] == "" and start[1] and "body" in start[2], start[:2]
-    assert again == ("p { text-indent: 3em; }\n", start[2]), again
+    assert "body" in start and editable, start[:200]
+    assert own == "p { text-indent: 3em; }\n", own
+    assert again == start + "p { text-indent: 3em; }\n", again[-200:]
     assert all(s.endswith("p { text-indent: 3em; }\n") for s in sheets.values()), sheets
     assert sheets["Clásico"] != sheets["Novela ligera"]  # el estilo sigue cambiando la hoja
 
@@ -1456,3 +1463,68 @@ def test_book_fonts_belong_to_the_open_book():
         editor.use_css(None)
     assert one["body-font"] != two["body-font"] and "Eagle" in two["body-font"], (one, two)
     assert list(two) == ["body-font"] and none == {}, (two, none)
+
+
+def test_code_view_is_the_chapter_xhtml_of_the_epub():
+    """«Código HTML» enseña el capítulo con el mismo código que su XHTML del explorador (como lo escribe la app: el
+    título en dos <span>, la marca de página, la ilustración en su <div>, el separador, el recuadro que envuelve y la
+    nota en su <aside>), no uno más simple. Lo cambiado ahí vuelve a la hoja: el nombre del título, una nota (en su
+    <aside>), un párrafo del recuadro (sigue en él) y la alineación de la ilustración."""
+    B = convert.Block
+    blocks = [B("heading", 1, "Capítulo 1: El inicio"), B("p", 1, 'Uno <span class="nota">una nota</span> fin.'),
+              B("p", 2, "<i>Ya me doy cuenta.</i>"), B("image", 2, image=JPEG), B("break", 2),
+              B("p", 2, "Dos.", align="center"), B("p", 3, "Marco uno.", align="frame"),
+              B("p", 3, "Marco dos.", align="frame"), B("p", 3, "Final.")]
+    root, window, ed = editor_on(blocks, [0])
+    try:
+        ed.toggle_files()
+        path = next(p for p, k in ed.file_sections.items() if k == ed.current[0])
+        ed.show_file(path)
+        in_file = ed.file_view.parts["code"].code().split("\n")
+        ed.file_view.close()
+        ed.toggle_code()
+        body = code_body(ed)
+        shown = all(line in in_file for line in body)
+        wanted = ['<span class="num">Capítulo 1</span>', 'epub:type="pagebreak"', '<div class="img"><img src="img/b00003',
+                  '<p class="brk">', '<div class="marco">', 'class="nota" id="nota1"', 'href="#nota1"']
+        missing = [w for w in wanted if not any(w in line for line in body)]
+        edited = "\n".join(body).replace("El inicio", "El comienzo").replace("una nota", "otra nota")
+        edited = edited.replace("Marco uno.", "Marco UNO.").replace('class="img"', 'class="img img-left"')
+        lines, h, f = ed.code_parts()
+        ed.code.setPlainText("\n".join(lines[:h] + [edited] + lines[f:]))
+        ed.toggle_code()
+        sheet = [x for xs in ed.sheet.all_lines() for x in xs]
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert shown, [line for line in body if line not in in_file]
+    assert not missing, (missing, body)
+    assert sheet == ["# Capítulo 1: El comienzo", "Uno [Nota: otra nota] fin.", "<i>Ya me doy cuenta.</i>",
+                     "<izquierda>[Ilustración 3]", "[Separador 4]", "<center>Dos.", "<marco>Marco UNO.",
+                     "<marco>Marco dos.", "Final."], sheet
+
+
+def test_code_view_reads_epub_code_back_and_keeps_typography():
+    """Lo escrito en el código del EPUB vuelve a la línea de la hoja solo con lo cambiado: la tipografía que la app
+    pone al escribir («...» -> «…») no pasa a la hoja; una nota sin su <aside> se quita; lo comentado no va; y una
+    línea que no se entiende dice cuál es."""
+    from lnc.editor import editor
+    units = ["# Capítulo 1: El inicio", "Hola... dijo [Nota: aclaración] él.", "Fin."]
+    old = ['<h1 id="titulo"><span class="num">Capítulo 1</span> <span class="name">El inicio</span></h1>',
+           '<p>Hola… dijo <a class="nref" epub:type="noteref" role="doc-noteref" href="#nota1" id="ref1">1</a> él.</p>',
+           "<p>Fin.</p>",
+           '<aside epub:type="footnote" role="doc-footnote" class="nota" id="nota1"><p><a href="#ref1">1</a>. '
+           "aclaración</p></aside>"]
+    marks = [0, 1, 2, None]
+    retyped = [old[0], old[1].replace("él.", "ella."), old[2], old[3]]
+    assert editor.read_code(units, old, retyped, marks)[1] == "Hola... dijo [Nota: aclaración] ella."
+    assert editor.read_code(units, old, old[:3], marks)[1] == "Hola... dijo él."  # sin su <aside>: sin nota
+    assert editor.read_code(units, old, [old[0], "<!-- " + old[1] + " -->", old[2], old[3]], marks) == [
+        units[0], units[2]]
+    try:
+        editor.read_code(units, old, [old[0], old[1], "<p>Fin <b>roto.</p>", old[3]], marks)
+        raise AssertionError("una línea rota pasó a la hoja")
+    except ValueError as e:
+        assert str(e).startswith("Línea 3:"), e
+    assert editor.line_stamps(["<html>", "<body>", "<p>Uno</p>", "</body>"]) == [
+        "<html>", "<body>", '<p data-lnc="2">Uno</p>', "</body>"]

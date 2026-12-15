@@ -177,6 +177,7 @@ class App(
         self.anchor_cache = {}  # libro de trabajo de las anclas de la revisión (review_migrate._edit_anchors)
         self.find_target = None                # (página, texto) que la vista previa debe mostrar tras buscar
         self.next_page = 0                     # página de la sección del EPUB al seleccionarla (◀ desde la siguiente: la última)
+        self.epub_anchor = None                # (bloque, página, fila) al que volvió el último cambio de lector
         self.settings = {}                     # preferencias guardadas (SETTINGS)
         self.last_problems = None              # avisos del último EPUB generado (para el panel de serie)
         self.drag_source = None                # fila que se arrastra para moverla
@@ -435,7 +436,7 @@ class App(
         self.tabs.setCurrentIndex(2)
         self.tabs.currentChanged.connect(lambda _: self.show_panes())
         # otro tamaño de página: el EPUB de la vista previa se rehace con sus ilustraciones a la medida
-        device = _combo(self.device_var, list(DEVICES), 10, changed=self.update_preview)
+        device = _combo(self.device_var, list(DEVICES), 10, changed=self.device_changed)
         # «Vistas en oscuro», no «Modo oscuro»: el tema oscuro de la ventana es otra cosa (Opciones → Apariencia)
         dark = qtk.Var.check(self.dark_var, QCheckBox("Vistas en oscuro"))
         dark.setToolTip("Las vistas previas del PDF y del EPUB con fondo oscuro, como el modo noche de los lectores")

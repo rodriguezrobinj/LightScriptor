@@ -186,15 +186,15 @@ def test_epub_styles_and_print_typography():
         convert.write_epub(styled_book(), [(0, "Capítulo 3: La Guarida"), (4, "Epílogo")], out, style=style)
         css, text = epub_file(out, "OEBPS/style.css"), epub_text(out)
         assert all(m in css for m in marks), (style, css)
-        for rule in ("hyphens: auto", "orphans", "widows", "h1 + p"):  # tipografía de libro, en todos
-            assert rule in css, (style, rule)
+        for rule in ("hyphens: auto", "orphans", "widows", "p { text-indent: 0; }"):  # tipografía de libro, en todos
+            assert rule in css, (style, rule)  # sin sangría: ya no hace falta quitarla tras un título (h1 + p)
         separator = "❖" if style == "Novela ligera" else "* * *"
         assert f'<p class="brk">{separator}</p>' in text, (style, separator)
 
 
 def test_epub_indent_all_paragraphs():
     """«Sangría en todos» (editor): también el primer párrafo tras un título, separador o ilustración, y en el estilo
-    Moderno, que no sangra. Centrados, recuadros, notas y tablas siguen sin sangría: su regla con clase gana a «p»."""
+    Moderno, que no sangra; sin ella, ninguno sangra. Centrados, recuadros, notas y tablas siguen sin sangría: su regla con clase gana a «p»."""
     for style in ("Clásico", "Moderno"):
         out = TMP / f"sangria-{style}.epub"
         convert.write_epub(styled_book(), [(0, "Capítulo 3: La Guarida")], out, style=style, indent_all=True)
@@ -202,9 +202,13 @@ def test_epub_indent_all_paragraphs():
         assert "h1 + p" not in css and css.rindex("p { text-indent: 1.5em; }") > css.index(convert.STYLES[style]), css
         for rule in ("p.center { text-indent: 0;", "div.marco p { text-indent: 0;", ".nota p { text-indent: 0;"):
             assert rule in css, (style, rule)
+    # por defecto, ningún párrafo sangra (un style="text-indent: …" propio sí)
     plain = TMP / "sangria-no.epub"
     convert.write_epub(styled_book(), [(0, "Capítulo 3: La Guarida")], plain)
-    assert convert.epub_render.AFTER_BREAK in epub_file(plain, "OEBPS/style.css")
+    css = epub_file(plain, "OEBPS/style.css")
+    assert "h1 + p" not in css and css.rindex("p { text-indent: 0; }") > css.index(convert.STYLES["Clásico"]), css
+    assert convert.paragraph_indent(css) == ("0", False), convert.paragraph_indent(css)
+    assert convert.paragraph_indent(css + "p { text-indent: 2em; }") == ("2em", False)
 
 
 def test_epub_landmarks_guide_and_contents_page():
@@ -539,7 +543,8 @@ def test_broken_subset_keeps_original_font():
 
 def test_epub_accessibility_metadata_and_alt_text():
     """EPUB 3 accesible: metadatos schema.org (modo visual y texto alternativo solo con ilustraciones) y cada
-    ilustración con su descripción: la del usuario o «Ilustración de «capítulo»». En EPUB 2, sin metadatos."""
+    ilustración con la descripción del usuario; las demás, sin descripción (alt vacío, decorativas): por defecto
+    ninguna lleva texto, y sin ninguna descrita no se anuncia texto alternativo. En EPUB 2, sin metadatos."""
     pic = jpeg(300, 400)
     other = jpeg(320, 400)
     B = convert.Block
@@ -557,7 +562,14 @@ def test_epub_accessibility_metadata_and_alt_text():
     convert.write_epub(book, [(1, "Cap 1")], old, epub2=True)
     assert '<meta property="schema:accessMode">visual</meta>' in opf and "alternativeText" in opf, opf
     assert '<meta property="schema:accessibilityHazard">none</meta>' in opf and "conformsTo" not in opf
-    assert 'alt="Emilia &amp; Subaru en el mercado"' in pages and 'alt="Ilustración de «Cap &lt;1&gt;»"' in pages, pages
+    assert 'alt="Emilia &amp; Subaru en el mercado"' in pages and 'alt=""' in pages and "Ilustración de" not in pages
+    bare = TMP / "sin-describir.epub"
+    convert.write_epub(book, [(1, "Cap 1")], bare, full_page=True)
+    with zipfile.ZipFile(bare) as z:
+        bare_pages = " ".join(z.read(n).decode() for n in z.namelist() if n.endswith(".xhtml"))
+        bare_opf = z.read("OEBPS/content.opf").decode()
+    assert "<svg" in bare_pages and "<title>Ilustración" not in bare_pages and "Ilustración de" not in bare_pages
+    assert "alternativeText" not in bare_opf and "visual" in bare_opf, bare_opf
     assert "visual" not in plain_opf and "alternativeText" not in plain_opf and "tableOfContents" in plain_opf
     assert "schema:" not in epub_file(old, "OEBPS/content.opf")
     assert not convert.check_epub(out), convert.check_epub(out)
@@ -1344,3 +1356,30 @@ def test_epub_without_contents_page_links_no_toc_outside_the_spine():
         if not epub2:
             linked += re.findall(r'<a epub:type="[^"]+" href="([^"#]+)', epub_file(out, "OEBPS/nav.xhtml"))
         assert linked and set(linked) <= in_spine, (epub2, linked, in_spine)
+
+
+def test_epub_hand_edited_file_follows_what_the_app_writes_now():
+    """Un archivo editado a mano en el explorador (la portada) guarda lo que la app escribía entonces: si la app
+    escribe ahora otra cosa (otro título), lo editado se lleva a lo nuevo; si choca con lo cambiado, va el de la app.
+    Las revisiones de antes (solo la huella) siguen como estaban. merge_edits hace lo mismo con texto."""
+    B = convert.Block
+    book = convert.Book("Libro", "", jpeg(60, 90), [B("heading", 1, "Capítulo 1"), B("p", 1, "Uno.")], [0])
+    out = TMP / "portada-base.epub"
+    convert.write_epub(book, [(0, "Capítulo 1")], out)
+    base = epub_file(out, "OEBPS/cover.xhtml")
+    mine = base.replace("</body>", '<p class="extra">Hola</p>\n</body>')
+    book.css_overrides = {"OEBPS/cover.xhtml": mine, "OEBPS/cover.xhtml#base": base}
+    book.title = "Otro título"
+    convert.write_epub(book, [(0, "Capítulo 1")], out)
+    merged = epub_file(out, "OEBPS/cover.xhtml")
+    book.css_overrides["OEBPS/cover.xhtml"] = base.replace("<title>Libro</title>", "<title>Mío</title>")
+    convert.write_epub(book, [(0, "Capítulo 1")], out)
+    clash = epub_file(out, "OEBPS/cover.xhtml")
+    book.css_overrides = {"OEBPS/cover.xhtml": mine, "OEBPS/cover.xhtml#base": convert.file_key(base.encode())}
+    convert.write_epub(book, [(0, "Capítulo 1")], out)
+    legacy = epub_file(out, "OEBPS/cover.xhtml")
+    assert "Otro título" in merged and '<p class="extra">Hola</p>' in merged, merged
+    assert "Otro título" in clash and "Mío" not in clash, clash
+    assert "Otro título" in legacy and "extra" not in legacy, legacy
+    assert convert.merge_edits("abc def", "abc DEF", "xx abc def") == "xx abc DEF"
+    assert convert.merge_edits(["a", "b"], ["a", "B"], ["a", "c"]) is None

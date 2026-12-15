@@ -858,10 +858,11 @@ def show(ed):
             center_html = f'<p class="para">{html.escape(occ.plain)}</p>'
         parts = []
         if occ.before:
-            parts.append(f'<p class="ctx">{html.escape(_snippet(occ.before, 220))}</p>')
+            parts.append(f'<p class="{"ctx" if ed.app.indent_all_var.get() else "ctx-flat"}">'
+                         f'{html.escape(_snippet(occ.before, 220))}</p>')
         parts.append(center_html)
         if occ.after:
-            after_cls = "ctx" if (not effective_sep or ed.app.indent_all_var.get()) else "ctx-flat"
+            after_cls = "ctx" if ed.app.indent_all_var.get() else "ctx-flat"  # como el EPUB (convert.indent_css)
             parts.append(f'<p class="{after_cls}">{html.escape(_snippet(occ.after, 220))}</p>')
         preview.setHtml("".join(parts))
 

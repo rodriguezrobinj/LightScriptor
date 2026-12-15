@@ -254,6 +254,30 @@ class PreviewMixin:
         if self.find_target:
             self.show_found(*self.find_target)
 
+    def device_changed(self):
+        """Otro lector en la vista previa: la sección se rehace a su medida y sigue en el párrafo que se leía, no en
+        el título; el original se queda en su página."""
+        item = (self.tree.selection() or [None])[0]
+        anchor = self.epub_anchor
+        if anchor and anchor[1:] == (self.epub_page, item):  # sin moverse desde el último cambio: el mismo párrafo
+            k = anchor[0]  # (el primero de la página a la que se volvió puede ser uno de antes: retrocedía)
+        else:
+            firsts = self.epub_firsts() if self.epub_page else []
+            k = firsts[self.epub_page] if self.epub_page < len(firsts) else None
+        pdf_page = self.pdf_page
+        self.update_preview()
+        if self.pdf_doc is not None and pdf_page != self.pdf_page and 0 <= pdf_page < self.pdf_doc.page_count:
+            self.pdf_page = pdf_page
+            self.draw_pdf()
+        firsts = self.epub_firsts() if k is not None else []
+        # la página donde empieza ese párrafo; si empieza a media página, la última que empieza antes
+        n = next((n for n, first in enumerate(firsts) if first == k), None)
+        n = max((n for n, first in enumerate(firsts) if first <= k), default=0) if n is None else n
+        if n != self.epub_page:
+            self.epub_page = n
+            self.draw_epub()
+        self.epub_anchor = (k, self.epub_page, item) if k is not None else None
+
     def draw_pdf(self):
         canvas = self.pdf_view
         if self.pdf_doc is None:

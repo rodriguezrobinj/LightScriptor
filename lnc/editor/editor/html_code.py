@@ -327,6 +327,8 @@ def _content_line(line):
     m = CODE_LINE.fullmatch(line)
     return bool(m and m[3].strip() or CODE_TOKEN.fullmatch(line) or CODE_OBJECT.fullmatch(line)
                 or convert.RULE_LINE.fullmatch(line)
+                # un párrafo o título que sigue en otras líneas, o una ilustración (como los escribe el EPUB)
+                or re.match(r"<(?:p|h[1-6]|li|dt|dd|pre|figure|img|hr)\b", line)
                 or (line and not line.startswith("<")))
 
 
@@ -339,11 +341,13 @@ def split_page(lines):
     h = body + 1
     while h < len(lines) and lines[h].strip() and not _content_line(lines[h].strip()):  # una línea vacía: del texto
         h += 1
+    depth = 0
     f = h
-    while f < len(lines):
+    while f < len(lines):  # el pie empieza al cerrar lo que envuelve el texto, no un recuadro abierto en él
         net = sum({"open": 1, "close": -1}.get(_tag_kind(m[0])[0], 0) for m in MARKUP_TOKEN.finditer(lines[f]))
-        if net < 0:
+        if depth + net < 0:
             break
+        depth += net
         f += 1
     return h, f
 

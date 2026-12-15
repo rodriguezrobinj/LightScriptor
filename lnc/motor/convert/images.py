@@ -77,6 +77,16 @@ def load_cover(path):
     return to_jpeg(data)
 
 
+def load_picture(path):
+    """Ilustración nueva desde un archivo: un PNG sigue en PNG (su transparencia, el recorte de «Recortar…»); lo
+    demás, en JPEG como las del libro. La misma al cambiarla y al reabrir la revisión."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError as e:
+        raise BookError(f"No se pudo abrir la imagen: {e}") from e
+    return data if data[:8] == b"\x89PNG\r\n\x1a\n" else to_jpeg(data)
+
+
 def to_jpeg(data):
     """La imagen (JPEG, PNG, WebP…) en JPEG, como van las ilustraciones del libro."""
     if data[:3] == b"\xff\xd8\xff":
@@ -89,6 +99,24 @@ def to_jpeg(data):
 
 
 COVER_STYLES = ("Clásico", "Oscuro", "Minimalista", "Fantasía")
+
+
+def crop_image(data, box):
+    """La parte box (x0, y0, x1, y1, en píxeles de la imagen) de una ilustración, en su formato: un PNG sigue en PNG
+    (su transparencia) y lo demás en JPEG de calidad alta, para que recortar no la estropee."""
+    with Image.open(io.BytesIO(data)) as im:
+        x0, y0, x1, y1 = (int(round(v)) for v in box)
+        x0, x1 = sorted((max(0, min(x0, im.width)), max(0, min(x1, im.width))))
+        y0, y1 = sorted((max(0, min(y0, im.height)), max(0, min(y1, im.height))))
+        if x1 - x0 < 1 or y1 - y0 < 1:
+            raise ValueError("El recorte está vacío")
+        cropped = im.crop((x0, y0, x1, y1))
+        out = io.BytesIO()
+        if data[:4] == b"\x89PNG":
+            cropped.save(out, "PNG", optimize=True)
+        else:
+            cropped.convert("RGB").save(out, "JPEG", quality=95)
+        return out.getvalue()
 
 
 def crop_cover_2_3(data, focus="top"):

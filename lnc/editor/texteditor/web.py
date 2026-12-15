@@ -18,7 +18,7 @@ from lnc.qt import qtk
 from lnc.util import sidefiles
 from lnc.qt import theme
 
-from .settings import LOG, WEB_POLL_MS, WEB_TAB
+from .settings import COVER, LOG, WEB_POLL_MS, WEB_TAB
 
 
 def websheet_text_file(blocks):
@@ -109,8 +109,16 @@ class WebMixin:
         """La hoja web, sin el cursor en ella, enseña lo de la hoja: al cambiar de capítulo o tras escribir."""
         if self.closed or not self.web_tab() or self.web_on:
             return
-        if self.current[0] < 0:
-            self.web.show_note("«Contenido» es la lista de capítulos: se edita en la hoja de la izquierda.")
+        if self.current[0] < 0:  # «Portada» o «Contenido»: su página del libro, para ver; los títulos, en la hoja
+            self.web_section = None  # al volver al capítulo de antes se carga otra vez: la web enseñaba esta
+            data = None if self.web.recovering() else self.contents_epub()
+            if data is None:  # recién muerto Chromium cargar cerraba la aplicación: el aviso (en Qt) y luego la página
+                self.web.show_note("La portada se cambia en la ventana principal («Portada…»)." if self.current == COVER
+                                   else "«Contenido» es la lista de capítulos: se edita en la hoja de la izquierda.")
+                if self.web.recovering():
+                    self.later("webview", 1000, self.refresh_web)
+            else:
+                self.web.show_file(data, self.special_file(), None, self.side_dark or self.app.dark)
             return
         if self.web.recovering():  # recién muerto Chromium: cargar al momento cerraba la aplicación
             self.later("webview", 1000, self.refresh_web)
@@ -123,7 +131,10 @@ class WebMixin:
         """La hoja web, sin el cursor en ella, sigue a la hoja al momento: solo cambian los párrafos que cambiaron,
         sin recargar la página (recargar tardaba segundos y volvía arriba). Si algo no se puede (otro capítulo, una
         imagen nueva), se recarga."""
-        if self.closed or self.web is None or self.web_on or not self.web_tab() or self.current[0] < 0:
+        if self.closed or self.web is None or self.web_on or not self.web_tab():
+            return
+        if self.current[0] < 0:  # «Contenido»: la página otra vez, con los títulos ya cambiados, al parar de escribir
+            self.later("webview", 300, self.refresh_web)
             return
         if self.web_lines is None or self.web_section != self.current:
             self.refresh_web()
@@ -226,6 +237,8 @@ class WebMixin:
 
     def web_ready(self):
         """La hoja web cargó: sus marcas, el cursor en el párrafo del de la hoja y lo que esperaba (buscar)."""
+        if self.current and self.current[0] < 0:  # la página «Contenido», solo para ver: no es una hoja
+            return
         # volcado inicial devuelto síncronamente por SHEET_JS antes de cualquier tecla (evita carrera con web_base)
         self.web_base = self.web_text(self.web.initial_dump) if self.web.initial_dump else "\n\n".join(self.web_lines or [])
         self.web.call("here", self.web_index(self.sheet.textCursor().block()), not self.web_on, self.here_color(),

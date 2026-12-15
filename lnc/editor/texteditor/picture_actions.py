@@ -21,6 +21,7 @@ class PictureActionsMixin:
         for label, fn in (("Cambiar ilustración…", self.change_picture),
                           ("Texto alternativo…", self.describe_picture),
                           ("Girar 90°", partial(self.transform_picture, rotate=True)),
+                          ("Recortar…", self.crop_picture),
                           ("Recortar bordes blancos", partial(self.transform_picture, rotate=False)),
                           ("Exportar…", self.export_picture)):
             action = partial(fn, k)
@@ -75,6 +76,12 @@ class PictureActionsMixin:
         self.refresh_illustration(k)
         done = "Ilustración girada" if rotate else "Ilustración recortada"
         self.tell(f"{done} · Ctrl+Z en la ventana principal para deshacer")
+
+    def crop_picture(self, k):
+        """«Recortar…»: la parte de la ilustración que elige el usuario (App.crop_image), ya en la hoja."""
+        if self.app.crop_image(k, self.win):
+            self.refresh_illustration(k)
+            self.tell("Ilustración recortada · Ctrl+Z en la ventana principal para deshacer")
 
     @staticmethod
     def rotated_png(image):

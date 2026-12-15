@@ -375,13 +375,17 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
             cursor.setBlockFormat(f)
 
 
-def load(document, lines, pictures, color="#888888", levels=None):
+def load(document, lines, pictures, color="#888888", levels=None, indent_rule=("0", False)):
     """Llena la hoja con las líneas de section_text de cada bloque ([(k, línea)]); pictures: {N: QImage o
-    texto del separador}; levels: {k: tipo de fila} de los títulos. Deshacer empieza vacío."""
+    texto del separador}; levels: {k: tipo de fila} de los títulos; indent_rule: (base, flat_after) de
+    first_line_indent. Deshacer empieza vacío."""
     document.clear()
     cursor = QTextCursor(document)
     cursor.beginEditBlock()  # un solo aviso de cambio: Qt rehacía la maquetación en cada párrafo (−30 % al abrir)
     insert_lines(cursor, lines, pictures, remember=True, color=color, levels=levels)
+    cursor.endEditBlock()
+    cursor.beginEditBlock()  # ya cerrada la carga: dentro, las celdas aún no se veían en su tabla y sangraban
+    set_indents(cursor, indent_changes(document, *indent_rule))
     cursor.endEditBlock()
     document.clearUndoRedoStacks()
 
@@ -391,14 +395,73 @@ def shape_format(f, shape):
     align = {"center": Qt.AlignmentFlag.AlignHCenter, "right": Qt.AlignmentFlag.AlignRight,
              "justify": Qt.AlignmentFlag.AlignJustify}.get(shape.get("align"), Qt.AlignmentFlag.AlignLeft)
     f.setAlignment(align)
-    indent, unit = css_number(shape.get("indent", "") or "", "(em|px|%)?")
-    f.setTextIndent(indent * {"em": FONT_SIZE * 1.33, "%": 4.2}.get(unit, 1))
+    f.setTextIndent(indent_px(shape.get("indent", "")))
     f.setLeftMargin(36 if shape.get("quote") else 0)
     f.setRightMargin(36 if shape.get("quote") else 0)
     if not f.property(FRAMED):  # el recuadro lleva sus propios márgenes
         f.setTopMargin(_css_px(shape.get("above")) or (SPACE * 2 if f.property(HEADING) else 0))
         f.setBottomMargin(SPACE + _css_px(shape.get("below")))
     return f
+
+
+def indent_px(value):
+    """Píxeles de la hoja de un text-indent de CSS (1.5em, 12px, 0)."""
+    indent, unit = css_number(value or "", "(em|px|%)?")
+    return indent * {"em": FONT_SIZE * 1.33, "%": 4.2}.get(unit, 1)
+
+
+def breaks_indent(block):
+    """¿El párrafo siguiente empieza sin sangría? Tras un título, un separador o una ilustración (h1 + p, p.brk + p,
+    div.img + p en epub_render.BASE_CSS)."""
+    return bool(block.blockFormat().property(HEADING) or objects_of(block) or is_scene_block(block))
+
+
+def first_line_indent(block, base="0", flat_after=False, after_break=None, explicit=None):
+    """text-indent con que el párrafo sale en el EPUB: el suyo (explicit; None lo lee de su etiqueta) si lo dice; si
+    no, el de un párrafo normal en el CSS del libro (base, convert.paragraph_indent: «0» salvo «Sangría en todos»).
+    Títulos, centrados, recuadros, listas, tablas y separadores, sin sangría; con flat_after (h1 + p en el CSS), el
+    primero tras un título, separador o ilustración (after_break; None mira hacia atrás) tampoco."""
+    from .table_doc import table_of
+    f = block.blockFormat()
+    if explicit is None:
+        explicit = paragraph_look(f.property(OPENING))[1].get("indent", "") if f.property(OPENING) else ""
+    if explicit:
+        return explicit
+    if ((block.text().strip() and not _is_text(block)) or f.property(HEADING) or f.property(CENTERED)
+            or f.property(RIGHTED) or f.property(FRAMED) or f.objectIndex() != -1 or table_of(block) is not None):
+        return "0"
+    if flat_after:
+        if after_break is None:
+            before = block.previous()
+            while before.isValid() and not before.text().strip():
+                before = before.previous()
+            after_break = before.isValid() and breaks_indent(before)
+        if after_break:
+            return "0"
+    return base
+
+
+def indent_changes(document, base="0", flat_after=False):
+    """[(párrafo, píxeles)] de los párrafos cuya sangría en la hoja no es la de first_line_indent: la hoja la
+    dibuja como saldrá en el EPUB, también la que pone el estilo del libro."""
+    changes, after_break, block = [], False, document.firstBlock()
+    while block.isValid():
+        px = indent_px(first_line_indent(block, base, flat_after, after_break))
+        if block.blockFormat().textIndent() != px:
+            changes.append((block, px))
+        if block.text().strip():
+            after_break = breaks_indent(block)
+        block = block.next()
+    return changes
+
+
+def set_indents(cursor, changes):
+    """Pone los píxeles de indent_changes, dentro del paso de deshacer que tenga abierto cursor."""
+    for block, px in changes:
+        f = block.blockFormat()
+        f.setTextIndent(px)
+        cursor.setPosition(block.position())
+        cursor.setBlockFormat(f)
 
 
 def _css_px(value):

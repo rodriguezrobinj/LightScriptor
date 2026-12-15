@@ -23,7 +23,7 @@ from lnc.util.sidefiles import draft_path as _draft_path
 
 from .history import (_history_lines, escaped_tags, history_add, history_entry, history_firsts, same_tags,
                       undo_versions)
-from .settings import CHAPTER_WIDTHS, FRONT, LOG, TOC_PAGE
+from .settings import CHAPTER_WIDTHS, CONTENTS, COVER, COVER_PAGE, FRONT, LOG, TOC_PAGE
 
 
 class ChapterSessionMixin:
@@ -74,11 +74,14 @@ class ChapterSessionMixin:
 
     def outline(self):
         """Secciones del libro para el panel de navegación: [(título, inicio, fin, sangría)], una por capítulo.
-        Lo de antes del primero es «Inicio del libro»."""
-        blocks, found = self.app.book.blocks, [(TOC_PAGE, -1, -1, False)]
+        Lo de antes del primero es «Inicio del libro». En el orden del EPUB: «Portada», las láminas del principio,
+        «Contenido» y la lectura (si el inicio lleva texto, va tras «Contenido», como en el EPUB)."""
+        blocks = self.app.book.blocks
         heads = self.app.section_heads() + [len(blocks)]
-        if heads[0] > 0:
-            found.append((FRONT, 0, heads[0], False))
+        found = [(COVER_PAGE, *COVER, False)] if self.app.book.cover else []
+        front = [(FRONT, 0, heads[0], False)] if heads[0] > 0 else []
+        pictures = front and all(b.kind == "image" for b in blocks[:heads[0]])  # convert.write_epub: «Ilustraciones»
+        found += front + [(TOC_PAGE, *CONTENTS, False)] if pictures else [(TOC_PAGE, *CONTENTS, False)] + front
         for k, end in zip(heads, heads[1:]):
             title = self.app.tree.set(str(k), "title") if self.app.tree.exists(str(k)) else convert._plain(blocks[k])
             kind = self.app.tree.set(str(k), "inc") if self.app.tree.exists(str(k)) else ON
@@ -135,6 +138,7 @@ class ChapterSessionMixin:
                 page["look"].show_changes(page["look"].changes, None, self.changes_in_view())
         self.enter_titles(page)
         self.current = (start, end)
+        self.sheet.setReadOnly((start, end) == COVER)  # la portada se cambia en la ventana («Portada…»)
         self.epub_lines = None  # la pestaña EPUB es de otro capítulo hasta que se dibuje este
         if focus is not None:
             self.sheet.goto_source(focus)
@@ -217,6 +221,7 @@ class ChapterSessionMixin:
         look.firsts, look.baseline = history_firsts(first, versions), _history_lines(first)
         doc.setUndoRedoEnabled(False)  # la más vieja es el principio: no se deshace más allá
         self.sheet.set_text(versions[0])
+        self.sheet.refresh_indents(doc)  # sin deshacer no llega undoCommandAdded: el primer paso se llevaba la sangría
         doc.setUndoRedoEnabled(True)
         ahead = 0  # pasos tras el de ahora: se deshacen y quedan para rehacer
         for n, version in enumerate(versions[1:], 1):
@@ -231,6 +236,8 @@ class ChapterSessionMixin:
         título se ve con el nombre de su fila: el que irá al EPUB (renombrado, mayúsculas corregidas). La sección
         -1..-1 es «Contenido»: los capítulos y subtítulos de la lista, un título por línea."""
         book, tree = self.app.book, self.app.tree
+        if (start, end) == COVER:  # «Portada»: su imagen, para ver (pictures la trae)
+            return [(None, f"[Imagen {self.cover_name()}]")], {}
         if start < 0:
             heads = [i for i in tree.get_children() if book.blocks[int(i)].kind == "heading"
                      and tree.set(i, "inc") in (ON, OFF)]

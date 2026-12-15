@@ -13,7 +13,9 @@ from .document import (
     _is_text,
     align_format,
     block_look,
+    first_line_indent,
     frame_format,
+    indent_px,
     is_scene_block,
     objects_of,
     original_of,
@@ -606,12 +608,19 @@ class FormattingMixin:
             return (block.blockFormat().property(IMG_ALIGN) or "") == "justify"
         return self.paragraph_css("text-align") == "justify"
 
-    def toggle_indent(self):
-        """Con sangría de primera línea o sin ella (text-indent). Sin nada dicho, el párrafo la lleva (el estilo de la
-        app y casi todos los EPUB sangran): el primer clic la quita."""
-        indent = self.paragraph_css("text-indent")
-        flat = bool(indent) and re.fullmatch(r"0+(\.0+)?\s*(em|px|%)?", indent)
-        self.set_paragraph_css("text-indent", "1.5em" if flat else "0")
+    def toggle_indent(self, base="0", flat_after=False):
+        """Con sangría de primera línea o sin ella (text-indent), al revés de como se ve ahora (has_indent). Si lo
+        pedido es lo que el párrafo ya llevaría sin nada dicho, se quita su text-indent: vuelve a lo del libro.
+        base, flat_after: la regla del libro (document.first_line_indent)."""
+        block = self.textCursor().block()
+        want = not self.has_indent(base, flat_after)
+        bare = paragraph_look(_with_style(block.blockFormat().property(OPENING) or "<p>", "text-indent", None))
+        default = indent_px(first_line_indent(block, base, flat_after, explicit=bare[1].get("indent", ""))) > 0
+        self.set_paragraph_css("text-indent", None if want == default else "1.5em" if want else "0")
+
+    def has_indent(self, base="0", flat_after=False):
+        """¿El párrafo del cursor sale con sangría en el EPUB?"""
+        return indent_px(first_line_indent(self.textCursor().block(), base, flat_after)) > 0
 
     def is_sup(self):
         return self.currentCharFormat().verticalAlignment() == QTextCharFormat.VerticalAlignment.AlignSuperScript
