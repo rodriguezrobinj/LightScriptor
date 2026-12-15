@@ -256,8 +256,10 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
             local_frames = [f for f in frames[i] if abs(f) < widths[i] * heights[i] * 0.7 and any(
                 f.x0 <= (r.x0 + r.x1) / 2 <= f.x1 and f.y0 <= r.y - r.size * 0.35 <= f.y1 for r in normal)]
             infer_subtitles = i not in toc_pages
+            run = ""  # clave del título del índice que van formando las líneas de arriba (toc_hit y las que lo siguen)
             for j, r in enumerate(rows):
                 if r.drop_cap or _initial(r.text):
+                    run = ""
                     continue
                 key = _key(r.text) if page_marks else ""
                 marked = key in page_marks or (r.bold and len(key) >= 4 and any(key in mark for mark in page_marks))
@@ -290,6 +292,15 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                             for f in local_frames) or SHOUT.fullmatch(r.text)):
                     heading = r.subtitle = False
                 r.heading = marked or toc_hit or heading or r.subtitle
+                # Nia Liston 4, pág. 183: un título del índice en dos líneas con letra solo algo mayor que la del texto
+                # es título por el índice, y su segunda línea sola no casa con la entrada: la sigue si es pegada, de su
+                # misma letra y juntas son el principio de una entrada del índice
+                prev = rows[j - 1] if j else None
+                joined = _key(run + r.text) if run and prev is not None else ""
+                if (not r.heading and joined and abs(prev.size - r.size) < 0.5 and prev.typeface == r.typeface
+                        and r.y - prev.y < 2 * r.size and any(tk.startswith(joined) for tk in toc_long)):
+                    r.heading = True
+                run = (run + r.text if joined and r.heading else r.text if toc_hit else "")
 
         for i, rows in enumerate(pages):
             # Eminence 7 repite el índice en inglés: tres coincidencias forman otra lista de capítulos.

@@ -421,6 +421,31 @@ def test_pdf_without_novel_text_is_rejected():
         raise AssertionError("debía lanzar ValueError: un EPUB sin texto no es válido")
 
 
+def test_title_of_the_index_split_in_two_lines_is_one_title():
+    """Nia Liston 4, pág. 183: «Un día elegante en la vida de Helena Rhyme—y lo que / había detrás de él» en dos
+    líneas de 16 pt con mucho aire, y la letra de texto de 12,5 pt: solo es título por el índice, y la segunda
+    línea, sola, no coincide con su entrada; salía de párrafo y el título quedaba cortado."""
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 80, "Contenido", 20, "hebo"),
+                      (72, 120, "Capitulo 1: Inicio .......... 2", 12.5, "helv"),
+                      (72, 140, "Un dia elegante en la vida de Helena Rhyme y lo que habia detras de el .......... 3",
+                       12.5, "helv")])
+    for n, titles in ((2, ["Capitulo 1: Inicio"]), (3, ["Un dia elegante en la vida de Helena Rhyme y lo que",
+                                                         "habia detras de el"])):
+        rows = [(110 if t.startswith("habia") else 72, 100 + 31 * j, t, 16, "helv") for j, t in enumerate(titles)]
+        add_page(doc, n, rows + [(92, 200, line("Primera linea del parrafo", 57), 12.5, "cour"),
+                                 (72, 216, line("Segunda linea del parrafo", 60), 12.5, "cour"),
+                                 (72, 232, line("Tercera linea del parrafo", 60), 12.5, "cour"),
+                                 (72, 248, "fin.", 12.5, "cour")])
+    path = TMP / "titulo-en-dos-lineas.pdf"
+    doc.save(path)
+    book = convert.analyze(path)
+    titles = [plain(book.blocks[i].html) for i in book.candidates]
+    first = next(b for b in book.blocks if b.page == 3 and b.kind == "p")
+    assert titles == ["Capitulo 1: Inicio", "Un dia elegante en la vida de Helena Rhyme y lo que habia detras de el"], titles
+    assert first.html.startswith("Primera"), first.html
+
+
 def test_index_without_title_is_skipped():
     """Un índice sin título "Contenido" se reconoce por las líneas de puntos, aunque vayan en negrita."""
     doc = pymupdf.open()
