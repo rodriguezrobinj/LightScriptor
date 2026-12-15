@@ -45,7 +45,8 @@ _ORNAMENT_CHARS = frozenset("~*＊※❖✦✧★☆◆◇●○■□♦♢◈�
 _DECOR_ART_CHARS = _ORNAMENT_CHARS | frozenset("-–—_=+─━═▬/\\|")
 # Patrones clásicos con letras/cifras cortas (oOo, o0o, xXx, ~o~, -o-, o o o, 000, xxx)
 _CLASSIC_WORD_SEP = re.compile(
-    r"^(?:[\s\-–—_~*=+·•・.:/\\|<>«»\[\]【】()]*[oOxX0]+[\s\-–—_~*=+·•・.:/\\|<>«»\[\]【】()]*)+$"
+    # una letra por vuelta: con «[oOxX0]+» dentro del grupo repetido, «000…0!» tardaba exponencial (ReDoS)
+    r"^[\s\-–—_~*=+·•・.:/\\|<>«»\[\]【】()]*(?:[oOxX0][\s\-–—_~*=+·•・.:/\\|<>«»\[\]【】()]*)+$"
 )
 # Adorno simétrico que envuelve un texto corto ("=== Cambio ===", "~ FIN ~", "— ❖ —", "--- o ---")
 _WRAPPED_SEP = re.compile(
