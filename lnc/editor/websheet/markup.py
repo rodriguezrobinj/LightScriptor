@@ -450,7 +450,7 @@ def sources(book, start, end, lines, pictures, horizontal=False, indent_all=Fals
     """Lo que la hoja web necesita para dibujar el capítulo start..end del libro: (archivos del zip, ruta de la
     página, su <head>, atributos de su <body>). Con un EPUB de entrada, los del original (su CSS, sus fuentes, sus
     imágenes) y la página en el sitio de su archivo; si no, la hoja de estilo de la app (indent_all: con sangría en
-    todos los párrafos, convert.indent_everywhere)."""
+    todos los párrafos; sin él, en ninguno: convert.indent_css)."""
     files, objects = {}, {}
     origin = book.origin
     first = text_file(book.blocks[start:end]) if origin else None
@@ -468,7 +468,7 @@ def sources(book, start, end, lines, pictures, horizontal=False, indent_all=Fals
     else:
         extra = (book.css_overrides or {}).get("OEBPS/style.css", "")
         css = convert.BASE_CSS + convert.STYLES["Clásico"]
-        files["lnc/estilo.css"] = ((convert.indent_everywhere(css) if indent_all else css) + extra).encode("utf-8")
+        files["lnc/estilo.css"] = convert.own_css(convert.indent_css(css, indent_all), extra).encode("utf-8")
         head = ('<head><meta charset="utf-8"/><title>Hoja</title>'
                 '<link rel="stylesheet" type="text/css" href="estilo.css"/></head>')
         path = "lnc/hoja.xhtml"

@@ -1,4 +1,4 @@
-"""Pruebas del panel acoplable no modal de CSS y su vista previa en vivo."""
+"""Pruebas de la ventana no modal de CSS (como los demás archivos del explorador) y su vista previa en vivo."""
 
 import zipfile
 from lnc.motor import convert
@@ -23,10 +23,11 @@ def _epub_with_two_css(path):
     return path
 
 
-def test_css_panel_docked_non_modal_live_preview_cancel_and_save():
-    """Un .css del explorador se edita en un panel acoplado no modal; cambios válidos se aplican provisionalmente
-    tras el temporizador (sin guardar revisión) y redibujan EPUB y Hoja web; errores no se aplican; Cancelar/✕
-    restaura css_overrides y redibuja; Guardar persiste y guarda la revisión."""
+def test_css_panel_own_window_live_preview_cancel_and_save():
+    """Un .css del explorador se edita en su propia ventana no modal (no en el divisor del editor), en una sola
+    área; cambios válidos se aplican provisionalmente tras el temporizador (sin guardar revisión) y redibujan EPUB y
+    Hoja web; errores no se aplican; Cancelar y la ✕ (descartando) restauran css_overrides y redibujan; Guardar
+    persiste y guarda la revisión."""
     from lnc.editor import editor
     from lnc.ventana import app
 
@@ -46,13 +47,13 @@ def test_css_panel_docked_non_modal_live_preview_cancel_and_save():
         panel = ed.css_panel
         parts = panel.parts
 
-        # Panel acoplado dentro del splitter, no modal y sin tapar la hoja
-        assert not panel.isHidden() and ed.split.indexOf(panel) == 3
-        assert ed.sheet.isVisibleTo(ed.win)
-        assert len(dialogs_after) == len(dialogs_before)
-        assert isinstance(parts["code"], editor.CssEdit)
+        # Su ventana, no modal: fuera del divisor del editor, que sigue con la hoja y el panel lateral
+        assert ed.css_window.isVisible() and ed.css_window.isAncestorOf(panel)
+        assert ed.split.indexOf(panel) == -1 and ed.split.count() == 4
+        assert not ed.css_window.isModal() and ed.sheet.isVisibleTo(ed.win)
+        assert len(dialogs_after) == len(dialogs_before) + 1
+        assert isinstance(parts["code"], editor.CssEdit) and "reference" not in parts
         assert "OEBPS/Styles/style.css" in parts["header"].text() and "·" in parts["header"].text()
-        assert parts["close"].text() == "✕"
         assert "CSS válido" in parts["status"].text()
 
         # Espía redibujos y guardado de revisión
@@ -89,7 +90,7 @@ def test_css_panel_docked_non_modal_live_preview_cancel_and_save():
 
             # Cancelar restaura css_overrides (lo quita porque no existía al abrir) y redibuja
             parts["cancel"].click()
-            assert panel.isHidden()
+            assert panel.isHidden() and not ed.css_window.isVisible()
             assert "OEBPS/Styles/style.css" not in window.book.css_overrides
             assert calls["draw_web"] == 2 and calls["reload_web"] == 2
             assert calls["save_review"] == 0
@@ -102,8 +103,13 @@ def test_css_panel_docked_non_modal_live_preview_cancel_and_save():
             assert parts["preview"]()
             assert ".temporal" in window.book.css_overrides["OEBPS/Styles/style.css"]
             assert ".previo" in window.review_state()["css_overrides"]["OEBPS/Styles/style.css"]
-            parts["close"].click()
-            assert panel.isHidden()
+            asked, ask = [], app.messagebox.askyesnocancel
+            app.messagebox.askyesnocancel = lambda title, msg, **kw: asked.append(msg) or False  # «No»: descarta
+            try:
+                ed.css_window.close()
+            finally:
+                app.messagebox.askyesnocancel = ask
+            assert panel.isHidden() and not ed.css_window.isVisible() and len(asked) == 1, asked
             assert ".previo" in window.book.css_overrides["OEBPS/Styles/style.css"]
             assert ".temporal" not in window.book.css_overrides["OEBPS/Styles/style.css"]
 
@@ -129,9 +135,8 @@ def test_css_panel_docked_non_modal_live_preview_cancel_and_save():
         window.close()
 
 
-def test_css_panel_prompts_on_file_switch_and_editor_close_and_remembers_width():
-    """Cambiar a otro .css o cerrar el editor con cambios sin guardar pregunta (askyesnocancel); el panel recuerda
-    su ancho en settings['editor_css_width']."""
+def test_css_panel_prompts_on_file_switch_and_editor_close():
+    """Cambiar a otro .css o cerrar el editor con cambios sin guardar pregunta (askyesnocancel)."""
     from lnc.ventana import app
 
     src = _epub_with_two_css(TMP / "Sigil dos css.epub")
@@ -175,17 +180,7 @@ def test_css_panel_prompts_on_file_switch_and_editor_close_and_remembers_width()
         assert ed._css_path == "OEBPS/Styles/style.css"
         assert ".dos" in window.book.css_overrides.get("OEBPS/Styles/extra.css", "")
 
-        # 4) Ancho recordado en settings['editor_css_width']
-        ed.win.showNormal()
-        ed.win.resize(1300, 760)
-        root.update()
-        ed.split.setSizes([0, 0, 500, 380, 420])
-        root.update()
-        ed.save_css_width()
-        saved_w = window.settings.get("editor_css_width")
-        assert isinstance(saved_w, int) and saved_w >= 260, saved_w
-
-        # 5) Cerrar el editor con cambios sin guardar en el panel: Cancelar mantiene abierto; No descarta y cierra
+        # 4) Cerrar el editor con cambios sin guardar en el panel: Cancelar mantiene abierto; No descarta y cierra
         ed.css_panel.parts["code"].setPlainText(orig_style + "\n.sin-guardar { color: teal; }\n")
         ed.css_panel.parts["preview"]()
         answer[0] = None
@@ -236,6 +231,55 @@ def test_css_panel_reload_flushes_active_websheet_before_loading():
         window.close()
 
 
+def test_window_indent_button_shows_and_toggles_the_real_indent():
+    """«Sangría» (Formato) marcada si el párrafo del cursor sale con sangría en el EPUB: por defecto ninguno la lleva.
+    Un clic hace lo contrario de lo que se ve y el segundo vuelve a lo del libro (sin style). La hoja la dibuja igual.
+    «Sangría en todos» está en «Diseño», no al lado, y la pone en todos menos en el título."""
+    from tests.helpers import editor_book, editor_dump
+
+    root, window = visible_window()
+    editor_book(window)
+    ed = window.edit_text()
+    root.update()
+    sheet = ed.sheet
+
+    def at(n):
+        cursor = sheet.textCursor()
+        cursor.setPosition(sheet.document().findBlockByNumber(n).position())
+        sheet.setTextCursor(cursor)
+        ed.update_tools()
+        return ed.indent_btn.isChecked()
+
+    def click(n):
+        at(n)
+        ed.indent_btn.click()
+        root.update()
+        return editor_dump(ed).split("\n\n")[n], ed.indent_btn.isChecked()
+
+    def drawn():
+        return [sheet.document().findBlockByNumber(n).blockFormat().textIndent() > 0 for n in range(3)]
+
+    states, shown = (at(0), at(1), at(2)), drawn()
+    first = click(1), click(1)
+    second = click(2), click(2)
+    sheet.undo()
+    undone = editor_dump(ed).split("\n\n")[2], drawn()[2]
+    ed.indent_all_box.click()
+    everywhere, shown_all = at(1), drawn()
+    sheet.textCursor().insertText("x")
+    sheet.undo()
+    kept = drawn()
+    in_design = ed.indent_all_box.parentWidget() is not ed.indent_btn.parentWidget()
+    ed.win.done(0)
+    window.close()
+    assert states == (False, False, False), states
+    assert first == (('<p style="text-indent: 1.5em">Uno del 1.', True), ("Uno del 1.", False)), first
+    assert second == (('<p style="text-indent: 1.5em">Dos del 1.', True), ("Dos del 1.", False)), second
+    assert everywhere and in_design
+    assert shown == [False, False, False] and shown_all == [False, True, True] == kept, (shown, shown_all, kept)
+    assert undone == ('<p style="text-indent: 1.5em">Dos del 1.', True), undone
+
+
 def test_indent_all_box_is_a_book_option_saved_in_the_review():
     """«Sangría en todos» de la cinta (Formato → Sangría y saltos): opción del libro, no del párrafo. Marcada va a
     write_epub y a la revisión, y otro editor la enseña marcada; la hoja no cambia. Un EPUB de entrada conserva su
@@ -268,3 +312,210 @@ def test_indent_all_box_is_a_book_option_saved_in_the_review():
     assert not epub_editor.indent_all_box.isEnabled()
     assert epub_editor.win.close()
     window.close()
+
+
+def _real_epub(window, name):
+    """El EPUB que genera la ventana con el libro de ahora: {ruta: texto} de sus archivos de texto."""
+    from lnc.ventana import app
+
+    out = TMP / name
+    chapters, removed, breaks = app._plan(window.book, window.rows())
+    convert.write_epub(window.book, chapters, out, removed=removed, **window.write_options(breaks))
+    with zipfile.ZipFile(out) as z:
+        return {n: z.read(n).decode("utf-8") for n in z.namelist() if n.endswith((".xhtml", ".css", ".opf"))}
+
+
+def test_css_window_shows_the_whole_css_of_a_pdf_book():
+    """Con un PDF, la ventana de CSS enseña todo el CSS del libro en una sola área editable: lo añadido al final va
+    detrás del de la app (que sigue cambiando con Estilo); cambiar o quitar una regla de la app guarda la hoja
+    entera, que el EPUB usa tal cual; «Restablecer» vuelve a la de la app."""
+    from tests.helpers import editor_book
+
+    root, window = visible_window()
+    editor_book(window)
+    ed = window.edit_text()
+    root.update()
+    try:
+        ed.toggle_files()
+        ed.show_file("OEBPS/style.css")
+        parts = ed.css_panel.parts
+        app_css = parts["code"].toPlainText()
+        assert "line-height: 1.5" in app_css and "reference" not in parts, app_css[:200]
+        parts["code"].setPlainText(app_css + "\n.extra { color: red; }\n")
+        assert parts["preview"]()
+        layered = window.book.css_overrides.get("OEBPS/style.css")
+        whole = app_css.replace("line-height: 1.5", "line-height: 2")
+        parts["code"].setPlainText(whole)
+        parts["save"].click()
+        saved = window.book.css_overrides.get("OEBPS/style.css", "")
+        written = _real_epub(window, "css-entero.epub")["OEBPS/style.css"]
+        ed.show_file("OEBPS/style.css")
+        reopened = ed.css_panel.parts["code"].toPlainText()
+        ed.css_panel.parts["reset"].click()
+        reset_text = ed.css_panel.parts["code"].toPlainText()
+        ed.css_panel.parts["save"].click()
+        after_reset = "OEBPS/style.css" in window.book.css_overrides
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert layered == "\n.extra { color: red; }\n", layered
+    assert saved == convert.FULL_CSS + whole and written == whole, (saved[:80], written[:80])
+    assert reopened == whole and reset_text == app_css and not after_reset
+
+
+def test_file_window_edits_a_chapter_xhtml_into_the_sheet():
+    """Un XHTML de capítulo del explorador se edita en su ventana (con su vista previa al lado si hay Chromium):
+    «Guardar» pasa a la hoja solo lo cambiado (un párrafo cambiado, uno quitado y uno nuevo, el título intacto) y
+    Ctrl+Z en la hoja lo deshace. El archivo se escribe desde la hoja: al volver a abrirlo, ya con lo cambiado, y
+    se sigue editando."""
+    from tests.helpers import editor_book, editor_dump
+
+    root, window = visible_window()
+    editor_book(window)
+    window.tree.selection_set("0")
+    ed = window.edit_text()
+    root.update()
+    try:
+        ed.toggle_files()
+        before = editor_dump(ed)
+        path = next(p for p, k in ed.file_sections.items() if k == ed.current[0])
+        ed.show_file(path)
+        win = ed.file_view
+        assert win.parts["chapter"] is not None and not win.parts["code"].isReadOnly()
+        lines = win.parts["code"].code().split("\n")
+        edited = []
+        for line in lines:
+            if "Uno del 1." in line:
+                edited.append(line.replace("Uno del 1.", "Uno CAMBIADO."))
+            elif "Dos del 1." in line:
+                edited.append("<p>Nuevo <i>párrafo</i>.</p>")
+            else:
+                edited.append(line)
+        win.parts["code"].setPlainText("\n".join(edited))
+        assert win.parts["save"]()
+        after = editor_dump(ed)
+        again = ed.file_view  # la misma ventana, otra vez desde la hoja: con lo cambiado y editable
+        reopened = (again is win and "Uno CAMBIADO." in again.parts["code"].code()
+                    and not again.parts["code"].isReadOnly() and again.parts["chapter"] is not None)
+        ed.file_view.close()
+        ed.sheet.undo()
+        undone = editor_dump(ed)
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert after.split("\n\n") == ["# Capítulo 1", "Uno CAMBIADO.", "Nuevo <i>párrafo</i>."], after
+    assert reopened
+    assert undone == before, (undone, before)
+
+
+def test_file_window_saves_a_generated_file_as_is_while_the_app_writes_the_same():
+    """Un archivo que escribe la app (la portada) se edita en su ventana y va tal cual al EPUB; si la app pasa a
+    escribir otra cosa en ese nombre (otro capítulo), se usa el suyo y no el editado; «Restablecer» lo quita."""
+    from tests.helpers import editor_book
+
+    root, window = visible_window()
+    editor_book(window)
+    ed = window.edit_text()
+    root.update()
+    try:
+        ed.toggle_files()
+        ed.show_file("OEBPS/cover.xhtml")
+        win = ed.file_view
+        assert win.parts["chapter"] is None
+        text = win.parts["code"].code()
+        win.parts["code"].setPlainText(text.replace("</body>", '<p class="extra">Hola</p></body>'))
+        assert win.parts["save"]()
+        overrides = window.book.css_overrides
+        kept = '<p class="extra">Hola</p>' in _real_epub(window, "portada-editada.epub")["OEBPS/cover.xhtml"]
+        base = overrides.get("OEBPS/cover.xhtml#base")
+        overrides["OEBPS/cover.xhtml#base"] = "otra"  # la app escribe ya otra cosa ahí
+        stale = '<p class="extra">' in _real_epub(window, "portada-vieja.epub")["OEBPS/cover.xhtml"]
+        overrides["OEBPS/cover.xhtml#base"] = base
+        ed.show_file("OEBPS/cover.xhtml")
+        win = ed.file_view
+        win.parts["reset"]()
+        reset = win.parts["code"].code() == text
+        assert win.parts["save"]()
+        left = [k for k in overrides if k.startswith("OEBPS/cover.xhtml")]
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert kept and base and not stale and reset and not left, (kept, base, stale, reset, left)
+
+
+def test_file_window_edits_the_page_of_a_full_page_illustration():
+    """La página de una ilustración a página completa (sec001-1.xhtml) no tiene líneas de la hoja: antes se abría
+    solo para mirar. Ahora se edita como un archivo que escribe la app y va así al EPUB; guardar deja la ventana
+    abierta en la misma línea, y cerrarla con cambios sin guardar pregunta."""
+    import re
+    import shiboken6
+    from lnc.editor.texteditor import file_editor
+    from tests.helpers import jpeg
+
+    B = convert.Block
+    root, window = visible_window()
+    window.pdf = make_novel()
+    window.show_book(convert.Book("Libro", "", b"", [B("heading", 1, "Capítulo 1"), B("p", 1, "Antes."),
+                                                     B("image", 2, image=jpeg(30, 40)), B("p", 2, "Después.")], [0]))
+    window.full_page_var.set(True)
+    window.tree.selection_set("0")
+    ed = window.edit_text()
+    root.update()
+    asked, ask = [], file_editor.messagebox.askyesnocancel
+    try:
+        ed.toggle_files()
+        with zipfile.ZipFile(ed.files_path) as z:
+            page = next(n for n in z.namelist() if re.search(r"/sec\d{3}-\d+\.xhtml$", n))
+        ed.show_file(page)
+        win = ed.file_view
+        code = win.parts["code"]
+        editable = not code.isReadOnly()
+        code.setPlainText(code.code().replace('<body class="pagina"', '<body class="pagina mia"'))
+        code.goto_line(3)
+        assert win.parts["save"]()
+        kept = ed.file_view is win and win.isVisible() and code.textCursor().blockNumber() == 2
+        exported = 'class="pagina mia"' in _real_epub(window, "pagina-ilustracion.epub")[page]
+        code.setPlainText(code.code().replace("pagina mia", "pagina otra"))
+        file_editor.messagebox.askyesnocancel = lambda *a, **k: asked.append(a) or None  # Cancelar: sigue abierta
+        win.close()
+        stays = win.isVisible()
+        file_editor.messagebox.askyesnocancel = lambda *a, **k: asked.append(a) or False  # No: se cierra sin guardar
+        win.close()
+        closed = (not shiboken6.isValid(win) or not win.isVisible()) and "pagina mia" in window.book.css_overrides[page]
+    finally:
+        file_editor.messagebox.askyesnocancel = ask
+        ed.win.done(0)
+        window.close()
+    assert editable and kept and exported, (editable, kept, exported)
+    assert stays and closed and len(asked) == 2, (stays, closed, asked)
+
+
+def test_file_window_edits_a_chapter_of_an_epub_book():
+    """Con un EPUB de entrada, el XHTML del capítulo abierto también se edita en su ventana (antes solo se miraba):
+    el código es el del archivo, con sus etiquetas (<em>, sus clases), y lo cambiado pasa a su línea de la hoja."""
+    from lnc.ventana import app
+
+    src = sigil_epub(TMP / "Sigil - Volumen 14 capitulo editable.epub")
+    root, window = visible_window()
+    window.pdf = src
+    window.show_book(convert.analyze(src))
+    k = window.book.candidates[2]
+    window.tree.selection_set(str(k))
+    ed = app.TextEditor(window, str(k), *window.section_bounds(k))
+    try:
+        ed.toggle_files()
+        path = next(p for p in ed.file_sections if p.endswith("capitulo01.xhtml"))
+        ed.show_file(path)
+        win = ed.file_view
+        code = win.parts["code"].code()
+        editable = win.parts["chapter"] is not None and not win.parts["code"].isReadOnly()
+        win.parts["code"].setPlainText(code.replace("Segundo párrafo &amp; más.", "Segundo párrafo cambiado.")
+                                       .replace("<p>Tercero.</p>", "<p>Tercero.</p>\n<p>Nuevo aquí.</p>"))
+        assert win.parts["save"]()
+        lines = [x for xs in ed.sheet.all_lines() for x in xs]
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert editable and "<em>leyendas</em>" in code, code
+    assert "Segundo párrafo cambiado." in lines and lines[lines.index("Tercero.") + 1] == "Nuevo aquí.", lines
+    assert lines[1].startswith('<p class="no-indent">Las <i>leyendas</i>'), lines

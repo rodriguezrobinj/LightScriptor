@@ -121,6 +121,19 @@ def _cut_tree(text, container, remove, rename, missing=lambda href: False):
 
 
 @registro.timed
+def _own_opf(own, name, patched):
+    """El OPF editado a mano en el explorador del editor (own[name]), con lo que la app parchea ahora (patched: datos,
+    portada, secciones quitadas) llevado encima; si eso ya no casa con lo editado, va lo editado tal cual."""
+    mine = own.get(name)
+    if mine is None:
+        return patched
+    base = own.get(name + "#base")
+    if base is None or re.fullmatch(r"[0-9a-f]{16}", base):  # revisión de antes: solo su huella
+        return mine
+    merged = convert.merge_edits(base.split("\n"), mine.split("\n"), patched.split("\n"))
+    return mine if merged is None else "\n".join(merged)
+
+
 def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=False, style=ORIGINAL, contents=False,
                    separator=ORIGINAL, shrink=False, replacements=(), credits=False, gray=False, breaks=(), trim=False,
                    font="", reading=False, kepub=False, hyphenate=False, alts=None, progress=None, fit=None,
@@ -608,7 +621,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     if name == "mimetype" or name in gone or name in unused:
                         continue
                     if name == opf_path:
-                        out.writestr(name, xml_to_utf8(new_opf))
+                        out.writestr(name, xml_to_utf8(_own_opf(book.css_overrides or {}, name, new_opf)))
                     elif name in (book.css_overrides or {}):
                         out.writestr(name, book.css_overrides[name])
                     elif name in texts:

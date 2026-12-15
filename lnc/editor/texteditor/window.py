@@ -44,6 +44,7 @@ from .chapter_session import ChapterSessionMixin
 from .code_view import CodeViewMixin
 from .commands import CommandsMixin
 from .css_panel import CssPanelMixin
+from .file_editor import FileEditorMixin
 from .design import DesignMixin
 from .epub_device import EPUB_DEVICES, EPUB_FLOWS, EPUB_FREE, EPUB_PAGED, EpubDeviceMixin, _EpubStage
 from .frame_tools import FrameToolsMixin
@@ -79,6 +80,7 @@ class TextEditor(
     NavigatorMixin,
     NavigationHistoryMixin,
     CssPanelMixin,
+    FileEditorMixin,
     LanguageToolsMixin,
     WebMixin,
     CodeViewMixin,
@@ -290,7 +292,9 @@ class TextEditor(
             self.overflow_btn.hide()
             side_column.addWidget(self.overflow_btn, 0, Qt.AlignmentFlag.AlignLeft)
             controls.append(self.device_box)
-        side_column.addLayout(_row(*controls, 1, self.side_zoom_bar))
+        controls_row = _row(*controls, 0, self.side_zoom_bar)
+        controls_row.setStretchFactor(self.source_note, 1)  # «Título en imagen» llena el hueco hasta el zoom
+        side_column.addLayout(controls_row)
         # Sobre la hoja, como «Original | EPUB» del panel: una sola vista a la vez, la hoja o su código HTML
         self.view_tabs = QTabBar()
         self.view_tabs.addTab("Hoja")
@@ -319,17 +323,15 @@ class TextEditor(
         self.split.addWidget(self.nav_panel())
         self.split.addWidget(self.files_panel())
         self.split.addWidget(left)
-        self.split.addWidget(self.css_panel_widget())
         self.split.addWidget(side)
+        self.css_panel_widget()  # el CSS, en su ventana como los demás archivos
         self.split.setStretchFactor(2, 1)
-        self.split.setStretchFactor(3, 0)
-        self.split.setStretchFactor(4, 1)
+        self.split.setStretchFactor(3, 1)
         # Con navegación, archivos y panel derecho la hoja quedaba en 120 px: un párrafo largo partido letra a letra
         # tardaba 0,16 s por tecla al maquetarse (caos del editor, semilla 23)
         left.setMinimumWidth(360)
         self.split.setCollapsible(2, False)
-        self.split.splitterMoved.connect(lambda *_: (self.later("panel", 80, self.redraw),
-                                                     self.later("csswidth", 200, self.save_css_width)))
+        self.split.splitterMoved.connect(lambda *_: self.later("panel", 80, self.redraw))
         column.addWidget(self.split, 1)
         # Barra de estado como Word: dónde estás y el zoom del texto
         # Recortadas y con el sitio que sobra: un aviso que aparece o se va no mueve lo de la derecha
@@ -492,6 +494,7 @@ class TextEditor(
         self.forwarding, self.spell, self.dirty_toc = False, None, False
         self.resume_at, self.find_in = None, None
         self.code_text, self.code_errors = None, []
+        self.code_marks, self.code_units = [], []  # línea de la hoja de cada línea del código y las de la hoja
         self.epub_overflows, self.turning, self.page_zoom = 0, None, None
         self.used_epub, self.used_web = False, False
         if reusing:
@@ -521,7 +524,7 @@ class TextEditor(
         with QSignalBlocker(sheet):
             self.set_text_zoom(self.text_zoom.value())
             self.show_changes_action.setChecked(bool(self.option("editor_changes")))
-            self.open_section(start, end, int(item))
+            self.open_section(start, end, int(item) if start >= 0 else None)
             if not self.nav_box.isHidden() and self.nav_tabs.currentIndex() == 1:
                 self.refresh_glossary()
             elif not self.nav_box.isHidden() and self.nav_tabs.currentIndex() == 3:
@@ -641,8 +644,7 @@ class TextEditor(
     def center(self):
         """Barra divisoria al medio y el párrafo del cursor a la vista."""
         if shiboken6.isValid(self.split):
-            css_w = self.css_panel_width() if hasattr(self, "css_panel") and not self.css_panel.isHidden() else 0
-            self.split.setSizes([240, 240, 10 ** 4, css_w, 10 ** 4])  # navegación, archivos, hoja, CSS y panel lateral
+            self.split.setSizes([240, 240, 10 ** 4, 10 ** 4])  # navegación, archivos, hoja y panel lateral
             self.sheet.ensureCursorVisible()
 
     def side_key(self, event):
@@ -783,6 +785,8 @@ class TextEditor(
         self.pending.clear()
         self._stop_css_timers()
         self.revert_css_provisional()
+        if shiboken6.isValid(self.css_window):  # su ventana, aparte: no se cierra sola con el editor
+            self.css_window.hide()
         self.close_assistant()
         QApplication.instance().removeEventFilter(self.side_keys)
         QApplication.instance().focusChanged.disconnect(self.navigation_focus_changed)
@@ -820,7 +824,7 @@ class TextEditor(
         """Libera lo que contiene texto de la sesión, incluso cuando la ventana se guarda oculta."""
         self.voice_box.reset()
         direct = Qt.FindChildOption.FindDirectChildrenOnly
-        popups = self.win.findChildren(QDialog, options=direct)
+        popups = [w for w in self.win.findChildren(QDialog, options=direct) if w is not self.css_window]  # es del editor
         popups.append(self.matches_popup)
         for view in (self.sheet, self.canvas, self.source_text_view, self.web):
             if view is not None:
@@ -887,6 +891,9 @@ class TextEditor(
             self.prev_page.setEnabled(any(n < here for n in self.source_blocks) or (row is not None and row > 0))
             self.next_page.setEnabled(any(n > here for n in self.source_blocks)
                                       or (row is not None and row + 1 < len(self.sections)))
+        elif self.page_by_page():  # todas las páginas del PDF, también las que no son del libro
+            self.prev_page.setEnabled(self.page > 0)
+            self.next_page.setEnabled(self.page + 1 < self.app.pdf_doc.page_count)
         else:
             self.prev_page.setEnabled(any(p < page for p in starts))
             self.next_page.setEnabled(any(p > page for p in starts))
@@ -897,6 +904,8 @@ class TextEditor(
         source = "del original" if self.app.book.origin else "del PDF"
         if self.app.book.origin:  # la página en la que está, no la primera de su archivo
             page = self.source_page(self.source_block()) + 1
+        elif not self.scroll.isHidden() and self.shown and self.shown[0] == "page":
+            page = self.page + 1  # la que enseña el panel: la del índice en «Contenido», la portada, una sin texto
         # por qué el motor abrió este párrafo del PDF, si la hoja aún lo tiene tal cual (fallo del PDF o del motor)
         key = self.source_key()
         why = "" if key[3] or key[1] else convert.why_text(self.app.book.blocks[key[0]])

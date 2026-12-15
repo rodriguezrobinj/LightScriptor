@@ -433,6 +433,37 @@ def test_window_device_preview_and_dark_mode():
     assert light > 600 and dark < 150, (light, dark)
 
 
+def test_window_device_change_keeps_the_epub_page():
+    """Cambiar de lector en la vista previa volvía al título de la sección (y el original a su primera página): ahora
+    ambos siguen en la misma parte del texto, también tras varios cambios seguidos."""
+    from PySide6.QtWidgets import QComboBox
+    root, window = visible_window()
+    window.pdf = make_novel()
+    window.show_book(long_book())
+    window.tree.selection_set(first_title(window))
+    root.update()
+    window.device_var.set("Tablet")
+    window.draw_epub()
+    for _ in range(3):
+        window.epub_step(1)
+    before = window.epub_firsts()[window.epub_page]
+    original = window.pdf_page
+    box = next(b for b in window.views_head.findChildren(QComboBox) if b.findText("Móvil") >= 0 and b.findText("Tablet") >= 0)
+    seen = []
+    for name in ("Móvil", "Tablet", "Móvil", 'E-reader 6"', "Tablet"):  # varios seguidos: no retrocede
+        assert box.findText(name) >= 0, name
+        box.setCurrentIndex(box.findText(name))
+        box.activated.emit(box.currentIndex())
+        root.update()
+        seen.append((name, window.epub_page, window.epub_firsts(), window.pdf_page))
+    window.close()
+    for name, page, firsts, pdf_page in seen:
+        assert page > 0, (name, page)
+        after_next = firsts[page + 1] if page + 1 < len(firsts) else 10 ** 9
+        assert firsts[page] <= before < after_next, (name, before, page, firsts)
+        assert pdf_page == original, (name, pdf_page, original)  # el original no vuelve al principio
+
+
 def test_window_full_page_illustration_fills_the_device_preview():
     """«Ilustraciones a página completa»: en la vista previa la ilustración salía con los márgenes de página de MuPDF
     alrededor (papel blanco a los cuatro lados). Ahora llena la pantalla del lector, como en él: con la forma del
@@ -867,8 +898,8 @@ def test_window_describe_image_reaches_the_epub():
     finally:
         app.images._ask_line, app.messagebox.showinfo = original, info
     assert before.startswith("Sin descripción") and shown == "Descripción: Emilia en el mercado", (before, shown)
-    # lo que dirá de verdad, con el capítulo y comillas de segundo nivel (no «Ilustración de «capítulo»»)
-    assert before.endswith("dirá «Ilustración de “Capítulo 1”»") and "Vacío: «Ilustración de “Capítulo 1”»" in labels[0], (
+    # por defecto, sin descripción: el lector de pantalla la salta (antes leía «Ilustración de “Capítulo 1”»)
+    assert before == "Sin descripción: el lector de pantalla la salta" and "Vacía: sin descripción" in labels[0], (
         before, labels)
     assert state["alts"] == {convert.image_key(pic): "Emilia en el mercado"}, state["alts"]
     with zipfile.ZipFile(out) as z:
@@ -1180,3 +1211,66 @@ def test_window_images_dialog_groups_improve_in_bottom_menu():
     assert improve_actions == ["Esta ilustración", "Las pequeñas…"], improve_actions
     assert same_row and described_above and described_text.startswith("Sin descripción:"), (
         same_row, described_above, described_text)
+
+
+def test_window_crop_illustration_keeps_the_chosen_part():
+    """«Recortar…» en «Ilustraciones…»: se arrastra sobre la ilustración y queda solo esa parte (un PNG sigue en
+    PNG), con su descripción; Ctrl+Z la devuelve entera y la revisión guarda el recorte al reabrir."""
+    import io
+    from PIL import Image
+    from PySide6.QtCore import QPoint, Qt, QTimer
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+    from lnc.ventana import app
+
+    out = io.BytesIO()
+    Image.new("RGBA", (300, 400), (200, 30, 30, 128)).save(out, "PNG")
+    pic = out.getvalue()
+    B = convert.Block
+    blocks = [B("heading", 1, "Capítulo 1"), B("p", 1, "Texto."), B("image", 2, image=pic)]
+    root, window = visible_window()
+    window.show_book(convert.Book("Libro", "", b"", list(blocks), [0]))
+    window.alts[convert.image_key(pic)] = "Un cuadro rojo"
+    window.images_dialog()
+    root.update()
+    dialog = window.images_window
+    seen = {}
+
+    def drive():
+        win = QApplication.activeModalWidget()
+        view, crop = win.parts["view"], win.parts["crop"]
+        seen["whole"] = (view.box(), crop.isEnabled())
+        area, scale = view.frame()
+        point = lambda x, y: QPoint(round(area.left() + x * scale), round(area.top() + y * scale))  # noqa: E731
+        QTest.mousePress(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point(50, 100))
+        QTest.mouseMove(view, point(200, 300))
+        QTest.mouseRelease(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point(250, 300))
+        seen["box"] = view.box()
+        seen["size"] = win.parts["size"].text()
+        crop.click()
+
+    QTimer.singleShot(0, drive)
+    dialog.parts["crop_one"]()
+    k = 2
+    cropped = window.book.blocks[k].image
+    with Image.open(io.BytesIO(cropped)) as im:
+        shape = im.format, im.size, im.mode
+    note = dialog.parts["note"].text()
+    alt = window.alts.get(convert.image_key(cropped))
+    state = app.json.loads(app.json.dumps(window.review_state()))
+    window.undo()
+    undone = window.book.blocks[k].image
+    dialog.close()
+    window.close()
+    fresh = convert.Book("Libro", "", b"", list(blocks), [0])
+    app._replay(fresh, state)
+    assert seen["whole"] == ((0, 0, 300, 400), False), seen  # entera: nada que recortar
+    x0, y0, x1, y1 = seen["box"]
+    assert abs(x0 - 50) <= 2 and abs(y0 - 100) <= 2 and abs(x1 - 250) <= 2 and abs(y1 - 300) <= 2, seen
+    assert "Queda: " in seen["size"], seen
+    assert shape == ("PNG", (x1 - x0, y1 - y0), "RGBA"), shape
+    assert "recortada" in note and alt == "Un cuadro rojo", (note, alt)
+    assert undone == pic
+    # al reabrir, la misma: sigue en PNG, con su transparencia y su descripción (antes volvía en JPEG y la perdía)
+    assert fresh.blocks[k].image == cropped
+    assert state["alts"].get(convert.image_key(fresh.blocks[k].image)) == "Un cuadro rojo", state.get("alts")

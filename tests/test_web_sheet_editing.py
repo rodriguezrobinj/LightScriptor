@@ -1502,3 +1502,25 @@ def test_websheet_returns_to_a_paragraph_count_apart():
     firsts = [after for before, after in diffs if after.startswith("Segundo")]
     assert len(firsts) == 2 and firsts[0].endswith(" uno") and firsts[1].endswith(" uno tres"), diffs
     assert len([a for _, a in diffs if a.startswith("Tercero")]) == 1, diffs
+
+
+def test_websheet_contents_shows_the_book_contents_page():
+    """«Hoja web» en «Contenido»: la página «Contenido» del EPUB (título y lista de capítulos con sus enlaces), no un
+    aviso; renombrar un título en la hoja la pone al día. Al volver a un capítulo, la web es otra vez su hoja."""
+    from tests.helpers import editor_book
+
+    with with_chromium():
+        root, window = visible_window()
+        try:
+            editor_book(window)
+            ed = web_editor(window, window.book.candidates[0])
+            ed.open_section(-1, -1)
+            shown = wait_for(lambda: ed.web.loaded and js(ed.web, "!!document.querySelector('ol.toc')"), 20)
+            ed.sheet.document().find("Capítulo 2").insertText("Capítulo 2: Nuevo")
+            renamed = wait_for(lambda: "Nuevo" in (js(ed.web, "document.body.textContent") or ""), 20)
+            ed.open_section(*window.section_bounds(window.book.candidates[0]))
+            back = wait_for(lambda: ed.web.loaded and js(ed.web, "!!document.getElementById('lnc-sheet')"), 20)
+            ed.win.done(0)
+        finally:
+            window.close()
+    assert shown and renamed and back, (shown, renamed, back)

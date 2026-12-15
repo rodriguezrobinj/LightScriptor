@@ -1063,7 +1063,8 @@ def test_window_shortcuts_arrows_avoid_emoji_presentation():
 
 def test_window_close_button_is_secondary_when_other_actions_exist():
     """Regla «Cerrar»: «Cerrar» es primary solo cuando es la única acción del diálogo («Atajos de teclado», visor de
-    solo lectura); cuando hay acciones propias («Ilustraciones», ilustración en el explorador del editor) es secundario."""
+    solo lectura); cuando hay acciones propias («Ilustraciones», ilustración o código editable en el explorador del
+    editor) es secundario."""
     from lnc.ventana import app
     from PySide6.QtWidgets import QPushButton
 
@@ -1091,7 +1092,7 @@ def test_window_close_button_is_secondary_when_other_actions_exist():
         file_img_close = next(b for b in ed.file_view.findChildren(QPushButton) if b.text() == "Cerrar").objectName()
         ed.show_file("OEBPS/content.opf")
         root.update()
-        file_ro_close = next(b for b in ed.file_view.findChildren(QPushButton) if b.text() == "Cerrar").objectName()
+        file_code_close = next(b for b in ed.file_view.findChildren(QPushButton) if b.text() == "Cerrar").objectName()
         ed.file_view.close()
     finally:
         ed.win.done(0)
@@ -1099,7 +1100,7 @@ def test_window_close_button_is_secondary_when_other_actions_exist():
 
     assert img_close != "primary" and img_close == "", img_close
     assert sc_close == "primary", sc_close
-    assert file_img_close == "" and file_ro_close == "primary", (file_img_close, file_ro_close)
+    assert file_img_close == "" and file_code_close == "", (file_img_close, file_code_close)
 
 
 def test_text_editor_home_ribbon_edition_group_and_font_grid():

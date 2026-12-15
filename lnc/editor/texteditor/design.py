@@ -42,6 +42,16 @@ class DesignMixin:
 
         group("Libro", [_label("Estilo:"), self.design_style_box], [_label("Marco:"), self.design_box_style_box])
 
+        # Del libro entero, no del párrafo (eso es «Sangría» en «Formato»): va al CSS del EPUB (indent_everywhere)
+        self.indent_all_box = QCheckBox("Sangría en todos\nlos párrafos")
+        self.indent_all_box.setToolTip(
+            "Sangría en la primera línea de todos los párrafos del libro, también del primero tras un título, "
+            "subtítulo, separador o ilustración (como piden las normas APA). Títulos, separadores, ilustraciones, "
+            "tablas, recuadros, notas y párrafos centrados no la llevan. Desmarcada, ningún párrafo la lleva, salvo los "
+            "que la pongan con «Sangría» (Formato)")
+        self.indent_all_box.toggled.connect(self.set_indent_all)
+        group("Párrafos", [self.indent_all_box])
+
         # Grupo «Títulos»: estilo visual de los títulos de capítulo (<h1>) y su tipografía
         self.design_title_style_box = compact_combo(9)
         self.design_title_style_box.addItems(convert.TITLE_STYLE_CHOICES)
@@ -195,6 +205,7 @@ class DesignMixin:
             return
         self.app.style_var.set(style)
         self._apply_design_change(f"Estilo del libro: «{style}»")
+        self.apply_indent_rule()  # Moderno y Novela web no sangran
         self.focus_page()
 
     def set_design_box_style(self, style):

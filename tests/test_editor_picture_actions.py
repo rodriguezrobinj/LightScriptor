@@ -15,7 +15,8 @@ from tests.helpers import JPEG, editor_on, jpeg, painted
 
 TMP = None
 
-PICTURE_LABELS = ["Cambiar ilustración…", "Texto alternativo…", "Girar 90°", "Recortar bordes blancos", "Exportar…"]
+PICTURE_LABELS = ["Cambiar ilustración…", "Texto alternativo…", "Girar 90°", "Recortar…", "Recortar bordes blancos",
+                  "Exportar…"]
 PLAIN_PASTE = "Pegar sin formato\tCtrl+Alt+V"
 
 
@@ -49,10 +50,10 @@ def rich_clipboard(text):
     QApplication.clipboard().setMimeData(mime)
 
 
-def test_editor_picture_menu_has_five_actions():
+def test_editor_picture_menu_has_six_actions():
     with picture_editor() as (_, ed):
         menu = picture_menu(ed)
-        labels = [action.text() for action in menu.actions()][:5]
+        labels = [action.text() for action in menu.actions()][:6]
         assert labels == PICTURE_LABELS, labels
         assert "Ctrl+X" in menu_action(menu, PICTURE_LABELS[0]).toolTip()
 
@@ -140,7 +141,7 @@ def test_editor_web_picture_menu_syncs_and_invalidates_cached_image():
         with patch.object(ed, "on_sheet", wraps=ed.on_sheet) as sync:
             menu = QMenu(ed.win)
             ed.web_menu_more(menu, {"token": token}, "")
-            assert [action.text() for action in menu.actions()][:5] == PICTURE_LABELS
+            assert [action.text() for action in menu.actions()][:6] == PICTURE_LABELS
             menu_action(menu, "Girar 90°").trigger()
             sync.assert_called_once()
         rotated = window.book.blocks[1].image

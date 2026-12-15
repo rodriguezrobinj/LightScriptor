@@ -1,7 +1,11 @@
 """Vista de código HTML y edición de la página del EPUB."""
 
 import collections
+import difflib
+import io
+import os
 import re
+import tempfile
 import zipfile
 
 from PySide6.QtGui import QTextCursor
@@ -12,7 +16,7 @@ from lnc.motor import faithful
 from lnc.qt import theme
 from lnc.qt.qtk import messagebox
 
-from .settings import UNDO_SCOPES
+from .settings import COVER, UNDO_SCOPES
 from .web import websheet_text_file
 
 
@@ -29,41 +33,109 @@ class CodeViewMixin:
                                    if n.lower().endswith(".css"))
             except (OSError, zipfile.BadZipFile):
                 pass  # sin el EPUB de entrada: solo las de la app
-        css += "".join((self.app.book.css_overrides or {}).values())
+        # solo hojas de estilo: también guarda XHTML editados a mano y su «#base»
+        css += "".join(v for k, v in (self.app.book.css_overrides or {}).items() if k.lower().endswith(".css"))
         selectors = re.sub(r"\{[^}]*\}", " ", re.sub(r"/\*.*?\*/", "", css, flags=re.S))  # sin valores: «.ttf»
         return sorted(set(re.findall(r"\.([A-Za-z_][\w-]*)", selectors)))
 
+    def render_code(self, units=None):
+        """(líneas, marcas, units) del capítulo como va al EPUB (chapter_epub, sellado): el texto de su página, línea a
+        línea como lo escribe la app, y la línea de units (las de la hoja, o las dadas) de cada una, o None."""
+        units = [x for xs in self.sheet.all_lines() for x in xs] if units is None else list(units)
+        out = os.path.join(tempfile.gettempdir(), f"lnepub-codigo-{os.getpid()}.epub")
+        try:
+            data, path, override = self.chapter_epub("\n\n".join(units), out)
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                xhtml = (override or {}).get(path) or z.read(path)
+        finally:
+            if os.path.exists(out):
+                os.remove(out)
+        body, marks = editor.chapter_code(xhtml.decode("utf-8", "replace"),
+                                          self.frame_of(self.shell_of(*self.current, saved=True)))
+        return body, [m if m is not None and m < len(units) else None for m in marks], units
+
+    def code_lines_now(self, typed):
+        """Las líneas de la hoja con lo escrito en el texto del código (typed: sus líneas). ValueError «Línea N: …»."""
+        return editor.read_code(self.code_units, self.code_text.split("\n"), typed, self.code_marks)
+
+    def code_row(self, unit):
+        """Fila del texto de «Código HTML» de la línea unit de la hoja: la de su elemento, o la del de antes."""
+        marks = self.code_marks
+        rows = [r for r, m in enumerate(marks) if m is not None and m <= unit]
+        return next((r for r in rows if marks[r] == unit), rows[-1] if rows else 0)
+
+    def code_unit(self, row):
+        """Línea de la hoja de la fila row del texto de «Código HTML» (la de su elemento, o la de antes). Lo escrito
+        se casa con el código de la hoja (code_text) para saberla."""
+        lines, h, f = self.code_parts()
+        typed, base = lines[h:f], (self.code_text or "").split("\n")
+        row = max(0, min(row, len(typed) - 1))
+        if typed != base:
+            mapped = {}
+            for a, b, n in difflib.SequenceMatcher(None, base, typed, autojunk=False).get_matching_blocks():
+                mapped.update((b + i, a + i) for i in range(n))
+            row = next((mapped[r] for r in range(row, -1, -1) if r in mapped), 0)
+        marks = self.code_marks
+        return next((marks[r] for r in range(min(row, len(marks) - 1), -1, -1) if marks[r] is not None),
+                    next((m for m in marks if m is not None), 0))
+
     def code_wholes(self):
-        """(quitado delante, quitado detrás) de cada línea de «Código HTML», como código: los párrafos, ilustraciones
-        y separadores quitados enteros que la hoja marca (Look.deleted). Sin ellos el código no los enseñaba."""
-        out, deleted = [], self.sheet.look.deleted if self.sheet.look.changes else {}
+        """(quitado delante, quitado detrás) de cada línea del texto de «Código HTML»: los párrafos, ilustraciones y
+        separadores quitados enteros que la hoja marca (Look.deleted), junto a la línea de su párrafo."""
+        per_unit, deleted = [], self.sheet.look.deleted if self.sheet.look.changes else {}
 
         def code(lines):
             return "  ".join(editor.to_code(line) for line in lines)
         for block, lines in zip(self.blocks(), self.sheet.all_lines()):
             before, after, _ = deleted.get(block.blockNumber(), ((), (), ()))
             for i in range(len(lines)):
-                out.append((code(before) if i == 0 else "", code(after) if i == len(lines) - 1 else ""))
-        return out
+                per_unit.append((code(before) if i == 0 else "", code(after) if i == len(lines) - 1 else ""))
+        firsts = {}
+        for row, m in enumerate(self.code_marks):
+            if m is not None:
+                firsts.setdefault(m, row)
+        return [per_unit[m] if m is not None and firsts.get(m) == row and m < len(per_unit) else ("", "")
+                for row, m in enumerate(self.code_marks)]
 
     def code_originals(self):
-        """Línea de código de antes de cada línea de la vista «Código HTML» (None: párrafo nuevo), en su orden."""
-        out = []
+        """Código de antes de cada línea del texto de «Código HTML» (None: párrafo nuevo): el capítulo escrito como va al
+        EPUB con la línea de antes de cada párrafo cambiado. Lo que envuelve el texto, como está."""
+        known, before = [], []
         for block, lines in zip(self.blocks(), self.sheet.all_lines()):
             original = editor.original_of(block)
             if editor.original_group(block)[1]:  # partido con Intro: el código lo compara con el primero (code_group)
                 original = None
             for line in lines:
-                out.append(None if original is None else editor.to_code(original if len(lines) == 1 else line))
-        return out
+                known.append(original is not None)
+                before.append(line if original is None else original if len(lines) == 1 else line)
+        now = self.code_text.split("\n")
+        if before == self.code_units:
+            by_mark = {}
+            for line, m in zip(now, self.code_marks):
+                by_mark.setdefault(m, line)
+        else:
+            body, marks, _ = self.render_code(before)
+            by_mark = {}
+            for line, m in zip(body, marks):
+                by_mark.setdefault(m, line)
+        firsts = {}
+        for row, m in enumerate(self.code_marks):
+            if m is not None:
+                firsts.setdefault(m, row)
+        return [line if m is None or firsts.get(m) != row else by_mark.get(m, line) if m < len(known) and known[m]
+                else None for row, (line, m) in enumerate(zip(now, self.code_marks))]
 
     def toggle_code(self):
         """Vista «Código HTML»: el capítulo de la hoja como su HTML, editable; al volver, lo cambiado pasa a la hoja
         (un deshacer). Una línea que no se entiende o deja una etiqueta sin cerrar se avisa y no se sale."""
+        if self.code.isReadOnly() or (not self.code.isVisible() and self.current and self.current[0] < 0):
+            self.toggle_contents_code()
+            return
         if not self.code.isVisible():
             line = self.web_index(self.sheet.textCursor().block())
-            # all_lines: las líneas de cada párrafo ya calculadas (dump las volvía a sacar todas)
-            body = editor.to_code("\n\n".join(x for lines in self.sheet.all_lines() for x in lines))
+            # El capítulo como lo escribe la app en el EPUB, elemento a elemento: el mismo código de sus archivos
+            lines, self.code_marks, self.code_units = self.render_code()
+            body = "\n".join(lines)
             self.code_shell = self.shell_of(*self.current)  # la página entera: su cabecera, el texto y su pie
             self.code.setPlainText(editor.page_code(self.code_shell, body))
             self.code_text = body
@@ -82,7 +154,7 @@ class CodeViewMixin:
             self.code.show()
             self.code_bar.show()
             self.validate_code()
-            block = self.code.document().findBlockByNumber(h + line)
+            block = self.code.document().findBlockByNumber(h + self.code_row(line))
             if block.isValid():
                 self.code.setTextCursor(QTextCursor(block))
                 self.code.centerCursor()
@@ -92,18 +164,18 @@ class CodeViewMixin:
         if not self.take_shell():
             return
         lines, h, f = self.code_parts()
+        unit = self.code_unit(self.code.textCursor().blockNumber() - h)
         if "\n".join(lines[h:f]) != self.code_text:
             try:
-                text = editor.from_code("\n".join(lines[h:f]), [x for xs in self.sheet.all_lines() for x in xs])
+                units = self.code_lines_now(lines[h:f])
             except ValueError as e:
                 self.validate_code()
                 self.sync_view()
                 messagebox.showwarning("Código HTML", f"{e}\n\nArréglalo para volver a la hoja.", parent=self.win)
                 return
-            if editor.to_code(text) != self.code_text:  # solo líneas vacías de más: la hoja ya es esa
-                self.sheet.set_text(text)
-        code = lines[h:self.code.textCursor().blockNumber()]
-        self.sheet.setTextCursor(QTextCursor(self.web_block(sum(1 for raw in code if raw.strip()))))
+            if units != self.code_units:  # solo espacios o líneas vacías de más: la hoja ya es esa
+                self.sheet.set_text("\n\n".join(units))
+        self.sheet.setTextCursor(QTextCursor(self.web_block(unit)))
         self.code.hide()
         self.code_bar.hide()
         self.sheet.show()
@@ -111,6 +183,44 @@ class CodeViewMixin:
         self.sheet.setFocus()
         self.sync_view()
         self.update_tools()
+
+    def toggle_contents_code(self):
+        """«Código HTML» en «Portada» (cover.xhtml) o «Contenido»: la página contents.xhtml entera como irá al EPUB (cabecera, cuerpo, lista de
+        capítulos con sus enlaces), solo para ver; los títulos se cambian en la hoja."""
+        if self.code.isVisible():
+            self.code.setReadOnly(False)
+            self.code.hide()
+            self.code_bar.hide()
+            self.sheet.show()
+            self.sheet.setFocus()
+            self.sync_view()
+            self.update_tools()
+            return
+        cover = self.current == COVER
+        name = "Portada" if cover else "Contenido"
+        data = self.contents_epub()
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                page = z.read(self.special_file()).decode("utf-8")
+        except (TypeError, KeyError, zipfile.BadZipFile):
+            page = f"<!-- No se pudo escribir la página «{name}» -->"
+        self.code_shell, self.code_frame, self.code_text = None, ([], []), page  # code_text igual: nada que aplicar
+        self.code.setReadOnly(True)  # antes del texto: textChanged lo mira (validate_code, apply_code_live)
+        self.code.show_changes(None, [], [], [])
+        self.code.setPlainText(page)
+        self.code_errors = []
+        self.code.set_errors([])
+        self.code_status.setText(f"{theme.ICONS['ok']} Página «{name}» del EPUB: solo para ver; "
+                                 + ("la portada se cambia en la ventana principal" if cover
+                                    else "los títulos se cambian en la hoja"))
+        self.code_status.setObjectName("ok")
+        self.code_status.style().unpolish(self.code_status)
+        self.code_status.style().polish(self.code_status)
+        self.sheet.hide()
+        self.code.show()
+        self.code_bar.show()
+        self.code.setFocus()
+        self.sync_view()
 
     # La cabecera del capítulo en «Código HTML»: lo de antes y después del texto en su página del EPUB
     def shell_of(self, start, end, saved=False):
@@ -180,12 +290,29 @@ class CodeViewMixin:
         return True
 
     def validate_code(self):
-        """Valida en vivo la vista «Código HTML» (cabecera XHTML y cuerpo) y marca las líneas con error."""
-        if not self.code.isVisible():
+        """Valida en vivo la vista «Código HTML» y marca las líneas con error: la página es XHTML bien formado (su
+        cabecera, la de un capítulo) y cada línea del texto se entiende como párrafo, título, ilustración o separador."""
+        if not self.code.isVisible() or self.code.isReadOnly():  # «Contenido»: la página del EPUB, solo para ver
             return []
         lines, h, f = self.code_parts()
-        errors = editor.validate_html(lines, h, f, shell=bool(self.code_shell),
-                                      known=[x for xs in self.sheet.all_lines() for x in xs])
+        errors = []
+        if self.code_shell:
+            msg = editor.check_shell(lines[:h], lines[f:], f + 1) if h else \
+                "Falta <body>: la cabecera tiene que acabar en él y en lo que envuelve el texto"
+            if msg:
+                m = re.match(r"Línea (\d+)", msg)
+                errors.append((int(m[1]) if m else 1, msg))
+        page = "\n".join(lines) if self.code_shell and h else \
+            '<body xmlns:epub="http://www.idpf.org/2007/ops">' + "\n".join(lines) + "</body>"
+        if not errors:
+            errors = editor.validate_xml(page)
+        if not errors:
+            try:
+                self.code_lines_now(lines[h:f])
+            except ValueError as e:
+                m = re.match(r"Línea (\d+)", str(e))
+                n = h + int(m[1]) if m else h + 1
+                errors.append((n, re.sub(r"^Línea \d+", f"Línea {n}", str(e))))
         self.code_errors = errors
         self.code.set_errors(errors)
         if errors:
@@ -208,7 +335,7 @@ class CodeViewMixin:
 
     def format_code(self):
         """Normaliza comillas y sangría del código HTML sin cambiar el texto."""
-        if not self.code.isVisible():
+        if not self.code.isVisible() or self.code.isReadOnly():
             return
         line = self.code.textCursor().blockNumber()
         formatted = editor.format_html(self.code.code())
@@ -230,22 +357,25 @@ class CodeViewMixin:
         if not self.code.isVisible() or code == self.code_text:
             return
         try:
-            text = editor.from_code(code, [x for xs in self.sheet.all_lines() for x in xs])
+            units, marks = editor.read_code(self.code_units, self.code_text.split("\n"), lines[h:f],
+                                            self.code_marks, with_marks=True)
         except ValueError:
             return
-        # code_text es el código de la hoja, sin líneas vacías: con una (Intro sin escribir aún) las líneas ya no
-        # casan con los párrafos y el cursor del código no sigue al de la hoja (saltaba a la línea de arriba)
-        canonical = editor.to_code(text)
-        line = sum(1 for raw in lines[h:self.code.textCursor().blockNumber()] if raw.strip())
-        if canonical != self.code_text:
-            self.code_text = canonical
+        row = self.code.textCursor().blockNumber() - h
+        if units != self.code_units:
             self.applying_code = True
             try:
-                self.sheet.set_text(text)
+                self.sheet.set_text("\n\n".join(units))
             finally:
                 self.applying_code = False
+            now = [x for xs in self.sheet.all_lines() for x in xs]
+            if now == units:  # lo escrito, ya código de la hoja: sin volver a escribir el capítulo (0,1 s en uno largo)
+                self.code_text, self.code_marks, self.code_units = code, marks, units
+            else:
+                body, self.code_marks, self.code_units = self.render_code()
+                self.code_text = "\n".join(body)
             self.refresh_code_wholes(h)
-        self.sheet.setTextCursor(QTextCursor(self.web_block(line)))
+        self.sheet.setTextCursor(QTextCursor(self.web_block(self.code_unit(row))))
 
     def refresh_code_wholes(self, h):
         """Lo quitado entero en «Código HTML», al día tras escribir en él: un párrafo vuelto a escribir dejaba de
@@ -273,14 +403,16 @@ class CodeViewMixin:
 
     def refresh_code(self):
         """La hoja cambió por otro lado (la hoja web) con el código a la vista: el código, al día, en su línea."""
-        if not self.code.isVisible() or self.applying_code:
-            return
-        code = editor.to_code(editor.dump(self.sheet.document()))
-        lines, h, f = self.code_parts()
-        if code == "\n".join(lines[h:f]):
+        if not self.code.isVisible() or self.applying_code or self.code.isReadOnly():
             return
         if self.code_pending():  # lo escrito aún no pasó a la hoja (una etiqueta a medias): pisarlo lo perdía, con
             return               # el deshacer del código, y no se podía volver a la hoja
+        body, marks, units = self.render_code()
+        code = "\n".join(body)
+        lines, h, f = self.code_parts()
+        if code == "\n".join(lines[h:f]):
+            self.code_text, self.code_marks, self.code_units = code, marks, units
+            return
         line = self.code.textCursor().blockNumber()
         # Solo el texto, como un paso más del deshacer: con setPlainText se perdía, y con la cabecera rota a medio
         # escribir ya no se podía deshacer ni volver a la hoja («Arréglalo para volver a la hoja»)
@@ -302,7 +434,7 @@ class CodeViewMixin:
         self.code.blockSignals(True)
         cursor.insertText(pretty)
         self.code.blockSignals(False)
-        self.code_text = code
+        self.code_text, self.code_marks, self.code_units = code, marks, units
         block = self.code.document().findBlockByNumber(min(line, self.code.blockCount() - 1))
         self.code.setTextCursor(QTextCursor(block))
         self.code.mark_line()
@@ -312,22 +444,21 @@ class CodeViewMixin:
         if not self.code.isVisible():
             return False
         lines, h, f = self.code_parts()
-        typed = "\n".join(lines[h:f])
-        if typed == self.code_text:
+        if "\n".join(lines[h:f]) == self.code_text:
             return False
         try:
-            return editor.to_code(editor.from_code(typed)) != self.code_text
+            return self.code_lines_now(lines[h:f]) != self.code_units
         except ValueError:
             return True
 
     def code_moved(self):
         """El cursor del código cambió de línea: la hoja (oculta) va a ese párrafo."""
-        lines, h, f = self.code_parts()
-        if self.code.isVisible() and "\n".join(lines[h:f]) == self.code_text:  # sin editar: las líneas casan
-            n = self.code.textCursor().blockNumber() - h  # en la cabecera, el primer párrafo; en el pie, el último
-            block = self.web_block(max(0, min(n, f - h - 1)))
-            if block != self.sheet.textCursor().block():
-                self.sheet.setTextCursor(QTextCursor(block))
+        if self.code.isReadOnly() or not self.code.isVisible():  # «Contenido»: sus líneas no son párrafos de la hoja
+            return
+        _, h, _ = self.code_parts()
+        block = self.web_block(self.code_unit(self.code.textCursor().blockNumber() - h))
+        if block != self.sheet.textCursor().block():
+            self.sheet.setTextCursor(QTextCursor(block))
 
     def show_view(self, index):
         """Pestañas sobre la hoja: la hoja o «Código HTML», una sola a la vista. El código sale de la hoja: lo escrito

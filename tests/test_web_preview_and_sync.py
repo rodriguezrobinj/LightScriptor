@@ -780,11 +780,12 @@ def test_websheet_beside_the_sheet_follows_both():
             # el código abre en la línea del párrafo del cursor, y moverse en él lleva la hoja a ese párrafo
             ed.view_tabs.setCurrentIndex(1)
             head = ed.code_parts()[1]  # las líneas de la cabecera de la página van antes del texto
-            line = ed.code.textCursor().blockNumber() - head
+            # el código es el del EPUB (un título en varias líneas): la línea del cursor es la de su párrafo
+            line = ed.code_unit(ed.code.textCursor().blockNumber() - head)
             target = next(n for n, x in enumerate(ed.code.code().splitlines()) if "Segundo" in x)
             ed.code.setTextCursor(QTextCursor(ed.code.document().findBlockByNumber(target)))
             ed.code_moved()
-            followed = ed.web_index(ed.sheet.textCursor().block())
+            followed = ed.sheet.textCursor().block().text()
             # con el código a la vista: lo escrito en él sale al momento en la hoja y la web, que sigue editable
             ed.code.setPlainText(ed.code.code().replace("Segundo", "Segundísimo", 1))
             ed.apply_code_live()
@@ -811,7 +812,7 @@ def test_websheet_beside_the_sheet_follows_both():
             window.close()
     assert band and aligned, ("sin la banda del párrafo en la hoja web", band, aligned)
     assert sizes == (True, 13.5) and panel == 1.25, (sizes, panel)
-    assert line == 2 and followed == target - head, (line, followed, target, head)
+    assert line == 2 and followed.startswith("Segundo"), (line, followed, target, head)
     assert marked and clicked, ("la pestaña EPUB no recuadra el párrafo del cursor", marked, clicked)
     assert live and editable and coded_web, (live, editable, coded_web)
     assert left and kept, (left, kept)
@@ -871,7 +872,7 @@ def test_websheet_is_default_and_does_what_chromium_cannot():
             ed.do("undo")
             uncentered = wait_for(lambda: not ed.web_busy and not any(x.startswith("<center>") and "Tercero" in x
                                                                       for x in editor_dump(ed).split("\n\n")), 15)
-            ed.open_section(*ed.sections[0][1:3])  # «Contenido»
+            ed.open_section(-1, -1)  # «Contenido»
             contents = wait_for(lambda: ed.current[0] < 0 and not ed.web_on and ed.sheet.isVisible(), 15)
             ed.open_section(*window.section_bounds(k))
             back = wait_for(lambda: ed.web.loaded and ed.web_section == ed.current, 10)  # la web enseña el capítulo

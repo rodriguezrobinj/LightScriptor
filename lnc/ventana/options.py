@@ -66,7 +66,8 @@ OPTIONS = (
     Option("Texto", "hyphenate", "check", "Partir palabras con guiones (Kindle)",
            "El Kindle apenas parte palabras en español: sin esto el texto justificado queda con huecos."),
     Option("Texto", "indent_all", "check", "Sangría en todos los párrafos",
-           "Aplica sangría también al primer párrafo tras un título o separador de escena (igual que en el editor)."),
+           "Sangría en la primera línea de todos los párrafos, también tras un título o separador de escena (igual que "
+           "en el editor). Desmarcada, ningún párrafo la lleva, salvo los que la pongan con «Sangría» en el editor."),
     Option("Texto", "horizontal", "check", "Texto en horizontal (EPUB japoneses)",
            "Un EPUB japonés escrito en vertical sale de izquierda a derecha, como un libro en español."),
     Option("Texto", "autocase", "check", "Corregir las mayúsculas al abrir si vienen en MAYÚSCULAS",

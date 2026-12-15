@@ -1,10 +1,10 @@
 """Diálogo «Ilustraciones…» y datos de imagen: oculta miniaturas, vista previa, exportación y acciones por lote."""
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QLabel, QListWidget, QListWidgetItem, QMenu,
-                               QSizePolicy, QVBoxLayout)
+                               QSizePolicy, QVBoxLayout, QWidget)
 import shiboken6
 
 from lnc.motor import convert
@@ -50,6 +50,112 @@ def _framed_thumb(data):
     painter.drawImage((THUMB_BOX[0] - image.width()) // 2, (THUMB_BOX[1] - image.height()) // 2, image)
     painter.end()
     return framed
+
+
+class CropView(QWidget):
+    """La ilustración entera con la parte elegida a la vista y lo demás oscurecido: se arrastra para elegirla de
+    nuevo; doble clic vuelve a la imagen entera. box() da la parte en píxeles de la imagen."""
+    changed = Signal()
+
+    def __init__(self, image, parent=None):
+        super().__init__(parent)
+        self.image = image
+        self.chosen = QRectF(0, 0, image.width(), image.height())
+        self.start = None
+        self.setMinimumSize(360, 420)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+
+    def frame(self):
+        """(rectángulo donde se dibuja la imagen, escala) dentro del widget."""
+        scale = min(self.width() / max(1, self.image.width()), self.height() / max(1, self.image.height()))
+        w, h = self.image.width() * scale, self.image.height() * scale
+        return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h), scale
+
+    def to_image(self, pos):
+        area, scale = self.frame()
+        x = min(max((pos.x() - area.left()) / scale, 0), self.image.width())
+        y = min(max((pos.y() - area.top()) / scale, 0), self.image.height())
+        return QPointF(x, y)
+
+    def box(self):
+        r = self.chosen.normalized()
+        return round(r.left()), round(r.top()), round(r.right()), round(r.bottom())
+
+    def mousePressEvent(self, event):
+        self.start = self.to_image(event.position())
+
+    def mouseMoveEvent(self, event):
+        if self.start is not None:
+            self.chosen = QRectF(self.start, self.to_image(event.position())).normalized()
+            self.changed.emit()
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if self.start is not None:
+            self.mouseMoveEvent(event)
+            if self.chosen.width() < 2 or self.chosen.height() < 2:  # un clic sin arrastrar: la imagen entera
+                self.chosen = QRectF(0, 0, self.image.width(), self.image.height())
+                self.changed.emit()
+                self.update()
+        self.start = None
+
+    def mouseDoubleClickEvent(self, event):
+        self.chosen = QRectF(0, 0, self.image.width(), self.image.height())
+        self.changed.emit()
+        self.update()
+
+    def paintEvent(self, event):
+        area, scale = self.frame()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(area, self.image)
+        r = self.chosen.normalized()
+        shown = QRectF(area.left() + r.left() * scale, area.top() + r.top() * scale, r.width() * scale,
+                       r.height() * scale)
+        dim = QColor(0, 0, 0, 150)
+        painter.fillRect(QRectF(area.left(), area.top(), area.width(), shown.top() - area.top()), dim)
+        painter.fillRect(QRectF(area.left(), shown.bottom(), area.width(), area.bottom() - shown.bottom()), dim)
+        painter.fillRect(QRectF(area.left(), shown.top(), shown.left() - area.left(), shown.height()), dim)
+        painter.fillRect(QRectF(shown.right(), shown.top(), area.right() - shown.right(), shown.height()), dim)
+        pen = QPen(self.palette().highlight().color(), 2)
+        painter.setPen(pen)
+        painter.drawRect(shown.adjusted(1, 1, -1, -1))
+        painter.end()
+
+
+def ask_crop(owner, data, title, parent=None):
+    """«Recortar…»: la ilustración data para elegir con el ratón la parte que se queda. Devuelve esa parte
+    (x0, y0, x1, y1) en píxeles, o None si se cancela o se deja entera."""
+    image = QImage.fromData(data)
+    if image.isNull():
+        messagebox.showerror("Recortar", "No se pudo leer la ilustración.", parent=parent)
+        return None
+    win, column = owner.dialog("Recortar ilustración", modal=True, parent=parent)
+    win.resize(560, 700)
+    column.addWidget(qtk.label(title, "title"))
+    column.addWidget(qtk.label("Arrastra sobre la ilustración para elegir la parte que se queda; doble clic vuelve "
+                               "a la imagen entera.", "muted"))
+    view = CropView(image)
+    column.addWidget(view, 1)
+    size = qtk.label("", "muted")
+    answer = {"box": None}
+
+    def show_size():
+        x0, y0, x1, y1 = view.box()
+        size.setText(f"Queda: {x1 - x0}×{y1 - y0} px de {image.width()}×{image.height()} px")
+        crop.setEnabled((x1 - x0, y1 - y0) != (image.width(), image.height()))
+
+    def accept():
+        answer["box"] = view.box()
+        win.accept()
+
+    crop = qtk.button("Recortar", accept, "primary")
+    view.changed.connect(show_size)
+    column.addLayout(qtk.row(size, 1, crop, qtk.button("Cancelar", win.reject)))
+    show_size()
+    win.parts = {"view": view, "crop": crop, "size": size}
+    win.exec()
+    return answer["box"]
 
 
 def show(owner):
@@ -133,8 +239,7 @@ def show(owner):
         info.setText(f"{owner.image_title(row + 1, k)}\n{image_info(owner.book.blocks[k].image)} · "
                      f"se exporta como {owner.image_name(row + 1, k)}")
         alt = owner.alts.get(convert.image_key(owner.book.blocks[k].image), "")
-        described.setText(f"Descripción: {alt}" if alt else "Sin descripción: el lector de pantalla dirá "
-                                                           + owner.default_alt(k))
+        described.setText(f"Descripción: {alt}" if alt else "Sin descripción: el lector de pantalla la salta")
 
     def folder_of_book():
         return str(owner.pdf.parent) if owner.pdf else owner.settings.get("folder")
@@ -161,6 +266,12 @@ def show(owner):
         if owner.replace_image(order[row], win):
             fill(row)
             note.setText("Ilustración cambiada · Ctrl+Z en la ventana principal para deshacer")
+
+    def crop_one():
+        row = listing.currentRow()
+        if owner.crop_image(order[row], win):
+            fill(row)
+            note.setText("Ilustración recortada · Ctrl+Z en la ventana principal para deshacer")
 
     def improve(ks):
         small = owner.small_images(ks)
@@ -217,11 +328,12 @@ def show(owner):
     improve_btn.setToolTip("Agrandar y quitar los artefactos del JPEG con IA (Real-ESRGAN), hasta el tamaño de "
                            "las imágenes del perfil")
     close_btn = qtk.button("Cerrar", win.close)  # secundario: hay acciones propias en el diálogo
-    column.addLayout(qtk.row(export_btn, replace_btn, improve_btn, qtk.button("Describir…", describe_one), 1, close_btn))
+    column.addLayout(qtk.row(export_btn, replace_btn, qtk.button("Recortar…", crop_one), improve_btn,
+                             qtk.button("Describir…", describe_one), 1, close_btn))
     fill()
     win.show()
     win.parts = {"list": listing, "note": note, "preview": preview, "described": described,
                  "describe": describe_one, "export_all": export_all, "export_one": export_one,
-                 "replace_one": replace_one, "replace_folder": replace_folder,
+                 "replace_one": replace_one, "replace_folder": replace_folder, "crop_one": crop_one,
                  "improve_btn": improve_btn, "improve_menu": improve_menu}
     owner.images_window = win

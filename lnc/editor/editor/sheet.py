@@ -37,9 +37,11 @@ from .document import (
     DocumentMixin,
     _canonical,
     dump,
+    indent_changes,
     insert_lines,
     load,
     objects_of,
+    set_indents,
 )
 from .formats import (
     CANON,
@@ -161,6 +163,8 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         self.marks = False  # Vista → «Marcas de formato» (¶): espacios, saltos y anclas a la vista
         self.box_style = "Sencillo"  # aspecto del recuadro por defecto (convert.BOX_STYLES)
         self.dark = None  # None: se deduce del fondo del tema; TextEditor lo fija al abrir o cambiar tema
+        self.indent_rule = ("0", False)  # sangría del libro (document.first_line_indent): TextEditor la fija
+        self.indenting = False  # refresh_indents en marcha: su propio paso de deshacer no lo vuelve a llamar
         self.set_zoom(100)
 
     def is_dark(self):
@@ -175,7 +179,10 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         self.color = color
         document = QTextDocument(self)
         document.setDocumentMargin(48)
-        load(document, lines, self.pictures, color, levels)
+        load(document, lines, self.pictures, color, levels, self.indent_rule)
+        # cada paso de deshacer nuevo (tecla, título, recuadro, pegar…) puede cambiar la sangría de su párrafo o del
+        # siguiente: se rehace en ese mismo paso. Deshacer y rehacer no añaden pasos: vuelven con la suya
+        document.undoCommandAdded.connect(lambda: self.refresh_indents(document))
         self.origins[document] = list(lines)
         loaded = {}  # cómo se volcaba cada párrafo al cargar -> [(bloque, línea)], para reconocerlo si vuelve
         for k, line in lines:
@@ -213,6 +220,27 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
             block = block.next()
         self.moveCursor(QTextCursor.MoveOperation.Start)
         return document, look
+
+    def refresh_indents(self, document=None):
+        """La sangría de primera línea de cada párrafo como saldrá en el EPUB (document.first_line_indent), en el
+        último paso de deshacer: con la regla del libro nueva (indent_rule) o tras un cambio."""
+        document = document or self.document()
+        if self.indenting or getattr(self, "relinking", False):
+            return
+        changes = indent_changes(document, *self.indent_rule)
+        if not changes:
+            return
+        fresh = not document.isUndoAvailable() and not document.isRedoAvailable()
+        self.indenting = True
+        try:
+            cursor = QTextCursor(document)
+            cursor.joinPreviousEditBlock()
+            set_indents(cursor, changes)
+            cursor.endEditBlock()
+        finally:
+            self.indenting = False
+        if fresh:  # recién cargada: ponerla no es algo que deshacer
+            document.clearUndoRedoStacks()
 
     def refresh_picture(self, n, picture):
         """La ilustración del bloque n cambió: la nueva imagen, con su tamaño, en todas las hojas que la tienen."""

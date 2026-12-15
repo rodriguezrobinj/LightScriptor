@@ -40,7 +40,7 @@ class ImageMixin:
         if not path:
             return False
         try:
-            data = convert.load_cover(path)
+            data = convert.load_picture(path)
         except ValueError as e:
             messagebox.showerror("Error", str(e), parent=parent)
             return False
@@ -48,6 +48,26 @@ class ImageMixin:
             return False
         self.replace_images([(k, data, _store_image(path))])
         self.status.setText(f"Ilustración cambiada por {Path(path).name} · Ctrl+Z para deshacer")
+        return True
+
+    def crop_image(self, k, parent=None):
+        """«Recortar…»: la parte de la ilustración del bloque k que elige el usuario; un paso de deshacer, como
+        «Cambiar…». La descripción sigue con la imagen recortada. True si cambió."""
+        original = self.book.blocks[k].image
+        n = self.image_blocks().index(k) + 1
+        box = illustrations.ask_crop(self, original, self.image_title(n, k), parent=parent)
+        if box is None:
+            return False
+        try:
+            data = convert.crop_image(original, box)
+        except ValueError as e:
+            messagebox.showerror("Recortar", str(e), parent=parent)
+            return False
+        self.replace_images([(k, data, _store_bytes(data, "." + illustrations.image_ext(data)))])
+        alt = self.alts.get(convert.image_key(original))
+        if alt:
+            self.alts.setdefault(convert.image_key(data), alt)
+        self.status.setText("Ilustración recortada · Ctrl+Z para deshacer")
         return True
 
     def replace_images(self, changes):
@@ -85,14 +105,6 @@ class ImageMixin:
         if self.book.blocks[k].kind == "heading":
             return f"Ilustración {n} · pág. {self.book.blocks[k].page} · título de «{chapter}»"
         return f"Ilustración {n} · pág. {self.book.blocks[k].page} · {chapter}" + (" (descartada)" if dropped else "")
-
-    def default_alt(self, k):
-        """Lo que dirá el lector de pantalla de la ilustración k sin descripción (convert.write_epub), con comillas
-        de segundo nivel: «Ilustración de «capítulo»» salía con el nombre del marcador y no con el del capítulo."""
-        start = self.section_bounds(k)[0]
-        if start in self.section_heads() and self.tree.exists(str(start)):
-            return f"«Ilustración de “{self.tree.set(str(start), 'title')}”»"
-        return "«Ilustración»"
 
     def confirm_image(self, k, new, batch=False, parent=None):
         """Antes y después de cambiar la ilustración del bloque k: "replace", "skip" (solo en lote) o None si se
@@ -151,7 +163,7 @@ class ImageMixin:
                 continue
             found += 1
             try:
-                data = convert.load_cover(match)
+                data = convert.load_picture(match)
             except ValueError:
                 continue
             answer = self.confirm_image(k, data, batch=True)
@@ -222,7 +234,7 @@ class ImageMixin:
         Devuelve el texto nuevo ("" sin descripción) o None si se canceló."""
         key = convert.image_key(self.book.blocks[k].image)
         text = _ask_line(parent or self.root, "Describir ilustración", "Qué se ve, en una frase: lo lee en voz alta el "
-                         f"lector de pantalla de quien no la ve.\nVacío: {self.default_alt(k)}.",
+                         "lector de pantalla de quien no la ve.\nVacía: sin descripción (el lector de pantalla la salta).",
                          self.alts.get(key, ""))
         if text is None:
             return None

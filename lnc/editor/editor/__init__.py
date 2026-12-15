@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication, QCompleter, QTextEdit, QToolTip, QWi
 from lnc.motor import convert
 from lnc.qt.qtk import u16, watch
 
-from . import code_widgets, document, formats, objects, sheet, sheet_painter
+from . import code_widgets, document, epub_code, formats, objects, sheet, sheet_painter
 from .changes import (
     Changes,
     DELETED_THUMB,
@@ -204,6 +204,7 @@ from .html_code import (
     validate_html,
     validate_xml,
 )
+from .epub_code import chapter_code, line_stamps, notes_of, read_code, read_segment, segments, stamp_lines, unwrap_preview
 from .objects import PICTURE_FILES, _insert_object, _insert_title, _symbol, object_image
 from .paste_tables import html_paste_lines, tsv_paste_lines
 from .raw_table import build_raw_table, is_raw_table, parse_raw_table, raw_table_line

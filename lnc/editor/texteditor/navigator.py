@@ -1,5 +1,6 @@
 """Navegación por el capítulo y los archivos del libro."""
 
+import hashlib
 import html
 import json
 import os
@@ -39,6 +40,8 @@ from lnc.qt.qtk import Dialog, filedialog, messagebox
 from lnc.qt.qtk import button as _button, label as _label, row as _row
 from lnc.ventana.rows import plan as _plan
 from lnc.util.sidefiles import file_size as _file_size
+
+from .settings import COVER
 
 
 def _fold_filter(text):
@@ -645,8 +648,7 @@ class NavigatorMixin:
 
         def show_alt():
             alt = self.app.alts.get(convert.image_key(self.app.book.blocks[k].image), "")
-            described.setText(f"Descripción: {alt}" if alt else "Sin descripción: el lector de pantalla dirá "
-                                                               + self.app.default_alt(k))
+            described.setText(f"Descripción: {alt}" if alt else "Sin descripción: el lector de pantalla la salta")
 
         def describe():
             if self.app.describe(k, win) is not None:
@@ -655,6 +657,14 @@ class NavigatorMixin:
         def change():
             if self.change_picture(k, win):
                 self.files_written = False  # el EPUB del explorador lleva aún la de antes
+                self.fill_files()
+                win.close()
+                self.show_file(path)
+
+        def crop():
+            self.crop_picture(k)
+            if self.app.book.blocks[k].image != data:  # recortada: el explorador y esta ventana, con la nueva
+                self.files_written = False
                 self.fill_files()
                 win.close()
                 self.show_file(path)
@@ -669,9 +679,9 @@ class NavigatorMixin:
 
         show_alt()
         column.addWidget(described)
-        column.addLayout(_row(_button("Describir…", describe), _button("Cambiar…", change),
+        column.addLayout(_row(_button("Describir…", describe), _button("Cambiar…", change), _button("Recortar…", crop),
                               _button("Exportar…", export), 1))
-        win.parts = {"described": described, "describe": describe, "change": change, "export": export}
+        win.parts = {"described": described, "describe": describe, "change": change, "crop": crop, "export": export}
 
     def files_go(self, item, opening=True):
         """Un clic en el archivo de un capítulo lo abre en la hoja; doble clic (opening) en otro, lo muestra."""
@@ -680,13 +690,21 @@ class NavigatorMixin:
             if not opening:
                 item.setExpanded(not item.isExpanded())
             return
-        k = self.file_sections.get(path)
-        section = next((s for s in self.sections if s[1] <= k < s[2]), None) if k is not None else None
-        if section is not None:
-            if section[1:3] != self.current:
-                self.open_section(*section[1:3])
-        elif opening:
+        section = self.file_section(path) if path == self.file_base(path) else None
+        if section is not None and section[1:3] != self.current:
+            self.open_section(*section[1:3])
+        elif opening:  # el del capítulo abierto, otra vez: su archivo, para verlo o editarlo
             self.show_file(path)
+
+    @staticmethod
+    def file_base(path):
+        """El archivo principal de un capítulo partido por una ilustración a página completa (sec005-2.xhtml)."""
+        return re.sub(r"(/sec\d{3})-\d+(\.xhtml)$", r"\1\2", path)
+
+    def file_section(self, path):
+        """La sección del editor de un archivo de texto del EPUB (también de su continuación), o None."""
+        k = self.file_sections.get(path, self.file_sections.get(self.file_base(path)))
+        return next((s for s in self.sections if s[1] <= k < s[2]), None) if k is not None else None
 
     def image_block(self, path):
         """Bloque del libro de una imagen del EPUB: con un PDF por su nombre (img/b00012.jpg es el bloque 12), con
@@ -700,10 +718,10 @@ class NavigatorMixin:
         return k if k is not None and k < len(blocks) and blocks[k].kind == "image" else None
 
     def show_file(self, path):
-        """Un archivo del EPUB de solo lectura: el código con colores, la imagen con sus medidas o una muestra de la
-        letra. Los .css se editan en el panel acoplado (open_css_panel); una ilustración del libro, además, se cambia,
-        se describe o se exporta desde aquí. Una sola ventana: el mismo archivo trae al frente la abierta, otro la
-        sustituye (varios dobles clics abrían varias)."""
+        """Un archivo del EPUB: el código editable con su vista previa (open_file_editor), la imagen con sus medidas o
+        una muestra de la letra. Los .css se editan en su ventana (open_css_panel); una ilustración del libro, además,
+        se cambia, se recorta, se describe o se exporta desde aquí. Una sola ventana: el mismo archivo trae al frente
+        la abierta, otro la sustituye (varios dobles clics abrían varias)."""
         if path.lower().endswith(".css"):
             self.open_css_panel(path)
             return
@@ -713,7 +731,8 @@ class NavigatorMixin:
                 old.raise_()
                 old.activateWindow()
                 return
-            old.close()
+            if not old.close():  # con cambios sin guardar, «Cancelar»: sigue esa
+                return
         k = self.image_block(path)
         try:
             if path in self.separator_images:
@@ -727,27 +746,41 @@ class NavigatorMixin:
             sidefiles.log_error(traceback.format_exc())
             messagebox.showwarning("Explorador de archivos", f"No se pudo leer {path}.", parent=self.win)
             return
+        low = path.lower()
+        picture = QPixmap()
+        # Por la extensión: una imagen que no se deja leer no es texto que editar
+        is_picture = low.endswith(faithful.FILE_GROUPS[2][1]) and not low.endswith(".svg")
+        if not is_picture and not low.endswith(faithful.FILE_GROUPS[3][1]):  # texto: editable, con su vista previa
+            section = self.file_section(path)
+            if section is not None and section[1:3] != self.current:
+                self.open_section(*section[1:3])  # sus líneas, las de la hoja: lo editado vuelve a ella
+            try:
+                zip_data = Path(self.app.book.origin or self.files_path).read_bytes()
+            except OSError:
+                sidefiles.log_error(traceback.format_exc())
+                zip_data = b""
+            self.file_view = self.open_file_editor(path, data, zip_data)
+            return
         win = Dialog(self.win)
         win.setWindowTitle(path.rsplit("/", 1)[-1])
         win.setProperty("path", path)
         win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         column = QVBoxLayout(win)
         size = _file_size(len(data))
-        low = path.lower()
-        picture = QPixmap()
         has_actions = False
-        if low.endswith(faithful.FILE_GROUPS[2][1]) and not low.endswith(".svg") and picture.loadFromData(data):
-            label = QLabel()
-            label.setPixmap(picture.scaled(800, 480, Qt.AspectRatioMode.KeepAspectRatio,  # con sus botones cabe en 768
-                                           Qt.TransformationMode.SmoothTransformation)
-                            if picture.width() > 800 or picture.height() > 480 else picture)
+        if is_picture:
+            label = QLabel("Imagen que no se puede mostrar")
+            if picture.loadFromData(data):
+                big = picture.width() > 800 or picture.height() > 480
+                label.setPixmap(picture.scaled(800, 480, Qt.AspectRatioMode.KeepAspectRatio,  # con botones cabe en 768
+                                               Qt.TransformationMode.SmoothTransformation) if big else picture)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             column.addWidget(label, 1)
             column.addWidget(_label(f"{picture.width()} × {picture.height()} px · {size}", "muted"))
             if k is not None:
                 self.image_actions(win, column, path, k, data)
                 has_actions = True
-        elif low.endswith(faithful.FILE_GROUPS[3][1]):
+        else:
             font_id = QFontDatabase.addApplicationFontFromData(data)
             families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
             if font_id >= 0:  # solo mientras se ve: no se queda en las letras de la app
@@ -759,32 +792,21 @@ class NavigatorMixin:
             column.addWidget(sample, 1)
             column.addWidget(_label(f"{families[0] if families else 'Letra que no se puede mostrar'} · {size}",
                                     "muted"))
-        else:
-            text = data.decode("utf-8", "replace")
-            code = editor.CodeEdit(theme.code_colors(self.app.dark))
-            code.setPlainText(text)
-            code.setReadOnly(True)
-            column.addWidget(code, 1)
-            if low.endswith((".xhtml", ".html", ".xml", ".opf", ".ncx", ".svg")):
-                xml_errors = editor.validate_xml(text)
-                code.set_errors(xml_errors)
-                if xml_errors:
-                    status_btn = _button(f"{theme.ICONS['warn']} {xml_errors[0][1]}",
-                                         lambda: code.goto_line(xml_errors[0][0]), "warn")
-                else:
-                    status_btn = _button(f"{theme.ICONS['ok']} XML válido", lambda: None, "ok")
-                status_btn.setFlat(True)
-                column.addLayout(_row(status_btn, 1))
-                win.parts = {"code": code, "status": status_btn}
-            column.addWidget(_label(f"{path} · {size} · solo lectura", "muted"))
-            win.resize(900, 650)
         column.addLayout(_row(1, _button("Cerrar", win.close, None if has_actions else "primary")))
         win.show()
         self.file_view = win
 
+    def cover_name(self):
+        """Nombre de [Imagen …] de la portada en la hoja «Portada»: el de su contenido, como las imágenes nuevas."""
+        return hashlib.sha1(self.app.book.cover).hexdigest()[:16] + ".jpg"
+
     def pictures(self, start, end):
         """Miniaturas de las ilustraciones y adornos de la sección, y el texto de los separadores escritos."""
         found = {}
+        if (start, end) == COVER:  # «Portada»: la imagen de la portada, del alto de una página de la hoja
+            image = QImage.fromData(self.app.book.cover)
+            found[self.cover_name()] = image.scaledToHeight(min(image.height(), 3 * editor.THUMB),
+                                                            Qt.TransformationMode.SmoothTransformation)
         # Ya leídas y reducidas, de una vez a otra del editor (registro.log: abrir un capítulo con láminas a color
         # congelaba la ventana 1,6 s leyéndolas enteras cada vez, para verlas de 160 px de alto)
         memo = self.app.__dict__.setdefault("picture_memo", {})

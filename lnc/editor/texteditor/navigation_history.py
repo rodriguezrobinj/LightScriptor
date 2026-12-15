@@ -142,6 +142,7 @@ class NavigationHistoryMixin:
             cursor.setPosition(min(position, doc.characterCount() - 1))
             widget.setTextCursor(cursor)
             widget.ensureCursorVisible()
+            widget.window().activateWindow()  # el CSS va en su ventana: ir a él es ir a ella
             widget.setFocus()
             source.pop()
             target.append(previous)

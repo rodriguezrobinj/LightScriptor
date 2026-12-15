@@ -81,7 +81,7 @@ class EpubDeviceMixin:
         self.app.save_settings()
         self.fit_epub_box()
         if self.web_shown():
-            self.draw_web()
+            self.draw_web(keep=True)
 
     def epub_flow_changed(self, index):
         """Cambio de desplazamiento en la pestaña EPUB (continuo o paginado): se recuerda y se vuelve a dibujar."""
@@ -92,7 +92,7 @@ class EpubDeviceMixin:
         self.app.settings["editor_flow"] = key
         self.app.save_settings()
         if self.web_shown():
-            self.draw_web()
+            self.draw_web(keep=True)
 
     def check_epub_overflows(self):
         """Busca elementos que se salen a lo ancho en la pestaña EPUB y actualiza el aviso de la fila."""

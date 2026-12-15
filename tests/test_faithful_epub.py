@@ -661,6 +661,24 @@ def test_faithful_epub_unchanged_is_identical_and_changes_are_patched():
     assert not convert.check_epub(out), convert.check_epub(out)
 
 
+def test_faithful_epub_keeps_the_opf_edited_in_the_file_window():
+    """El content.opf de un EPUB de entrada editado a mano en el explorador del editor va al EPUB (antes se tiraba y
+    salía el que parchea la app), con lo que la app cambia en él (los datos) también."""
+    src = sigil_epub(TMP / "Sigil - Volumen 14 opf.epub")
+    book = convert.analyze(src)
+    with zipfile.ZipFile(src) as z:
+        opf_path = next(n for n in z.namelist() if n.endswith(".opf"))
+        base = z.read(opf_path).decode("utf-8")
+    book.css_overrides = {opf_path: base.replace("Hecho a mano.", "Editado en el explorador."),
+                          opf_path + "#base": base}
+    book.publisher = "Otra editorial"
+    out = TMP / "Sigil - Volumen 14 opf (LNC).epub"
+    convert.write_epub(book, faithful_chapters(book), out, typography=False, style=convert.ORIGINAL, contents=False)
+    opf = epub_file(out, opf_path)
+    assert "Editado en el explorador." in opf and "Hecho a mano." not in opf, opf
+    assert "<dc:publisher>Otra editorial</dc:publisher>" in opf, opf
+
+
 def test_faithful_epub_title_joined_with_its_first_paragraph_stays_in_its_chapter():
     """Retroceso al principio del primer párrafo lo une al título (como Word). Ese título ya no es el elemento de
     antes: iba al final del archivo anterior (la página de título), y con él el ancla de la nota: «enlace roto» en

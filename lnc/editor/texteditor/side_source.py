@@ -5,7 +5,7 @@ import html
 
 import pymupdf
 from PySide6.QtCore import QEvent, QRectF, Qt
-from PySide6.QtGui import QImage, QKeySequence, QPainter
+from PySide6.QtGui import QImage, QKeySequence, QPainter, QTextCursor
 from PySide6.QtWidgets import QApplication, QMenu
 
 from lnc.editor import editor
@@ -20,7 +20,7 @@ from lnc.ventana.pages import (
 )
 from lnc.ventana.pages import source_plain as _source_plain
 
-from .settings import PAGE_GAP, PAGE_PIXELS
+from .settings import CONTENTS, COVER, PAGE_GAP, PAGE_PIXELS
 
 class SideSourceMixin:
     def source_block(self, block=None):
@@ -73,12 +73,16 @@ class SideSourceMixin:
         self.source_edits, self.source_changes = ([], 0), []
         self.source_note.setVisible(self.pictured(block))
         pix = None
-        if block.kind == "image" and block.image:
+        if self.current == COVER:  # «Portada»: su página del PDF o, si no sale de él, la imagen
+            self.draw_cover()
+        elif block.kind == "image" and block.image:
             try:
                 pix = pymupdf.Pixmap(block.image)
             except Exception:  # imagen dañada que MuPDF no lee: se muestra la página del original
                 pix = None
-        if pix is not None:
+        if self.current == COVER:
+            pass
+        elif pix is not None:
             scale = min(self.panel_width() * self.pdf_zoom / pix.width, 1.5)
             if scale != 1:
                 pix = pymupdf.Pixmap(pix, max(1, round(pix.width * scale)), max(1, round(pix.height * scale)), None)
@@ -94,6 +98,10 @@ class SideSourceMixin:
                    else "Sin el PDF original no se puede mostrar la página")
             self.canvas.show_blank(size, msg, theme.colors(self.app.dark))
             self.page_label.setText("")
+        elif toc := self.toc_source(block):  # «Contenido»: la página del índice del PDF, no la del capítulo
+            index, self.box = toc
+            self.shown, self.more = None, None
+            self.show_page(index)
         else:
             index = self.source_page(k)
             page = self.app.pdf_doc[index]
@@ -122,6 +130,40 @@ class SideSourceMixin:
                 self.source_changes = self.changes_on_source(index)
             self.show_page(index)
         self.update_status()
+
+    def draw_cover(self):
+        """Panel en «Portada»: la página del PDF de donde sale (la elegida o la primera) o, si no sale de él (un
+        archivo, la portada con título), la imagen de la portada."""
+        doc, page = self.app.pdf_doc, self.app.cover_page()
+        self.box, self.more = None, None
+        if doc is not None and page is not None and 0 <= page < doc.page_count:
+            self.shown = None
+            self.show_page(page)
+            return
+        try:
+            pix = pymupdf.Pixmap(self.app.book.cover)
+        except Exception:  # portada que MuPDF no lee: el panel en blanco
+            return
+        scale = min(self.panel_width() * self.pdf_zoom / pix.width, 1.5)
+        if scale != 1:
+            pix = pymupdf.Pixmap(pix, max(1, round(pix.width * scale)), max(1, round(pix.height * scale)), None)
+        self.shown = None  # sin página: ◀ ▶ y el clic no tienen dónde ir
+        self.put(pix)
+        self.page_label.setText("Portada")
+
+    def toc_source(self, block):
+        """(página desde 0, recuadro de la entrada o None) del índice del PDF para el título block, en «Contenido»;
+        None fuera de ella o si el PDF no tenía índice (analyze lo apunta en Book.skipped como TOC_SKIPPED)."""
+        book, doc = self.app.book, self.app.pdf_doc
+        if self.current != CONTENTS or book.origin or not doc.is_pdf:
+            return None
+        pages = sorted({num - 1 for num, _, why in book.skipped if why == convert.TOC_SKIPPED and num <= doc.page_count})
+        if not pages:
+            return None
+        for index in pages:  # la entrada del título, en la página del índice donde esté
+            if box := self.find_box(doc[index], block):
+                return index, box
+        return pages[0], None
 
     def paragraph_lines(self, block, key=None):
         """Líneas del PDF del párrafo block de la hoja (key: su source_key, si ya se tiene)."""
@@ -343,6 +385,22 @@ class SideSourceMixin:
             return
         index, point = spot
         page, blocks = self.app.pdf_doc[index], self.app.book.blocks
+        if self.current == COVER:
+            return
+        if self.current == CONTENTS:  # «Contenido»: la entrada del índice pulsada, a su línea de la hoja
+            line = self.sheet.document().firstBlock()
+            while line.isValid():
+                k = editor.source_of(line)
+                # por el título de la hoja (renombrado) o por el del libro
+                titles = [convert.Block("heading", 1, html.escape(line.text().strip(), quote=False))]
+                titles += [blocks[k]] if k is not None and k < len(blocks) else []
+                if line.text().strip() and any((box := self.find_box(page, b)) and (box + (-4, -4, 4, 4)).contains(point)
+                                               for b in titles):
+                    self.sheet.setTextCursor(QTextCursor(line))
+                    self.sheet.ensureCursorVisible()
+                    return
+                line = line.next()
+            return
         if self.app.book.origin:  # un EPUB: el párrafo cuyo texto lleva la línea pulsada
             every = page.get_text("words")  # (x0, y0, x1, y1, palabra, bloque, línea, n)
             hit = min(every, key=lambda w: abs((w[1] + w[3]) / 2 - point.y), default=None)

@@ -26,7 +26,7 @@ class ViewTogglesMixin:
         self.show_chapter(next((n for n, s in enumerate(self.sections) if s[1:3] == self.current), None))
         self.place_chapter_buttons()
         if self.focused:
-            self.before_focus = [w for w in (self.ribbon_bar, self.side, self.nav_box, self.files, self.css_panel,
+            self.before_focus = [w for w in (self.ribbon_bar, self.side, self.nav_box, self.files,
                                              self.view_tabs, self.find_frame,
                                              self.link_frame, self.split_frame, self.issue_frame, self.resume_frame)
                                  if not w.isHidden()]
@@ -122,7 +122,7 @@ class ViewTogglesMixin:
         self.app.save_settings()
 
     def side_shown(self):
-        return not self.side.isHidden() and self.split.sizes()[4] > 0
+        return not self.side.isHidden() and self.split.sizes()[3] > 0
 
     def toggle_side(self):
         """Vista → «Panel lateral»: oculta o muestra el panel de la derecha de un clic, sin arrastrar el divisor.
@@ -135,8 +135,8 @@ class ViewTogglesMixin:
         else:
             self.side.show()
             sizes = self.split.sizes()
-            if sizes[4] <= 0:  # plegado con el divisor: la mitad de la hoja
-                sizes[4] = sizes[2] = max(sizes[2], 2) // 2
+            if sizes[3] <= 0:  # plegado con el divisor: la mitad de la hoja
+                sizes[3] = sizes[2] = max(sizes[2], 2) // 2
                 self.split.setSizes(sizes)
             self.later("panel", 80, self.redraw)
         self.side_btn.setChecked(self.side_shown())

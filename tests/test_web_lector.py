@@ -298,6 +298,55 @@ def test_editor_epub_long_separator_stays_single_line_without_overflow():
     assert ov_f == [0] and btn_hidden_f, (ov_f, btn_hidden_f)
 
 
+def test_editor_epub_device_and_flow_keep_the_place():
+    """Cambiar de lector o de desplazamiento en la pestaña EPUB volvía al título (el párrafo del cursor): ahora la vista
+    sigue en la parte del capítulo que se leía."""
+    from lnc.ventana import app
+
+    body = '<section epub:type="chapter"><h1>Capítulo 1</h1>' + "".join(
+        f"<p>Párrafo {n} con bastante texto repetido para que el capítulo ocupe varias páginas del lector.</p>"
+        for n in range(1, 250)) + "</section>"
+    src = _epub_with_body("lector-sitio", body)
+    first_p = ("(function(){var ps=document.querySelectorAll('p');for(var i=0;i<ps.length;i++)"
+               "if(window.lncPageOf(ps[i])>=%s)return i;return -1;})()")
+    with with_chromium():
+        root, window = visible_window()
+        try:
+            window.pdf = src
+            window.show_book(convert.analyze(src))
+            k = next(c for c in window.book.candidates if window.book.blocks[c].title.startswith("Capítulo 1"))
+            window.tree.selection_set(str(k))
+            window.settings.update(editor_web=False, editor_flow="paginado", editor_device="Tablet")
+            ed = app.TextEditor(window, str(k), *window.section_bounds(k))
+            root.update()
+            ed.win.showNormal()
+            ed.win.resize(1366, 760)
+            ed.side_tabs.setCurrentIndex(1)
+            view = ed.side_web
+            assert wait_for(lambda: view.loads > 0 and view.pages > 4, 15), ("EPUB no cargó", view.loads, view.pages)
+            wait_for(lambda: False, 1)  # la carga ya marcó el cursor (el título)
+            for n in range(1, 4):
+                ed.step_page(1)
+                wait_for(lambda n=n: view.page_ == n, 5)
+            wait_for(lambda: False, 0.5)  # la letra de arriba, ya avisada
+            at = view.page_
+            seen = js(view, first_p % at)
+            places = []
+            for combo, key in ((ed.device_combo, "Móvil"), (ed.flow_combo, "continuo")):
+                loads = view.loads
+                combo.setCurrentIndex(combo.findData(key))
+                assert wait_for(lambda loads=loads: view.loads > loads, 15), key
+                wait_for(lambda: False, 1)  # la vuelta a su sitio y el recuadro del cursor
+                places.append((view.page_, js(view, f"window.lncPageOf(document.querySelectorAll('p')[{seen}])")))
+            ed.win.done(0)
+        finally:
+            window.close()
+
+    assert at == 3 and seen > 0, (at, seen, places)
+    for page, of_seen in places:  # el párrafo que se leía, a la vista (o en la página siguiente, si empezaba abajo)
+        assert page > 0 and of_seen in (page, page + 1), places
+
+
 def test_editor_epub_paginated_flow_turns_whole_pages():
     """«Paginado» en la pestaña EPUB: el capítulo en columnas de una pantalla, como un lector; ‹ › y la barra pasan
     de página en página de lado, el párrafo marcado lleva a su página y la elección se recuerda."""
@@ -344,6 +393,12 @@ def test_editor_epub_paginated_flow_turns_whole_pages():
             view.mark("", "#ff0000", line=int(line))
             wait_for(lambda: js(view, "Math.round(window.scrollX / window.innerWidth)") == last, 5)
             marked = js(view, "Math.round(window.scrollX / window.innerWidth)")
+            # la última página entera, no corrida: con columnas el relleno derecho no daba sitio para llegar
+            view.bar.setValue(0)
+            root.update()
+            view.bar.setValue(view.bar.maximum())
+            wait_for(lambda: js(view, "window.scrollX") == last * second[1], 5)
+            exact = js(view, "window.scrollX")
             saved = window.settings.get("editor_flow")
             ed.win.done(0)
             again = app.TextEditor(window, str(k), *window.section_bounds(k))
@@ -358,4 +413,104 @@ def test_editor_epub_paginated_flow_turns_whole_pages():
     assert second[0] == second[1] and second[2] == 0, second  # una pantalla de lado, nada hacia abajo
     assert bar_second[0] == bar_second[1], bar_second  # la barra cuenta la página como un alto de ventana
     assert last == paged_pages - 1 and marked == last, (last, paged_pages, marked)
+    assert exact == last * second[1], (exact, last, second)
     assert saved == "paginado" and remembered == ("paginado", True), (saved, remembered)
+
+
+def test_editor_epub_device_keeps_the_place_with_a_pdf():
+    """Con un PDF (vista sellada por líneas), cambiar de lector en la pestaña EPUB volvía al principio del capítulo
+    aunque se leyera más abajo (cada cambio retrocedía un poco): la vista sigue en la parte que se leía."""
+    import pymupdf
+    from lnc.ventana import app
+    from tests.helpers import add_page
+
+    B = convert.Block
+    book = convert.Book("Sitio", "Autor", b"", [B("heading", 1, "Capítulo 1")] + [
+        B("p", 1, f"Párrafo {n} con bastante texto repetido para que el capítulo ocupe varias páginas del lector.")
+        for n in range(1, 250)], [0])
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 100, "Capítulo 1", 20, "helv"), (72, 140, "Texto de prueba.", 12, "helv")])
+    pdf = TMP / "sitio-pdf.pdf"
+    doc.save(pdf)
+    doc.close()
+    first_p = ("(function(){var ps=document.querySelectorAll('p');for(var i=0;i<ps.length;i++)"
+               "if(window.lncPageOf(ps[i])>=%s)return i;return -1;})()")
+    results = {}
+    for flow in ("paginado",):
+        with with_chromium():
+            root, window = visible_window()
+            try:
+                window.pdf = pdf
+                window.show_book(book)
+                window.tree.selection_set("0")
+                window.settings.update(editor_web=False, editor_flow=flow, editor_device="Tablet")
+                ed = app.TextEditor(window, "0", *window.section_bounds(0))
+                root.update()
+                ed.win.showNormal()
+                ed.win.resize(1366, 760)
+                ed.side_tabs.setCurrentIndex(1)
+                view = ed.side_web
+                assert wait_for(lambda: view.loads > 0 and view.pages > 4, 15), ("EPUB no cargó", view.loads)
+                wait_for(lambda: False, 1)
+                for n in range(1, 4):
+                    ed.step_page(1)
+                    wait_for(lambda n=n: view.page_ == n, 5)
+                wait_for(lambda: False, 0.5)
+                seen = js(view, first_p % view.page_)
+                places = []
+                for key in ("Móvil", "Tablet", "Libre", "Tablet"):  # varias seguidas: no retrocede
+                    loads = view.loads
+                    ed.device_combo.setCurrentIndex(ed.device_combo.findData(key))
+                    assert wait_for(lambda loads=loads: view.loads > loads, 15), key
+                    wait_for(lambda: False, 1.5)
+                    places.append((key, view.page_,
+                                   js(view, f"window.lncPageOf(document.querySelectorAll('p')[{seen}])")))
+                results[flow] = (seen, places)
+                ed.win.done(0)
+            finally:
+                window.close()
+    for flow, (seen, places) in results.items():
+        assert seen > 0, results
+        for _key, page, of_seen in places:
+            assert page > 0 and of_seen in (page, page + 1), results
+
+
+def test_file_window_preview_follows_the_code_line_and_keeps_the_last_good_page():
+    """En la ventana de un XHTML del explorador, la vista previa recuadra el elemento de la línea del cursor y un
+    clic en ella lleva el cursor a su línea, como la hoja y la pestaña EPUB. Con el XML roto a medio escribir, la
+    vista no carga la página de error de Chromium (salía cortada): se queda la última buena, con un aviso."""
+    from PySide6.QtGui import QTextCursor
+    from tests.helpers import editor_book
+
+    with with_chromium():
+        root, window = visible_window()
+        editor_book(window)
+        window.tree.selection_set("0")
+        ed = window.edit_text()
+        try:
+            ed.toggle_files()
+            path = next(p for p, k in ed.file_sections.items() if k == ed.current[0])
+            ed.show_file(path)
+            win = ed.file_view
+            preview, code = win.parts["preview"], win.parts["code"]
+            assert wait_for(lambda: preview.loads > 0), "Chromium no cargó el archivo"
+            row = next(n for n, line in enumerate(code.code().split("\n")) if "Dos del 1." in line)
+            code.setTextCursor(QTextCursor(code.document().findBlockByNumber(row)))
+            wait_for(lambda: js(preview, "window.lncMarked ? window.lncMarked.textContent : ''") == "Dos del 1.")
+            marked = js(preview, "window.lncMarked ? window.lncMarked.textContent : ''")
+            other = next(n for n, line in enumerate(code.code().split("\n")) if "Uno del 1." in line)
+            win.parts["clicked"](other)
+            moved = code.textCursor().blockNumber()
+            loads = preview.loads
+            code.setPlainText(code.code().replace("<p>Dos del 1.</p>", "<p>Dos del 1.</b>"))
+            wait_for(lambda: win.parts["behind"].isVisibleTo(win), 3)
+            behind = win.parts["behind"].isVisibleTo(win) and preview.loads == loads
+            kept = js(preview, "document.body.textContent.indexOf('Dos del 1.') >= 0 ? 1 : 0")
+            win.on_reject = None  # sin preguntar por lo escrito a medias
+            win.close()
+        finally:
+            ed.win.done(0)
+            window.close()
+    assert marked == "Dos del 1.", marked
+    assert moved == other, (moved, other)
+    assert behind and kept == 1, (behind, kept)

@@ -547,10 +547,10 @@ def test_editor_side_panel_and_focus_buttons():
     editor.side_btn.click()
     shown = editor.side.isHidden(), editor.side_btn.isChecked()
     sizes = editor.split.sizes()
-    sizes[4] = 0
+    sizes[3] = 0
     editor.split.setSizes(sizes)
     editor.side_btn.click()
-    unfolded = editor.split.sizes()[4] > 0, editor.side_btn.isChecked()
+    unfolded = editor.split.sizes()[3] > 0, editor.side_btn.isChecked()
     [focus] = [b for b in editor.ribbon_pages.findChildren(type(editor.side_btn)) if b.text() == "Concentración"]
     focus.click()
     focused = editor.focused

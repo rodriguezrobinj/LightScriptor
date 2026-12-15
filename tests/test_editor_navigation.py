@@ -3,7 +3,8 @@ import zipfile
 import pymupdf
 from lnc.motor import convert
 
-from tests.helpers import JPEG, add_page, editor_on, first_title, jpeg, make_novel, sigil_epub, time_ns, visible_window
+from tests.helpers import (JPEG, add_page, editor_on, first_title, jpeg, line, make_novel, sigil_epub, time_ns,
+                           visible_window)
 
 TMP = None
 
@@ -135,7 +136,7 @@ def test_text_editor_contents_page_renames_titles():
     blocks_before = [(b.kind, b.html) for b in window.book.blocks]
     editor = window.edit_text()
     root.update()
-    listed = editor.sections[0][0]
+    listed = [s[0] for s in editor.sections[:3]]  # las láminas del principio van antes, como en el EPUB
     editor.open_section(-1, -1)
     lines = editor.sheet.content().split(2 * chr(10))
     ribbon = editor.chapter_btn.toolTip()  # el texto del botón se recorta con «…»
@@ -152,16 +153,126 @@ def test_text_editor_contents_page_renames_titles():
     title = window.tree.set(first, "title")
     blocks_after = [(b.kind, b.html) for b in window.book.blocks]
     window.close()
-    assert listed == "Contenido" and "Contenido" in ribbon, (listed, ribbon)
+    assert listed == ["Portada", "Inicio del libro", "Contenido"] and "Contenido" in ribbon, (listed, ribbon)
     assert len(told) == 1 and "solo se renombran" in told[0], told  # la línea suelta no toca el libro: se dice
     assert lines[:2] == ["# Capitulo 1: Inicio", "# Capitulo 2: Final"], lines
     assert title == "Capítulo 1: El inicio", title
     assert blocks_after == blocks_before  # solo el nombre de la fila
 
 
+def test_window_editor_contents_shows_the_pdf_index_and_its_page_code():
+    """«Contenido» en el editor: «Original» enseña la página del índice del PDF (analyze la omite del texto) con la
+    entrada del título del cursor recuadrada, no la del capítulo; «Código HTML», la página contents.xhtml entera del
+    EPUB (cabecera, cuerpo, lista con enlaces), solo para ver. Al volver a un capítulo, todo como siempre."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QTextCursor
+
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 80, "Contenido", 20, "hebo"), (72, 120, "Capitulo 1: Inicio .......... 2", 11, "helv"),
+                      (72, 140, "Capitulo 2: Final .......... 3", 11, "helv")])
+    for n, title in ((2, "Capitulo 1: Inicio"), (3, "Capitulo 2: Final")):
+        add_page(doc, n, [(72, 100, title, 20, "helv"), (92, 140, line("Primera linea del parrafo", 57), 11, "cour"),
+                          (72, 154, line("Segunda linea del parrafo", 60), 11, "cour"), (72, 168, "fin.", 11, "cour")])
+    path = TMP / "con indice.pdf"
+    doc.save(path)
+    root, window = visible_window()
+    window.pdf = path
+    window.show_book(convert.analyze(path))
+    window.tree.selection_set(str(window.book.candidates[0]))
+    editor = window.edit_text()
+    root.update()
+    editor.open_section(-1, -1)
+    editor.sheet.setTextCursor(QTextCursor(editor.sheet.document().findBlockByNumber(1)))
+    editor.drawn = None
+    editor.draw_source()
+    toc_page, box = editor.page, editor.box
+    # un clic en la entrada de «Capitulo 2» del índice lleva la hoja a su línea
+    editor.sheet.setTextCursor(QTextCursor(editor.sheet.document().firstBlock()))
+    middle = (box.tl + box.br) / 2 * editor.page_zoom
+    editor.pick_source(QPointF(middle.x, middle.y))
+    picked = editor.sheet.textCursor().blockNumber()
+    editor.view_tabs.setCurrentIndex(1)
+    root.update()
+    code, locked = editor.code.toPlainText(), editor.code.isReadOnly()
+    editor.view_tabs.setCurrentIndex(0)
+    root.update()
+    back = editor.sheet.isVisible() and not editor.code.isVisible() and not editor.code.isReadOnly()
+    editor.open_section(*window.section_bounds(window.book.candidates[0]))
+    editor.drawn = None
+    editor.draw_source()
+    chapter_page = editor.page
+    editor.win.done(0)
+    window.close()
+    assert toc_page == 0 and box is not None and box.y0 > 124, (toc_page, box)  # la línea de «Capitulo 2», no la 1.ª
+    assert picked == 1, picked
+    assert locked and "<head>" in code and "<body" in code and '<ol class="toc">' in code, code
+    assert '<a href="sec002.xhtml">' in code and 'Final</a>' in code, code
+    assert back and chapter_page == 1, (back, chapter_page)
+
+
+def test_window_editor_pages_through_cover_and_index_of_the_pdf():
+    """◀ ▶ del original pasan por todas las páginas del PDF: del capítulo 1 hacia atrás, el índice impreso
+    («Contenido») y la portada («Portada», la primera sección del editor). «Portada» enseña su imagen en la hoja,
+    solo para ver, y cover.xhtml en «Código HTML». Desde las filas fijas de la ventana, el editor abre en ellas."""
+    from lnc.ventana import app
+
+    doc = pymupdf.open()
+    cover = doc.new_page()
+    cover.draw_rect(cover.rect, color=(0.2, 0.3, 0.6), fill=(0.2, 0.3, 0.6))
+    add_page(doc, 2, [(72, 80, "Contenido", 20, "hebo"), (72, 120, "Capitulo 1: Inicio .......... 3", 11, "helv"),
+                      (72, 140, "Capitulo 2: Final .......... 4", 11, "helv")])
+    for n, title in ((3, "Capitulo 1: Inicio"), (4, "Capitulo 2: Final")):
+        add_page(doc, n, [(72, 100, title, 20, "helv"), (92, 140, line("Primera linea del parrafo", 57), 11, "cour"),
+                          (72, 154, line("Segunda linea del parrafo", 60), 11, "cour"), (72, 168, "fin.", 11, "cour")])
+    path = TMP / "portada e indice.pdf"
+    doc.save(path)
+    root, window = visible_window()
+    window.pdf = path
+    window.show_book(convert.analyze(path))
+    window.tree.selection_set(str(window.book.candidates[0]))
+    editor = window.edit_text()
+    root.update()
+    titles = [s[0] for s in editor.sections[:3]]
+    editor.drawn = None
+    editor.draw_source()
+    walk = [(editor.current, editor.page, editor.prev_page.isEnabled())]
+    for _ in range(2):
+        editor.prev_page.click()
+        root.update()
+        walk.append((editor.current, editor.page, editor.prev_page.isEnabled()))
+    locked, objects = editor.sheet.isReadOnly(), editor.sheet.objects()
+    editor.view_tabs.setCurrentIndex(1)
+    root.update()
+    code = editor.code.toPlainText()
+    editor.view_tabs.setCurrentIndex(0)
+    root.update()
+    for _ in range(2):
+        editor.next_page.click()
+        root.update()
+        walk.append((editor.current, editor.page, editor.sheet.isReadOnly()))
+    editor.win.done(0)
+    root.update()
+    opened = []
+    for pinned in (app.COVER, app.CONTENTS):
+        window.tree.selection_set(pinned)
+        ed = window.edit_text()
+        root.update()
+        opened.append(ed.current)
+        ed.win.done(0)
+        root.update()
+    window.close()
+    assert titles == ["Portada", "Contenido", "Capitulo 1: Inicio"], titles
+    chapter = window.section_bounds(window.book.candidates[0])
+    assert walk == [(chapter, 2, True), ((-1, -1), 1, True), ((-2, -2), 0, False),
+                    ((-1, -1), 1, False), (chapter, 2, False)], walk
+    assert locked and len(objects) == 1, (locked, objects)
+    assert 'src="cover.jpg"' in code and "<body" in code, code
+    assert opened == [(-2, -2), (-1, -1)], opened
+
+
 def test_text_editor_steps_pdf_pages():
     """◀ ▶ bajo el PDF pasan de página (◀◀ ▶▶, de capítulo): la hoja va al primer párrafo de la página, cruzando
-    al capítulo siguiente si hace falta, y el panel la dibuja. En la primera y la última página se apagan."""
+    al capítulo siguiente si hace falta, y el panel la dibuja. En la primera y la última página del PDF se apagan."""
     from lnc.ventana import app
 
     root, window = visible_window()
@@ -176,7 +287,8 @@ def test_text_editor_steps_pdf_pages():
     editor.open_section(*next(s[1:3] for s in editor.sections if s[1] <= starts[pages[0]] < s[2]))
     editor.sheet.goto_source(starts[pages[0]])
     editor.draw_source()
-    at_start = not editor.prev_page.isEnabled() and editor.next_page.isEnabled()
+    # antes de la primera página con texto quedan las suyas (la portada): ◀ sigue encendido
+    at_start = editor.prev_page.isEnabled() == (pages[0] > 1) and editor.next_page.isEnabled()
     seen, sections = [], set()
     for _ in pages[1:]:
         editor.next_page.click()
@@ -288,6 +400,11 @@ def test_text_editor_warns_title_is_an_image():
         editor.draw_source()
         root.update()
         shown.append((editor.source_note.isVisibleTo(editor.win), editor.next_page.x()))
+    editor.sheet.goto_source(0)
+    editor.draw_source()
+    root.update()
+    # el aviso llena el sitio hasta el zoom del panel: antes dejaba un hueco vacío a su lado
+    gap = editor.side_zoom_bar.x() - editor.source_note.geometry().right()
     # A 1093 px (1366 con el zoom de Windows al 125 %) el aviso ensanchaba el panel y la hoja se estrechaba y
     # recolocaba su texto al entrar o salir de un título dibujado: su hueco está siempre
     editor.win.resize(1093, 760)
@@ -320,6 +437,7 @@ def test_text_editor_warns_title_is_an_image():
     pictures = [listing.item(n).text().split(chr(10))[0] for n in range(listing.count())]
     window.close()
     assert pictures == ["Ilustración 1 · pág. 1 · título de «Capítulo 1»", "Ilustración 2 · pág. 1 · Capítulo 1"], pictures
+    assert gap <= 12, gap
     assert drawn and centered and not hand and beside and not focused and still, (
         drawn, centered, hand, beside, focused, still, editor.sheet.content()[:40])
     assert [on for on, _ in shown] == [True, False, True, False, False] and "imagen" in text, (shown, text)
@@ -688,7 +806,7 @@ def test_editor_file_explorer_opens_one_window():
     groups = {ed.files.topLevelItem(n).text(0): ed.files.topLevelItem(n) for n in range(ed.files.topLevelItemCount())}
 
     def viewers():
-        return [w for w in ed.win.findChildren(app.Dialog) if w.isVisible()]
+        return [w for w in ed.win.findChildren(app.Dialog) if w.isVisible() and w is not ed.css_window]
 
     def double_click(item, times):
         where = ed.files.visualItemRect(item).center()

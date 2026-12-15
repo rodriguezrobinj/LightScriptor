@@ -2,13 +2,14 @@
 
 import shiboken6
 from PySide6.QtWidgets import QLabel, QPlainTextEdit
+from lnc.editor import texteditor
 from lnc.editor.texteditor import EXACT, TextEditor
 from lnc.motor import convert, translate
 from lnc.qt.qtk import Dialog, button as _button, messagebox, row as _row
 from lnc.util.sidefiles import images as _images
 from lnc.ventana import translation
 from .chapters import _block_title
-from .constants import NEXT
+from .constants import CONTENTS, COVER, NEXT
 
 
 def _parse_replacements(text):
@@ -127,13 +128,18 @@ class EditingMixin:
 
     def edit_text(self):
         """Abre el editor en la sección de la fila seleccionada (la de su título, si es una ilustración o un
-        separador), con el cursor en esa fila."""
+        separador), con el cursor en esa fila; con «Portada» o «Contenido», en esa sección del editor."""
         if not self.book:
             return None
         item = (self.tree.selection() or (self.first_row(),))[0]
         if not item:
             return None
         bounds = self.section_bounds(int(item))
+        pinned = self.tree.current()  # la fila «Portada» o «Contenido»: el editor se abre en ella, no en el capítulo 1
+        if pinned == COVER and self.book.cover:
+            bounds = texteditor.COVER
+        elif pinned == CONTENTS:
+            bounds = texteditor.CONTENTS
         spare = self.spare_editor
         if spare is not None and spare.can_reuse():
             self.spare_editor = None
