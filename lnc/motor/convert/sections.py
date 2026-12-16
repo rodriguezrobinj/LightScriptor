@@ -112,5 +112,10 @@ def skipped(book, chapters, removed):
 
 
 PART_TITLE = re.compile(r"(parte|volumen|libro|part|book)\b", re.I)  # portadillas: sin texto a propósito
+# Portadilla de capítulo sin texto (Farming Life 1): en el índice agrupa los capítulos que la siguen, hasta la
+# siguiente portadilla o el final del libro (epílogo, palabras del autor…)
+CARD_TITLE = re.compile(r"(cap[ií]tulo|chapter|parte|part|acto|act|arco|arc|libro|book|volumen|volume)\b", re.I)
+BACK_MATTER = re.compile(r"(ep[ií]logo|epilogue|palabras|afterword|posdata|postscript|notas?|cr[eé]ditos"
+                         r"|agradecimientos|ilustraciones)\b", re.I)
 
 # Tamaños del PDF: (ancho, alto en puntos, letra). A5 para leer o imprimir; 6″ para lectores que leen mal el EPUB

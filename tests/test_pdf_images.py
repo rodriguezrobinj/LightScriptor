@@ -1485,3 +1485,62 @@ def test_image_decompression_bomb_protection():
     assert time.perf_counter() - t0 < 0.2, "is_wide tardó demasiado con la imagen bomba"
     assert convert._fit_style(bomb, (600, 800)) == ""
     assert faithful._turned(bomb) == b""
+
+
+def card_image(labels, dark_page=False):
+    """Portadilla como la de Farming Life 1: ilustración a página completa con el título en recuadros lisos
+    (oscuros con letra blanca; en el prólogo, claros sobre fondo oscuro), hecha imagen."""
+    import random
+    tmp = pymupdf.open()
+    p = tmp.new_page(width=612, height=792)
+    shuffle = random.Random(len(labels))
+    p.draw_rect(p.rect, fill=(0.17, 0.12, 0.1) if dark_page else (0.8, 0.8, 0.8), width=0)
+    if not dark_page:  # el bosque dibujado: manchas y trazos grises por toda la página
+        shape = p.new_shape()
+        for _ in range(900):
+            x, y, r = shuffle.uniform(0, 612), shuffle.uniform(0, 792), shuffle.uniform(4, 22)
+            gray = shuffle.uniform(0.3, 0.95)
+            shape.draw_circle((x, y), r)
+            shape.finish(color=(gray * 0.8,) * 3, fill=(gray,) * 3, width=0.6)
+        shape.commit()
+    box, ink = ((0.95, 0.95, 0.95), (0.1, 0.1, 0.1)) if dark_page else ((0.26, 0.26, 0.26), (1, 1, 1))
+    y = 200
+    for text in labels:
+        width = pymupdf.get_text_length(text, fontname="hebo", fontsize=9)
+        p.draw_rect(pymupdf.Rect(35, y, 35 + width + 12, y + 18), fill=box, width=0)
+        p.insert_text((41, y + 12.5), text, fontsize=9, fontname="hebo", color=ink)
+        y += 24
+    return p.get_pixmap(dpi=150)
+
+
+def test_title_card_illustration_names_its_chapter():
+    """Farming Life 1: el capítulo («CAPÍTULO 1» y su nombre en recuadros) solo está en la portadilla, una
+    ilustración a página completa (la primera página es la portada); los marcadores del PDF son los episodios. La
+    portadilla abre el capítulo con su título leído por OCR (oculto: ya lo dice el dibujo), delante de la
+    ilustración. El prólogo sin marcador deja de ser «Inicio». Un cartel en un mapa no es un título, ni un índice ilustrado con varios capítulos (Easygoing 1 y
+    Megami 1, pág. 6)."""
+    doc = pymupdf.open()
+    text = [(92, 230, line("Primera linea del parrafo", 57), 11, "cour"),
+            (72, 244, line("Segunda linea del parrafo", 60), 11, "cour"), (72, 258, "fin.", 11, "cour")]
+    pages = [card_image([]), card_image(["PROLOGO", "LA LLEGADA A OTRO MUNDO"], dark_page=True), None,
+             card_image(["CAPITULO 1: EL COMIENZO", "CAPITULO 2: EL PUEBLO", "EPILOGO"]),
+             card_image(["CAPITULO 1", "EL COMIENZO DEL VIAJE"]), "1 - Primer episodio", "2 - Segundo episodio",
+             card_image(["SALIDA DEL BOSQUE"]), card_image(["CAPITULO FINAL - EL PUEBLO"]), "1 - Tercer episodio",
+             "Palabras del autor"]
+    for n, page in enumerate(pages, 1):
+        if isinstance(page, pymupdf.Pixmap):
+            add_page(doc, n, []).insert_image(pymupdf.Rect(0, 0, 595, 842), pixmap=page, keep_proportion=False)
+        else:
+            add_page(doc, n, ([(72, 150, page, 16, "hebo")] if page else []) + text)
+    doc.set_toc([[1, t, n] for n, t in enumerate(pages, 1) if isinstance(t, str)])
+    path = TMP / "portadillas.pdf"
+    doc.save(path)
+    book = convert.analyze(path)
+    titles = [(book.blocks[k].page, book.blocks[k].html) for k in book.candidates]
+    assert titles == [(2, "Prólogo: La llegada a otro mundo"), (5, "Capítulo 1: El comienzo del viaje"),
+                      (6, "1 - Primer episodio"), (7, "2 - Segundo episodio"), (9, "Capítulo final: El pueblo"),
+                      (10, "1 - Tercer episodio"), (11, "Palabras del autor")], titles
+    for k in book.candidates[:2] + book.candidates[4:5]:
+        assert book.blocks[k].opening == convert.HIDDEN_TITLE, k
+        assert book.blocks[k + 1].kind == "image" and book.blocks[k + 1].page == book.blocks[k].page
+    assert not any(b.kind == "heading" and b.page in (4, 8) for b in book.blocks)  # índice ilustrado y cartel

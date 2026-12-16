@@ -12,7 +12,7 @@ from lnc.util import registro
 from .language import CJK, _honorific_forms, _honorific_key, counted, glossary_fixes, honorific_fixes, numbered
 from .markup import ICON, NOTE, TAGS, _inline, cut_before, _letters, _line, _plain, _unhtml, _words_around, shown_text
 from .pdf_paragraphs import PARAGRAPH_SCORE
-from .sections import END_PUNCT, PART_TITLE, TOC_SKIPPED
+from .sections import CARD_TITLE, END_PUNCT, PART_TITLE, TOC_SKIPPED
 from .typography import (
     ENGLISH,
     LABEL,
@@ -472,7 +472,8 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
             continue
         nxt = next((j for j in heads if j > k and j in book.candidates), len(blocks))
         letters = sum(_letters(_plain(b)) for b in blocks[k + 1:nxt] if b.kind == "p")
-        if letters < 300 and not PART_TITLE.match(title):
+        card = not letters and CARD_TITLE.match(title) and any(b.kind == "image" for b in blocks[k + 1:nxt])
+        if letters < 300 and not PART_TITLE.match(title) and not card:  # portadilla (Farming Life 1): solo dibujo
             report.append(Issue("short", k, blocks[k].page, "Revisar", f"Capítulo muy corto ({counted(letters, 'letra')})",
                                 f"«{title}» casi no tiene texto: puede ser un título mal detectado (una cita, "
                                 "un cartel) o un capítulo cuyo texto quedó en otro.",

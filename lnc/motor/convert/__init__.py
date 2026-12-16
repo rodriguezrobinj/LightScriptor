@@ -363,17 +363,24 @@ from .pdf_layout import (
     _with_mask,
 )
 from .pdf_ocr import (
+    CARD_DPI,
+    CARD_LABEL,
+    CARD_STEP,
+    CARD_WORDS,
     OCR_BORDER,
     OCR_DIR,
     OCR_NUMBER,
     OCR_SATURATION,
     OCR_SHADOW,
     TITLE_FONTS,
+    _card_boxes,
+    _card_texts,
     _image_lines,
     _image_title,
     _ocr,
     _renumber,
     _title_words,
+    card_title,
     title_picture,
 )
 from .pdf_output import (
@@ -413,7 +420,9 @@ from .quality import (
     seed_report_memos,
 )
 from .sections import (
+    BACK_MATTER,
     BARE_PART,
+    CARD_TITLE,
     CREDIT,
     END_PUNCT,
     LINKS,

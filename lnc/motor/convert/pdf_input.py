@@ -15,7 +15,7 @@ from lnc.util import registro
 
 from .document_io import open_pdf
 from .images import _image_uses, _jpeg
-from .markup import BULLETS, SCENE_BREAK, _letters, _plain
+from .markup import BULLETS, HIDDEN_TITLE, SCENE_BREAK, _letters, _plain
 from .model import Block, Book, BookError, Row, _series_volume
 from .pdf_layout import (
     BAND,
@@ -62,7 +62,7 @@ from .pdf_layout import (
     _toc_entries,
     _toc_match,
 )
-from .pdf_ocr import _image_lines, _image_title, _renumber, ocr_document
+from .pdf_ocr import _image_lines, _image_title, _renumber, card_title, ocr_document
 from .pdf_paragraphs import PARAGRAPH_SCORE, _sentence_end, decide, dialogue_indent, resplit
 from .pdf_profile import _column_profile, _document_profile
 from .sections import BARE_PART, LINKS, TOC_SKIPPED, _credits, is_subpart, link_sections
@@ -771,6 +771,22 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
         bare = [k for k in candidates if is_subpart(html.unescape(blocks[k].html))]
         if len({_key(blocks[k].html) for k in bare}) < len(bare):
             candidates = [k for k in candidates if k not in bare]
+        # Farming Life 1: el capítulo solo está en su portadilla, una ilustración sola en su página; los marcadores
+        # son los episodios. Abre capítulo con el título del OCR, oculto (ya lo dice el dibujo). Solo la que abre
+        # algo (la sigue un capítulo, o texto antes del primero): el OCR de cada ilustración costaba medio segundo
+        chosen_ids = {id(blocks[k]) for k in candidates}
+        first_chapter = blocks[candidates[0]].page if candidates else float("inf")
+        for k in range(len(blocks) - 1, -1, -1):
+            b = blocks[k]
+            after = next((o for o in blocks[k + 1:] if o.kind != "image"), None)
+            if (b.kind == "image" and b.keep and b.page not in marked_pages and after is not None
+                    and (id(after) in chosen_ids or after.kind == "p" and after.page < first_chapter)
+                    and not any(o.page == b.page and o.kind != "break"
+                                for o in blocks[max(0, k - 3):k] + blocks[k + 1:k + 4])
+                    and (name := card_title(doc[b.page - 1]))):
+                blocks.insert(k, Block("heading", b.page, html.escape(name), opening=HIDDEN_TITLE))
+                chosen_ids.add(id(blocks[k]))
+        candidates = [k for k, b in enumerate(blocks) if id(b) in chosen_ids]
 
         meta = doc.metadata or {}
         meta_title = meta.get("title") or ""
