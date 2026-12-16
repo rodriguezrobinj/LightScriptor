@@ -9,6 +9,7 @@ import pymupdf
 from lnc.motor import convert
 
 from tests.helpers import (
+    JPEG,
     PAGE_MARK,
     add_page,
     epub_file,
@@ -1383,3 +1384,30 @@ def test_epub_hand_edited_file_follows_what_the_app_writes_now():
     assert "Otro título" in legacy and "extra" not in legacy, legacy
     assert convert.merge_edits("abc def", "abc DEF", "xx abc def") == "xx abc DEF"
     assert convert.merge_edits(["a", "b"], ["a", "B"], ["a", "c"]) is None
+
+
+def test_title_card_nests_its_episodes_in_the_toc():
+    """Farming Life 1: una portadilla de capítulo (solo ilustración, título «Capítulo…») agrupa los episodios que
+    la siguen en el índice del lector, en «Contenido» y en toc.ncx, hasta la siguiente portadilla. El prólogo
+    (con texto) no agrupa nada y las palabras del autor salen del grupo."""
+    para = lambda page: convert.Block("p", page, "Un parrafo cualquiera de la historia con bastante texto.")
+    card = lambda page, title: [convert.Block("heading", page, title, opening=convert.HIDDEN_TITLE),
+                                convert.Block("image", page, image=JPEG)]
+    blocks = (card(1, "Prólogo: La llegada") + [para(2)] + card(3, "Capítulo 1: El viaje")
+              + [convert.Block("heading", 4, "1 - Uno"), para(4), convert.Block("heading", 5, "2 - Dos"), para(5)]
+              + card(6, "Capítulo final: El pueblo") + [convert.Block("heading", 7, "1 - Tres"), para(7),
+                                                       convert.Block("heading", 8, "Palabras del autor"), para(8)])
+    heads = [k for k, b in enumerate(blocks) if b.kind == "heading"]
+    book = convert.Book("Libro", "", JPEG, blocks, heads)
+    out = TMP / "portadillas-indice.epub"
+    convert.write_epub(book, [(k, blocks[k].html) for k in heads], out)
+    with zipfile.ZipFile(out) as z:
+        nav, contents, ncx = (z.read(f"OEBPS/{n}").decode() for n in ("nav.xhtml", "contents.xhtml", "toc.ncx"))
+    tree = lambda text: re.sub(r'<a href="[^"]*">|</a>|<span class="min">[^<]*</span>|\s+', "", text)
+    toc = tree(nav[nav.index('<nav epub:type="toc"'):nav.index("</nav>")])
+    assert ("<li>Prólogo:Lallegada</li><li>Capítulo1:Elviaje<ol><li>1-Uno</li><li>2-Dos</li></ol></li>"
+            "<li>Capítulofinal:Elpueblo<ol><li>1-Tres</li></ol></li><li>Palabrasdelautor</li>") in toc, toc
+    assert ("Capítulo1:Elviaje<ol><li>1-Uno</li><li>2-Dos</li></ol></li>") in tree(contents), contents
+    points = re.findall(r"<navPoint|</navPoint>|<text>[^<]*</text>", ncx)
+    labels = " ".join(p[6:-7] if p.startswith("<text>") else "/" if p.startswith("</") else "<" for p in points)
+    assert "Capítulo 1: El viaje < 1 - Uno / < 2 - Dos / / < Capítulo final" in labels, labels

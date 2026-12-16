@@ -5,6 +5,7 @@ import difflib
 import functools
 import io
 import re
+import unicodedata
 
 import pymupdf
 from PIL import Image, ImageChops, ImageOps
@@ -185,6 +186,127 @@ def _image_title(page, box):
     letters = sum(c.isalpha() for c in text)
     if len(text) <= 120 and (KEYWORDS.match(text) or 3 <= letters >= 0.6 * len(text.replace(" ", ""))):
         return text
+    return ""
+
+
+CARD_DPI = 100  # la búsqueda de recuadros: a 50 se perdían las etiquetas pequeñas («CAPÍTULO 1»)
+CARD_STEP = 24  # grises del mismo escalón: un recuadro liso (con el ruido del JPEG) es una racha de un solo escalón
+# Sobre el texto sin tildes: el OCR lee «PROLOGÓ», «CAPÍTULO1»
+CARD_LABEL = re.compile(r"(capitulo|chapter|prologo|prologue|epilogo|epilogue|interludio|interlude|parte|part)"
+                        r"(?![^\W\d])(?:\s*(\w+))?", re.I)
+
+
+CARD_INK = 60  # de 255: lo que se aparta tanto del gris del recuadro es letra; el ruido del JPEG, no
+CARD_MANY = re.compile(r"capitulo|chapter|prologo|prologue|epilogo|epilogue|interludio|interlude|tulo \d", re.I)
+CARD_WORDS = {"final", "extra", "especial"}  # en lugar del número: «CAPÍTULO FINAL»
+
+
+def _card_boxes(page):
+    """Recuadros lisos de una ilustración, de alto de una etiqueta, con letra dentro: [(caja en puntos, gris)] de
+    arriba abajo. Las rachas de un mismo gris se buscan con una expresión regular sobre los bytes (rápido), con los
+    escalones de gris dos veces, desplazados medio escalón: un gris en el borde de uno partía el recuadro."""
+    pix = page.get_pixmap(dpi=CARD_DPI, colorspace=pymupdf.csGRAY)
+    w, h = pix.width, pix.height
+    run = re.compile(rb"(.)\1{%d,}" % int(0.08 * w), re.S)
+    near = max(2, round(0.005 * w))
+    found = []
+    for shift in (0, CARD_STEP // 2):
+        steps = pix.samples.translate(bytes((v + shift) // CARD_STEP for v in range(256)))
+        lines = {y: [(m.start() - y * w, m.end() - y * w, m[1][0]) for m in run.finditer(steps, y * w, (y + 1) * w)]
+                 for y in range(h)}
+        boxes = []  # [x0, x1, y0, y1, escalón]
+        for y, runs in lines.items():
+            for s, e, step in runs:
+                if s == 0 or e == w or e - s > 0.6 * w:  # el fondo liso de toda la página no es una etiqueta
+                    continue
+                box = next((b for b in boxes if abs(b[0] - s) <= near and abs(b[1] - e) <= near and b[4] == step
+                            and y - b[3] <= 0.03 * h), None)
+                if box:  # la fila más ancha da el borde: el ruido del JPEG acorta alguna racha
+                    box[0], box[1], box[3] = min(box[0], s), max(box[1], e), y
+                else:
+                    boxes.append([s, e, y, y, step])
+        for x0, x1, y0, y1, step in boxes:
+            # Hacia arriba y abajo, sus filas de letra: con los dos bordes del gris del recuadro y sin racha propia
+            # (la de otra etiqueta pegada). La tilde de la Ñ corta la única fila lisa sobre «COMPAÑEROS DE»
+            def grows(y):
+                return (0 <= y < h and steps[y * w + x0] == step == steps[y * w + x1 - 1]
+                        and not any(abs(s - x0) <= near for s, _, _ in lines[y]))
+            while grows(y0 - 1):
+                y0 -= 1
+            while grows(y1 + 1):
+                y1 += 1
+            if not 0.012 * h <= y1 - y0 <= 0.08 * h:
+                continue
+            inside = b"".join(steps[y * w + x0:y * w + x1] for y in range(y0, y1 + 1))
+            rect = pymupdf.Rect(x0, y0, x1, y1 + 1) * (72 / CARD_DPI)
+            if (0.05 < 1 - inside.count(step) / len(inside) < 0.6  # con letra, pero no un dibujo
+                    and not any(abs(rect & other) > 0.5 * min(abs(rect), abs(other)) for other, _ in found)):
+                found.append((rect, step * CARD_STEP - shift + CARD_STEP // 2))
+    return sorted(found, key=lambda box: (box[0].y0, box[0].x0))
+
+
+def _card_texts(page, boxes):
+    """Texto de cada recuadro, con un solo OCR: cada uno en negro sobre blanco, uno debajo de otro. [(caja, gris,
+    texto)]"""
+    crops = []
+    for box, paper in boxes:
+        pix = page.get_pixmap(dpi=300, clip=box, colorspace=pymupdf.csGRAY)
+        crop = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+        letters = crop.point(lambda v: 0 if abs(v - paper) > CARD_INK else 255)  # letra negra sobre blanco
+        crops.append(ImageOps.expand(letters, border=OCR_BORDER, fill=255))
+    sheet = Image.new("L", (max(c.width for c in crops), sum(c.height for c in crops)), 255)
+    tops = []
+    for crop in crops:
+        tops.append(sum(c.height for c in crops[:len(tops)]))
+        sheet.paste(crop, (0, tops[-1]))
+    rgb = sheet.convert("RGB")
+    pix = pymupdf.Pixmap(pymupdf.csRGB, rgb.width, rgb.height, rgb.tobytes(), False)  # en gris, MuPDF no lee nada
+    texts = [[] for _ in crops]
+    with pymupdf.open("pdf", pix.pdfocr_tobytes(language="spa", tessdata=str(OCR_DIR))) as scan:
+        scale = pix.width / scan[0].rect.width
+        for word in scan[0].get_text("words", sort=True):
+            middle = (word[1] + word[3]) / 2 * scale
+            texts[max(k for k, top in enumerate(tops) if top <= middle)].append(word[4])
+    return [(box, paper, " ".join(words)) for (box, paper), words in zip(boxes, texts)]
+
+
+def card_title(page):
+    """Farming Life 1: título de capítulo que solo está en su portadilla, una ilustración a página completa con
+    «CAPÍTULO 1» y el nombre en recuadros lisos. «Capítulo 1: El comienzo…», o "" si no hay etiqueta de
+    capítulo (un cartel de un mapa no lo es)."""
+    from .language import LABEL_FIX, NUMBER_WORDS, _fold, _roman, numbered
+    try:
+        boxes = _card_boxes(page)
+        labels = _card_texts(page, boxes) if boxes else []
+    except Exception:  # sin modelo o sin OCR en este MuPDF: la ilustración se queda como estaba
+        return ""
+    # Un índice ilustrado nombra varios capítulos (Easygoing 1, Megami 1: «CHAPTER 3», «Epílogo», «…tulo 7»)
+    bare = lambda text: "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+    if len(CARD_MANY.findall(bare(" ".join(text for *_, text in labels)))) > 1:
+        return ""
+    for k, (box, paper, text) in enumerate(labels):
+        text = re.sub(r"^\W+", "", unicodedata.normalize("NFC", text))
+        m = CARD_LABEL.match(bare(text))
+        if not m:
+            continue
+        number = m[2] or ""
+        # «CAPÍTULO DOS», «CAPÍTULO FINAL»; en «PRÓLOGO LA LLEGADA» lo de detrás ya es el nombre
+        if not (number.isdigit() or _fold(number) in NUMBER_WORDS or _roman(number) or _fold(number) in CARD_WORDS):
+            number = ""
+        name = re.sub(r"^\W+|[\s\-–—:.|]+$", "", text[m.end(1) + (m.end() - m.end(1) if number else 0):])
+        last = box
+        for other, gray, more in labels[k + 1:] if not name else ():  # el nombre: los recuadros de debajo, seguidos
+            more = re.sub(r"^\W+|\W+$", "", more)
+            if abs(other.x0 - box.x0) >= 0.05 * page.rect.width:  # otro recuadro del dibujo, al lado
+                continue
+            if (not 0 <= other.y0 - last.y1 < last.height or abs(gray - paper) > CARD_STEP or not more
+                    or CARD_LABEL.match(_fold(more))):
+                break
+            name, last = f"{name} {more}".strip(), other
+        label = numbered(f"{LABEL_FIX.get(m[1].lower(), m[1].capitalize())} {number.lower()}".strip())
+        if sum(c.isupper() for c in name) > 0.7 * sum(c.isalpha() for c in name):  # «ALBOROTO EN El EXTERIOR»
+            name = name[:1] + name[1:].lower()
+        return f"{label}: {name}" if name else label
     return ""
 
 

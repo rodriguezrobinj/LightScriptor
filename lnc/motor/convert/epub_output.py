@@ -66,7 +66,7 @@ from .markup import (
 )
 from .model import Block
 from .pdf_ocr import title_picture
-from .sections import skipped
+from .sections import BACK_MATTER, CARD_TITLE, skipped
 from .storage import partial_path
 from .typography import _hyphenate, _replace, _rules, _typography
 
@@ -511,17 +511,28 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
 </guide>
 </package>
 """
-    # Índice en dos niveles: cada sección y, dentro, sus subtítulos con enlace a su ancla.
+    # Índice en dos niveles: cada sección y, dentro, sus subtítulos con enlace a su ancla; bajo la portadilla de un
+    # capítulo, también los capítulos que la siguen
     items, shown, points, order = [], [], [], 0
+    card = None  # portadilla abierta: (su entrada en el índice y en «Contenido», sus hijos en cada uno, su navPoint)
+
+    def close():
+        head, head_shown, kids, kids_shown, point = card
+        items.append(head + (f"<ol>{kids}</ol>" if kids else "") + "</li>")
+        shown.append(head_shown + (f"<ol>{kids_shown}</ol>" if kids else "") + "</li>")
+        points.append(point + "</navPoint>")
+
     for (name, sec) in zip(files, sections):
         t = sec[0]
+        # Farming Life 1: el capítulo es una portadilla sin texto y los marcadores del PDF, sus episodios
+        opens = sec[1] and CARD_TITLE.match(t) and not any(b.kind == "p" for _, b in sec[2])
+        if card and (opens or BACK_MATTER.match(t)):
+            close()
+            card = None
         subs = subtitles.get(name, []) if toc_subtitles else []
         children = "".join(f'<li><a href="{where}#{anchor}">{text}</a></li>' for where, anchor, text in subs)
-        children = f"<ol>{children}</ol>" if subs else ""
-        items.append(f'<li><a href="{name}">{fix(html.escape(t, quote=False))}</a>{children}</li>')
         minutes = reading_minutes([b for _, b in sec[2]]) if reading else 0
         extra = f' <span class="min">· {minutes} min</span>' if minutes else ""
-        shown.append(f'<li><a href="{name}">{fix(html.escape(t, quote=False))}</a>{extra}{children}</li>')
         order += 1  # playOrder: el capítulo antes que sus subtítulos, todos correlativos
         point = (f'<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{fix(html.escape(t, quote=False))}</text></navLabel>'
                  f'<content src="{name}"/>')
@@ -529,7 +540,22 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
             order += 1
             point += (f'<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{text}</text></navLabel>'
                       f'<content src="{where}#{anchor}"/></navPoint>')
-        points.append(point + "</navPoint>")
+        head = f'<li><a href="{name}">{fix(html.escape(t, quote=False))}</a>'
+        if opens:  # sus hijos: los subtítulos que tenga y los capítulos que la siguen
+            card = [head, head + extra, children, children, point]
+            continue
+        nested = f"<ol>{children}</ol>" if subs else ""
+        entry, entry_shown, point = head + nested + "</li>", head + extra + nested + "</li>", point + "</navPoint>"
+        if card:
+            card[2] += entry
+            card[3] += entry_shown
+            card[4] += point
+        else:
+            items.append(entry)
+            shown.append(entry_shown)
+            points.append(point)
+    if card:
+        close()
     # El índice del lector también lleva las páginas preliminares, en el orden del libro; toc.ncx no: es el índice
     # del PDF (write_pdf) y su «Contenido» numera solo la lectura
     entry = lambda href, text: f'<li><a href="{href}">{text}</a></li>'
