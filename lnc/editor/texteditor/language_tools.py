@@ -221,13 +221,14 @@ class LanguageToolsMixin:
             self.web.call("setSpell", json.dumps(sorted(w.lower() for w in shown)))
 
     def ignore_word(self, word):
-        self.ignored_words.add(word)
-        self.update_unknown({word})
+        """Deja de subrayarla en esta sesión, con cualquier mayúscula: el subrayado no las distingue."""
+        same = {w for w in self.unknown if w.lower() == word.lower()} | {word}
+        self.ignored_words |= same
+        self.update_unknown(same)
 
     def add_word(self, word):
         """Al diccionario de la serie (el de «Ortografía…»): no se vuelve a marcar en ningún tomo."""
-        if word not in self.app.words:
-            self.app.words.append(word)
+        self.add_words([word])
         self.ignore_word(word)
         self.tell(f"«{word}» añadida al diccionario de la serie")
 
