@@ -29,7 +29,7 @@ from lnc.motor import convert, grammar
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import button as _button, filedialog, label as _label, lock as _lock, messagebox, row as _row
 from lnc.ventana import report
-from lnc.ventana.report import issue_key as _issue_key
+from lnc.ventana.report import issue_key as _issue_key, mark_block, mark_kind, mark_print
 from lnc.ventana.rows import ON
 from pathlib import Path
 from .constants import LEVEL_NAMES, LEVEL_PLURAL
@@ -183,6 +183,44 @@ class QualityMixin:
         self.comments = [c for c in self.comments if not (c["note"] == issue.problem and
                                                           _comment_block(self.book.blocks, texts, c) == issue.block)]
         self.update_quality()
+
+    def mark_rows(self):
+        """Marcadores resueltos, en el orden del libro: [(bloque o None, tipo, texto, nota, marcador)]. Rehace k
+        de cada uno con el que se halló, para que siga al bloque tras editar."""
+        blocks = self.book.blocks if self.book else []
+        prints, known, self.mark_prints = [], self.mark_prints, {}
+        for b in blocks if self.marks else ():  # la hoja las pide tras cada pausa al escribir: 19 ms en 2800 bloques
+            key = (id(b), b.html, len(b.image))
+            prints.append(known.get(key) or mark_print(b))
+            self.mark_prints[key] = prints[-1]
+        rows = []
+        for m in self.marks:
+            k = mark_block(blocks, prints, m)
+            if k is not None:
+                m["k"] = k
+            text = ("Ilustración" if m["text"].startswith("img:") else m["text"]) if k is None else (
+                f"Ilustración de la página {blocks[k].page}" if blocks[k].kind == "image" else prints[k])
+            rows.append((k, mark_kind(blocks[k]) if k is not None else "Ya no está", text, m["note"], m))
+        return sorted(rows, key=lambda r: (r[0] is None, r[0] or 0))
+
+    def mark_of(self, k):
+        """El marcador del bloque k, o None."""
+        return next((m for j, *_, m in self.mark_rows() if j == k), None)
+
+    def set_mark(self, k, note=""):
+        """Marca el bloque k «por revisar» (o cambia su nota)."""
+        m = self.mark_of(k)
+        if m is None:
+            b = self.book.blocks[k]
+            self.marks.append({"k": k, "text": mark_print(b), "page": b.page, "note": note.strip()})
+        else:
+            m["note"] = note.strip()
+        self.autosave()
+
+    def drop_mark(self, mark):
+        """Quita un marcador (el dict de mark_rows)."""
+        self.marks = [m for m in self.marks if m is not mark]
+        self.autosave()
 
     def toc_issues(self):
         """Avisos del índice impreso del PDF frente a los capítulos de la lista: un título del índice sin

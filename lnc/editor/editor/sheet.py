@@ -146,6 +146,7 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         self.tags, self.unknown = {}, set()  # colores y palabras desconocidas de cada hoja nueva
         self.pictures, self.color = {}, "#888888"
         self.bars, self.bar_color = [], QColor("#2e9d4a")  # párrafos cambiados: barrita en el margen
+        self.flags, self.flag_color = [], QColor()  # el color lo pone set_flags, del tema  # marcadores «por revisar»: bandera en el margen
         # Fondo tenue del párrafo del cursor: el original lo recuadra, y en la hoja no se veía dónde se estaba.
         # Del acento del tema, casi transparente: sigue al tema aunque cambie con el editor abierto
         self.mark_current = False  # TextEditor lo enciende
@@ -391,6 +392,12 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         self.bars, self.bar_color = list(blocks), QColor(color)
         self.viewport().update()
 
+    def set_flags(self, blocks, color):
+        """Bandera en el margen izquierdo de cada bloque marcado «por revisar»: más a la izquierda que la barrita
+        de cambios, para que se vean las dos."""
+        self.flags, self.flag_color = list(blocks), QColor(color)
+        self.viewport().update()
+
     def diagnose(self, folder):
         """Guarda en folder lo que hay en la pantalla, lo que la hoja pinta en memoria y su maquetación: los huecos
         de la hoja (párrafos que no se ven hasta cambiar su ancho) no se han podido reproducir fuera de la pantalla
@@ -461,9 +468,11 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
                 if block.isValid() and block.document() is doc and objects_of(block):
                     for box in object_boxes(block):
                         painter.drawRect(box.translated(-dx, -dy).adjusted(-2, -2, 2, 2))
-        if not self.bars:
-            painter.end()
-            return
+        for block in self.flags:
+            if block.isValid() and block.document() is doc:
+                top = layout.blockBoundingRect(block).top() + block.blockFormat().topMargin() - dy
+                painter.fillRect(QRectF(2 - dx, top, 1.5, 12), self.flag_color)  # el asta y el paño
+                painter.fillRect(QRectF(3.5 - dx, top, 6, 6), self.flag_color)
         x = doc.documentMargin() / 2 - 1.5 - dx
         for block in self.bars:
             if block.isValid() and block.document() is doc:
@@ -642,6 +651,8 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
             self.command.emit("reviewed")
         elif ctrl and not alt and mods & Qt.KeyboardModifier.ShiftModifier and key == Qt.Key.Key_Space:
             self.insert_symbol("\u00a0")  # espacio duro, como Ctrl+Mayús+Espacio en Word
+        elif key == Qt.Key.Key_F2:  # como los marcadores de Notepad++: Ctrl+F2 marca o desmarca, F2 va al siguiente
+            self.command.emit("toggle_bookmark" if ctrl else "next_bookmark")
         elif key == Qt.Key.Key_F7 and alt:  # como Word: Alt+F7, la siguiente falta de ortografía
             self.command.emit("next_misspelling")
         elif key == Qt.Key.Key_F7:

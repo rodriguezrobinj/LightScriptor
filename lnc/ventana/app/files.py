@@ -187,7 +187,7 @@ class FilesMixin:
         self.anchor_cache.clear()  # la copia de trabajo era del libro anterior (y retenía sus ilustraciones)
         # Son del libro: llegan con la revisión (el glosario y los fragmentos, también heredados de otro tomo)
         self.glossary, self.tr_glossary, self.snippets, self.comments, self.alts = [], [], [], [], {}
-        self.tr_notes, self.editor_at, self.work = "", None, {}
+        self.tr_notes, self.editor_at, self.work, self.marks = "", None, {}, []
         self.editor_history = {}
         # el del proceso: sin opciones, en español y con los enlaces «lnc:cap:» mirados en los títulos del libro
         if (report is not None and not self.echoes_var.get() and self.spanish()

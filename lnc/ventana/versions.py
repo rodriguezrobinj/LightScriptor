@@ -41,7 +41,7 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "autocase": "Mayúsculas del español al abrir", "replacements": "Reemplazos",
                 "words": "Diccionario de la serie", "glossary": "Glosario", "tr_glossary": "Glosario de traducción",
                 "tr_notes": "Personajes y estilo de traducción", "snippets": "Fragmentos",
-                "ignored": "Avisos ignorados", "comments": "Comentarios",
+                "ignored": "Avisos ignorados", "comments": "Comentarios", "marks": "Marcadores",
                 "alts": "Descripciones de ilustraciones", "css_overrides": "CSS personalizado",
                 "echoes": "Buscar ecos", "whole_words": "No partir palabras en el PDF",
                 "pdf_size": "Tamaño de PDF preferido",

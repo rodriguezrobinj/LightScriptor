@@ -151,6 +151,7 @@ Un icono es un **glifo de texto monocromo** que toma el color del tema. Los glif
 | `style` | ¶ | | `table` | ▦ | | `inlink` / `files` | ⤷ / ▤ |
 | `spell` | abc | | `comment` | ❝ | | `focus` | ⛶ |
 | `side` | ◫ | | `marks` | ·¶ | | `spacing` / `reset` | ↕ / ↺ |
+| `bookmark` | ⚑ | | | | | | |
 
 Reglas:
 

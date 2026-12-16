@@ -538,6 +538,8 @@ class WebMixin:
             has = any(i.kind == "comment" for i in self.block_issues(block))
             menu.addAction("Cambiar comentario…" if has else "Comentario…",
                            lambda: (self.edit_comment(block), self.web_marks()))
+        if k is not None:
+            self.bookmark_menu(menu, block)
         if info.get("ruby"):  # el cursor ya está en él (lnc.at): como en la hoja de Qt
             menu.addAction("Editar furigana…", lambda: self.add_ruby())
             menu.addAction("Quitar furigana", lambda: self.on_sheet(

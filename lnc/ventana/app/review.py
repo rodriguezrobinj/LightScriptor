@@ -461,7 +461,7 @@ class ReviewMixin:
         state.update(blocks=self.analyzed, edits=self.edits, description=self.description, cover=self.cover_choice,
                      replacements=self.replacements, rows=self.rows(), problems=self.last_problems, words=self.words,
                      glossary=self.glossary, tr_glossary=self.tr_glossary, snippets=self.snippets,
-                     ignored=self.ignored, comments=self.comments,
+                     ignored=self.ignored, comments=self.comments, marks=self.marks,
                      alts=self.alts, tr_notes=self.tr_notes, editor_at=self.editor_at, work=self.work,
                      editor_history=self.editor_history,
                      css_overrides=(self.text_editor.saved_css_overrides() if self.text_editor
@@ -583,6 +583,9 @@ class ReviewMixin:
                                        if isinstance(v, str)}
         self.comments = [c for c in state.get("comments", []) if isinstance(c, dict)  # el .json se edita a mano
                          and isinstance(c.get("note"), str) and isinstance(c.get("text"), str)]
+        self.marks = [{"k": m["k"] if isinstance(m.get("k"), int) else -1, "text": m["text"],
+                       "page": m["page"] if isinstance(m.get("page"), int) else 0, "note": str(m.get("note") or "")}
+                      for m in state.get("marks", []) if isinstance(m, dict) and isinstance(m.get("text"), str)]
         history = state.get("editor_history")
         self.editor_history = dict(history) if isinstance(history, dict) else {}  # history_entry valida cada una
         at = state.get("editor_at")
