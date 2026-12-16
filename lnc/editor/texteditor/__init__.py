@@ -53,6 +53,8 @@ from lnc.qt.theme import MARK_COLORS
 
 from . import assistant, css_panel, design, epub_device, file_editor, frame_tools, frames, language_tools, reviews, separators, source_text, tables, window
 from .assistant import ASSISTANT_ACTIONS, AssistantMixin
+from .bookmarks import BookmarksMixin, BookmarksWindow
+from .dictionary import DictionaryMixin, DictionaryWindow
 from .css_panel import CSS_PREVIEW_MS, CssPanelMixin
 from .design import DesignMixin
 from .epub_device import EPUB_DEVICES, EPUB_FLOWS, EPUB_FREE, EPUB_PAGED, EpubDeviceMixin, _EpubStage

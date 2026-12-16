@@ -45,6 +45,7 @@ SHORTCUT_GROUPS = [
         ("Ctrl+J", "Unir con el párrafo siguiente"), ("Mayús+Intro", "Salto de línea en el mismo párrafo"),
         ("Mayús+F3", "Mayúsculas y minúsculas"), ("Ctrl+Alt+-", "Raya (—)"), ("Ctrl+Alt+.", "Puntos suspensivos (…)"),
         ("Ctrl+Alt+Q", "Comillas «»"), ("Ctrl+Alt+K", "Enlace"), ("Ctrl+F", "Buscar"), ("Ctrl+H", "Reemplazar"),
+        ("Ctrl+F2", "Marcar o desmarcar para revisar"), ("F2", "Marcador siguiente"),
         ("F7", "Cambio siguiente"), ("F8", "Aviso siguiente"), ("F9", "Panel de navegación"),
         ("F11", "Modo concentración"), ("Ctrl+Intro", "Revisado y al capítulo siguiente sin revisar"),
         ("Ctrl+RePág / Ctrl+AvPág", "Capítulo anterior o siguiente")]),

@@ -43,6 +43,8 @@ from .chapter_picker import ChapterPickerMixin
 from .chapter_session import ChapterSessionMixin
 from .code_view import CodeViewMixin
 from .commands import CommandsMixin
+from .bookmarks import BookmarksMixin
+from .dictionary import DictionaryMixin
 from .css_panel import CssPanelMixin
 from .file_editor import FileEditorMixin
 from .design import DesignMixin
@@ -76,6 +78,8 @@ class TextEditor(
     CommandsMixin,
     PictureActionsMixin,
     ReviewsMixin,
+    BookmarksMixin,
+    DictionaryMixin,
     AssistantMixin,
     NavigatorMixin,
     NavigationHistoryMixin,
@@ -454,7 +458,7 @@ class TextEditor(
         self.matches_popup, self.matches_window, self.saved_window = None, None, None
         self.changes_window, self.stats_window, self.file_view = None, None, None
         self.snippets_window, self.table_window, self.frame_window = None, None, None
-        self.separators_window = None
+        self.separators_window, self.bookmarks_window, self.dictionary_window = None, None, None
         self.plan_kept, self.toc_ignored = 0, False
         self.pages = {}  # (inicio, fin) -> {"doc", "look", "lines"} de cada sección visitada
         self.renamed = {}  # {bloque: título} renombrado en una hoja: las demás lo toman al abrirse (enter_titles)
@@ -596,7 +600,8 @@ class TextEditor(
                    "copy_format": self.copy_format_action, "paste_format": self.paste_format_action,
                    "link": self.show_link_bar, "reviewed": self.toggle_reviewed, "next_change": self.next_change,
                    "next_issue": self.next_issue, "nav": self.toggle_nav, "focus": self.toggle_focus,
-                   "next_misspelling": self.next_misspelling,
+                   "next_misspelling": self.next_misspelling, "toggle_bookmark": self.toggle_bookmark,
+                   "next_bookmark": self.next_bookmark,
                    # Ctrl+Mayús+F12 con un hueco a la vista: guarda pantalla, memoria y maquetación para hallar la causa
                    "diagnose": lambda: messagebox.showinfo("Diagnóstico de la hoja", "Guardado en:\n" + str(
                        self.sheet.diagnose(sidefiles.data_dir() / "diagnostico" / time.strftime("%Y%m%d-%H%M%S"))))}

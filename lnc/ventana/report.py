@@ -17,6 +17,43 @@ LEVEL_COUNTS = {"Grave": ("grave", "graves"), "Revisar": ("por revisar", "por re
                 "Menor": ("menor", "menores")}
 
 
+# Marcadores «por revisar» (App.marks): sus tipos y cómo se halla su bloque aunque cambien los índices
+MARK_KINDS = ("Párrafo", "Título", "Ilustración", "Separador", "Tabla", "Recuadro")
+
+
+def mark_print(block):
+    """Huella de un bloque para hallarlo aunque cambien los índices: su texto o, la ilustración, su imagen."""
+    if block.kind == "image":
+        return "img:" + convert.image_key(block.image or block.ref.encode())
+    return " ".join(convert._plain(block).split())[:80]
+
+
+def mark_kind(block):
+    """Tipo del bloque marcado, como sale en la ventana «Marcadores»."""
+    if block.kind in ("image", "break", "heading"):
+        return {"image": "Ilustración", "break": "Separador", "heading": "Título"}[block.kind]
+    if block.align.startswith("table") or block.html.lstrip().startswith("<table"):
+        return "Tabla"
+    return "Recuadro" if block.align.startswith("frame") else "Párrafo"
+
+
+def mark_block(blocks, prints, mark):
+    """Bloque del marcador: el guardado si su huella sigue igual; si no, el de esa huella más cercano; si no, el
+    texto más parecido de su página. None si ya no está. prints: [mark_print] de blocks."""
+    k, text = mark["k"], mark["text"]
+    if 0 <= k < len(blocks) and prints[k] == text:
+        return k
+    hits = [j for j, p in enumerate(prints) if p == text]
+    if hits:
+        return min(hits, key=lambda j: abs(j - k))
+    if text.startswith("img:"):
+        return None
+    near = [(difflib.SequenceMatcher(None, p, text).ratio(), -abs(j - k), j) for j, p in enumerate(prints)
+            if blocks[j].page == mark["page"] and not p.startswith("img:")]
+    ratio, _, j = max(near, default=(0, 0, None))
+    return j if ratio >= 0.6 else None
+
+
 def score_color(score, dark):
     """Verde de 85 arriba, naranja de 60 arriba, rojo por debajo: como un semáforo, y con el número dentro."""
     levels, colors = theme.level_colors(dark), theme.colors(dark)

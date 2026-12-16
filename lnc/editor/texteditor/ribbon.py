@@ -488,14 +488,23 @@ class RibbonMixin:
         info.setEnabled(False)
         self.comments_menu.insertAction(self.comments_menu.actions()[0], info)
         self.comments_menu.insertSeparator(self.comments_menu.actions()[1])
-        group("Revisión", [self.changes_btn, self.issues_btn, self.comments_btn])
+        self.bookmarks_btn, _ = menu_tool("Marcador", "Marcadores «por revisar» en párrafos, ilustraciones, "
+                                          "separadores, tablas y recuadros: bandera en el margen, no salen en el EPUB", [
+            ("Marcar o desmarcar\tCtrl+F2", self.toggle_bookmark),
+            ("Marcar con nota…", self.bookmark_note),
+            ("Marcador siguiente\tF2", self.next_bookmark), None,
+            ("Ver todos los marcadores…", self.bookmarks_dialog)], icon="bookmark")
+        group("Revisión", [self.changes_btn, self.issues_btn, self.comments_btn, self.bookmarks_btn])
         self.grammar_btn, _ = menu_tool("Gramática", "LanguageTool revisa la gramática del capítulo abierto y F8 pasa "
                                         "por sus avisos (el motor se elige en Opciones → Ortografía)", [
             ("Revisar este capítulo", self.check_chapter_grammar),
             ("Aviso de gramática siguiente", self.next_grammar)])
         # pequeños y en dos filas: grandes, «Revisar» pasaba a ser la pestaña más ancha y la cinta no se estrechaba
         group("Corrección", [tool("Ortografía", "Siguiente palabra subrayada desde el cursor, con sus sugerencias "
-                                  "(Alt+F7)", self.next_misspelling, glyph="spell", level=2)], [self.grammar_btn])
+                                  "(Alt+F7)", self.next_misspelling, glyph="spell", level=2),
+                             tool("Diccionario…", "Las palabras que la ortografía da por buenas en este libro y su serie: "
+                                  "añadir, quitar, importar y exportar", self.dictionary_dialog, glyph="spell", level=2)],
+              [self.grammar_btn])
         self.assistant_btn = qtk.menu_button("IA", self.build_assistant_menu())
         self.assistant_btn.setToolTip("Asistente IA sobre la selección o el párrafo del cursor")
         group("Asistente", [self.assistant_btn])

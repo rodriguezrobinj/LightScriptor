@@ -25,7 +25,7 @@ ICONS = {"warn": "▲", "ok": "✓", "close": "✕", "menu": "▾", "menu_open":
          "link": "↗", "doc": "🗎", "dot": "●", "minus": "−", "symbols": "Ω", "changes": "±", "stats": "Σ",
          "show": "◉", "image": "▣", "justify": "≣", "indent": "↦", "ruby": "ふ", "newline": "↵", "code": "</>", "clear": "⌫", "web": "◎",
          "style": "¶", "table": "▦", "inlink": "⤷", "files": "▤", "spell": "abc", "comment": "❝",
-         "focus": "⛶", "side": "◫", "marks": "·¶", "spacing": "↕", "reset": "↺"}
+         "focus": "⛶", "side": "◫", "marks": "·¶", "spacing": "↕", "reset": "↺", "bookmark": "⚑"}
 
 # edge: borde de botones, campos y casillas; line: el de tarjetas y separadores. En claro, con el mismo gris
 # para los dos, los controles se perdían sobre el blanco (en oscuro se veían bien)
@@ -276,11 +276,11 @@ def kind_colors(dark):
 # Marcas de la hoja del editor, como Word: ondulado rojo (Grave), naranja (Revisar) y azul (Menor, como la
 # gramática de Word) bajo el problema; barrita verde en el margen de los párrafos cambiados
 # reading: fondo del párrafo que se lee en voz alta; comment: el de un párrafo con comentario del revisor;
-# glossary: fondo suave para resaltar términos del glosario de la serie en la hoja
+# glossary: fondo suave para resaltar términos del glosario de la serie en la hoja; bookmark: la bandera de un marcador
 MARKS = {False: {"Grave": "#d32f2f", "Revisar": "#e07b00", "Menor": "#1f6fd1", "changed": "#2e9d4a",
-                 "reading": "#cfe3fb", "comment": "#fff3b0", "glossary": "#dff3ec"},
+                 "reading": "#cfe3fb", "comment": "#fff3b0", "glossary": "#dff3ec", "bookmark": "#8e44ad"},
          True: {"Grave": "#ff6b6b", "Revisar": "#ffa94d", "Menor": "#6ea8ff", "changed": "#5cc777",
-                "reading": "#1f3a5c", "comment": "#4a4318", "glossary": "#1d3b34"}}
+                "reading": "#1f3a5c", "comment": "#4a4318", "glossary": "#1d3b34", "bookmark": "#c39bd3"}}
 # «Mostrar cambios» como GitHub: fondo verde en lo puesto y rojo en lo quitado, y uno más claro en el párrafo
 # cambiado. Con transparencia (#AARRGGBB): valen sobre la hoja clara y la oscura
 for _marks in MARKS.values():

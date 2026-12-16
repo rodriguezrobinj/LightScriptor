@@ -198,6 +198,8 @@ class App(
         self.snippets = []                     # fragmentos reutilizables de la serie: [{"name": str, "lines": [str]}]
         self.tr_notes = ""                     # personajes y estilo para la IA que traduce, de la serie
         self.comments = []                     # comentarios del revisor: {"text", "page", "note"}; no van al EPUB
+        self.marks = []                        # marcadores «por revisar»: {"k", "text", "page", "note"}; no van al EPUB
+        self.mark_prints = {}                  # (id, html, tamaño de imagen) de un bloque -> su mark_print
         self.editor_at = None                  # bloque del cursor al cerrar el editor: «Lo dejaste en…»
         # _history_key de un capítulo aceptado en el editor -> [el de antes, para su deshacer; el del principio, para
         # «Ver todos los cambios»], como _history_delta. Va en la revisión: sigue al cerrar la aplicación

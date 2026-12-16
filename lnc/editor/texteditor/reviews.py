@@ -263,6 +263,7 @@ class ReviewsMixin:
         self.sheet.set_bars(changed, colors["changed"])
         self.counts = len(changed), issues
         self.comment_count = len(nav["Comentarios"])
+        self.show_flags(nav)
         self.show_counts()
         self.nav_entries = nav
         self.refill_nav()
@@ -773,6 +774,7 @@ class ReviewsMixin:
         if k is not None and editor._is_text(block) and self.app.book.blocks[k].kind == "p":
             has = any(i.kind == "comment" for i in self.block_issues(block))
             menu.addAction("Cambiar comentario…" if has else "Comentario…", lambda: self.edit_comment(block))
+        self.bookmark_menu(menu, block)
         if not note and not editor.objects_of(block):  # nota nueva donde se hizo clic, escrita en un cuadro
             menu.addAction("Insertar nota aquí…", lambda: (sheet.textCursor().hasSelection() or sheet.setTextCursor(here),
                                                          self.note_dialog()))
