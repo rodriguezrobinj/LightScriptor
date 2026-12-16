@@ -199,7 +199,8 @@ class QualityMixin:
             if k is not None:
                 m["k"] = k
             text = ("Ilustración" if m["text"].startswith("img:") else m["text"]) if k is None else (
-                f"Ilustración de la página {blocks[k].page}" if blocks[k].kind == "image" else prints[k])
+                f"Ilustración de la página {blocks[k].page}" if blocks[k].kind == "image"
+                else " ".join(convert._plain(blocks[k]).split()))  # entero: la huella son 80 letras
             rows.append((k, mark_kind(blocks[k]) if k is not None else "Ya no está", text, m["note"], m))
         return sorted(rows, key=lambda r: (r[0] is None, r[0] or 0))
 

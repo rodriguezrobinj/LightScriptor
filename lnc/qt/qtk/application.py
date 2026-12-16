@@ -3,10 +3,10 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
-from PySide6.QtGui import QFont, QPixmap
+from PySide6.QtGui import QFont, QPixmap, QTextOption
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
-    QMessageBox, QPushButton, QSizePolicy, QTabBar, QWidget,
+    QMessageBox, QPlainTextEdit, QPushButton, QSizePolicy, QTabBar, QWidget,
 )
 
 from lnc.util import registro
@@ -323,6 +323,21 @@ def ask_line(parent, title, label, text):
     """Una línea de texto pedida al usuario, o None si cancela."""
     value, ok = QInputDialog.getText(parent, title, label, text=text)
     return value if ok else None
+
+
+def ask_text(parent, title, label, text=""):
+    """Texto de varias líneas pedido al usuario, o None si cancela. Al llegar al borde sigue en la línea de abajo:
+    QInputDialog.getMultiLineText no parte las líneas y lo largo se iba de lado con una barra horizontal."""
+    dialog = QInputDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.setLabelText(label)
+    dialog.setOption(QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
+    dialog.setTextValue(text)
+    edit = dialog.findChild(QPlainTextEdit)
+    edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+    edit.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)  # también una palabra sin espacios
+    dialog.resize(max(dialog.sizeHint().width(), 440), 260)
+    return dialog.textValue() if dialog.exec() == QDialog.DialogCode.Accepted else None
 
 
 def confirm_name(chosen, final, parent=None):

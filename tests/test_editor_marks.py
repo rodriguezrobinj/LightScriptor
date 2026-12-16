@@ -56,8 +56,8 @@ def test_editor_bookmarks():
 
     from lnc.editor.texteditor import bookmarks
 
-    original = bookmarks.QInputDialog.getMultiLineText
-    bookmarks.QInputDialog.getMultiLineText = staticmethod(lambda *a, **k: ("Mejorar la imagen", True))
+    original = bookmarks.qtk.ask_text
+    bookmarks.qtk.ask_text = lambda *a, **k: "Mejorar la imagen"
     try:
         root, window, editor = editor_on(_book(), [0, 6])
         sheet = editor.sheet
@@ -101,7 +101,7 @@ def test_editor_bookmarks():
         editor.win.done(0)
         window.close()
     finally:
-        bookmarks.QInputDialog.getMultiLineText = original
+        bookmarks.qtk.ask_text = original
     assert on == [""] and off == [], (on, off)
     assert len(flags) == 2 and nav == ["Uno.", "Mejorar la imagen"], (flags, nav)
     assert new_marked == 0, new_marked
@@ -157,3 +157,85 @@ def test_editor_dictionary_window():
     assert imported == ["Kazuma", "Aqua", "Darkness"], imported
     assert exported == ["Aqua", "Darkness", "Kazuma"], exported
     assert found == ["Aqua"], found
+
+
+def test_note_box_wraps_long_lines():
+    """La nota del marcador (y del comentario y la nota al pie) sigue en la línea de abajo al llegar al borde, también
+    una palabra sin espacios: antes se iba de lado con una barra horizontal."""
+    from PySide6.QtGui import QTextOption
+    from PySide6.QtWidgets import QInputDialog, QPlainTextEdit
+
+    from lnc.qt import qtk
+
+    qtk.app()
+    seen, original = [], QInputDialog.exec
+
+    def fake_exec(dialog):
+        edit = dialog.findChild(QPlainTextEdit)
+        seen.append((edit.lineWrapMode(), edit.wordWrapMode(), dialog.textValue()))
+        dialog.setTextValue("Nueva")
+        return 1
+
+    QInputDialog.exec = fake_exec
+    try:
+        got = qtk.ask_text(None, "Marcador", "Nota:", "IDKCMKDM" * 10)
+    finally:
+        QInputDialog.exec = original
+    assert got == "Nueva", got
+    assert seen == [(QPlainTextEdit.LineWrapMode.WidgetWidth, QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere,
+                     "IDKCMKDM" * 10)], seen
+
+
+def test_bookmarks_window_shows_whole_paragraph_and_note():
+    """La ventana «Marcadores» enseña el párrafo y la nota enteros, partidos en líneas, sin barra horizontal; una
+    palabra larguísima de la nota también se parte."""
+    from lnc.editor.texteditor import bookmarks
+
+    B = convert.Block
+    long = "Me di cuenta de que me estaba pasando de la raya. " * 6
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, long.strip())], [0])
+    window.set_mark(1, "IDKCMKDM" * 12)
+    editor.bookmarks_dialog()
+    win = editor.bookmarks_window
+    win.resize(700, 400)
+    root.update()
+    item = win.tree.topLevelItem(0).child(0)
+    text, note = item.text(1), item.text(2)
+    tall = win.tree.visualItemRect(item).height() > 3 * win.tree.fontMetrics().height()
+    bar = win.tree.horizontalScrollBar().isVisible()
+    win.close()
+    editor.win.done(0)
+    window.close()
+    assert text == long.strip(), text
+    assert note.replace("\u200b", "") == "IDKCMKDM" * 12 and "\u200b" in note, note
+    assert tall and not bar, (tall, bar)
+    assert bookmarks.breakable("corto y normal") == "corto y normal"
+
+
+def test_sheet_menu_adds_a_capitalized_word_to_the_dictionary():
+    """El libro tiene «squish» y «Squish»: la hoja subraya las dos. El clic derecho en «Squish» ofrece sus
+    sugerencias, «Ignorar» y «Añadir al diccionario de la serie»; añadirla deja las dos sin subrayar."""
+    from PySide6.QtGui import QTextCursor
+
+    B = convert.Block
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Squish."),
+                                      B("p", 1, "Hizo squish otra vez.")], [0])
+    editor.unknown.add("squish")
+    editor.suggestions["squish"] = ["squash"]
+    editor.update_unknown({"squish"})
+    before = editor.sheet.misspelled()
+    sheet = editor.sheet
+    block = sheet.document().findBlockByNumber(1)
+    pos = sheet.cursorRect(QTextCursor(block)).center()
+    pos.setX(pos.x() + 8)
+    editor.context_menu(pos)
+    labels = [a.text() for a in editor.context.actions()]
+    add = next(a for a in editor.context.actions() if a.text() == "Añadir al diccionario de la serie")
+    editor.context.close()
+    add.trigger()
+    after = editor.sheet.misspelled(), list(window.words)
+    editor.win.done(0)
+    window.close()
+    assert sorted(before) == ["Squish", "squish"], before
+    assert labels[:3] == ["Squash", "Ignorar", "Añadir al diccionario de la serie"], labels
+    assert after == ([], ["Squish"]), after

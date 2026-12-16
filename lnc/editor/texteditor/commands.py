@@ -271,10 +271,9 @@ class CommandsMixin:
         «[Nota: …]»; en el EPUB, nota emergente."""
         def ask():
             here = note or self.sheet.note_at(self.sheet.textCursor().position())
-            text, ok = QInputDialog.getMultiLineText(
-                self.win, "Nota al pie", "Texto de la nota (en el EPUB sale al tocar su llamada; vacío la quita):",
-                here[2] if here else "")
-            if ok and (text.strip() or here):
+            text = qtk.ask_text(self.win, "Nota al pie", "Texto de la nota (en el EPUB sale al tocar su llamada; vacío "
+                                "la quita):", here[2] if here else "")
+            if text is not None and (text.strip() or here):
                 return lambda: self.sheet.set_note(text, here[:2] if here else None)
             return None
         self.ask_on_sheet(ask)

@@ -50,10 +50,8 @@ DONE_MESSAGES = {DIALOG_KINDS: "No quedan diálogos sospechosos", COMMENT_KINDS:
 
 def _ask_note(parent, note):
     """Texto del comentario del revisor (note: el de ahora), o None si se cancela."""
-    text, ok = QInputDialog.getMultiLineText(parent, "Comentario del revisor",
-                                             "Nota sobre este párrafo, para ti o para el traductor (no sale en el "
-                                             "EPUB). Vacía, quita el comentario:", note)
-    return text if ok else None
+    return qtk.ask_text(parent, "Comentario del revisor", "Nota sobre este párrafo, para ti o para el traductor (no "
+                        "sale en el EPUB). Vacía, quita el comentario:", note)
 
 
 WORK_KEYS = ("minutes", "paragraphs", "reviewed")
@@ -713,12 +711,17 @@ class ReviewsMixin:
         word = word_cursor.selectedText()
         menu = QMenu(sheet)
         self.context_word, self.context_cursor, self.context_wait = word, word_cursor, None
-        if word and word in self.unknown - self.ignored_words:
-            suggestions = self.suggestions.get(word)
+        # el subrayado no distingue mayúsculas: «Squish» se subraya si el libro tiene «squish»
+        active = self.unknown - self.ignored_words
+        spelled = word if word in active else next((w for w in active if w.lower() == word.lower()), None)
+        if word and spelled:
+            self.context_word = spelled  # sus sugerencias, si llegan con el menú abierto
+            suggestions = self.suggestions.get(spelled)
             if suggestions is None:
-                self.request_suggestions(first=word)
+                self.request_suggestions(first=spelled)
             for suggestion in suggestions or ():
-                action = menu.addAction(suggestion, lambda s=suggestion: self.replace_word(word_cursor, s))
+                shown = editor.match_case(word, suggestion)
+                action = menu.addAction(shown, lambda s=shown: self.replace_word(word_cursor, s))
                 font = action.font()
                 font.setBold(True)
                 action.setFont(font)
@@ -726,7 +729,7 @@ class ReviewsMixin:
                 wait = menu.addAction("Buscando sugerencias…" if suggestions is None else "Sin sugerencias")
                 wait.setEnabled(False)
                 self.context_wait = wait if suggestions is None else None
-            menu.addAction("Ignorar", lambda: self.ignore_word(word))
+            menu.addAction("Ignorar", lambda: self.ignore_word(spelled))
             menu.addAction("Añadir al diccionario de la serie", lambda: self.add_word(word))
             menu.addSeparator()
         note = sheet.note_at(here.position())

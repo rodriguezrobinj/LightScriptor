@@ -21,7 +21,7 @@ from lnc.util import registro
 
 from .application import (
     CAPTION, ActionLog, Caption, Dialog, _FileDialog, _HT, _MessageBox, _timers, after, app,
-    ask_line, cancel, caption_event, confirm_name, filedialog, filters, log_actions, messagebox,
+    ask_line, ask_text, cancel, caption_event, confirm_name, filedialog, filters, log_actions, messagebox,
     pump, use_caption,
 )
 from .controls import (

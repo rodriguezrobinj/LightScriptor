@@ -1,14 +1,45 @@
 """Marcadores «por revisar» del editor: poner y quitar, su nota, ir al siguiente y la ventana con todos."""
 
+import re
+
 import shiboken6
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QComboBox, QInputDialog, QTreeWidget, QTreeWidgetItem, QVBoxLayout
+from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QHeaderView,
+    QStyledItemDelegate,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+)
 
 from lnc.editor import editor
-from lnc.qt import theme
+from lnc.qt import qtk, theme
 from lnc.qt.qtk import Dialog, messagebox
 from lnc.qt.qtk import button as _button, label as _label, row as _row
 from lnc.ventana.report import MARK_KINDS
+
+
+def breakable(text):
+    """text con un espacio de ancho cero cada 20 letras seguidas: la lista solo parte líneas en los espacios, y una
+    palabra muy larga («IDKCMKDMKC…») se salía por el borde."""
+    return re.sub(r"(\S{20})(?=\S)", "\\1\u200b", text)
+
+
+class WrapDelegate(QStyledItemDelegate):
+    """Alto de cada fila con su texto partido al ancho de la columna: QTreeView lo mide en una sola línea."""
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        tree = self.parent()
+        if not index.parent().isValid():  # el título del capítulo: ocupa toda la fila, en una línea
+            return size
+        width = max(tree.columnWidth(index.column()) - 12, 20)
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        box = option.fontMetrics.boundingRect(QRect(0, 0, width, 10 ** 6), Qt.TextFlag.TextWordWrap, text)
+        return QSize(size.width(), max(size.height(), box.height() + 8))
+
 
 NOT_HERE = "Los marcadores van en bloques del libro: en uno nuevo, acepta antes los cambios"
 
@@ -88,9 +119,9 @@ class BookmarksMixin:
             self.tell(NOT_HERE)
             return
         mark = self.app.mark_of(k)
-        note, ok = QInputDialog.getMultiLineText(self.win, "Marcador", "Qué hay que revisar aquí (opcional, no sale "
-                                                 "en el EPUB):", mark["note"] if mark else "")
-        if not ok:
+        note = qtk.ask_text(self.win, "Marcador", "Qué hay que revisar aquí (opcional, no sale en el EPUB):",
+                            mark["note"] if mark else "")
+        if note is None:
             return
         self.app.set_mark(k, note)
         self.tell("Marcador guardado")
@@ -184,8 +215,19 @@ class BookmarksWindow(Dialog):
         column.addLayout(_row(_label("Mostrar:"), self.kind, self.count, 1))
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Tipo", "Texto", "Nota"])
-        self.tree.setColumnWidth(0, 130)
-        self.tree.setColumnWidth(1, 330)
+        # el párrafo y la nota enteros, partidos en líneas: sin barra horizontal ni «…»
+        self.tree.setWordWrap(True)
+        self.tree.setItemDelegate(WrapDelegate(self.tree))
+        self.tree.setUniformRowHeights(False)
+        self.tree.setTextElideMode(Qt.TextElideMode.ElideNone)
+        self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        header = self.tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.tree.setColumnWidth(0, self.tree.fontMetrics().horizontalAdvance("Ilustración") + 48)
+        header.sectionResized.connect(lambda *_: self.tree.doItemsLayout())  # más ancha o estrecha: otras líneas
         self.tree.itemDoubleClicked.connect(lambda item, _: self.go(item))
         self.tree.currentItemChanged.connect(lambda *_: self.update_buttons())
         column.addWidget(self.tree, 1)
@@ -222,10 +264,8 @@ class BookmarksWindow(Dialog):
                 groups[title].setFirstColumnSpanned(True)
                 groups[title].setExpanded(True)
             text = " ".join(row[2].split())
-            item = QTreeWidgetItem(groups[title], [row[1], text[:80] + ("…" if len(text) > 80 else ""), row[3]])
-            item.setToolTip(1, text)
-            item.setToolTip(2, row[3])
-            item.setData(0, Qt.ItemDataRole.UserRole, row)
+            QTreeWidgetItem(groups[title], [row[1], breakable(text), breakable(row[3])]).setData(
+                0, Qt.ItemDataRole.UserRole, row)
         self.count.setText(f"{len(shown)} de {len(rows)}" if wanted else
                            f"{len(rows)} marcador{'es' if len(rows) != 1 else ''}")
         if not rows:
@@ -251,8 +291,8 @@ class BookmarksWindow(Dialog):
         row = self.selected()
         if row is None:
             return
-        note, ok = QInputDialog.getMultiLineText(self, "Marcador", "Qué hay que revisar aquí (opcional):", row[3])
-        if ok:
+        note = qtk.ask_text(self, "Marcador", "Qué hay que revisar aquí (opcional):", row[3])
+        if note is not None:
             row[4]["note"] = note.strip()
             self.ed.app.autosave()
             self.ed.marks_changed()
