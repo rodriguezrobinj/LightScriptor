@@ -28,6 +28,7 @@ class Row:
     cap_inset: bool = False  # la línea deja sitio a la capitular de arriba
     typeface: tuple = ()    # fuente, color y énfasis del tramo dominante
     subtitle: bool = False  # el estilo identifica un apartado sin entrada propia en el índice
+    from_ocr: bool = False  # título leído por OCR desde una imagen o texto pasado a curvas
 
 
 @dataclass
@@ -63,6 +64,9 @@ class Block:
     # PDF, párrafo editado que empieza o acaba a media línea: (letras de su primera línea antes de él, de la última
     # después); () si ocupa sus líneas enteras
     span: tuple = ()
+    # PDF: señales puntuadas (código, peso) que justifican un título candidato o recuperado; solo vive en memoria
+    # y no se guarda en la revisión (.lnepub.json)
+    evidence: tuple = ()
 
 
 @dataclass
@@ -160,7 +164,9 @@ def combine(parts, title):
         removed += [k + offset for k in part_removed]
         breaks += [k + offset for k in part_breaks]
     first = parts[0][0]
-    merged = replace(first, title=title, blocks=blocks, candidates=candidates, volume="", skipped=[], toc=[])
+    # Los mapas de migración solo describen la revisión del PDF de cada tomo.
+    merged = replace(first, title=title, blocks=blocks, candidates=candidates, volume="", skipped=[], toc=[],
+                     credit_pages=[], dropped_titles=[])
     return merged, chapters, removed, breaks
 
 

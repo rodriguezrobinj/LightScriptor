@@ -6,16 +6,41 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from .images import load_cover
-from .markup import SCENE_BREAK
+from .markup import SCENE_BREAK, _plain
 from .model import Block, Book, BookError, _series_volume
+from .pdf_headings import CHAPTER_LABEL, HEADING_DECOR, KEYWORDS, LABEL_DECOR
+from .pdf_paragraphs import DIALOGUE_OPEN
+from .structure import FRONT_MATTER, chapter_number
 
 TEXT_EXTS = (".txt", ".md", ".markdown", ".html", ".htm")
 
 _CHAPTER_LINE = re.compile(
     r"^(?:cap[ií]tulo|chapter|pr[oó]logo|prologue|ep[ií]logo|epilogue|interludio|interlude|"
-    r"parte|part|acto|act|ep[ií]grafe|palabras del autor|afterword|extra|historia extra)\b.*",
+    r"parte|part|acto|act|ep[ií]grafe|palabras del autor|afterword|extra|historia extra)(?:\b|(?=\d+\b)).*",
     re.I,
 )
+_TXT_AMBIGUOUS = re.compile(r"^(?:parte|part|acto|act|extra)\b", re.I)
+
+
+def _is_txt_chapter(line):
+    """¿Línea de apertura de capítulo en texto plano? Rechaza prosa que empieza por «Parte de…»."""
+    if not line or len(line) > 100 or line.lstrip().startswith(DIALOGUE_OPEN):
+        return False
+    clean = line.strip(LABEL_DECOR + HEADING_DECOR).strip()
+    if not clean or not _CHAPTER_LINE.match(clean):
+        return False
+    bare = clean.rstrip(":").strip()
+    if clean.endswith(".") and not CHAPTER_LABEL.fullmatch(bare.rstrip(".")):
+        parsed = chapter_number(clean)
+        if not (parsed and parsed[0] == "chapter" and parsed[1] is not None and ":" in clean):
+            return False
+    if _TXT_AMBIGUOUS.match(clean):
+        parsed = chapter_number(clean)
+        rest = _TXT_AMBIGUOUS.sub("", bare).strip()
+        return (not rest or clean.rstrip().endswith(":")
+                or bool(parsed and parsed[1] is not None)
+                or bool(re.match(r"^(?:final|extra|especial)\b|[:\-–—]", rest, re.I)))
+    return True
 _MD_HEADING = re.compile(r"^(#{1,4})\s+(.+?)\s*#*$")
 _MD_RULE = re.compile(r"^\s*(?:[-*_]\s*){3,}$")
 _MD_IMAGE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)\s*$")
@@ -153,7 +178,7 @@ def _blocks_from_txt(text, page_start=1):
                     candidates.append(idx)
                 page += 1
                 continue
-            if len(one) <= 100 and _CHAPTER_LINE.match(one):
+            if _is_txt_chapter(one):
                 idx = len(blocks)
                 blocks.append(Block("heading", page, html.escape(one, quote=False)))
                 candidates.append(idx)
@@ -161,17 +186,33 @@ def _blocks_from_txt(text, page_start=1):
                 continue
             blocks.append(Block("p", page, html.escape(one, quote=False)))
         else:
-            # Si hay múltiples líneas sin línea en blanco, cada línea que parece párrafo entero va separada
-            for ln in lines:
+            # Si hay múltiples líneas sin línea en blanco, cada línea que parece párrafo entero va separada;
+            # una etiqueta de capítulo sola («CAPÍTULO UNO:») se une con el nombre de la línea siguiente.
+            pos = 0
+            while pos < len(lines):
+                ln = lines[pos]
                 if SCENE_BREAK.match(ln) or _MD_RULE.match(ln):
                     blocks.append(Block("break", page))
-                elif len(ln) <= 100 and _CHAPTER_LINE.match(ln):
+                    pos += 1
+                elif _is_txt_chapter(ln):
                     idx = len(blocks)
-                    blocks.append(Block("heading", page, html.escape(ln, quote=False)))
+                    title_text = ln
+                    bare = ln.strip(LABEL_DECOR + HEADING_DECOR).rstrip(":").strip()
+                    # Una línea intermedia puede ser el inicio de un párrafo partido.
+                    if (pos + 2 == len(lines) and CHAPTER_LABEL.fullmatch(bare)
+                            and not (SCENE_BREAK.match(lines[pos + 1]) or _MD_RULE.match(lines[pos + 1])
+                                     or _is_txt_chapter(lines[pos + 1]))
+                            and len(lines[pos + 1]) <= 100 and not lines[pos + 1].startswith(DIALOGUE_OPEN)
+                            and not lines[pos + 1].endswith((".", ",", ";", "!", "?", "…"))):
+                        title_text = f"{bare}: {lines[pos + 1]}"
+                        pos += 1
+                    blocks.append(Block("heading", page, html.escape(title_text, quote=False)))
                     candidates.append(idx)
                     page += 1
+                    pos += 1
                 else:
                     blocks.append(Block("p", page, html.escape(ln, quote=False)))
+                    pos += 1
     return blocks, candidates, page
 
 
@@ -183,6 +224,7 @@ class _HtmlBookParser(HTMLParser):
         self.title = ""
         self.blocks = []
         self.candidates = []
+        self._heading_levels = {}
         self._in_title = False
         self._skip = 0
         self._tag = ""
@@ -198,12 +240,31 @@ class _HtmlBookParser(HTMLParser):
             idx = len(self.blocks)
             opening = f"<{self._tag}>" if self._tag != "h1" else ""
             self.blocks.append(Block("heading", self.page, text, opening=opening))
-            if self._tag in ("h1", "h2"):
-                self.candidates.append(idx)
+            self._heading_levels[idx] = int(self._tag[1])
             self.page += 1
         else:
             opening = '<p class="cita">' if self._tag == "blockquote" else ""
             self.blocks.append(Block("p", self.page, text, opening=opening))
+
+    def finalize(self):
+        """Los preliminares y las partes en h1 pueden preceder a capítulos numerados en h2."""
+        self._flush()
+        levels = sorted(self._heading_levels.items())
+        h1 = [k for k, lvl in levels if lvl == 1]
+        main = [k for k in h1 if not FRONT_MATTER.match(_plain(self.blocks[k]))]
+        parsed = {k: chapter_number(_plain(self.blocks[k])) for k, lvl in levels if lvl <= 2}
+
+        def numbered(k):
+            return parsed[k] and parsed[k][0] == "chapter" and parsed[k][1] is not None
+
+        if any(numbered(k) for k in main):
+            self.candidates = h1
+        elif len(main) <= 1:
+            self.candidates = [k for k, lvl in levels if lvl <= 2]
+        elif all(parsed[k] and parsed[k][0] == "part" for k in main):
+            self.candidates = [k for k, lvl in levels if lvl == 1 or lvl == 2 and numbered(k)]
+        else:
+            self.candidates = h1
 
     def handle_starttag(self, tag, attrs):
         tag = tag.lower()
@@ -284,7 +345,7 @@ def _read_single(path, page_start=1):
     elif suffix in (".html", ".htm"):
         parser = _HtmlBookParser(path.parent, page_start)
         parser.feed(raw)
-        parser._flush()
+        parser.finalize()
         blocks, candidates, page = parser.blocks, parser.candidates, parser.page
         if parser.title.strip():
             meta["title"] = parser.title.strip()
@@ -329,6 +390,15 @@ def read_text(path, progress=None):
         first_h = next((i for i, b in enumerate(blocks) if b.kind == "heading"), None)
         if first_h is not None:
             candidates = [first_h]
+    # Preliminares («Sinopsis», «Personajes», «Créditos») antes del primer capítulo con palabra clave quedan
+    # como subtítulos, igual que en PDF y Word.
+    if candidates:
+        first_kw = next(
+            (k for k in candidates if KEYWORDS.match(_plain(blocks[k]).strip(LABEL_DECOR + HEADING_DECOR).strip())),
+            None,
+        )
+        if first_kw is not None:
+            candidates = [k for k in candidates if not (k < first_kw and FRONT_MATTER.match(_plain(blocks[k]).strip()))]
     series, volume = _series_volume(stem, meta.get("title", ""))
     title = meta.get("title") or stem
     cover = b""

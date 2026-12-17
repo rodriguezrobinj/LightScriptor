@@ -944,6 +944,100 @@ def test_review_with_an_edit_that_no_longer_fits_keeps_a_copy():
     assert not review.with_name(review.name + ".2.bak").exists()
 
 
+def test_review_equal_length_checks_anchors_before_applying_indices():
+    import json
+    from dataclasses import replace
+    from lnc.ventana.app import review, review_migrate
+
+    pdf = TMP / "mismo-recuento.pdf"
+    with pymupdf.open() as doc:
+        add_page(doc, 1, [(72, 150, "Texto del libro.", 11, "cour")])
+        doc.save(pdf)
+    B = convert.Block
+    old = convert.Book("Libro", "", b"", [B("heading", 1, "Uno"), B("p", 1, "Primera frase."),
+                       B("heading", 2, "Dos"), B("p", 2, "Otra frase."), B("p", 2, "Fin.")], [0, 2])
+    new = replace(old, blocks=[B("p", 1, "Inicio.")] + old.blocks[:-1], candidates=[1, 3])
+    rows = {"2": ["on", "Segundo capítulo"]}
+    edits = [[1, 2, "Primera frase corregida."]]
+    state = {"pdf": review._fingerprint(pdf), "blocks": 5, "rows": rows, "edits": edits, "editor_at": 2}
+    path = review._review_path(pdf)
+    path.write_text(json.dumps(state), encoding="utf-8")
+    assert review._review_for(pdf, new) == state  # sin anclas se conserva el comportamiento anterior
+    edited = replace(old, blocks=list(old.blocks))
+    convert.edit_section(edited, *edits[0])
+    state["anchors"] = review_migrate.build_anchors(edited, old.blocks, rows, edits, 2)
+    path.write_text(json.dumps(state), encoding="utf-8")
+    assert review._review_for(pdf, old) == state
+    moved = review._review_for(pdf, new)
+    assert moved and moved["rows"] == {"3": rows["2"]} and moved["editor_at"] == 3, moved
+    assert moved["edits"] == [[2, 3, edits[0][2]]], moved
+    assert new.blocks[2].html == "Primera frase."
+    other = replace(old, blocks=[B("p", 1, "Otro libro.")] * 5, candidates=[])
+    assert review._review_for(pdf, other) is None
+    path.write_text(json.dumps(moved), encoding="utf-8")
+    assert review_migrate.anchors_match(moved, new)
+    assert review._review_for(pdf, new) == moved
+
+
+def test_review_equal_length_checks_edit_anchors_without_rows():
+    import json
+    from dataclasses import replace
+    from lnc.ventana.app import review, review_migrate
+
+    pdf = TMP / "mismo-recuento-ediciones.pdf"
+    with pymupdf.open() as doc:
+        add_page(doc, 1, [(72, 150, "Texto del libro.", 11, "cour")])
+        doc.save(pdf)
+    blocks = [convert.Block("p", 1, text) for text in ("Uno.", "Dos.", "Tres.", "Fin.")]
+    old = convert.Book("Libro", "", b"", blocks, [])
+    edits = [[1, 2, "Cambio."]]
+    state = {"pdf": review._fingerprint(pdf), "blocks": 4, "rows": {}, "edits": edits,
+             "anchors": review_migrate.build_anchors(old, blocks, {}, edits, None)}
+    review._review_path(pdf).write_text(json.dumps(state), encoding="utf-8")
+    assert review._review_for(pdf, old) == state
+    new = replace(old, blocks=[blocks[-1], *blocks[:-1]])
+    moved = review._review_for(pdf, new)
+    assert moved and moved["edits"] == [[2, 3, "Cambio."]], moved
+    other = replace(old, blocks=[blocks[0], convert.Block("p", 1, "Otro texto."), *blocks[2:]])
+    assert review._review_for(pdf, other) is None
+
+
+def test_review_equal_length_checks_rows_and_cursor_without_edits():
+    import json
+    from dataclasses import replace
+    from lnc.ventana.app import review, review_migrate
+
+    pdf = TMP / "mismo-recuento-filas.pdf"
+    with pymupdf.open() as doc:
+        add_page(doc, 1, [(72, 150, "Texto del libro.", 11, "cour")])
+        doc.save(pdf)
+    blocks = [convert.Block("heading", 1, "Uno"), convert.Block("p", 1, "Texto."),
+              convert.Block("heading", 1, "Dos")]
+    old = convert.Book("Libro", "", b"", blocks, [0, 2])
+    new = replace(old, blocks=[blocks[2], blocks[0], blocks[1]], candidates=[0, 1])
+    for rows, at in (({"0": ["on", "Inicio"]}, None), ({}, 1)):
+        state = {"pdf": review._fingerprint(pdf), "blocks": 3, "rows": rows, "editor_at": at,
+                 "anchors": review_migrate.build_anchors(old, blocks, rows, [], at)}
+        review._review_path(pdf).write_text(json.dumps(state), encoding="utf-8")
+        moved = review._review_for(pdf, new)
+        assert moved and moved["rows"] == ({"1": rows["0"]} if rows else {})
+        assert moved["editor_at"] == (None if rows else 2)
+
+
+def test_review_equal_length_checks_original_image_before_replacement():
+    from dataclasses import replace
+    from lnc.ventana.app import review_migrate
+
+    original = convert.Block("image", 1, image=b"original")
+    old = convert.Book("Libro", "", b"", [original], [])
+    changed = replace(old, blocks=[replace(original, image=b"reemplazo")])
+    rows, edits = {"0": ["on", "Lámina"]}, [["image", 0, "ilustracion.png"]]
+    state = {"blocks": 1, "rows": rows, "edits": edits, "editor_at": 0,
+             "anchors": review_migrate.build_anchors(changed, old.blocks, rows, edits, 0)}
+    assert review_migrate.anchors_match(state, old)
+    assert not review_migrate.anchors_match(state, replace(old, blocks=[replace(original, image=b"distinta")]))
+
+
 def test_review_migrates_by_content_anchors_when_block_count_changes():
     """Si una nueva versión del analizador parte o añade bloques (cambia len(blocks)), las anclas guardadas en
     la revisión permiten recuperar títulos renombrados, tipos de fila, ediciones de texto y posición del editor."""
@@ -1123,3 +1217,363 @@ def test_review_summary_tells_what_each_reviewed_book_gets_with_this_version():
                     stale.stem: "su revisión ya no encaja: al abrirlo se aparta en .bak y se conservan título, "
                                 "serie y portada"}, rows
     assert app._review_path(good).read_text(encoding="utf-8") == before  # no escribe nada
+
+
+
+def _migrate_text_edit(old, new, edit):
+    from lnc.ventana.app import review, review_migrate
+
+    state = {"blocks": len(old.blocks), "rows": {}, "edits": [edit],
+             "anchors": review_migrate.build_anchors(old, old.blocks, {}, [edit], None)}
+    moved = review._match_review(state, new)
+    assert moved and review_migrate.anchors_match(moved, new), moved
+    assert review._replay(new, moved) == moved["edits"]
+    return moved["edits"][0]
+
+
+def test_regression_review_single_edit_keeps_new_heading():
+    B = convert.Block
+    old = convert.Book("Libro", "", b"", [B("p", 1, t) for t in "ABCD"], [])
+    new = convert.Book("Libro", "", b"", [*old.blocks[:2], B("heading", 1, "Capitulo 2"), old.blocks[2]], [2])
+    edit = _migrate_text_edit(old, new, [1, 2, "Corrección"])
+    assert edit == [1, 2, "Corrección"]
+    assert [b.html for b in new.blocks] == ["A", "Corrección", "Capitulo 2", "C"]
+    assert new.candidates == [2]
+
+
+def test_regression_review_remaps_embedded_image_and_break():
+    B = convert.Block
+    for kind in ("image", "break"):
+        blocks = [B("heading", 1, "Uno"), B("p", 1, "Frase."), B(kind, 1, image=b"abc"),
+                  B("p", 1, "Ultima."), B("heading", 1, "Dos"), B("p", 1, "Fin.")]
+        old = convert.Book("Libro", "", b"", blocks, [0, 4])
+        new = convert.Book("Libro", "", b"", [B("p", 1, "Intro."), *blocks[:-1]], [1, 5])
+        text = convert.section_text(old, 0, 4).replace("Frase.", "Corregida.")
+        edit = _migrate_text_edit(old, new, [0, 4, text])
+        assert edit == [1, 5, text.replace(" 2]", " 3]")]
+        assert [(b.kind, b.html) for b in new.blocks] == [
+            ("p", "Intro."), ("heading", "Uno"), ("p", "Corregida."), (kind, ""),
+            ("p", "Ultima."), ("heading", "Dos")]
+        assert new.blocks[3].image == b"abc"
+
+
+def test_regression_review_content_precedes_coincidental_dropped_count():
+    B = convert.Block
+    blocks = [B("image", 2, image=b"abc"), *[B("p", 2, t) for t in "ABC"]]
+    old = convert.Book("Libro", "", b"", blocks, [])
+    new = convert.Book("Libro", "", b"", blocks[:3], [], dropped_titles=[(0, B("heading", 2, "Insert"))])
+    edit = _migrate_text_edit(old, new, [2, 3, "Cambio B"])
+    assert edit == [2, 3, "Cambio B"]
+    assert [b.html for b in new.blocks] == ["", "A", "Cambio B"]
+
+
+def test_regression_review_index_limits_scoring_to_exact_hits():
+    from unittest.mock import patch
+    from lnc.ventana.app import review_migrate as rm
+
+    blocks = [convert.Block("heading", i + 1, f"Título {i}") for i in range(100)]
+    book = convert.Book("Libro", "", b"", blocks, list(range(100)))
+    rows = {str(i): ["on", b.html] for i, b in enumerate(blocks)}
+    state = {"rows": rows, "anchors": rm.build_anchors(book, blocks, rows, [], None)}
+    with patch.object(rm, "_score", wraps=rm._score) as score:
+        assert rm.migrate_by_anchors(state, book)["rows"] == rows
+        assert score.call_count == len(rows)
+
+
+def test_regression_review_master_anchors_without_objects_match_unchanged_book():
+    import json
+    from dataclasses import replace
+    from lnc.ventana.app import review, review_migrate as rm
+
+    B = convert.Block
+    blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Rina abrió la puerta."), B("p", 1, "—¿Eh?"),
+        B("p", 1, "Rina abrió la puerta."), B("p", 1, "—¿Eh?"),
+        B("break", 1, "* * *"), B("p", 1, "Final."),
+    ]
+    book = convert.Book("Libro", "", b"", blocks, [0])
+    e1 = [2, 3, "—¿Eh? ¡No!", 1]
+    e2 = [0, 7, "# Capítulo 1\n\nRina abrió la puerta.\n\n—¿Eh? ¡No!\n\nRina abrió la puerta.\n\n—¿Eh?\n\n[Separador 5]\n\nFinal corregido.", 1]
+    edited = replace(book, blocks=list(book.blocks))
+    convert.edit_section(edited, *e1[:3], exact=True)
+    convert.edit_section(edited, *e2[:3], exact=True)
+    rows = {"0": ["on", "Capítulo 1"]}
+    anchors = json.loads(json.dumps(rm.build_anchors(edited, book.blocks, rows, [e1, e2], 0)))
+    del anchors["edits"][1]["objects"]  # formato guardado en master (sin clave "objects")
+    state = {"blocks": len(book.blocks), "rows": rows, "edits": [e1, e2], "editor_at": 0, "anchors": anchors}
+    assert rm.anchors_match(state, book)
+    assert review._match_review(state, book) is state
+
+
+def test_regression_review_chapter_with_subtitle_migrates_when_paragraph_splits():
+    from dataclasses import replace
+    from lnc.ventana.app import review, review_migrate as rm
+
+    B = convert.Block
+    old = convert.Book("Libro", "", b"", [
+        B("heading", 1, "Capítulo 1: Alba"),
+        B("p", 1, "Primera frase. Segunda frase."),
+        B("heading", 1, "Parte 1"),
+        B("p", 1, "Tercera frase."),
+        B("heading", 2, "Capítulo 2: Noche"),
+        B("p", 2, "Cuarta frase."),
+    ], [0, 4])
+    sec = convert.section_text(old, 0, 4).replace("Tercera frase.", "Tercera frase editada.")
+    edit = [0, 4, sec, 1]
+    edited = replace(old, blocks=list(old.blocks))
+    convert.edit_section(edited, *edit[:3], exact=True)
+    rows = {"0": ["on", "Capítulo 1: Alba"], "2": ["sub", "Parte 1"], "4": ["on", "Capítulo 2: Noche"]}
+    state = {"blocks": len(old.blocks), "rows": rows, "edits": [edit], "editor_at": 0,
+             "anchors": rm.build_anchors(edited, old.blocks, rows, [edit], 0)}
+    new = convert.Book("Libro", "", b"", [
+        B("heading", 1, "Capítulo 1: Alba"),
+        B("p", 1, "Primera frase."),
+        B("p", 1, "Segunda frase."),
+        B("heading", 1, "Parte 1"),
+        B("p", 1, "Tercera frase."),
+        B("heading", 2, "Capítulo 2: Noche"),
+        B("p", 2, "Cuarta frase."),
+    ], [0, 5])
+    moved = review._match_review(state, new)
+    assert moved and moved["edits"][0][:2] == [0, 5], moved
+    applied = replace(new, blocks=[replace(b) for b in new.blocks])
+    assert review._replay(applied, moved) == moved["edits"]
+    assert [convert._plain(b) for b in applied.blocks] == [
+        "Capítulo 1: Alba", "Primera frase.", "Segunda frase.", "Parte 1",
+        "Tercera frase editada.", "Capítulo 2: Noche", "Cuarta frase.",
+    ]
+
+
+def test_regression_review_long_split_paragraph_and_renamed_next_chapter_do_not_duplicate():
+    from dataclasses import replace
+    from lnc.ventana.app import review, review_migrate as rm
+
+    B = convert.Block
+    p1 = "La viajera recorrió lentamente el sendero antiguo cubierto de hojas secas mientras el viento frío descendía desde las montañas del norte."
+    p2 = "Al llegar al puente de piedra, vio una luz cálida brillando en la ventana de la posada y sintió un profundo alivio."
+    old = convert.Book("Libro", "", b"", [B("heading", 1, "Cap 1"), B("p", 1, p1 + " " + p2), B("p", 1, "Fin.")], [0])
+    fixed = (p1 + " " + p2).replace("frío", "helado")
+    edit = [1, 2, fixed, 1]
+    edited = replace(old, blocks=list(old.blocks))
+    convert.edit_section(edited, *edit[:3], exact=True)
+    state = {"blocks": 3, "rows": {"0": ["on", "Cap 1"]}, "edits": [edit], "editor_at": 1,
+             "anchors": rm.build_anchors(edited, old.blocks, {"0": ["on", "Cap 1"]}, [edit], 1)}
+    new = convert.Book("Libro", "", b"", [B("heading", 1, "Cap 1"), B("p", 1, p1), B("p", 1, p2), B("p", 1, "Fin.")], [0])
+    moved = review._match_review(state, new)
+    assert moved and moved["edits"][0][:2] == [1, 3], moved
+    applied = replace(new, blocks=[replace(b) for b in new.blocks])
+    review._replay(applied, moved)
+    joined_text = " ".join(convert._plain(b) for b in applied.blocks if b.kind == "p")
+    assert joined_text.count("puente de piedra") == 1, joined_text
+
+    # H4: capítulo con subtítulo cuando cambia el título del capítulo siguiente (<30 caracteres)
+    old2 = convert.Book("Libro", "", b"", [
+        B("heading", 1, "Capítulo 1: Alba"),
+        B("p", 1, "Párrafo uno del capítulo uno."),
+        B("heading", 1, "Parte 1"),
+        B("p", 1, "Párrafo dos del capítulo uno."),
+        B("heading", 2, "Capítulo 2"),
+        B("p", 2, "Párrafo del capítulo dos."),
+    ], [0, 4])
+    sec2 = convert.section_text(old2, 0, 4).replace("uno del", "primero del")
+    edit2 = [0, 4, sec2, 1]
+    edited2 = replace(old2, blocks=list(old2.blocks))
+    convert.edit_section(edited2, *edit2[:3], exact=True)
+    rows2 = {"0": ["on", "Capítulo 1: Alba"], "2": ["sub", "Parte 1"], "4": ["on", "Capítulo 2"]}
+    state2 = {"blocks": 6, "rows": rows2, "edits": [edit2], "editor_at": 0,
+              "anchors": rm.build_anchors(edited2, old2.blocks, rows2, [edit2], 0)}
+    new2 = convert.Book("Libro", "", b"", [
+        B("heading", 1, "Capítulo 1: Alba"),
+        B("p", 1, "Párrafo uno del capítulo uno."),
+        B("heading", 1, "Parte 1"),
+        B("p", 1, "Párrafo dos del capítulo uno."),
+        B("heading", 2, "Capítulo 2: El bosque"),
+        B("p", 2, "Párrafo del capítulo dos."),
+        B("p", 2, "Extra."),
+    ], [0, 4])
+    moved2 = review._match_review(state2, new2)
+    assert moved2 and moved2["edits"][0][:2] == [0, 4], moved2
+    applied2 = replace(new2, blocks=[replace(b) for b in new2.blocks])
+    review._replay(applied2, moved2)
+    assert [convert._plain(b) for b in applied2.blocks if b.kind == "heading"] == [
+        "Capítulo 1: Alba", "Parte 1", "Capítulo 2: El bosque",
+    ]
+
+
+def test_regression_review_replaced_image_row_align_and_repeated_breaks():
+    from dataclasses import replace
+    from lnc.ventana.app import review, review_migrate as rm
+
+    B = convert.Block
+    img_orig = B("image", 1, image=b"ORIGINAL_PDF_BYTES")
+    img_repl = replace(img_orig, image=b"USER_REPLACED_PNG_BYTES")
+    old = convert.Book("Libro", "", b"", [B("heading", 1, "Cap 1"), img_orig, B("p", 1, "Texto.")], [0])
+    edited = replace(old, blocks=[old.blocks[0], img_repl, old.blocks[2]])
+    edits = [["image", 1, "reemplazo.png"]]
+    rows = {"0": ["on", "Cap 1"], "1": ["img", "Ilustración 1"]}
+    state = {"blocks": 3, "rows": rows, "edits": edits, "editor_at": 1,
+             "anchors": rm.build_anchors(edited, old.blocks, rows, edits, 1)}
+    new = convert.Book("Libro", "", b"", [B("p", 1, "Intro."), *old.blocks], [1])
+    moved = review._match_review(state, new)
+    assert moved and moved["rows"] == {"1": rows["0"], "2": rows["1"]} and moved["editor_at"] == 2, moved
+
+    # Imagen reemplazada + alineada en el mismo libro sin cambios
+    edits_al = [["image", 1, "r.png"], [0, 3, "# Cap 1\n\n<izquierda>[Ilustración 1]\n\nTexto.", 1]]
+    edited_al = replace(old, blocks=[old.blocks[0], img_repl, old.blocks[2]])
+    convert.edit_section(edited_al, *edits_al[1][:3], exact=True)
+    state_al = {"blocks": 3, "rows": rows, "edits": edits_al, "editor_at": 1,
+                "anchors": rm.build_anchors(edited_al, old.blocks, rows, edits_al, 1)}
+    assert rm.anchors_match(state_al, old)
+    assert review._match_review(state_al, old) is state_al
+
+    # H10: dos separadores idénticos en la misma página sin contexto textual distinto
+    old_brk = convert.Book("Libro", "", b"", [
+        B("heading", 1, "Capítulo 1"),
+        B("image", 1, image=b"IMG1"), B("break", 1, "* * *"),
+        B("image", 1, image=b"IMG2"), B("break", 1, "* * *"),
+        B("p", 1, "Texto final."), B("heading", 2, "Capítulo 2"),
+    ], [0, 6])
+    sec_brk = convert.section_text(old_brk, 0, 6).replace("Texto final.", "Texto final corregido.")
+    edit_brk = [0, 6, sec_brk, 1]
+    edited_brk = replace(old_brk, blocks=list(old_brk.blocks))
+    convert.edit_section(edited_brk, *edit_brk[:3], exact=True)
+    rows_brk = {"0": ["on", "Capítulo 1"], "6": ["on", "Capítulo 2"]}
+    state_brk = {"blocks": len(old_brk.blocks), "rows": rows_brk, "edits": [edit_brk], "editor_at": 0,
+                 "anchors": rm.build_anchors(edited_brk, old_brk.blocks, rows_brk, [edit_brk], 0)}
+    new_brk = convert.Book("Libro", "", b"", [B("p", 1, "Intro."), *old_brk.blocks], [1, 7])
+    moved_brk = review._match_review(state_brk, new_brk)
+    assert moved_brk and moved_brk["edits"][0][:2] == [1, 7], moved_brk
+    assert "[Separador 3]" in moved_brk["edits"][0][2] and "[Separador 5]" in moved_brk["edits"][0][2], moved_brk
+
+
+def test_structure_review_rejects_new_objects_in_equal_span():
+    from lnc.ventana.app import review, review_migrate as rm
+
+    B = convert.Block
+    blocks = [B("heading", 1, "Capítulo 1"), B("p", 1, "Texto."), B("p", 1, "Capítulo 2"),
+              B("p", 1, "Fin."), B("heading", 2, "Capítulo 3")]
+    old = convert.Book("Libro", "", b"", blocks, [0, 4])
+    edit = [0, 4, convert.section_text(old, 0, 4).replace("Texto.", "Corregido."), 1]
+    anchors = rm.build_anchors(old, blocks, {}, [edit], None)
+    state = {"blocks": 5, "rows": {}, "edits": [edit], "anchors": anchors}
+    for legacy in (False, True):
+        if legacy:
+            anchors["edits"][0].pop("objects", None)
+        assert review._match_review(state, old) is state
+        for obj in (B("heading", 1, "Capítulo 2"), B("image", 1, image=JPEG), B("break", 1, "* * *")):
+            new = convert.Book("Libro", "", b"", [*blocks[:2], obj, *blocks[3:]], [0, 4])
+            assert review._match_review(state, new) is None, obj.kind
+
+
+def test_structure_review_long_first_fragment():
+    B = convert.Block
+    first, tail = ("La viajera miró el camino. " * 7).strip(), "Entró en el pueblo."
+    for extra in ([], [B("p", 1, "Fin.")]):
+        old = convert.Book("Libro", "", b"", [B("p", 1, first + " " + tail), *extra], [])
+        new = convert.Book("Libro", "", b"", [B("p", 1, first), B("p", 1, tail), *extra], [])
+        fixed = old.blocks[0].html.replace("viajera", "niña", 1)
+        assert _migrate_text_edit(old, new, [0, 1, fixed, 1])[:2] == [0, 2]
+        assert " ".join(b.html for b in new.blocks).count(tail) == 1
+        new = convert.Book("Libro", "", b"", [old.blocks[0], B("p", 1, "Nueva frase."), *extra], [])
+        assert _migrate_text_edit(old, new, [0, 1, fixed, 1])[:2] == [0, 1]
+        new = convert.Book("Libro", "", b"", [B("p", 1, first), B("p", 1, tail), *extra], [])
+        changed_tail = fixed.replace("pueblo", "bosque")
+        assert _migrate_text_edit(old, new, [0, 1, changed_tail, 1])[:2] == [0, 2]
+        assert not any("pueblo" in b.html for b in new.blocks)
+        new = convert.Book("Libro", "", b"", [old.blocks[0], B("p", 1, tail), *extra], [])
+        assert _migrate_text_edit(old, new, [0, 1, fixed, 1])[:2] == [0, 1]
+
+    # Sin huella completa, la revisión de master conserva el sufijo y el ancla del vecino.
+    from lnc.ventana.app import review, review_migrate as rm
+
+    anchors = rm.build_anchors(old, old.blocks, {}, [[0, 1, fixed, 1]], None)
+    anchors["edits"][0].pop("objects", None)
+    anchors["edits"][0].pop("paragraph_hash", None)
+    state = {"blocks": len(old.blocks), "rows": {}, "edits": [[0, 1, fixed, 1]], "anchors": anchors}
+    new = convert.Book("Libro", "", b"", [B("p", 1, first), B("p", 1, tail), *extra], [])
+    assert review._match_review(state, old) is state
+    assert review._match_review(state, new)["edits"][0][:2] == [0, 2]
+
+
+def test_structure_review_short_fragments():
+    B = convert.Block
+    h, end = B("heading", 1, "Inicio"), B("p", 1, "Fin.")
+    old = convert.Book("Libro", "", b"", [h, B("p", 1, "Llegaron a casa. Salieron otra vez."), end], [0])
+    new = convert.Book("Libro", "", b"", [h, B("p", 1, "Llegaron a casa."), B("p", 1, "Salieron otra vez."), end], [0])
+    assert _migrate_text_edit(old, new, [1, 2, "Llegaron a casa. Salieron de nuevo.", 1])[:2] == [1, 3]
+
+
+def test_structure_review_image_cover_follows_row():
+    from lnc.ventana.app import review, review_migrate as rm
+    from lnc.ventana.rows import IMG, ON
+
+    B = convert.Block
+    blocks = [B("heading", 1, "Inicio"), B("image", 1, image=JPEG), B("p", 1, "Fin.")]
+    old = convert.Book("Libro", "", b"", blocks, [0])
+    rows = {"0": [ON, "Inicio"], "1": [IMG, "Portada"]}
+    state = {"blocks": 3, "rows": rows, "cover": ["image", 1],
+             "anchors": rm.build_anchors(old, blocks, rows, [], None)}
+    new = convert.Book("Libro", "", b"", [B("p", 1, "Antes."), *blocks], [1])
+    assert review._match_review(state, new)["cover"] == ["image", 2]
+    new.blocks.pop(2)
+    assert not review._match_review(state, new).get("cover")
+
+
+def test_structure_review_new_rows_window_and_batch():
+    from copy import deepcopy
+    from unittest.mock import patch
+    from lnc.ventana.app import conversion, review, review_migrate as rm
+    from lnc.ventana.rows import CUT, DROPPED, IMG, ON, OFF, plan
+
+    B = convert.Block
+    blocks = [B("heading", 1, "Capítulo 1"), B("p", 1, "A."), B("heading", 2, "Capítulo 3"), B("p", 2, "Fin.")]
+    old = convert.Book("Libro", "", b"", blocks, [0, 2])
+    rows = {"0": [ON, "Inicio"], "2": [OFF, "Último"]}
+    saved = {"blocks": 4, "rows": rows, "anchors": rm.build_anchors(old, blocks, rows, [], None)}
+    new = convert.Book("Libro", "", JPEG, [*blocks[:2], B("heading", 1, "Capítulo 2"), *blocks[2:],
+                       B("image", 3, image=JPEG), B("heading", 4, "Redes"), B("p", 4, "https://example.org/"),
+                       B("image", 4, image=JPEG)], [0, 2, 3, 6])
+    moved = review._match_review(saved, new)
+    moved["rows"]["5"] = [IMG, "Conservar"]
+    expected = [(0, "Inicio"), (2, "Capítulo 2")]
+    root, window = visible_window()
+    try:
+        window.show_book(deepcopy(new))
+        assert window.load_review(moved)
+        assert plan(window.book, window.rows())[:2] == (expected, [6])
+        assert window.tree.set("3", "inc") == OFF
+        assert [window.tree.set(str(k), "inc") for k in (5, 6, 8)] == [IMG, CUT, DROPPED]
+    finally:
+        window.close()
+    with patch.object(convert, "analyze", return_value=new), patch.object(conversion, "_fit_review"), \
+            patch.object(conversion, "_review_for", return_value=moved):
+        book, chapters, removed, _ = conversion._prepare(TMP / "nuevas.pdf", {})
+        assert (chapters, removed) == (expected, [6])
+        assert book.blocks[5].keep and not book.blocks[8].keep
+
+
+def test_structure_version_reanchors_before_preview_and_restore():
+    from unittest.mock import patch
+    from lnc.ventana import versions
+    from lnc.ventana.app import review, review_migrate as rm
+
+    root, window = versioned_window()
+    try:
+        def book(letters):
+            return convert.Book("Libro", "", b"", [convert.Block("p", 1, t) for t in letters], [])
+
+        old = book("ABC")
+        window.show_book(book("XAB"))
+        edit = [1, 2, "Corregido."]
+        state = {"pdf": review._fingerprint(window.pdf), "blocks": 3, "rows": {}, "edits": [edit],
+                 "anchors": rm.build_anchors(old, old.blocks, {}, [edit], None)}
+        expected = ["X", "A", "Corregido."]
+        assert [b.html for b in window.version_blocks(state)] == expected
+        with patch.object(versions, "load", return_value=([{"name": "Guardada", "state": state}], None)):
+            assert window.restore_version(0)
+        assert [b.html for b in window.book.blocks] == expected
+        window.show_book(book("XYZ"))
+        assert not window.restorable(state) and window.version_blocks(state) is None
+    finally:
+        window.close()

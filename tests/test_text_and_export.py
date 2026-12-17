@@ -179,3 +179,199 @@ def test_custom_dictionary_and_cover_tools():
         assert p.width == 1200 and p.height == 1800, (style, p.width, p.height)
 
 
+def test_text_inputs_complex_structure_glued_labels_front_matter_and_gap():
+    """Casos hostiles en MD, TXT y HTML: etiquetas pegadas ('Capítulo4'), 'CAPÍTULO UNO:', preliminares,
+    separadores, encabezados multinivel, prosa que empieza por 'Parte' y hueco de numeración con aviso 'gap'."""
+    # 1) TXT con preliminares, etiqueta pegada, etiqueta terminada en ':', separadores y falsa frase 'Parte de...'.
+    txt_path = TMP / f"complejo-{time_ns()}.txt"
+    txt_path.write_text(
+        "Sinopsis\n\n"
+        "Resumen breve antes del libro.\n\n"
+        "Prólogo\n\n"
+        "Parte de mí quería regresar antes del anochecer.\n\n"
+        "* * *\n\n"
+        "CAPÍTULO UNO:\n"
+        "El despertar del alba\n\n"
+        "La lluvia cesó al fin sobre el tejado.\n\n"
+        "---\n\n"
+        "Capítulo 2: El puente\n\n"
+        "Caminaron en silencio hasta el amanecer.\n\n"
+        "Capítulo4: La torre\n\n"
+        "El viento soplaba con fuerza desde el norte.\n",
+        encoding="utf-8",
+    )
+    txt_book = convert.analyze(txt_path)
+    txt_titles = [convert._plain(txt_book.blocks[k]) for k in txt_book.candidates]
+    assert txt_titles == [
+        "Prólogo",
+        "CAPÍTULO UNO: El despertar del alba",
+        "Capítulo 2: El puente",
+        "Capítulo4: La torre",
+    ], txt_titles
+    assert not any(
+        b.kind == "heading" and "Parte de mí" in convert._plain(b) for b in txt_book.blocks
+    ), [convert._plain(b) for b in txt_book.blocks if b.kind == "heading"]
+    assert sum(b.kind == "break" for b in txt_book.blocks) == 2
+    txt_gaps = [i for i in convert.quality_report(txt_book) if i.kind == "gap"]
+    assert len(txt_gaps) == 1 and "Falta el capítulo 3" in txt_gaps[0].problem, txt_gaps
+
+    # 2) Markdown multinivel con preliminares, separadores, etiquetas pegadas y hueco Cap.1 -> Cap.2 -> Cap.4.
+    md_path = TMP / f"complejo-{time_ns()}.md"
+    md_path.write_text(
+        "---\n"
+        "title: Crónica Hostil\n"
+        "author: Elena Vidal\n"
+        "---\n\n"
+        "# Sinopsis\n\n"
+        "Texto preliminar de presentación.\n\n"
+        "# Personajes\n\n"
+        "Lista breve de protagonistas.\n\n"
+        "# CAPÍTULO UNO: El inicio\n\n"
+        "Primer párrafo de la novela.\n\n"
+        "## El lado de Alba\n\n"
+        "### Nota breve\n\n"
+        "Texto del subtítulo.\n\n"
+        "***\n\n"
+        "# Capítulo 2: La bruma\n\n"
+        "Segundo capítulo con prosa normal.\n\n"
+        "# Capítulo4: El regreso\n\n"
+        "Cuarto capítulo tras un hueco.\n",
+        encoding="utf-8",
+    )
+    md_book = convert.analyze(md_path)
+    md_titles = [convert._plain(md_book.blocks[k]) for k in md_book.candidates]
+    assert md_titles == [
+        "CAPÍTULO UNO: El inicio",
+        "Capítulo 2: La bruma",
+        "Capítulo4: El regreso",
+    ], md_titles
+    md_subs = [convert._plain(b) for k, b in enumerate(md_book.blocks) if b.kind == "heading" and k not in md_book.candidates]
+    for s in ("Sinopsis", "Personajes", "El lado de Alba", "Nota breve"):
+        assert s in md_subs, (s, md_subs)
+    md_gaps = [i for i in convert.quality_report(md_book) if i.kind == "gap"]
+    assert len(md_gaps) == 1 and "Falta el capítulo 3" in md_gaps[0].problem, md_gaps
+
+    # 3) HTML con <h1> de capítulos, <h2>/<h3> de subtítulos, preliminares, <hr/> y hueco de numeración.
+    html_path = TMP / f"complejo-{time_ns()}.html"
+    html_path.write_text(
+        "<html><head><title>Crónica HTML</title></head><body>"
+        "<h1>Créditos</h1><p>Traducción de prueba.</p>"
+        "<h1>Capítulo 1: Alba</h1><p>Texto inicial.</p>"
+        "<h2>El lado de Beretta</h2><p>Texto secundario.</p>"
+        "<hr/>"
+        "<h1>Capítulo 2: Niebla</h1><p>Más prosa.</p>"
+        "<h3>Escena menor</h3><p>Detalle breve.</p>"
+        "<h1>Capítulo4: Cierre</h1><p>Texto final.</p>"
+        "</body></html>",
+        encoding="utf-8",
+    )
+    html_book = convert.analyze(html_path)
+    html_titles = [convert._plain(html_book.blocks[k]) for k in html_book.candidates]
+    assert html_titles == [
+        "Capítulo 1: Alba",
+        "Capítulo 2: Niebla",
+        "Capítulo4: Cierre",
+    ], html_titles
+    html_subs = [convert._plain(b) for k, b in enumerate(html_book.blocks) if b.kind == "heading" and k not in html_book.candidates]
+    for s in ("Créditos", "El lado de Beretta", "Escena menor"):
+        assert s in html_subs, (s, html_subs)
+    assert any(b.kind == "break" for b in html_book.blocks)
+    html_gaps = [i for i in convert.quality_report(html_book) if i.kind == "gap"]
+    assert len(html_gaps) == 1 and "Falta el capítulo 3" in html_gaps[0].problem, html_gaps
+
+
+
+
+
+def test_html_book_title_in_h1_keeps_h2_chapters():
+    # Un único <h1> con el título del libro: los capítulos van en <h2> y no deben perderse
+    page = TMP / f"libro-h1-{time_ns()}.html"
+    page.write_text(
+        "<html><body><h1>El Archivista de Lunaria</h1><p>Una novela breve.</p>"
+        "<h2>Capítulo 1: Alba</h2><p>Primera prosa.</p><h2>Capítulo 2: Niebla</h2><p>Segunda prosa.</p>"
+        "</body></html>", encoding="utf-8")
+    book = convert.analyze(page)
+    titles = [convert._plain(book.blocks[k]) for k in book.candidates]
+    assert titles == ["El Archivista de Lunaria", "Capítulo 1: Alba", "Capítulo 2: Niebla"], titles
+
+
+
+def test_regression_txt_dialogue_is_not_a_chapter_name():
+    path = TMP / "dialogo-apertura.txt"
+    path.write_text("Capitulo 1\n—¿Donde estoy?\nMiro alrededor.", encoding="utf-8")
+    book = convert.analyze(path)
+    assert [(b.kind, b.html) for b in book.blocks] == [
+        ("heading", "Capitulo 1"), ("p", "—¿Donde estoy?"), ("p", "Miro alrededor.")]
+
+
+def test_regression_txt_numbered_acts():
+    path = TMP / "actos.txt"
+    path.write_text("Acto 1\n\nLa llegada.\n\nActo 2\n\nEl regreso.\n\nAct II\n\nActo seguido, miró.", encoding="utf-8")
+    book = convert.analyze(path)
+    assert [book.blocks[k].html for k in book.candidates] == ["Acto 1", "Acto 2", "Act II"]
+
+
+def test_regression_glued_numbers_require_complete_tokens():
+    from lnc.motor.convert import epub_render, pdf_headings, pdf_ocr, pdf_structure_rows, sections, text_input
+
+    path = TMP / "tokens.txt"
+    bad = ["Parte3D", "Capitulo4x", "Partido", "Extraño", "Actor", "Arcoíris", "Bookmark", "Capitulos"]
+    path.write_text("\n\n".join([*bad, "Capítulo4", "Capítulo4: Nombre"]), encoding="utf-8")
+    book = convert.analyze(path)
+    assert [book.blocks[k].html for k in book.candidates] == ["Capítulo4", "Capítulo4: Nombre"]
+    for word in bad:
+        assert not convert.KEYWORDS.match(word) and convert.chapter_number(word) is None
+        assert not pdf_headings.CHAPTER_LABEL.fullmatch(word) and not pdf_headings.NUMBERED_CHAPTER.match(word)
+        assert not sections.CARD_TITLE.match(word) and not sections.is_subpart(word)
+        assert not pdf_ocr.OCR_NUMBER.match(word) and not text_input._CHAPTER_LINE.match(word)
+        assert not epub_render.CHAPTER_NUMBER.match(word + ": Nombre")
+        assert convert.numbered(word) == word
+    assert pdf_structure_rows.GLUED_CHAPTER.match("Capítulo 4Nombre")
+    assert not pdf_structure_rows.GLUED_CHAPTER.match("Capítulo4Nombre")
+    assert sections.is_subpart("Parte1")
+    assert epub_render.CHAPTER_NUMBER.match("Capítulo4: Nombre").groups() == ("Capítulo4", "Nombre")
+
+
+def test_regression_html_part_or_book_title_keeps_numbered_h2():
+    for title in ("Parte 1", "Parte de mi vida", "Capitulo 1"):
+        path = TMP / f"jerarquia-{title}.html"
+        path.write_text(f"<h1>{title}</h1><h2>Capitulo 1</h2><p>Alba.</p><h2>Capitulo 2</h2><p>Fin.</p>",
+                        encoding="utf-8")
+        book = convert.analyze(path)
+        assert book.candidates == ([0] if title == "Capitulo 1" else [0, 1, 3])
+
+
+def test_regression_txt_indefinite_article_after_parte_is_not_chapter():
+    from lnc.motor.convert import structure, text_input
+
+    assert not text_input._is_txt_chapter("Parte una galleta en dos, ¿quieres?")
+    assert not text_input._is_txt_chapter("Extra un poco de sal!")
+    assert text_input._is_txt_chapter("Parte una")
+    assert text_input._is_txt_chapter("Parte uno: El sendero")
+    assert structure.chapter_number("Capítulo Un nuevo comienzo") == ("chapter", None)
+    assert structure.chapter_number("Parte una") == ("part", 1.0)
+    assert structure.chapter_number("Capítulo Treinta y Un") == ("chapter", 31.0)
+    path = TMP / "parte-articulo.txt"
+    path.write_text("Capítulo 1: Alba\n\nParte una galleta en dos, ¿quieres?\n\nSeguimos caminando.\n", encoding="utf-8")
+    book = convert.analyze(path)
+    assert [convert._plain(book.blocks[k]) for k in book.candidates] == ["Capítulo 1: Alba"]
+
+
+def test_structure_html_preliminaries_and_parts():
+    path = TMP / "preliminares.html"
+    path.write_text("<h1>Créditos</h1><p>Autor</p><h1>Sinopsis</h1><p>Resumen</p>"
+                    "<h2>Capítulo 1</h2><p>Alba.</p><h2>Capítulo 2</h2><p>Fin.</p>", encoding="utf-8")
+    assert convert.analyze(path).candidates == [4, 6]
+    path.write_text("<h1>Parte 1</h1><h2>Capítulo 1</h2><p>Alba.</p>"
+                    "<h1>Parte 2</h1><h2>Capítulo 2</h2><p>Fin.</p>", encoding="utf-8")
+    assert convert.analyze(path).candidates == [0, 1, 3, 4]
+
+
+def test_structure_txt_dialogue_period_and_wrapped_prose():
+    path = TMP / "frases.txt"
+    path.write_text("—Capítulo 1: La puerta\n\nCapítulo 1: El fin.\n\nCapítulo 2\nEl cielo se oscureció y\n"
+                    "la tarde llegó.", encoding="utf-8")
+    book = convert.analyze(path)
+    assert [b.html for b in book.blocks if b.kind == "heading"] == ["Capítulo 1: El fin.", "Capítulo 2"]
+    assert "El cielo se oscureció y" in " ".join(b.html for b in book.blocks if b.kind == "p")
+

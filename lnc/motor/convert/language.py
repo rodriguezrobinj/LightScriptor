@@ -315,6 +315,17 @@ def counted(n, one, many=None):
 NUMBER_WORDS = ("cero uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis"
                 " diecisiete dieciocho diecinueve veinte veintiuno veintidós veintitrés veinticuatro veinticinco"
                 " veintiséis veintisiete veintiocho veintinueve treinta").split()
+_EN_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+            "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_EN_DIGITS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+EN_NUMBER_WORDS = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+    "seventeen": 17, "eighteen": 18, "nineteen": 19, "hundred": 100, "one-hundred": 100,
+    **_EN_TENS,
+    **{f"{ten}-{w}": value + n for ten, value in _EN_TENS.items() for n, w in enumerate(_EN_DIGITS, 1)},
+}
+_EN_COMPOUND_TOKEN = rf"(?:one[\s-]+hundred|(?:{'|'.join(_EN_TENS)})[\s-]+(?:{'|'.join(_EN_DIGITS)}))\b"
 LABEL_FIX = {"capitulo": "Capítulo", "prologo": "Prólogo", "epilogo": "Epílogo"}  # sin tilde -> con tilde
 ROMAN = re.compile(r"(?=[IVXLC])(C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})")
 
@@ -332,9 +343,11 @@ def _roman(text):
 
 
 def numbered(title):
-    """Numeración uniforme: "Capítulo Uno" / "Capítulo IV" / "Capitulo 3" -> "Capítulo 1" / "Capítulo 4" /
-    "Capítulo 3". También pone la tilde que falte en Capítulo, Prólogo y Epílogo."""
-    m = re.match(r"(cap[ií]tulo|chapter|parte|part|volumen|libro|pr[oó]logo|ep[ií]logo)\b(\s+)?([^\W_]+)?", title, re.I)
+    """Numeración uniforme: "Capítulo Uno" / "Capítulo IV" / "Chapter Three" / "Capitulo 3" -> "Capítulo 1" /
+    "Capítulo 4" / "Chapter 3" / "Capítulo 3". También pone la tilde que falte en Capítulo, Prólogo y Epílogo."""
+    m = re.match(rf"(cap[ií]tulo|chapter|parte|part|volumen|libro|pr[oó]logo|ep[ií]logo)(?:\b|(?=\d+\b))"
+                 rf"(\s+)?({_EN_COMPOUND_TOKEN}|[^\W_]+)?",
+                 title, re.I)
     if not m:
         return title
     word = m.group(1)
@@ -344,7 +357,13 @@ def numbered(title):
         fixed = fixed.upper()
     number = m.group(3)
     if number and m.group(2):
-        value = NUMBER_WORDS.index(number.lower()) if number.lower() in NUMBER_WORDS else _roman(number)
+        low = re.sub(r"[\s-]+", "-", number.lower())
+        if low in NUMBER_WORDS:
+            value = NUMBER_WORDS.index(low)
+        elif low in EN_NUMBER_WORDS:
+            value = EN_NUMBER_WORDS[low]
+        else:
+            value = _roman(number)
         if value is not None:
             return f"{fixed} {value}{title[m.end():]}"
     return fixed + title[len(word):]

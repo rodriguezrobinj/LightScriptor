@@ -1153,6 +1153,88 @@ def test_table_borders_up_to_10px_reopen_state_cell_bg_history_and_sheet_glow():
         root.destroy()
 
 
+def test_docx_visual_only_separated_labels_subtitles_and_front_matter():
+    """Un .docx sin estilos Heading (solo tamaño/negrita/centrado) une etiquetas separadas del nombre,
+    mantiene subtítulos como h2 y deja fuera preliminares ('Sinopsis', 'Personajes', 'Créditos')."""
+    prose = "<w:p><w:r><w:rPr><w:sz w:val=\"22\"/></w:rPr><w:t>La viajera caminó largo rato por el sendero nevado hasta divisar las luces cálidas de la aldea lejana.</w:t></w:r></w:p>"
+    big_center = '<w:pPr><w:jc w:val="center"/></w:pPr>'
+    sz20_bold = '<w:rPr><w:b/><w:sz w:val="40"/></w:rPr>'
+    sz16_bold = '<w:rPr><w:b/><w:sz w:val="32"/></w:rPr>'
+    sz14_bold = '<w:rPr><w:b/><w:sz w:val="28"/></w:rPr>'
+    spacing = '<w:spacing w:before="160" w:after="140"/>'
+    body = f"""
+      <w:p>{big_center}<w:r>{sz20_bold}<w:t>Sinopsis</w:t></w:r></w:p>
+      {prose}
+      <w:p>{big_center}<w:r>{sz20_bold}<w:t>Personajes</w:t></w:r></w:p>
+      {prose}
+      <w:p>{big_center}<w:r>{sz20_bold}<w:t>Créditos</w:t></w:r></w:p>
+      <w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>Autor: Elena Vidal</w:t></w:r></w:p>
+      <w:p><w:pPr><w:pageBreakBefore/><w:jc w:val="center"/></w:pPr><w:r>{sz20_bold}<w:t>Prólogo</w:t></w:r></w:p>
+      <w:p>{big_center}<w:r>{sz16_bold}<w:t>El umbral de invierno</w:t></w:r></w:p>
+      {prose}
+      <w:p><w:pPr><w:pageBreakBefore/><w:jc w:val="center"/></w:pPr><w:r>{sz20_bold}<w:t>» Capítulo 1 «</w:t></w:r></w:p>
+      <w:p>{big_center}<w:r>{sz20_bold}<w:t>La torre del norte</w:t></w:r></w:p>
+      {prose}
+      <w:p><w:pPr>{spacing}</w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>El lado de Beretta</w:t></w:r></w:p>
+      {prose}
+      <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r>{sz14_bold}<w:t>Parte 1</w:t></w:r></w:p>
+      {prose}
+      <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r>{sz14_bold}<w:t>Parte 2</w:t></w:r></w:p>
+      {prose}
+      <w:p><w:pPr><w:pageBreakBefore/><w:jc w:val="center"/></w:pPr><w:r>{sz20_bold}<w:t>CAPÍTULO UNO:</w:t></w:r></w:p>
+      <w:p>{big_center}<w:r>{sz16_bold}<w:t>Recuerdo perdido</w:t></w:r></w:p>
+      {prose}
+      <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r>{sz14_bold}<w:t>Parte 1</w:t></w:r></w:p>
+      {prose}
+      <w:p><w:pPr><w:pageBreakBefore/><w:jc w:val="center"/></w:pPr><w:r>{sz20_bold}<w:t>Capítulo 2</w:t></w:r></w:p>
+      <w:p>{big_center}<w:r>{sz20_bold}<w:t>El pacto final</w:t></w:r></w:p>
+      {prose}
+      <w:p><w:pPr><w:pageBreakBefore/><w:jc w:val="center"/></w:pPr><w:r>{sz20_bold}<w:t>Epílogo</w:t></w:r></w:p>
+      {prose}
+    """
+    docx = _make_docx(TMP / "sin-estilos-heading-hostil.docx", body)
+    book = convert.analyze(docx)
+    titles = [convert._plain(book.blocks[k]) for k in book.candidates]
+    assert titles == [
+        "Prólogo: El umbral de invierno",
+        "Capítulo 1: La torre del norte",
+        "CAPÍTULO UNO: Recuerdo perdido",
+        "Capítulo 2: El pacto final",
+        "Epílogo",
+    ], titles
+    subs = [convert._plain(b) for k, b in enumerate(book.blocks) if b.kind == "heading" and k not in book.candidates]
+    for s in ("Sinopsis", "Personajes", "Créditos", "El lado de Beretta", "Parte 1", "Parte 2"):
+        assert s in subs, (s, subs)
+    assert book.author == "Elena Vidal", book.author
 
 
+
+def test_regression_docx_repeated_subparts_only_demote_their_family():
+    def heading(title):
+        return ('<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="40"/></w:rPr>'
+                f'<w:t>{title}</w:t></w:r></w:p>')
+
+    prose = '<w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>' + "El camino era muy largo. " * 12 + '</w:t></w:r></w:p>'
+    for labels, expected in ((["Parte 1", "Acto 1", "Acto 1", "Parte 2"], ["Parte 1", "Parte 2"]),
+                             (["Capitulo 1", "Parte1", "Capitulo 2", "Parte1"], ["Capitulo 1", "Capitulo 2"])):
+        body = heading(labels[0]) + heading(labels[1]) + prose + heading(labels[2]) + prose + heading(labels[3]) + prose
+        book = convert.analyze(_make_docx(TMP / f"familias-{labels[0]}.docx", body))
+        assert [convert._plain(book.blocks[k]) for k in book.candidates] == expected
+        assert [(convert._plain(b), b.tag) for b in book.blocks if b.kind == "heading"] == [
+            (label, "h1" if label in expected else "h2") for label in labels]
+
+
+def test_regression_docx_label_join_does_not_cross_page_break():
+    prose = '<w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>La viajera caminó largo rato por el sendero nevado.</w:t></w:r></w:p>'
+    body = (
+        '<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="40"/></w:rPr><w:t>Capítulo 1</w:t></w:r></w:p>'
+        f'{prose}'
+        '<w:p><w:pPr><w:pageBreakBefore/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="40"/></w:rPr><w:t>Capítulo 2</w:t></w:r></w:p>'
+        '<w:p><w:pPr><w:pageBreakBefore/><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="40"/></w:rPr><w:t>Un despertar distinto</w:t></w:r></w:p>'
+        f'{prose}'
+    )
+    book = convert.analyze(_make_docx(TMP / "salto-etiqueta.docx", body))
+    assert [convert._plain(book.blocks[k]) for k in book.candidates] == [
+        "Capítulo 1", "Capítulo 2", "Un despertar distinto",
+    ]
 

@@ -297,7 +297,7 @@ SEPARATOR_CHOICES = ["Según el estilo", "Icono del original", "Imagen del origi
                      "Espacio en blanco"]
 CHAPTER_NUMBER = re.compile(  # "Capítulo 3: Nombre" -> número y nombre, para el inicio de capítulo
     r"((?:cap[ií]tulo|chapter|pr[oó]logo|prologue|ep[ií]logo|epilogue|interludio|interlude|parte|part"
-    r"|historia (?:paralela|adicional|corta))(?: [\w.]+)?)\s*[:.\-–—]\s*(.+)", re.I)
+    r"|historia (?:paralela|adicional|corta))(?: [\w.]+|\d+(?:[.,]\d+)?\b)?)\s*[:.\-–—]\s*(.+)", re.I)
 
 
 def _chapter_heading(title):

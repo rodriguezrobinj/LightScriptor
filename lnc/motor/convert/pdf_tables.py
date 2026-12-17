@@ -1,6 +1,7 @@
 """Estructuras y detección geométrica de bordes y fondos de tablas en páginas PDF."""
 
 import collections
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 
 import pymupdf
@@ -107,25 +108,51 @@ def _tile_strokes(infos):
             for s in strips if max(s.width, s.height) > 3]
 
 
+def _grid_tracks(rows, columns):
+    """Barre las filas manteniendo un bit por columna activa, sin enumerar todos los cruces."""
+    xs = sorted({x for x, _, _ in columns})
+    rounded = [round(x) for x in xs]
+    positions = {x: i for i, x in enumerate(xs)}
+    starts = sorted((a - 3, positions[x]) for x, a, _ in columns)
+    ends = sorted((b + 3, positions[x]) for x, _, b in columns)
+    counts = [0] * len(xs)
+    active = start = end = 0
+    tracks = []
+    last, crossings = None, 0
+    for y, a, b in sorted(rows):
+        while start < len(starts) and starts[start][0] <= y:
+            i = starts[start][1]
+            counts[i] += 1
+            active |= 1 << i
+            start += 1
+        while end < len(ends) and ends[end][0] < y:
+            i = ends[end][1]
+            counts[i] -= 1
+            if not counts[i]:
+                active &= ~(1 << i)
+            end += 1
+        if last != round(y):
+            last, crossings = round(y), 0
+        if tracks and last <= tracks[-1] + 3:
+            continue
+        left, right = bisect_left(xs, a - 3), bisect_right(xs, b + 3)
+        crossings |= active & ((1 << right) - (1 << left))
+        if crossings:
+            # La doble línea de Witch 1 cuenta como un solo borde: exige otro a más de 3 pt de ambos extremos.
+            low = rounded[(crossings & -crossings).bit_length() - 1]
+            high = rounded[crossings.bit_length() - 1]
+            lo, hi = bisect_right(rounded, low + 3), bisect_left(rounded, high - 3)
+            if lo < hi and crossings & ((1 << hi) - (1 << lo)):
+                tracks.append(last)
+                if len(tracks) == 3:
+                    return True
+    return False
+
+
 def _has_grid(horizontal, vertical):
     # Tres ejes en cada sentido dejan sitio para 2 × 2. Las esquinas de un marco solo dan dos.
-    if len(horizontal) < 3 or len(vertical) < 3:
-        return False
-    by_y, by_x = collections.defaultdict(set), collections.defaultdict(set)
-    for y, x0, x1 in horizontal:
-        for x, y0, y1 in vertical:
-            if x0 - 3 <= x <= x1 + 3 and y0 - 3 <= y <= y1 + 3:
-                by_y[round(y)].add(round(x))
-                by_x[round(x)].add(round(y))
-    def three_tracks(positions):
-        if len(positions) < 3:
-            return False
-        low, high = min(positions), max(positions)
-        # La doble línea de Witch 1 sigue siendo un único borde al juntar trazos a 3 pt.
-        return any(low + 3 < p < high - 3 for p in positions)
-
-    return (three_tracks([y for y, xs in by_y.items() if three_tracks(xs)])
-            and three_tracks([x for x, ys in by_x.items() if three_tracks(ys)]))
+    return (len(horizontal) >= 3 and len(vertical) >= 3 and _grid_tracks(horizontal, vertical)
+            and _grid_tracks(vertical, horizontal))
 
 
 def _cell_grid_boxes(fills):
