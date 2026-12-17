@@ -147,7 +147,8 @@ class QualityMixin:
             if len(self.reports) >= 8:  # los últimos estados: basta para deshacer varias veces
                 del self.reports[next(iter(self.reports))]
             self.reports[key] = convert.quality_report(self.book, self.echoes_var.get(), self.glossary,
-                                                       self.lang_var.get().strip() or "es", key[-1])
+                                                       self.lang_var.get().strip() or "es", key[-1],
+                                                       chapters=key[2] if self.tree.get_children() else None)
         found = list(self.reports[key]) + self.toc_issues() + self.comment_issues() + self.grammar_issues()
         off, levels = set(self.settings.get("quality_off") or ()), self.settings.get("quality_levels") or {}
         # Opciones → Informe de calidad: los apagados no salen; los de otra gravedad cuentan como ella en la nota
@@ -230,14 +231,25 @@ class QualityMixin:
         if not toc:
             return []
         where = next((page for page, _, why in self.book.skipped if why == convert.TOC_SKIPPED), 0)
-        rows = [(i, self.tree.set(i, "inc"), convert._key(self.tree.set(i, "title"))) for i in self.tree.get_children()]
-        chapters = [(i, key) for i, kind, key in rows if kind == ON]
+        rows = [(i, self.tree.set(i, "inc"), self.tree.set(i, "title")) for i in self.tree.get_children()
+                if self.is_title(i)]
+        chapters = [(i, title) for i, kind, title in rows if kind == ON]
+        active, all_rows, printed = convert._TocIndex(), convert._TocIndex(), convert._TocIndex()
+        for i, kind, title in rows:
+            all_rows.add(convert._key(title), i, title)
+            if kind == ON:
+                active.add(convert._key(title), i, title)
+        for title, page in toc:
+            printed.add(convert._key(title), True, title)
+        for index in (active, all_rows):
+            index.ambiguous(convert._key(title) for title, _ in toc)
+        printed.ambiguous(convert._key(title) for _, title in chapters)
         issues = []
         for title, page in toc:
             key = convert._key(title)
-            if any(convert._toc_match(key, other) for _, other in chapters):
+            if active.find(key, title) is not None:
                 continue
-            row = next((i for i, kind, other in rows if convert._toc_match(key, other)), None)
+            row = all_rows.find(key, title)
             if row is not None:  # está en la lista, como subtítulo o quitado: casi seguro un error
                 solution = "Si es un capítulo, márcalo como capítulo en la lista (tecla C)."
                 block, page, level = int(row), self.book.blocks[int(row)].page, "Revisar"
@@ -249,10 +261,8 @@ class QualityMixin:
                                         f"El índice del PDF (página {where}) lo nombra, pero en la lista no es un capítulo.",
                                         solution, text=title))
         if len(toc) >= 3:  # con dos o menos títulos, el índice no es la lista entera
-            keys = [convert._key(title) for title, _ in toc]
-            for i, key in chapters:
-                if not any(convert._toc_match(key, other) for other in keys):
-                    title = self.tree.set(i, "title")
+            for i, title in chapters:
+                if not printed.find(convert._key(title), title):
                     issues.append(convert.Issue("toc-extra", int(i), self.book.blocks[int(i)].page, "Menor",
                                                 f"Capítulo que no está en el índice: «{title}»",
                                                 f"El índice del PDF (página {where}) no lo nombra.",
@@ -300,7 +310,8 @@ class QualityMixin:
     def report_key(self):
         """Lo que mira convert.quality_report del libro: si no cambia, el informe tampoco."""
         b = self.book
-        return (b.title, b.cover, tuple(b.candidates), tuple(tuple(s) for s in b.skipped),
+        heads = tuple(self.section_heads()) if self.tree.get_children() else tuple(b.candidates)
+        return (b.title, b.cover, heads, tuple(tuple(s) for s in b.skipped),
                 tuple((x.kind, x.page, x.html, x.image, x.keep, x.layout, x.align, x.opening) for x in b.blocks),
                 self.echoes_var.get(), tuple(self.glossary), self.lang_var.get().strip(),
                 # los títulos de la lista: a ellos llegan los enlaces «lnc:cap:» (renombrar uno los rompe)

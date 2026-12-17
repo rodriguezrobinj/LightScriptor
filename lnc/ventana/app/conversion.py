@@ -5,7 +5,7 @@ import html
 from lnc.motor import convert
 from lnc.ventana.rows import plan as _plan
 from pathlib import Path
-from .chapters import _block_title
+from .chapters import _block_title, _new_row_kinds
 from .constants import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, TOC_TITLES
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
 from .profiles import _threshold
@@ -174,7 +174,10 @@ def _prepare(pdf, options):
     state = _review_for(pdf, book)
     if state:
         _replay(book, state)
-        chapters, removed, breaks = _plan(book, state["rows"])
+        rows = dict(state["rows"])
+        for k, kind in _new_row_kinds(book, rows).items():
+            rows[str(k)] = [kind, _block_title(book.blocks[k])]
+        chapters, removed, breaks = _plan(book, dict(sorted(rows.items(), key=lambda row: int(row[0]))))
     else:
         state = {**options, **(EPUB_DEFAULTS if book.origin else {}), **_inherited(pdf, book.series)}
         state["author"] = book.author or state.get("author", "")

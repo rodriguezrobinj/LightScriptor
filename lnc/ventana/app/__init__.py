@@ -203,7 +203,7 @@ from .paths import (
 )
 from .preview import THUMBS_PER_TICK, THUMBS_TICK_S
 from .quality import _comment_block, _quality_summary, _word_count_fast
-from .review_migrate import build_anchors, migrate_by_anchors
+from .review_migrate import anchors_match, build_anchors, migrate_by_anchors
 from .profiles import PROFILES_FILE, _group, _learn, _read_profiles, _threshold
 from .review import (
     AUTOSAVE_MS,
@@ -211,6 +211,7 @@ from .review import (
     _fit_review,
     _grammar_path,
     _inherited,
+    _match_review,
     _migrate_dropped,
     _migrate_review,
     _read_review,

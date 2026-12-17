@@ -31,8 +31,9 @@ from .markup import (
     widths_option,
 )
 from .model import Block, Book, BookError, _series_volume
-from .pdf_layout import KEYWORDS
-from .sections import _credits
+from .pdf_headings import CHAPTER_LABEL, HEADING_DECOR, KEYWORDS, LABEL_DECOR, _key
+from .sections import SUBPART, _credits, is_subpart
+from .structure import FRONT_MATTER
 
 from .docx_styles import (
     A,
@@ -647,6 +648,7 @@ def read_docx(docx_path, progress=None):
         elements = _flatten_body(body)
         total = max(1, len(elements))
         blocks, heading_levels = [], {}  # block_index -> nivel (1..6)
+        has_explicit_headings = False
         page = 1
         after_break = True  # principio del documento
 
@@ -681,13 +683,16 @@ def read_docx(docx_path, progress=None):
             elif frag:
                 # Heurística de título si el autor no usó estilos Heading de Word
                 inferred = level
+                if level is not None:
+                    has_explicit_headings = True
                 visual_subtitle = False
                 if inferred is None and len(plain) <= 120 and not plain.endswith((".", ",", ";")):
                     runs = [styles.run_props(r.find(W + "rPr"), base_rpr) for r in el.findall(W + "r")
                             if any(t.text and t.text.strip() for t in r.findall(W + "t"))]
                     max_sz = max((r.get("size", body_size) for r in runs), default=body_size)
                     all_bold = bool(runs) and all(r.get("bold") for r in runs)
-                    kw = bool(KEYWORDS.match(plain))
+                    clean_plain = plain.strip(LABEL_DECOR + HEADING_DECOR).strip()
+                    kw = bool(KEYWORDS.match(clean_plain))
                     if kw and (max_sz >= body_size * 1.15 or all_bold or ppr.get("align") == "center" or after_break):
                         inferred = 1
                     elif max_sz >= body_size * 1.35 and (all_bold or ppr.get("align") == "center" or after_break):
@@ -741,11 +746,56 @@ def read_docx(docx_path, progress=None):
             blocks.pop(0)
             heading_levels = {k - 1: v for k, v in heading_levels.items() if k > 0}
 
+        # Sin estilos Heading explícitos: unir etiqueta de capítulo separada del nombre, dejar fuera
+        # preliminares antes del primer capítulo y rebajar apartados repetitivos («Parte 1», «Parte 2»).
+        if not has_explicit_headings:
+            j = 0
+            while j + 1 < len(blocks):
+                a, b = blocks[j], blocks[j + 1]
+                if (a.kind == "heading" and b.kind == "heading" and a.page == b.page
+                        and j in heading_levels and j + 1 in heading_levels):
+                    label = _plain(a).strip(LABEL_DECOR + HEADING_DECOR).rstrip(":").strip()
+                    name = _plain(b).strip()
+                    if (label and name and CHAPTER_LABEL.fullmatch(label) and not is_subpart(label)
+                            and not is_subpart(name) and not KEYWORDS.match(name.strip(LABEL_DECOR + HEADING_DECOR))):
+                        a.html = f"{html.escape(label, quote=False)}: {b.html}"
+                        a.tag = "h1"
+                        del blocks[j + 1]
+                        heading_levels = {
+                            (k - 1 if k > j + 1 else k): (1 if k == j else lvl)
+                            for k, lvl in heading_levels.items()
+                            if k != j + 1
+                        }
+                        continue
+                j += 1
+
         # Capítulos candidatos: los de nivel 1 (o el nivel más alto presente si no hay h1)
         candidates = [k for k, lvl in sorted(heading_levels.items()) if lvl == 1]
         if not candidates and heading_levels:
             top = min(heading_levels.values())
             candidates = [k for k, lvl in sorted(heading_levels.items()) if lvl == top]
+        if not has_explicit_headings and candidates:
+            first_kw = next(
+                (k for k in candidates
+                 if KEYWORDS.match(_plain(blocks[k]).strip(LABEL_DECOR + HEADING_DECOR).strip())),
+                None,
+            )
+            if first_kw is not None:
+                for k in list(candidates):
+                    if k < first_kw and FRONT_MATTER.match(_plain(blocks[k]).strip()):
+                        blocks[k].tag = "h2"
+                        candidates.remove(k)
+            # Que «Acto 1» se repita no convierte «Parte 1» y «Parte 2» en apartados.
+            families = collections.defaultdict(dict)
+            for k in candidates:
+                name = _plain(blocks[k]).strip()
+                if is_subpart(name):
+                    match = SUBPART.fullmatch(name)
+                    families[match[1].casefold() if match else ""][k] = _key(name)
+            demoted = {k for group in families.values() if len(set(group.values())) < len(group) for k in group}
+            for k in demoted:
+                blocks[k].tag = "h2"
+            candidates = [k for k in candidates if k not in demoted]
 
         # Metadatos desde core.xml, nombre de archivo y créditos preliminares
         meta_title = meta.get("title", "").strip()

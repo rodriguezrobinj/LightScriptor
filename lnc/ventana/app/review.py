@@ -17,10 +17,11 @@ from lnc.util.sidefiles import images as _images
 from lnc.ventana import versions
 from lnc.ventana.rows import ON
 from pathlib import Path
+from .chapters import _new_row_kinds
 from .constants import BLOCK_TOOLS, FONT_CHOICES, INHERITED, KIND_TAG, MORE_FIELDS
 from .paths import _font_file, _stored_image
 from .profiles import _learn
-from .review_migrate import build_anchors, migrate_by_anchors
+from .review_migrate import anchors_match, build_anchors, migrate_by_anchors
 
 
 def _swap_image(book, k, data):
@@ -168,16 +169,23 @@ def _migrate_dropped(state, book):
 def _review_for(pdf, book):
     """La revisión guardada de pdf para este análisis: la suya o, si cambió el análisis (página del grupo,
     títulos de solo ilustraciones o cambio general de bloques), trasladada. None si no hay o no encaja."""
-    state = _read_review(pdf, len(book.blocks))
-    if book.origin and state and not state.get("faithful"):  # de cuando un EPUB se leía como PDF: no casa
-        return None
-    if state:
-        return state
-    old = _read_review(pdf)
+    return _match_review(_read_review(pdf), book)
+
+
+def _match_review(old, book):
+    """Conserva la misma revisión si encaja y devuelve otra solo cuando hubo que trasladarla."""
     if not old or (book.origin and not old.get("faithful")):
         return None
-    migrated = (_migrate_review(old, book) if book.credit_pages else None) or _migrate_dropped(old, book)
-    return migrated or migrate_by_anchors(old, book)
+    try:
+        if old["blocks"] == len(book.blocks):
+            return old if anchors_match(old, book) else migrate_by_anchors(old, book)
+        # El recuento por sí solo puede coincidir por casualidad con el de un análisis histórico.
+        if old.get("anchors"):
+            return migrate_by_anchors(old, book)
+        migrated = (_migrate_review(old, book) if book.credit_pages else None) or _migrate_dropped(old, book)
+        return migrated or migrate_by_anchors(old, book)
+    except (ValueError, TypeError, KeyError, IndexError, OverflowError):
+        return None  # anclas dañadas o editadas a mano
 
 
 def _fit_review(pdf, book):
@@ -376,9 +384,11 @@ class ReviewMixin:
         """Cabecera de la columna ✓: capítulos revisados de los que hay («✓ 12/30»). De paso, las flechas de
         pertenencia de la columna Tipo y los avisos del índice impreso: tras cualquier cambio de tipo se pasa por aquí."""
         self.link_rows()
-        if self.book and self.book.toc:
-            self.update_quality()
         chapters = [i for i in self.tree.get_children() if self.tree.set(i, "inc") == ON]
+        active = tuple((i, self.tree.set(i, "title")) for i in chapters)
+        if self.book and (self.book.toc or active != getattr(self, "_quality_chapters", None)):
+            self._quality_chapters = active
+            self.update_quality()
         done = sum(bool(self.tree.set(i, "ok")) for i in chapters)
         column = self.tree.columns.index("ok")
         self.tree.headerItem().setText(column, f"✓ {done}/{len(chapters)}" if chapters else "✓")
@@ -539,8 +549,9 @@ class ReviewMixin:
         sitio: la ventana lo dice)."""
         moved, from_disk = False, state is None
         if state is None:
-            state = _review_for(self.pdf, self.book) if self.pdf else None
-            moved = bool(state) and state["blocks"] != (_read_review(self.pdf) or {}).get("blocks")
+            saved = _read_review(self.pdf) if self.pdf else None
+            state = _match_review(saved, self.book)
+            moved = bool(state) and state is not saved
         if not state:
             return False
         if moved:  # revisión del análisis de antes, trasladada: la original queda en .bak y se guarda la de ahora
@@ -561,7 +572,7 @@ class ReviewMixin:
                 data = review.read_bytes()
                 if not any(old.read_bytes() == data for old in review.parent.glob(glob.escape(review.name) + "*.bak")):
                     shutil.copy2(review, sidefiles.backup(review))
-        self.fill_tree({})
+        self.fill_tree({}, defaults=_new_row_kinds(self.book, state["rows"]))
         for item, row in state["rows"].items():
             if not isinstance(row, list) or len(row) < 2:  # una fila rota (a mano, otra versión) no impide abrir
                 continue
@@ -622,18 +633,23 @@ class ReviewMixin:
             return False
         return True
 
-    def restorable(self, state):
-        """Una versión vale para este libro si es del mismo análisis: mismos bloques y el mismo PDF (_same_pdf: la
-        fecha no: OneDrive la cambia al sincronizar)."""
+    def _matched_version(self, state):
+        """El recuento puede coincidir aunque el análisis haya desplazado una corrección."""
         try:
-            return (state.get("blocks") == self.analyzed and isinstance(state.get("rows"), dict)
-                    and _same_pdf(state["pdf"], self.pdf))
+            if (state.get("blocks") == self.analyzed and isinstance(state.get("rows"), dict)
+                    and _same_pdf(state["pdf"], self.pdf)):
+                book = dataclasses.replace(self.book, blocks=list(self.pristine[0]), candidates=list(self.pristine[1]))
+                return _match_review(state, book)
         except (OSError, KeyError, TypeError, IndexError):
-            return False
+            return None
+
+    def restorable(self, state):
+        return self._matched_version(state) is not None
 
     def version_blocks(self, state):
         """Bloques del libro con las ediciones de una versión, sobre el análisis; None si es de otro análisis."""
-        if not self.restorable(state):
+        state = self._matched_version(state)
+        if state is None:
             return None
         book = dataclasses.replace(self.book, blocks=list(self.pristine[0]), candidates=list(self.pristine[1]))
         _replay(book, state)
@@ -654,7 +670,8 @@ class ReviewMixin:
         except (OSError, IndexError) as e:
             messagebox.showerror("Versiones", f"No se pudo leer la versión: {getattr(e, 'strerror', None) or e}")
             return False
-        if not self.restorable(version["state"]):
+        state = self._matched_version(version["state"])
+        if state is None:
             messagebox.showerror("Versiones", "Esta versión es de otro análisis del PDF (cambió el PDF o la forma de "
                                               "leerlo): no se puede restaurar, solo comparar.")
             return False
@@ -666,7 +683,7 @@ class ReviewMixin:
             self.pristine[2]
         self.cover_choice = None  # la versión pone la suya, si eligió otra
         self.cover_label.setText(f"Portada: la del {self.source_kind()}")
-        self.load_review(version["state"])
+        self.load_review(state)
         self.history = []  # Ctrl+Z volvería a bloques que ya no están; lo de antes quedó como versión
         self.update_header()
         self.update_cover()

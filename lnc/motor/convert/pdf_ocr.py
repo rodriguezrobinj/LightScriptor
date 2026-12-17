@@ -1,10 +1,15 @@
 """Reconocimiento y reconstrucción de títulos dibujados en el PDF."""
 
 import collections
+import contextlib
 import difflib
 import functools
 import io
+import os
+from pathlib import Path
 import re
+import sys
+import threading
 import unicodedata
 
 import pymupdf
@@ -14,7 +19,9 @@ from lnc import ROOT
 
 from .fonts import FONT_DIR
 from .images import _rgb
-from .pdf_layout import CHAPTER_LABEL, KEYWORDS
+from .language import _EN_COMPOUND_TOKEN
+from .pdf_headings import CHAPTER_LABEL, KEYWORDS
+from .pdf_pictures import _ReadingSpace
 from .typography import LABEL_START, _label_accent
 
 
@@ -24,10 +31,75 @@ OCR_BORDER = 20  # píxeles de blanco alrededor: pegado al borde, Tesseract leí
 OCR_SHADOW = 0.05  # gris oscuro por píxel de color: Mitsuha 4 a 6, 0,18 o más; Farming Life 2 y Oukoku, 0
 
 
+def has_ocr_data():
+    """Comprueba que existe spa.traineddata en OCR_DIR antes de invocar Tesseract (evita ruido en stderr)."""
+    return (Path(OCR_DIR) / "spa.traineddata").is_file()
+
+
+_STDERR_LOCK = threading.Lock()
+_INVALID_WIN_HANDLES = {-1, -2, (1 << 64) - 1, (1 << 64) - 2, (1 << 32) - 1, (1 << 32) - 2}
+
+
+def _can_silence_fd2():
+    """Solo se redirige el descriptor 2 si corresponde a un sys.stderr real, abierto y con handle válido."""
+    if sys.stderr is None:
+        return False
+    try:
+        if sys.stderr.fileno() != 2:
+            return False
+    except (OSError, ValueError, AttributeError):
+        return False
+    if os.name == "nt":
+        import msvcrt
+        try:
+            if msvcrt.get_osfhandle(2) in _INVALID_WIN_HANDLES:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+@contextlib.contextmanager
+def _quiet_c_stderr():
+    """Calla el stderr de C (descriptor 2) mientras dura el bloque; sin stderr real (el .exe sin consola), nada."""
+    with _STDERR_LOCK:
+        if not _can_silence_fd2():
+            yield
+            return
+        try:
+            saved = os.dup(2)
+        except OSError:
+            yield
+            return
+        try:
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                sys.stderr.flush()  # lo que Python ya escribió no se pierde
+            with open(os.devnull, "wb") as null:
+                os.dup2(null.fileno(), 2)
+                try:
+                    yield
+                finally:
+                    os.dup2(saved, 2)
+        finally:
+            os.close(saved)
+
+
+@contextlib.contextmanager
+def ocr_scan(pix):
+    """PDF de una página con el texto que Tesseract lee en pix. Su segmentador escribe en el stderr de C avisos que no
+    son errores («Image too small to scale!!», «Line cannot be recognized!!», 10 por muestra de 23 libros)."""
+    with _quiet_c_stderr():
+        data = pix.pdfocr_tobytes(language="spa", tessdata=str(OCR_DIR))
+    with pymupdf.open("pdf", data) as scan:
+        yield scan
+
+
 def _ocr(page, clip):
     """Texto de una zona de la página con el Tesseract que trae MuPDF, o "" si no se puede leer."""
+    if not has_ocr_data():
+        return ""
     try:
-        pix = page.get_pixmap(dpi=300, clip=clip, alpha=False)
+        pix = _ReadingSpace(page).pixmap(clip, 300)
         # Mitsuha 4 a 6: letras doradas con sombra gris se leían «fircipreste», «Vegenerada». Con sombra, solo lo
         # de color, en negro sobre blanco. Sin sombra se lee tal cual: así, Farming Life 2 perdía espacios
         _, sat, value = Image.frombytes("RGB", (pix.width, pix.height), pix.samples).convert("HSV").split()
@@ -38,7 +110,7 @@ def _ocr(page, clip):
             mask = ImageOps.expand(ImageChops.invert(color), border=OCR_BORDER, fill=255)
             pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.Pixmap(pymupdf.csGRAY, mask.width, mask.height, mask.tobytes(),
                                                                False))  # en gris, el OCR de MuPDF no lee nada
-        with pymupdf.open("pdf", pix.pdfocr_tobytes(language="spa", tessdata=str(OCR_DIR))) as scan:
+        with ocr_scan(pix) as scan:
             return " ".join(scan[0].get_text().split())
     except Exception:  # sin modelo o sin OCR en este MuPDF: el título se queda sin leer, como antes
         return ""
@@ -47,7 +119,9 @@ def _ocr(page, clip):
 def _title_words(pix):
     """Líneas de palabras que el OCR lee en el dibujo de un título: [(caja en píxeles, texto)] por línea. Solo
     las seguidas desde la izquierda: el muñeco de al lado (Witch 1) se leía «5», «EE»."""
-    with pymupdf.open("pdf", pix.pdfocr_tobytes(language="spa", tessdata=str(OCR_DIR))) as scan:
+    if not has_ocr_data():
+        return []
+    with ocr_scan(pix) as scan:
         scale = pix.width / scan[0].rect.width
         words = [(pymupdf.Rect(w[:4]) * scale, w[4]) for w in scan[0].get_text("words")]
     if not words:
@@ -82,6 +156,8 @@ def title_picture(image, title):
     el mismo dibujo con el texto del OCR tapado con el fondo y title escrito en su sitio, la etiqueta
     («Capítulo 1») en negrita. Sin texto que leer, el dibujo tal cual."""
     from PIL import ImageDraw, ImageFont
+    if not title.strip():
+        return image
     try:
         pix = _rgb(pymupdf.Pixmap(image))
         lines = _title_words(pix)
@@ -154,7 +230,7 @@ def _image_lines(page, rows, infos, body):
     trozos de una franja sobre el texto, sin texto ni marcador): la línea de imágenes de alto de un renglón
     grande, ancha, centrada y por encima del texto; o a media página pegada al margen izquierdo del texto, como
     un párrafo más (Farming Life 2). No ilustraciones ni adornos, que van centrados."""
-    width = page.rect.width
+    width = _ReadingSpace(page).rect.width
     text = [r for r in rows if abs(r.size - body) < 0.5]
     if not text:
         return []
@@ -192,8 +268,11 @@ def _image_title(page, box):
 CARD_DPI = 100  # la búsqueda de recuadros: a 50 se perdían las etiquetas pequeñas («CAPÍTULO 1»)
 CARD_STEP = 24  # grises del mismo escalón: un recuadro liso (con el ruido del JPEG) es una racha de un solo escalón
 # Sobre el texto sin tildes: el OCR lee «PROLOGÓ», «CAPÍTULO1»
-CARD_LABEL = re.compile(r"(capitulo|chapter|prologo|prologue|epilogo|epilogue|interludio|interlude|parte|part)"
-                        r"(?![^\W\d])(?:\s*(\w+))?", re.I)
+CARD_LABEL = re.compile(
+    r"(capitulo|chapter|prologo|prologue|epilogo|epilogue|interludio|interlude|parte|part)"
+    rf"(?:\b|(?=\d+\b))(?:\s*({_EN_COMPOUND_TOKEN}|\d+[.,]\d+\b|\w+))?",
+    re.I,
+)
 
 
 CARD_INK = 60  # de 255: lo que se aparta tanto del gris del recuadro es letra; el ruido del JPEG, no
@@ -201,12 +280,16 @@ CARD_MANY = re.compile(r"capitulo|chapter|prologo|prologue|epilogo|epilogue|inte
 CARD_WORDS = {"final", "extra", "especial"}  # en lugar del número: «CAPÍTULO FINAL»
 
 
-def _card_boxes(page):
+def _card_boxes(page, preview_cache=None):
     """Recuadros lisos de una ilustración, de alto de una etiqueta, con letra dentro: [(caja en puntos, gris)] de
     arriba abajo. Las rachas de un mismo gris se buscan con una expresión regular sobre los bytes (rápido), con los
     escalones de gris dos veces, desplazados medio escalón: un gris en el borde de uno partía el recuadro."""
-    pix = page.get_pixmap(dpi=CARD_DPI, colorspace=pymupdf.csGRAY)
+    space = _ReadingSpace(page)
+    pix = space.pixmap(space.rect, CARD_DPI, colorspace=pymupdf.csGRAY)
     w, h = pix.width, pix.height
+    # Mismo espacio de lectura (_ReadingSpace) que borderless_card_title para reutilizar la vista previa también con giro.
+    if preview_cache is not None:
+        preview_cache["card_preview"] = page.number, Image.frombytes("L", (w, h), pix.samples)
     run = re.compile(rb"(.)\1{%d,}" % int(0.08 * w), re.S)
     near = max(2, round(0.005 * w))
     found = []
@@ -248,9 +331,12 @@ def _card_boxes(page):
 def _card_texts(page, boxes):
     """Texto de cada recuadro, con un solo OCR: cada uno en negro sobre blanco, uno debajo de otro. [(caja, gris,
     texto)]"""
+    if not boxes or not has_ocr_data():
+        return []
     crops = []
+    space = _ReadingSpace(page)
     for box, paper in boxes:
-        pix = page.get_pixmap(dpi=300, clip=box, colorspace=pymupdf.csGRAY)
+        pix = space.pixmap(box, 300, colorspace=pymupdf.csGRAY)
         crop = Image.frombytes("L", (pix.width, pix.height), pix.samples)
         letters = crop.point(lambda v: 0 if abs(v - paper) > CARD_INK else 255)  # letra negra sobre blanco
         crops.append(ImageOps.expand(letters, border=OCR_BORDER, fill=255))
@@ -262,24 +348,20 @@ def _card_texts(page, boxes):
     rgb = sheet.convert("RGB")
     pix = pymupdf.Pixmap(pymupdf.csRGB, rgb.width, rgb.height, rgb.tobytes(), False)  # en gris, MuPDF no lee nada
     texts = [[] for _ in crops]
-    with pymupdf.open("pdf", pix.pdfocr_tobytes(language="spa", tessdata=str(OCR_DIR))) as scan:
+    with ocr_scan(pix) as scan:
+        if scan[0].rect.width <= 0:
+            return []
         scale = pix.width / scan[0].rect.width
         for word in scan[0].get_text("words", sort=True):
             middle = (word[1] + word[3]) / 2 * scale
-            texts[max(k for k, top in enumerate(tops) if top <= middle)].append(word[4])
+            texts[max((k for k, top in enumerate(tops) if top <= middle), default=0)].append(word[4])
     return [(box, paper, " ".join(words)) for (box, paper), words in zip(boxes, texts)]
 
 
-def card_title(page):
-    """Farming Life 1: título de capítulo que solo está en su portadilla, una ilustración a página completa con
-    «CAPÍTULO 1» y el nombre en recuadros lisos. «Capítulo 1: El comienzo…», o "" si no hay etiqueta de
-    capítulo (un cartel de un mapa no lo es)."""
-    from .language import LABEL_FIX, NUMBER_WORDS, _fold, _roman, numbered
-    try:
-        boxes = _card_boxes(page)
-        labels = _card_texts(page, boxes) if boxes else []
-    except Exception:  # sin modelo o sin OCR en este MuPDF: la ilustración se queda como estaba
-        return ""
+def _parse_card_labels(labels, page_width):
+    """Analiza [(caja, gris o None, texto)] leídos por OCR de una portadilla y devuelve «Capítulo N: Nombre»,
+    o "" si no hay etiqueta de capítulo o si parece un índice ilustrado con varios capítulos."""
+    from .language import EN_NUMBER_WORDS, LABEL_FIX, NUMBER_WORDS, _fold, _roman, numbered
     # Un índice ilustrado nombra varios capítulos (Easygoing 1, Megami 1: «CHAPTER 3», «Epílogo», «…tulo 7»)
     bare = lambda text: "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
     if len(CARD_MANY.findall(bare(" ".join(text for *_, text in labels)))) > 1:
@@ -290,27 +372,48 @@ def card_title(page):
         if not m:
             continue
         number = m[2] or ""
-        # «CAPÍTULO DOS», «CAPÍTULO FINAL»; en «PRÓLOGO LA LLEGADA» lo de detrás ya es el nombre
-        if not (number.isdigit() or _fold(number) in NUMBER_WORDS or _roman(number) or _fold(number) in CARD_WORDS):
+        en_num = re.sub(r"[\s-]+", "-", bare(number).lower())
+        # «CAPÍTULO DOS», «CHAPTER THREE», «CAPÍTULO FINAL»; en «PRÓLOGO LA LLEGADA» lo de detrás ya es el nombre
+        if not (re.fullmatch(r"\d+(?:[.,]\d+)?", number) or _fold(number) in NUMBER_WORDS or en_num in EN_NUMBER_WORDS
+                or _roman(number) or _fold(number) in CARD_WORDS):
             number = ""
         name = re.sub(r"^\W+|[\s\-–—:.|]+$", "", text[m.end(1) + (m.end() - m.end(1) if number else 0):])
         last = box
         for other, gray, more in labels[k + 1:] if not name else ():  # el nombre: los recuadros de debajo, seguidos
             more = re.sub(r"^\W+|\W+$", "", more)
-            if abs(other.x0 - box.x0) >= 0.05 * page.rect.width:  # otro recuadro del dibujo, al lado
-                continue
-            if (not 0 <= other.y0 - last.y1 < last.height or abs(gray - paper) > CARD_STEP or not more
-                    or CARD_LABEL.match(_fold(more))):
+            if paper is not None and gray is not None:
+                if abs(other.x0 - box.x0) >= 0.05 * page_width:  # otro recuadro del dibujo, al lado
+                    continue
+                if (not 0 <= other.y0 - last.y1 < last.height or abs(gray - paper) > CARD_STEP or not more
+                        or CARD_LABEL.match(_fold(more))):
+                    break
+            elif (not -0.2 * last.height <= other.y0 - last.y1 < 2.2 * max(last.height, other.height)
+                  or not more or CARD_LABEL.match(_fold(more))):
                 break
             name, last = f"{name} {more}".strip(), other
-        label = numbered(f"{LABEL_FIX.get(m[1].lower(), m[1].capitalize())} {number.lower()}".strip())
+        shown_num = number if _roman(number) else number.lower()
+        label = numbered(f"{LABEL_FIX.get(m[1].lower(), m[1].capitalize())} {shown_num}".strip())
         if sum(c.isupper() for c in name) > 0.7 * sum(c.isalpha() for c in name):  # «ALBOROTO EN El EXTERIOR»
             name = name[:1] + name[1:].lower()
         return f"{label}: {name}" if name else label
     return ""
 
 
-OCR_NUMBER = re.compile(r"(cap[ií]tulo\s+)(\d+)(\)?)", re.I)
+def card_title(page, preview_cache=None):
+    """Farming Life 1: título de capítulo que solo está en su portadilla, una ilustración a página completa con
+    «CAPÍTULO 1» y el nombre en recuadros lisos. «Capítulo 1: El comienzo…», o "" si no hay etiqueta de
+    capítulo (un cartel de un mapa no lo es)."""
+    if not has_ocr_data():
+        return ""
+    try:
+        boxes = _card_boxes(page, preview_cache)
+        labels = _card_texts(page, boxes) if boxes else []
+    except Exception:  # sin modelo o sin OCR en este MuPDF: la ilustración se queda como estaba
+        return ""
+    return _parse_card_labels(labels, _ReadingSpace(page).rect.width)
+
+
+OCR_NUMBER = re.compile(r"(cap[ií]tulo\s*)(\d+)\b(\)?)", re.I)
 
 
 def _renumber(titles):
@@ -342,11 +445,13 @@ def ocr_document(doc, progress=None):
     tamaño que el original: así el análisis y el panel «Original» casan. En las páginas de texto se quita la
     imagen y queda el texto; las de poca letra (portada, ilustraciones) conservan la imagen. Los bytes del PDF,
     o None si no se pudo leer nada."""
+    if not has_ocr_data():
+        return None
     out, letters = pymupdf.open(), 0
     try:
         for i, page in enumerate(doc):
             pix = page.get_pixmap(dpi=SCAN_DPI, alpha=False)
-            with pymupdf.open("pdf", pix.pdfocr_tobytes(language="spa", tessdata=str(OCR_DIR))) as scan:
+            with ocr_scan(pix) as scan:
                 out.insert_pdf(scan)
             new = out[-1]
             count = sum(c.isalpha() for c in new.get_text())

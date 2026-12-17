@@ -17,6 +17,10 @@ from tests import REPO_ROOT
 MODULES = [
     "test_architecture",
     "test_pdf_structure",
+    "test_pdf_structure_engine",
+    "test_pdf_title_art",
+    "test_pdf_structure_stress",
+    "test_pdf_structure_megavolume",
     "test_pdf_images",
     "test_pdf_styles",
     "test_epub_output",

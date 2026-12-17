@@ -550,7 +550,7 @@ class SideSourceMixin:
 
 def _real_lines(page):
     """[(caja de MuPDF, caja real)] de cada línea con texto. La real sale de la línea base y el tamaño de letra, como
-    pdf_layout._rect, si la fuente estira su caja (Cambria, Farming Life 1, pág. 32: abarca tres líneas)."""
+    pdf_headings._rect, si la fuente estira su caja (Cambria, Farming Life 1, pág. 32: abarca tres líneas)."""
     out = []
     for b in page.get_text("dict")["blocks"]:
         for line in b.get("lines", ()):

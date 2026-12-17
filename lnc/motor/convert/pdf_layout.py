@@ -1,33 +1,30 @@
-"""Geometría del PDF y extracción de filas, notas, glifos e ilustraciones."""
+"""Geometría del PDF y extracción de filas, columnas, notas, marcos y tablas."""
 
-import base64
 import collections
-import functools
 import html
-import os
 import re
-from dataclasses import dataclass, replace
-from pathlib import Path
+from dataclasses import replace
 
 import pymupdf
 
-from .images import _jpeg, _rgb
 from .language import HONORIFICS, SOFT_HYPHEN
-from .markup import BAD_XML, BORDER_PRESETS, TABLE_NEW, TAGS, _letters, table_align
+from .markup import BAD_XML, BORDER_PRESETS, TAGS, _letters
 from .markup_tables import align_options, rowspans_options, spans_options
-from .model import Block, Row
-from .sections import SUBPART
+from .model import Row
+from .pdf_glyphs import _inline_glyphs
+from .pdf_headings import _initial, _is_toc, _rect
+from .pdf_tables import (
+    _Table,
+    _TableRow,
+    _cell_background,
+    _cell_grid_boxes,
+    _grid_edges,
+    _has_grid,
+    _table_borders,
+    _table_header,
+    _tile_strokes,
+)
 
-
-BAND = 0.12     # franja superior/inferior (fracción de la altura) donde viven encabezados y pies
-REPEAT = 0.30   # fracción de páginas en que una línea debe repetirse para ser encabezado o pie
-KEYWORDS = re.compile(
-    r"(cap[ií]tulo|pr[oó]logo|ep[ií]logo|interludio|historia paralela|palabras (?:de cierre|del autor)"
-    r"|extra|parte|chapter|prologue|epilogue|afterword|interlude)\b", re.I)
-TOC_TITLE = re.compile(r"(contenidos?|[ií]ndice|tabla de contenidos?|contents|table of contents):?", re.I)
-# "..... 12", "---- Pág. 54", "..... - 20 -" (Mitsuha 7 y 11, Bell T), ". . . . 219" (el «Contenido» de write_pdf, Maryoku 1 A5)
-DOT_LEADER = re.compile(r"(?:[.\-_·…]{4,}|…{2,}|(?:\. ){3,}\.?)\s*(?:p[áa]g\.?\s*)?(?:[-–—]\s*)?(\d+)\s*[-–—|]?$",
-                        re.I)
 
 # Fuente Symbol sin tabla Unicode: PyMuPDF da el código de la fuente (Mitsuha 6 [Bell T]: 0xAA es ♠, sale «ª»)
 SYMBOL_FONT = str.maketrans({"\xa7": "♣", "\xa8": "♦", "\xa9": "♥", "\xaa": "♠", "\xb7": "•", "\xe0": "◊",
@@ -207,14 +204,6 @@ def _row(spans, ink=None, light=False):
                spans[0]["bbox"][0], spans[-1]["bbox"][2], spans[0]["origin"][1],
                round(main["size"], 1), all(_bold(s) for s in spans), lead=lead, italic=bool(raw) and italic,
                typeface=(main["font"], main.get("color", 0), main["flags"] & 18))
-
-
-CAP_DECOR = ' \t«»“”‘’"\'「」—–-'
-
-
-def _initial(text):
-    letters = text.strip(CAP_DECOR)
-    return 1 <= len(letters) <= 2 and letters.isalpha()
 
 
 def _beside_initial(cap_right, left, size):
@@ -465,209 +454,45 @@ def _attach_notes(blocks, notes):
     return ""
 
 
-def _norm(text):
-    return re.sub(r"\d+", "#", " ".join(text.lower().split()))
+def _stroke_groups(pieces):
+    # Dos tiras no vacías en una celda de 3 pt ya se tocan con la tolerancia del marco.
+    # Basta con unir una por celda, incluso si hay cientos de trazos superpuestos.
+    cells = collections.defaultdict(list)
+    parents = list(range(len(pieces)))
 
+    def root(i):
+        while parents[i] != i:
+            parents[i] = parents[parents[i]]
+            i = parents[i]
+        return i
 
+    # Acota el número de celdas aun si un trazo continúa muy lejos del CropBox.
+    step = max(3, max((max(p.width, p.height) for p in pieces), default=0) / 512)
 
-def _strip_margins(pages, heights):
-    """Quita encabezados y pies: líneas de las franjas que se repiten en muchas páginas."""
-    def in_band(r, h):
-        return r.y < h * BAND or r.y > h * (1 - BAND)
+    def tiles(r, pad=0):
+        ys = range(int((r.y0 - pad) // step), int((r.y1 + pad) // step) + 1)
+        for x in range(int((r.x0 - pad) // step), int((r.x1 + pad) // step) + 1):
+            for y in ys:
+                yield x, y
 
-    def loose(text):  # "Einherjar Project Prólogo | 11" y "… Capítulo 3 | 25" -> "einherjar project"
-        return " ".join(re.sub(r"[\W\d_]+", " ", KEYWORDS.sub(" ", _norm(text).replace("#", " "))).split())
-
-    counts, loose_counts = collections.Counter(), collections.Counter()
-    sizes = collections.defaultdict(collections.Counter)  # texto -> tamaños con que sale en las franjas
-    numbers = collections.Counter()  # franja (True: la de arriba) -> páginas con un número suelto en ella
-    for rows, h in zip(pages, heights):
-        band = [r for r in rows if in_band(r, h)]
-        counts.update({_norm(r.text) for r in band})
-        numbers.update({r.y < h / 2 for r in band if _norm(r.text) == "#"})
-        loose_counts.update({loose(r.text) for r in band})
-        for r in band:
-            sizes[_norm(r.text)][round(r.size)] += 1
-    least = max(2, REPEAT * len(pages))
-    repeated = {k for k, n in counts.items() if n >= least}
-
-    def big(r):
-        # El título del capítulo en la franja, mucho mayor que el encabezado pequeño que repite su texto
-        # (no un tamaño algo distinto: Mitsuha 6 numera algunas páginas en otra letra)
-        return r.size >= 1.3 * sizes[_norm(r.text)].most_common(1)[0][0]
-    # Encabezados que cambian con el capítulo: la variante del prólogo o de las palabras del autor
-    # ("Einherjar Project Palabras del autor | 230") sale en pocas páginas, pero empieza igual.
-    loose_repeated = tuple(k for k, n in loose_counts.items() if n >= least and len(k) >= 6)
-
-    def page_number(r, h):
-        # Oukoku 1, págs. 26 y 146: el apartado «3» cae arriba, en la franja, y la página se numera abajo
-        top = r.y < h / 2
-        return _norm(r.text) == "#" and not (numbers[top] < least <= numbers[not top])
-
-    def margin(r, h):
-        if not in_band(r, h):
-            return False
-        # La clave suelta solo para líneas con número de página que no abren con "Capítulo…": un título
-        # de capítulo en la franja superior también se queda en pocas palabras repetidas
-        footer = re.search(r"\d", r.text) and not KEYWORDS.match(r.text.strip(LABEL_DECOR))
-        return (page_number(r, h) or (_norm(r.text) in repeated - {"#"} and not big(r))
-                or bool(footer and loose_repeated and loose(r.text).startswith(loose_repeated)))
-
-    return [[r for r in rows if not margin(r, h)] for rows, h in zip(pages, heights)]
-
-
-def _is_heading(r, body):
-    if len(r.text) > 120:
-        return False
-    return r.size >= body * 1.3 or (r.bold and (r.size >= body * 1.1 or bool(KEYWORDS.match(r.text))))
-
-
-# Mitsuha 7, pág. 54: «¡BOOOOOOM!» en negrita entre dos párrafos.
-SHOUT = re.compile(r'^["“«—¡¿!?]*[^\W\d_]*([^\W\d_])\1{2,}[^\W\d_]*[!?…]+["”»]*$', re.I)
-
-
-LABEL_DECOR = "»«-–—|·*~ "  # adornos alrededor de una etiqueta de capítulo: "» Capítulo 1 «", "«Prólogo»"
-HEADING_DECOR = "◆◇♦■□●○◈❖✦✧★☆ "  # símbolos que adornan un título por delante o detrás: «◆Prólogo»
-CHAPTER_LABEL = re.compile(
-    r"(?:cap[ií]tulo|chapter|pr[oó]logo|prologue|ep[ií]logo|epilogue|interludio|interlude|anexo|parte|part"
-    r"|volumen|historia\b[^:]*)(?: [\w.]+)?", re.I)
-
-
-def _label(row):
-    """Texto de una etiqueta de capítulo sola ("» Capítulo 1 «", "«Prólogo»", "CAPITULO UNO:"), sin
-    adornos; None si la línea es otra cosa."""
-    text, raw = row.text.strip(LABEL_DECOR).rstrip(":.").strip(), row.text.strip()
-    # Con adorno a los dos lados: «Shadow»» es el final de un título partido («… «Absolute» + «Shadow»», Strange
-    # Grief 2), no una etiqueta; quitarle el » lo dejaba sin cerrar
-    marked = raw.endswith((":", ".")) or (raw[:1] in LABEL_DECOR and raw[-1:] in LABEL_DECOR)  # «Bonus Story:»
-    if text and (CHAPTER_LABEL.fullmatch(text) or (marked and text != raw and len(text) <= 40)):
-        return text
-    return None
-
-
-def _join_labels(rows):
-    """Algunos PDF ponen la etiqueta del capítulo en una línea y el nombre debajo, en negrita y a
-    veces más pequeño que un título: se unen en un solo título "Capítulo 1: Nombre"."""
-    joined, i = [], 0
-    while i < len(rows):
-        row = rows[i]
-        label = _label(row)
-        # Sin ser título, solo si encima de un título: el número de capítulo pequeño y sin negrita de un EPUB
-        if not row.heading and not (label and CHAPTER_LABEL.fullmatch(label) and i + 1 < len(rows)
-                                    and rows[i + 1].heading):
-            label = None
-        if label is None:
-            joined.append(row)
-            i += 1
-            continue
-        names, j = [], i + 1
-        while j < len(rows) and len(names) < 3:
-            nxt, last = rows[j], (names[-1] if names else row)
-            # Un marcador abre un título nuevo, salvo en la primera línea bajo la etiqueta: hay PDF que
-            # marcan "Capitulo 1" y, en el nivel 2, su nombre (Re Zero 3). "Parte 1" no es un nombre.
-            # El hueco se mide con la letra mayor: entre líneas base crece con la de abajo (Making Magic: «Chapter 3»
-            # en 11 pt y el nombre en 16,5, 27 pt más abajo)
-            if (len(nxt.text) > 120 or _initial(nxt.text) or not (nxt.bold or nxt.heading) or (nxt.starts and names)
-                    or nxt.subtitle or SHOUT.fullmatch(nxt.text)
-                    or SUBPART.fullmatch(nxt.text.strip())
-                    or nxt.y - last.y >= 2.2 * max(last.size, nxt.size)
-                    or (names and abs(nxt.size - names[0].size) >= 0.5)):
-                break
-            names.append(nxt)
-            j += 1
-        text = f"{label}: {' '.join(n.text for n in names)}" if names else label
-        group = [row] + names
-        joined.append(replace(row, text=text, html=html.escape(text), heading=True, box=_rect(group),
-                              x0=min(r.x0 for r in group), x1=max(r.x1 for r in group)))
-        i = j
-    return joined
-
-
-def _is_toc(rows):
-    """Página de índice del PDF: título "Contenido" en sus primeras líneas (puede haber créditos
-    encima) o al menos tres líneas con puntos o guiones hasta el número de página."""
-    return (any(TOC_TITLE.fullmatch(r.text) for r in rows[:3])
-            or sum(bool(DOT_LEADER.search(r.text)) for r in rows) >= 3)
-
-
-def _toc_entries(rows):
-    """Títulos de una página de índice: [(título, página o None)]. Un título largo sigue en la línea de abajo
-    hasta la que acaba en puntos y número; una línea que empieza por palabra clave («Capítulo 11») abre otro
-    aunque el de antes acabe en un número sin puntos («… mundo . 36»). Sin puntos en la página, sin páginas."""
-    start = next((n + 1 for n, r in enumerate(rows[:3]) if TOC_TITLE.fullmatch(r.text.strip())), 0)  # tras «Contenido»
-    leaders = any(DOT_LEADER.search(r.text) for r in rows)
-    entries, text = [], ""
-
-    def flush():
-        m = re.search(r"[\s.…·]+(\d+)$", text) if leaders else None
-        entries.append(((text[:m.start()] if m else text).strip(LABEL_DECOR), int(m[1]) if m else None))
-
-    for r in rows[start:]:
-        line = r.text.strip(LABEL_DECOR)  # "| Prólogo | ...... 15"
-        if text and KEYWORDS.match(line):
-            flush()
-            text = ""
-        text = f"{text} {line}".strip()
-        m = DOT_LEADER.search(text)
-        if m:
-            entries.append((text[:m.start()].strip(LABEL_DECOR), int(m[1])))
-            text = ""
-    if text:
-        flush()
-    return [(title, page) for title, page in entries if title]
-
-
-TOC_LABEL = re.compile(r"(cap[ií]tulo|chapter|pr[oó]logo|prologue|ep[ií]logo|epilogue|interludio|interlude)\d*")
-
-
-def _toc_match(a, b):
-    """Dos títulos son el mismo (claves de _key): iguales; uno empieza como el otro (el índice dice solo
-    «Capítulo 1», o la página corta el título), sin confundir «Capítulo 1» con «Capítulo 10»; o la misma
-    etiqueta («Capítulo 4: Thousand Tricks» y «Capítulo 4: Mil trucos», traducidos distinto)."""
-    short, long_ = sorted((a, b), key=len)
-    if len(short) < 4:
-        return short == long_ and bool(short)
-    if long_.startswith(short) and (len(short) >= 10 or short == long_ or not long_[len(short)].isdigit()):
-        return True
-    la, lb = TOC_LABEL.match(a), TOC_LABEL.match(b)
-    return bool(la and lb and la[0] == lb[0] and (la[0][-1].isdigit() or not la[0].startswith(("cap", "chap"))))
-
-
-def _links_only(page, rows):
-    """Página cuyas líneas son casi todas enlaces a otras páginas del libro: la continuación de un índice
-    (un EPUB compuesto por PyMuPDF reparte el suyo en varias páginas, y solo la primera dice «Contenido»)."""
-    links = [link["from"] for link in page.get_links() if link["kind"] == pymupdf.LINK_GOTO]
-    inside = sum(any(pymupdf.Point(r.x0 + 1, r.y - r.size / 3) in rect for rect in links) for r in rows)
-    return bool(rows) and inside >= 0.8 * len(rows)
-
-
-def _first_group(rows):
-    """Primer título de una página que solo tiene títulos (el resto son duplicados decorativos)."""
-    group = [rows[0]]
-    for r in rows[1:]:
-        if abs(r.size - rows[0].size) >= 0.5:
-            break
-        group.append(r)
-    return group
-
-
-def _key(text):
-    """Clave para comparar títulos: solo letras y números (una repetición puede perder el "!")."""
-    return re.sub(r"[\W_]+", "", text.lower())
-
-
-def _rect(rows):
-    """Rectángulo que abarca unas líneas: la caja del span no sirve (Cambria la estira), así que
-    se calcula desde la línea base y el tamaño de letra. Un Block aporta su rect: así crece línea a línea."""
-    boxes = [r.rect if isinstance(r, Block) else r.box or (r.x0, r.y - r.size, r.x1, r.y + r.size * 0.3) for r in rows]
-    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
-            max(b[2] for b in boxes), max(b[3] for b in boxes))
-
-
-def _title(rows):
-    """Clave del primer título de la página, para comparar páginas."""
-    heads = [r for r in rows if r.heading]
-    return _key(" ".join(r.text for r in _first_group(heads))) if heads else ""
+    for i, p in enumerate(pieces):
+        near = None
+        for cell in tiles(p, 3):
+            for j in cells.get(cell, ()):
+                if near is None:
+                    near = p + (-3, -3, 3, 3)
+                if near.intersects(pieces[j]):
+                    parents[root(j)] = i
+                    if step == 3:
+                        break
+        if not p.is_empty:  # Rect.intersects no acepta como vecino un segmento de área cero.
+            for cell in tiles(p):
+                cells[cell].append(i)
+    groups = collections.defaultdict(list)
+    for i, p in enumerate(pieces):
+        groups[root(i)].append(p)
+    for i in sorted(groups):  # mismo orden que al añadir cada grupo por su última tira
+        yield groups[i]
 
 
 def _frames(page, drawings):
@@ -676,18 +501,16 @@ def _frames(page, drawings):
     arriba o abajo (partido entre páginas le falta uno); también vale un rectángulo trazado de una vez."""
     pieces, boxes = [], []
     for d in drawings:
-        r = pymupdf.Rect(d["rect"])
+        r = d["rect"] if isinstance(d["rect"], pymupdf.Rect) else pymupdf.Rect(d["rect"])
         # 12: Word parte el lado de un párrafo con borde en un trozo por línea (14 pt, el Archivista de Lunaria)
         if min(r.width, r.height) <= 4 and max(r.width, r.height) >= 12:
             pieces.append(r)
         elif ("s" in (d.get("type") or "") and r.width >= 40 and r.height >= 20
               and any(item[0] == "re" for item in d["items"])):
             boxes.append(r)
-    groups = []
-    for p in pieces:
-        near = [g for g in groups if any((p + (-3, -3, 3, 3)).intersects(q) for q in g)]
-        groups = [g for g in groups if all(g is not h for h in near)] + [[p] + [q for g in near for q in g]]
-    for g in groups:
+    for g in _stroke_groups(pieces):
+        if len(g) == 1:
+            continue
         box = pymupdf.Rect(g[0])
         for q in g[1:]:
             box |= q
@@ -698,18 +521,6 @@ def _frames(page, drawings):
     area = page.rect.width * page.rect.height
     return [b for b in boxes if b.height >= 20 and b.width * b.height < 0.85 * area]
 
-
-from .pdf_tables import (
-    _Table,
-    _TableRow,
-    _cell_background,
-    _cell_grid_boxes,
-    _grid_edges,
-    _has_grid,
-    _tile_strokes,
-    _table_borders,
-    _table_header,
-)
 
 def _grid_tables(page, drawings, rows, infos=()):
     """Solo pide a MuPDF las mallas que pueden encerrar más de una fila y columna. infos: imágenes de la página,
@@ -936,315 +747,6 @@ def _word_tables(page, rows, body, frames):
             consumed.update(map(id, group))
         i = max(j, i + 1)
     return tables, consumed
-
-
-from .pdf_glyphs import (
-    GLYPHS,
-    SYMBOLS_TTF,
-    _classify,
-    _glyph,
-    _glyph_shapes,
-    _icon,
-    _inline_glyphs,
-    _shape,
-    _split_span,
-)
-
-def _image_info(page, digests, infos=None):
-    """Imágenes dibujadas en la página, con su xref y el bbox en coordenadas de la página girada.
-    La xref sale del tamaño en píxeles y los bits por componente, que no obligan a decodificar. Si dos imágenes
-    de la página coinciden en eso (tiras de Re Zero 8), de la huella MD5, como get_image_info(xrefs=True):
-    decodificarlas todas era un tercio del análisis de Kage 6. digests (xref -> huella) vale para todo el PDF.
-    infos: page.get_image_info(), ya pedido al leer el texto de la página."""
-    sizes = collections.defaultdict(list)
-    for xref, _, width, height, bpc, *_ in page.get_images():
-        sizes[(width, height, bpc)].append(xref)
-    if all(len(xrefs) == 1 for xrefs in sizes.values()):
-        # shortcut: una imagen incrustada en el contenido (sin xref) del mismo tamaño que otra de la página
-        # tomaría su xref; con huella saldría 0. No se ha visto en ningún PDF.
-        return [dict(info, bbox=tuple(_shown(page, info)),
-                     xref=sizes.get((info["width"], info["height"], info["bpc"]), [0])[0])
-                for info in (page.get_image_info() if infos is None else infos)]
-    by_digest = {}
-    for xref, *_ in page.get_images():
-        if xref not in digests:
-            digests[xref] = pymupdf.Pixmap(page.parent, xref).digest
-        by_digest[digests[xref]] = xref
-    return [dict(info, bbox=tuple(_shown(page, info)), xref=by_digest.get(info["digest"], 0))
-            for info in page.get_image_info(hashes=True)]
-
-
-def _shown(page, info):
-    """bbox de una imagen tal como se ve: get_image_info lo da sin girar y page.rect va girado (Re Zero 8)."""
-    return pymupdf.Rect(info["bbox"]) * page.rotation_matrix
-
-
-class _ImageClips(pymupdf.mupdf.FzDevice2):
-    """Lee los recortes activos sin rasterizar. MuPDF da el bbox entero en get_image_info()."""
-
-    def __init__(self):
-        super().__init__()
-        self.boxes = collections.defaultdict(collections.deque)
-        self.shapes = []
-        self.use_virtual_fill_image()
-        self.use_virtual_fill_image_mask()
-        self.use_virtual_clip_path()
-        self.use_virtual_pop_clip()
-
-    def clip_path(self, ctx, path, even_odd, ctm, scissor):
-        if not pymupdf.mupdf.ll_fz_path_is_rect(path, ctm):
-            self.shapes.append(self.m_internal.container_len)
-
-    def pop_clip(self, ctx):
-        if self.shapes and self.shapes[-1] > self.m_internal.container_len:
-            self.shapes.pop()
-
-    def fill_image(self, ctx, image, ctm, alpha, params):
-        matrix = pymupdf.Matrix(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f)
-        box = pymupdf.Rect(0, 0, 1, 1) * matrix
-        clip = self.fz_device_current_scissor().internal()
-        self.boxes[self.key(box)].append((pymupdf.Rect(clip.x0, clip.y0, clip.x1, clip.y1), bool(self.shapes)))
-
-    def fill_image_mask(self, ctx, image, ctm, colorspace, color, alpha, params):
-        self.fill_image(ctx, image, ctm, alpha, params)
-
-    @staticmethod
-    def key(box):
-        return tuple(round(v, 2) for v in box)
-
-
-@dataclass
-class _Picture:
-    box: pymupdf.Rect
-    xrefs: frozenset
-    raw_xref: int
-    repeated: bool
-    share: float
-
-
-def _touching_strips(a, b):
-    # Re Zero 7–8: la junta puede solaparse un poco por el redondeo; los otros dos bordes se alinean.
-    return ((min(abs(a.y1 - b.y0), abs(b.y1 - a.y0)) < 2 and abs(a.x0 - b.x0) < 2 and abs(a.x1 - b.x1) < 2)
-            or (min(abs(a.x1 - b.x0), abs(b.x1 - a.x0)) < 2 and abs(a.y0 - b.y0) < 2 and abs(a.y1 - b.y1) < 2))
-
-
-def _images(page, infos, uses):
-    """Regiones visibles, de mayor a menor. Junta las tiras antes de medirlas (Re Zero 7–8)."""
-    area, pictures = abs(page.rect), []
-    if not any(abs(pymupdf.Rect(info["bbox"]) & page.rect) >= 0.002 * area for info in infos):
-        return pictures  # en páginas de prosa solo hay glifos y adornos
-    device = _ImageClips()
-    mupdf = pymupdf.mupdf
-    mupdf.fz_run_page_contents(page.this, device, mupdf.FzMatrix(), mupdf.FzCookie())
-    for info in infos:
-        original = pymupdf.Rect(info["bbox"])
-        clips = device.boxes.get(device.key(original))
-        clip, shaped = clips.popleft() if clips else (page.rect, False)
-        shown = original & page.rect
-        box = shown & clip
-        if box.is_empty:
-            continue
-        matrix = pymupdf.Matrix(*info["transform"]) * page.rotation_matrix
-        rotated = matrix.a <= 0 or matrix.d <= 0 or abs(matrix.b) > 0.001 or abs(matrix.c) > 0.001
-        xref = info["xref"]
-        # Maryoku 5: el borde de la hoja corta menos de un píxel a 150 ppp. Se conserva la lámina sin la prosa.
-        clipped = (shaped or any(abs(a - b) > 0.01 for a, b in zip(box, shown))
-                   or any(abs(a - b) > 0.48 for a, b in zip(shown, original)))
-        raw = xref if not (clipped or rotated) else 0
-        repeated = uses.get(xref, 0) > 2
-        xrefs = frozenset((xref,)) if xref else frozenset()
-        while hit := next((p for p in pictures if p.repeated == repeated and _touching_strips(p.box, box)), None):
-            pictures.remove(hit)
-            box |= hit.box
-            xrefs |= hit.xrefs
-            raw = 0
-        pictures.append(_Picture(box, xrefs, raw, repeated, abs(box) / area))
-    return sorted(pictures, key=lambda p: -p.share)
-
-
-def _image_coverage(page, boxes):
-    """Área de las cajas, sin sumar dos veces un solape de la sobrecubierta de Eminence 7."""
-    if len(boxes) < 2:
-        return abs(boxes[0]) / abs(page.rect) if boxes else 0
-    edges = sorted({x for box in boxes for x in (box.x0, box.x1)})
-    area = 0
-    for left, right in zip(edges, edges[1:]):
-        end = height = 0
-        for y0, y1 in sorted((b.y0, b.y1) for b in boxes if b.x0 < right and b.x1 > left):
-            height += max(0, y1 - max(y0, end))
-            end = max(end, y1)
-        area += (right - left) * height
-    return area / abs(page.rect)
-
-
-def _ornaments(page, rows, infos, before=()):
-    """Posición vertical de los adornos que hacen de separador de escena (Kage, Nageki): imágenes
-    pequeñas, centradas, con texto debajo y solas en su altura; con texto encima, fuera de los márgenes. before:
-    los bbox de las imágenes de la página anterior."""
-    width, height = page.rect.width, page.rect.height
-    found = []
-    for info in infos:
-        x0, y0, x1, y1 = info["bbox"]
-        below = [r for r in rows if r.y > y1]
-        # The World's Strongest Witch 86 y 144, Nageki, Megami, Kage: la escena cambia con la página y el adorno la
-        # abre, sin texto encima. No lo es: lo que sigue a un título (decoración del capítulo), la misma imagen en
-        # el mismo sitio de la página anterior (cabecera), una imagen ancha (título hecho imagen de Mitsuha, logo
-        # de J-Novel: los adornos son de ancho/alto ≤ 1,22) ni otra con una imagen entre ella y el texto
-        first = min(below, key=lambda r: r.y) if below else None
-        top = (first and not first.heading and not any(r.y < y0 for r in rows) and x1 - x0 <= 1.5 * (y1 - y0)
-               and not any(other is not info and y1 - 1 <= other["bbox"][1] < first.y for other in infos)
-               and not any(all(abs(a - b) < 1 for a, b in zip(info["bbox"], box)) for box in before))
-        above = max((r for r in rows if r.y < y0), key=lambda r: r.y, default=None)
-        # Eminence 7: el adorno puede cerrar la página (la escena sigue en la siguiente, pág. 58); la raya justo
-        # bajo un título («Afterword», pág. 246) o pegada bajo su línea (el enlace de los créditos de Re Zero 6)
-        # es su subrayado
-        underline = above and (above.heading or y0 - above.y < 0.5 * above.size)
-        # Mitsuha 4, pág. 190: «Ilustrador», título dorado hecho imagen, ancho. Los adornos son grises o negros
-        title = x1 - x0 >= 2.5 * (y1 - y0) and info["xref"] and _colorful(page.parent, info["xref"])
-        if (x1 - x0 < 0.3 * width and y1 - y0 < 0.1 * height and abs((x0 + x1) / 2 - width / 2) < 0.15 * width
-                and not title
-                and (top or BAND * height < (y0 + y1) / 2 < (1 - BAND) * height and above and not underline)
-                # The World's Strongest Witch: la flecha de «Lv. 2 → Lv. 3» y el ♡ o ♪ al final de una línea corta son
-                # imágenes en la línea (una línea base cruza su altura); la línea que empieza justo debajo de un adorno
-                # (Kage 5, pág. 99) no cuenta
-                and not any(y0 < r.y < y1 + 0.3 * r.size for r in rows)):
-            found.append(((y0 + y1) / 2, info))
-    return sorted(found, key=lambda f: f[0])  # [(posición vertical, info)], de arriba abajo
-
-
-def _drawn(page, drawings=None):
-    """Dibujos de trazos de la página agrupados en cajas, como las imágenes de _image_info ({"bbox", "xref": 0}):
-    Eminence 7 dibuja su separador de escena (dos barras y una raya) sin imagen ni texto. El fondo de página
-    no cuenta. drawings: page.get_drawings(), compartido con _frames."""
-    drawings = page.get_drawings() if drawings is None else drawings
-    if len(drawings) > 300:
-        # shortcut: agrupar es cuadrático (2000 trazos, 22 s); una página así es una ilustración vectorial, no
-        # un separador. Si un PDF dibuja su separador en una página tan cargada, agrupar con una rejilla
-        return []
-    boxes = []
-    for d in drawings:
-        r = pymupdf.Rect(d["rect"]) + (-1, -1, 1, 1)  # una línea recta no tiene alto: sin margen no se toca con nada
-        if abs(r) > 0.05 * abs(page.rect):
-            continue
-        while hit := next((b for b in boxes if b.intersects(r)), None):
-            boxes.remove(hit)
-            r |= hit
-        boxes.append(r)
-    return [{"bbox": tuple(b), "xref": 0, "drawn": True} for b in boxes]
-
-
-def _colorful(doc, xref):
-    """¿Imagen de color? Media de saturación de la tinta (lo que no es fondo claro): los adornos-separador
-    medidos van de 0 a 9 (negros o grises); el título dorado «Ilustrador» de Mitsuha 4, 183."""
-    try:
-        pix = _rgb(pymupdf.Pixmap(doc, xref), alpha=False)
-    except Exception:
-        return False
-    if pix.n != 3:  # en gris: sin color
-        return False
-    pix = pymupdf.Pixmap(pix, 40, 40, None)  # muestra pequeña: basta para el color
-    data = pix.samples
-    ink = [data[i:i + 3] for i in range(0, len(data), 3) if min(data[i:i + 3]) < 230]
-    return bool(ink) and sum(max(p) - min(p) for p in ink) / len(ink) > 60
-
-
-def _ornament_image(doc, page, info):
-    """La imagen de un adorno-separador, por si se quiere el original: la incrustada o, si va dibujado, su dibujo."""
-    if info["xref"]:
-        return _extract(doc, info["xref"])
-    return page.get_pixmap(dpi=200, clip=info["bbox"], alpha=True).tobytes("png") if info.get("drawn") else b""
-
-
-
-def _with_mask(pix, mask):
-    """Aplica una máscara de transparencia. PyMuPDF a veces entrega la imagen con un canal alfa
-    opaco y la forma en la máscara aparte: ese alfa se descarta y manda la máscara."""
-    if pix.alpha:
-        pix = pymupdf.Pixmap(pix, 0)
-    return pymupdf.Pixmap(pix, mask)
-
-
-def _extract(doc, xref):
-    """Imagen incrustada tal como está en el PDF, sin el texto que tenga encima. Con transparencia
-    (logos), en PNG para conservarla: sin el canal alfa, un logo negro con la forma en la
-    transparencia quedaría como un rectángulo negro. Sin transparencia, en JPEG."""
-    pix = pymupdf.Pixmap(doc, xref)
-    smask = doc.extract_image(xref).get("smask")
-    if smask:  # la forma está en la máscara: se aplica siempre, aunque la imagen ya traiga un alfa
-        mask = pymupdf.Pixmap(doc, smask)
-        if (mask.width, mask.height) == (pix.width, pix.height):
-            pix = _with_mask(pix, mask)
-    pix = _rgb(pix)
-    if pix.alpha:
-        return pix.tobytes("png")
-    return _jpeg(pix, 85)
-
-
-def _illustration(page, images, rows):
-    """Ilustraciones entre líneas (Re Zero 7–8) y la que lleva prosa encima (Maryoku 5)."""
-    figures, overlay = [], None
-    for picture in images:
-        if picture.share < 0.15:
-            break
-        if picture.repeated:
-            continue
-        box = picture.box
-        overlap = next((r for r in rows if box.y0 + 0.3 * r.size < r.y < box.y1 + 0.65 * r.size), None)
-        if overlap:
-            # Re Zero 6: el margen blanco de la última tira llega hasta la prosa. El blanco separa la figura.
-            top = overlap.y - overlap.size
-            band = pymupdf.Rect(box.x0, top - 2, box.x1, top)
-            if top > box.y0 + box.height * 0.8 and min(page.get_pixmap(clip=band, colorspace=pymupdf.csGRAY).samples) >= 245:
-                picture.box = pymupdf.Rect(box.x0, box.y0, box.x1, top)
-                picture.raw_xref = 0
-            else:
-                if picture is images[0] and picture.share >= 0.5:
-                    overlay = picture  # la prosa sigue abierta al cambiar de página
-                continue
-        # Las piezas superpuestas de la sobrecubierta de Eminence 7 no son ilustraciones sueltas.
-        if any(other is not picture and not other.repeated and abs(other.box & box) > 0.1 * abs(box)
-               for other in images):
-            continue
-        figures.append(picture)
-    return sorted(figures, key=lambda p: p.box.y1), overlay
-
-
-def _caption(row, box, right):
-    """Pie corto y próximo al borde de la ilustración, centrado o en cursiva."""
-    # Re Zero 7: una línea que llena la caja de prosa puede parecer centrada bajo una ilustración ancha.
-    full_line = right - row.x1 < 0.5 * row.size and row.x1 - row.x0 > 0.65 * box.width
-    if (row.starts or KEYWORDS.match(row.text) or len(row.text) > 90 or full_line
-            or not 0 < row.y - box.y1 < 2.2 * row.size):
-        return None
-    centered = abs((row.x0 + row.x1 - box.x0 - box.x1) / 2) < 0.06 * box.width
-    if row.x0 >= box.x0 - row.size and row.x1 <= box.x1 + row.size and (centered or row.italic):
-        return "center" if centered else ""
-    return None
-
-
-def _picture_image(doc, page, picture):
-    if picture.raw_xref:
-        return _extract(doc, picture.raw_xref)
-    return _render(page, clip=picture.box)
-
-
-def _render(page, crop=False, clip=None, images=None):
-    """La página como JPEG. Con crop, solo la zona de la ilustración: rara vez llega al borde exacto
-    de la página (medido: 0,2 a 2,8 pt) y el blanco del papel se veía como un marco. El recorte entra
-    1 pt para no dejar píxeles a medias con el blanco."""
-    if crop:
-        art = pymupdf.Rect()
-        for info in page.get_image_info():
-            art |= _shown(page, info) & page.rect
-        if abs(art) >= 0.5 * abs(page.rect):
-            clip = art + (1, 1, -1, -1)
-            if images is not None:
-                visible = pymupdf.Rect()
-                for picture in images:
-                    visible |= picture.box
-                clip &= visible  # Strange Grief 8: el margen de 1 pt ya quita el recorte del borde
-    return _jpeg(page.get_pixmap(dpi=150, clip=clip), 85)
-
 
 
 def _join(a, b):

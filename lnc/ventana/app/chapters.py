@@ -15,6 +15,17 @@ def _block_title(block):
     return block.title or _title_text(block.html)
 
 
+def _new_row_kinds(book, saved):
+    """Propuestas de apertura solo para filas que el usuario aún no ha revisado."""
+    missing = {k for k, b in enumerate(book.blocks) if b.kind in ("heading", "image") and str(k) not in saved}
+    kinds = {k: ON for k in book.candidates if k in missing}
+    if any(book.blocks[k].kind == "heading" for k in missing):
+        kinds.update((k, CUT) for k in convert.link_sections(book) if k in missing)
+    if any(book.blocks[k].kind == "image" for k in missing):
+        kinds.update((k, DROPPED) for k in convert.duplicate_images(book) if k in missing)
+    return kinds
+
+
 class ChapterMixin:
     """Gestiona las filas, tipos, títulos y posiciones de los capítulos."""
 
@@ -54,7 +65,7 @@ class ChapterMixin:
             return NEXT
         return WIDE_NEXT if item in self.wide else IMAGE_NEXT
 
-    def fill_tree(self, rows):
+    def fill_tree(self, rows, defaults=None):
         """Llena la lista con los títulos e ilustraciones del libro, en su orden. rows: {fila: (tipo,
         título)} de las que ya tienen tipo; las demás salen como las dejó el análisis: los capítulos
         detectados como capítulo, los demás títulos ("El lado de…") como subtítulo, y las ilustraciones
@@ -63,10 +74,11 @@ class ChapterMixin:
         self.tree.pin(COVER, ("Portada", "Portada", "", self.cover_cell(), ""), ("image",))
         self.contents_row()
         blocks = self.book.blocks
+        defaults = defaults or {}
         chapters = set(self.book.candidates)
         self.wide = {str(i) for i, b in enumerate(blocks) if b.kind == "image" and b.image and convert.is_wide(b.image)}
         heads = [i for i, b in enumerate(blocks) if b.kind == "heading"]
-        on = {k for k in heads if rows.get(str(k), [ON if k in chapters else OFF])[0] == ON}
+        on = {k for k in heads if rows.get(str(k), [defaults.get(k, ON if k in chapters else OFF)])[0] == ON}
         # Un capítulo se lee con sus subtítulos: sus minutos llegan hasta el siguiente capítulo
         minutes = {k: convert.reading_minutes(blocks[k + 1:next((j for j in heads if j > k and (j in on or k not in on)),
                                                                 len(blocks))]) for k in heads}
@@ -82,7 +94,7 @@ class ChapterMixin:
                 mark, title = SEP, f"{symbol} · página {block.page}"
             else:
                 continue
-            mark, title, *done = rows.get(str(i), (mark, title))
+            mark, title, *done = rows.get(str(i), (defaults.get(i, mark), title))
             if block.kind == "heading":  # revisiones de antes guardaron «<b>…» como título
                 title = _title_text(title)
             reading = f"{minutes[i]} min" if minutes.get(i) else ""
@@ -222,6 +234,7 @@ class ChapterMixin:
             if text and text != self.tree.set(item, "title"):
                 self.remember([self.row_state(item)])
                 self.tree.set(item, "title", text)
+                self.update_reviewed()
             close()
             self.update_preview()
 
@@ -273,6 +286,7 @@ class ChapterMixin:
                     self.tree.set(item, "title", title)
         if changed:
             self.remember(changed)
+            self.update_reviewed()
             self.update_preview()
         self.status.setText(f"{done} en {convert.counted(len(changed), 'título')}")
 

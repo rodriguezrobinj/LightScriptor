@@ -101,19 +101,19 @@ def test_pdf_table_in_right_column_stays_in_that_column():
 
 def test_pdf_column_pages_stay_out_of_the_book_profile():
     """Las dos columnas intercalan sus líneas: su margen y su interlineado no son los del libro."""
-    from lnc.motor.convert import pdf_input
+    from lnc.motor.convert import pdf_structure_rows
 
-    seen, real = [], pdf_input._document_profile
+    seen, real = [], pdf_structure_rows._document_profile
 
     def spy(pages, body, inside_pages, skipped):
         seen.append(set(skipped))
         return real(pages, body, inside_pages, skipped)
 
-    pdf_input._document_profile = spy
+    pdf_structure_rows._document_profile = spy
     try:
         _two_column_book("dos-columnas-perfil")
     finally:
-        pdf_input._document_profile = real
+        pdf_structure_rows._document_profile = real
     assert seen and 0 in seen[0], seen
 
 def _grid(page, xs, ys):

@@ -4,6 +4,8 @@ import html
 import re
 
 from .markup import TAGS
+from .structure import (BACK_MATTER as BACK_MATTER, BARE_PART as BARE_PART, KEYWORDS, LABEL_DECOR,
+                        SUBPART as SUBPART, is_subpart as is_subpart)
 
 
 TOC_SKIPPED = "se omitió como índice del PDF"  # motivo en Book.skipped de una página de índice
@@ -22,7 +24,6 @@ def link_sections(book):
     todos sus títulos, no solo el último. Un EPUB de entrada sale como es: nada que proponer."""
     if book.origin:
         return []
-    from .pdf_layout import KEYWORDS, LABEL_DECOR
     heads = [k for k, b in enumerate(book.blocks) if b.kind == "heading"]
     first = book.blocks[book.candidates[0]].page if book.candidates else 0
     linked = {b.page for b in book.blocks if b.page < first and b.kind in ("p", "heading") and LINKS.search(b.html)}
@@ -45,23 +46,16 @@ def link_sections(book):
         if nxt in found and k not in found and all(b.kind == "heading" for b in book.blocks[k:nxt]):
             found.append(k)
     # Y lo que la sigue sin texto hasta el final del libro («Ilustraciones por RicMo90» y el logo, Easygoing 3)
+    # Roku de Nashi 2: el marcador «Fecha de elaboración del PDF» abre capítulo bajo las palabras del traductor
     if found:
         last = max(found)
-        if all(b.kind != "p" for b in book.blocks[last:]):
-            found += [k for k in heads if k > last]
+        tail = [k for k in heads if k > last]
+        if tail and not any(b.kind == "p" for b in book.blocks[tail[0]:]):
+            found.extend(tail)
     return sorted(found)
 
 
 
-# Re Zero («Parte 1»), Strongest Exorcist («Acto 1»; el índice del 3 dice una vez «Arco 1»): apartados por capítulo
-SUBPART = re.compile(r"(parte|part|secci[oó]n|section|acto|act|arco|arc)\s+[\w.]+", re.I)
-BARE_PART = re.compile(r"\d{1,2}")  # Re Zero 4 y 5: «2» solo, en negrita, marca el apartado como «Parte 2»
-
-
-def is_subpart(title):
-    """¿Apartado sin nombre de un capítulo? «Parte 2», «Acto 1», «Sección 3» o el número solo de Re Zero 4."""
-    title = title.strip()
-    return bool(SUBPART.fullmatch(title) or BARE_PART.fullmatch(title))
 CREDIT = re.compile(r"(autor|author|escrito por|historia|traducci[oó]n|traductor(?:es)?|translation|ilustraci[oó]n(?:es)?"
                     r"|ilustrador(?:a|es)?|illustrations?|correcci[oó]n|corrector(?:a|es)?|edici[oó]n|editor(?:a|es)?)"
                     r"([^:]{0,40}):\s*(.+)", re.I)
@@ -114,8 +108,6 @@ def skipped(book, chapters, removed):
 PART_TITLE = re.compile(r"(parte|volumen|libro|part|book)\b", re.I)  # portadillas: sin texto a propósito
 # Portadilla de capítulo sin texto (Farming Life 1): en el índice agrupa los capítulos que la siguen, hasta la
 # siguiente portadilla o el final del libro (epílogo, palabras del autor…)
-CARD_TITLE = re.compile(r"(cap[ií]tulo|chapter|parte|part|acto|act|arco|arc|libro|book|volumen|volume)\b", re.I)
-BACK_MATTER = re.compile(r"(ep[ií]logo|epilogue|palabras|afterword|posdata|postscript|notas?|cr[eé]ditos"
-                         r"|agradecimientos|ilustraciones)\b", re.I)
+CARD_TITLE = re.compile(r"(cap[ií]tulo|chapter|parte|part|acto|act|arco|arc|libro|book|volumen|volume)(?:\b|(?=\d+\b))", re.I)
 
 # Tamaños del PDF: (ancho, alto en puntos, letra). A5 para leer o imprimir; 6″ para lectores que leen mal el EPUB

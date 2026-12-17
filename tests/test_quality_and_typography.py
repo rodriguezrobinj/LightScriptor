@@ -17,7 +17,7 @@ def test_window_quality_report_not_repeated_for_the_same_text():
     root, window = visible_window()
     calls = []
     original = app.convert.quality_report
-    app.convert.quality_report = lambda book, *options: calls.append(1) or original(book, *options)
+    app.convert.quality_report = lambda book, *options, **kw: calls.append(1) or original(book, *options, **kw)
     try:
         window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capítulo 1"),
                                                          convert.Block("p", 1, "Que haces?")], [0]))
@@ -344,6 +344,59 @@ def test_quality_report_capital_ignores_footnotes():
     book = convert.Book("Libro", "", b"", blocks, [0])
     found = [i.block for i in convert.quality_report(book) if i.kind == "capital"]
     assert found == [2], found
+
+
+def _structure_window_book(titles):
+    blocks = []
+    for i, title in enumerate(titles, 1):
+        blocks.extend([convert.Block("heading", i, title), convert.Block("p", i, "Un cuento. " * 50)])
+    return convert.Book("Libro", "", b"", blocks, list(range(0, len(blocks), 2)))
+
+
+def test_structure_quality_new_gap_refreshes_button():
+    from lnc.ventana.rows import OFF
+
+    root, window = visible_window()
+    try:
+        window.show_book(_structure_window_book(["Capítulo 1", "Capítulo 2", "Capítulo 3"]))
+        before = window.quality_btn.text()
+        window.set_kind("2", OFF)
+        window.update_reviewed()
+        assert window.quality_btn.text() != before
+        assert any(i.kind == "gap" for i in window.quality_report())
+    finally:
+        window.close()
+
+
+def test_structure_quality_renames_change_gap():
+    book = _structure_window_book(["Capítulo 1", "Capítulo 3"])
+    fixed = ["Capítulo 1", "Capítulo 2"]
+    assert not any(i.kind == "gap" for i in convert.quality_report(book, titles=fixed, chapters=[0, 2]))
+    gap, = [i for i in convert.quality_report(book, titles=["Capítulo 5", "Capítulo 7"]) if i.kind == "gap"]
+    assert "Capítulo 5" in gap.problem and gap.text == "Capítulo 7"
+    root, window = visible_window()
+    try:
+        window.show_book(book)
+        before = window.quality_btn.text()
+        window.retitle(lambda t: t.replace("3", "2"), "Renombrado")
+        assert window.quality_btn.text() != before
+        window.edit_title("2")
+        window.title_entry.setText("Capítulo 3")
+        window.editor_save()
+        assert window.quality_btn.text() == before
+    finally:
+        window.close()
+
+
+def test_structure_quality_toc_uses_unique_labels():
+    root, window = visible_window()
+    try:
+        book = _structure_window_book(["Prólogo: Luz", "Capítulo 1", "Interludio: Norte"])
+        book.toc = [("Prólogo: Alba", 1), ("Capítulo 1", 2), ("Interludio: Norte", 3), ("Interludio: Sur", 4)]
+        window.show_book(book)
+        assert [(i.kind, i.text) for i in window.toc_issues()] == [("toc", "Interludio: Sur")]
+    finally:
+        window.close()
 
 
 def test_quality_report_japanese_epub_has_no_pdf_or_spanish_warnings():
@@ -1496,6 +1549,43 @@ def test_window_quality_opens_fast_and_drains_large_report():
     assert elapsed < 1.5, f"App.quality() tardó {elapsed * 1000:.1f} ms"
     assert had_pending and initial_rows < final_rows and final_rows == expected_rows, (
         had_pending, initial_rows, final_rows, expected_rows)
+
+
+def test_regression_quality_gap_plural_and_active_chapters_clear_warning():
+    from lnc.ventana import app
+
+    B = convert.Block
+    blocks = [
+        B("heading", 1, "Capítulo 1: Alba"), B("p", 1, "Texto del capítulo uno. " * 25),
+        B("heading", 2, "Capítulo 2: Niebla"), B("p", 2, "Texto del capítulo dos. " * 25),
+        B("heading", 3, "Capítulo 4: Final"), B("p", 3, "Texto del capítulo cuatro. " * 25),
+    ]
+    book_multi = convert.Book("Libro", "", b"", [blocks[0], blocks[1], blocks[4], blocks[5]], [0, 2])
+    gaps_multi = [i for i in convert.quality_report(book_multi) if i.kind == "gap"]
+    assert len(gaps_multi) == 1 and gaps_multi[0].title == "Faltan los capítulos 2 a 3", gaps_multi
+
+    # Marcar un capítulo faltante en la lista (tecla C) limpia el aviso 'gap' en la ventana.
+    blocks_one = [
+        B("heading", 1, "Capítulo 1: Alba"), B("p", 1, "Texto del capítulo uno. " * 25),
+        B("heading", 2, "Capítulo 2: Niebla"), B("p", 2, "Texto del capítulo dos. " * 25),
+        B("heading", 3, "Capítulo 3: Final"), B("p", 3, "Texto del capítulo tres. " * 25),
+    ]
+    book_one = convert.Book("Libro", "", b"", blocks_one, [0, 4])
+    assert any(i.kind == "gap" for i in convert.quality_report(book_one))
+    assert not any(i.kind == "gap" for i in convert.quality_report(book_one, chapters=[0, 2, 4]))
+
+    root, window = visible_window()
+    try:
+        window.show_book(book_one)
+        root.update()
+        assert any(i.kind == "gap" for i in window.quality_report())
+        window.set_kind("2", app.ON)
+        window.update_reviewed()
+        root.update()
+        assert not any(i.kind == "gap" for i in window.quality_report())
+    finally:
+        window.close()
+
 
 
 def test_quality_report_broken_internal_links():

@@ -9,10 +9,11 @@ from dataclasses import dataclass, replace
 
 from lnc.util import registro
 
-from .language import CJK, _honorific_forms, _honorific_key, counted, glossary_fixes, honorific_fixes, numbered
+from .language import CJK, _honorific_forms, _honorific_key, counted, glossary_fixes, honorific_fixes
 from .markup import ICON, NOTE, TAGS, _inline, cut_before, _letters, _line, _plain, _unhtml, _words_around, shown_text
 from .pdf_paragraphs import PARAGRAPH_SCORE
 from .sections import CARD_TITLE, END_PUNCT, PART_TITLE, TOC_SKIPPED
+from .structure import number_gaps
 from .typography import (
     ENGLISH,
     LABEL,
@@ -110,7 +111,7 @@ def _split_merged(line, total, valid):
 # apagarlos o cambiarles la gravedad
 QUALITY_KINDS = [
     ("skipped", "Texto no incluido", "Grave"), ("broken", "Caracteres rotos", "Grave"),
-    ("gap", "Falta un capítulo", "Grave"), ("lower", "Párrafo partido", "Revisar"),
+    ("gap", "Falta un capítulo", "Revisar"), ("lower", "Párrafo partido", "Revisar"),
     ("long", "Párrafo muy largo", "Revisar"), ("number", "Número suelto", "Revisar"),
     ("repeated", "Línea repetida", "Revisar"), ("duplicate", "Párrafo duplicado", "Revisar"),
     ("english", "Texto sin traducir", "Revisar"), ("unpaired", "Signo sin pareja", "Revisar"),
@@ -205,12 +206,13 @@ def _doubts(blocks):
 
 
 @registro.timed
-def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
+def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chapters=None):
     """Lo sospechoso del libro, para revisarlo: [Issue], por página. Cada aviso dice el problema, la
     solución y, si se puede arreglar solo, el cambio para edit_section y su vista previa. Con echoes, también
     las palabras repetidas cerca (muchos avisos de estilo); glossary, los nombres de la serie como deben ir.
     lang: idioma del libro; las erratas, calcos y ecos son del español, y «sin traducir» busca inglés.
-    titles: los títulos de capítulo de la lista de la ventana, a los que llegan los enlaces «lnc:cap:»."""
+    titles: los títulos de capítulo de la lista de la ventana, a los que llegan los enlaces «lnc:cap:».
+    chapters: índices activos de capítulo en la lista de la ventana (por defecto book.candidates)."""
     spanish, in_english = lang.lower().startswith("es"), lang.lower().startswith("en")
     blocks = book.blocks
     unpaired_signs = {}  # bloque -> signo de su aviso «Signo sin pareja»
@@ -444,7 +446,6 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
     # errata: decenas de avisos que nadie va a revisar uno a uno
     many = {s for s, n in collections.Counter(unpaired_signs.values()).items() if n > UNPAIRED_STYLE}
     report = [i for i in report if not (i.kind == "unpaired" and unpaired_signs[i.block] in many)]
-    last = None
     # Todo el libro dudoso (Farming Life: sin sangría ni aire, cada corte por una sola pista): un aviso, no uno por capítulo
     doubtful, total = _doubts(blocks)
     whole = doubtful >= max(DOUBT_MIN, DOUBT_BOOK * total) and book.candidates
@@ -485,16 +486,22 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None):
             report.append(Issue("confidence", k, blocks[k].page, "Revisar",
                                 f"Capítulo con cortes de párrafo dudosos ({doubtful} de {total})",
                                 DOUBT_PROBLEM.format(f"«{title}»"), DOUBT_SOLUTION, _cut(title), text=title))
-        m = re.match(r"Cap[ií]tulo (\d+)\b", numbered(title), re.I)
-        if m:
-            n = int(m[1])
-            if last is not None and n > last + 1:  # menor o igual: otra parte que vuelve a empezar
-                missing = str(last + 1) if n == last + 2 else f"{last + 1} a {n - 1}"
-                report.append(Issue("gap", k, blocks[k].page, "Grave", f"Falta el capítulo {missing}",
-                                    f"Tras el capítulo {last} viene «{title}».",
-                                    "Busca su título en el PDF (Ctrl+F) y márcalo como Capítulo (tecla C). Si "
-                                    "el PDF tampoco lo tiene, ignora el aviso.", title, text=title))
-            last = n
+    active_chapters = list(book.candidates if chapters is None else chapters)
+    names = (dict(zip(active_chapters, titles))
+             if isinstance(titles, (tuple, list)) and len(titles) == len(active_chapters) else {})
+    cand_titles = {k: names[k] if k in names else _plain(blocks[k]).strip()
+                   for k in sorted(set(active_chapters)) if 0 <= k < len(blocks)}
+    for gap in number_gaps(cand_titles.items()):
+        prev_title, next_title = cand_titles[gap.after], cand_titles[gap.before]
+        missing = str(gap.missing[0]) if len(gap.missing) == 1 else f"{gap.missing[0]} a {gap.missing[-1]}"
+        lead = f"Falta el capítulo {missing}" if len(gap.missing) == 1 else f"Faltan los capítulos {missing}"
+        report.append(Issue(
+            "gap", gap.before, blocks[gap.before].page, "Revisar", lead,
+            f"{lead} entre «{prev_title}» y «{next_title}»: puede que su título esté en una ilustración.",
+            "Busca su título en el documento (Ctrl+F) y márcalo como Capítulo (tecla C). Si "
+            "el original tampoco lo tiene, ignora el aviso.",
+            next_title, text=next_title,
+        ))
     if spanish:
         report += _name_variants(blocks)
     report += broken_links(book, titles)
