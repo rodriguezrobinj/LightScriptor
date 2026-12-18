@@ -341,6 +341,7 @@ from .pdf_headings import (
     _toc_entries,
     _toc_match,
     _TocIndex,
+    repeated_subparts,
 )
 from .pdf_input import analyze
 from .pdf_layout import (
@@ -373,7 +374,7 @@ from .pdf_pictures import (
 )
 from .pdf_structure_blocks import dropped_titles, finalize_structure
 from .pdf_structure_rows import StructurePlan, prepare_structure
-from .pdf_title_art import borderless_card_title, recover_gaps, vector_title_bands
+from .pdf_title_art import band_digest, borderless_card_title, recover_gaps, vector_title_bands
 from .pdf_ocr import (
     CARD_DPI,
     CARD_LABEL,

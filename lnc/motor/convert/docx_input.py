@@ -31,8 +31,8 @@ from .markup import (
     widths_option,
 )
 from .model import Block, Book, BookError, _series_volume
-from .pdf_headings import CHAPTER_LABEL, HEADING_DECOR, KEYWORDS, LABEL_DECOR, _key
-from .sections import SUBPART, _credits, is_subpart
+from .pdf_headings import CHAPTER_LABEL, HEADING_DECOR, KEYWORDS, LABEL_DECOR, repeated_subparts
+from .sections import _credits, is_subpart
 from .structure import FRONT_MATTER
 
 from .docx_styles import (
@@ -785,14 +785,7 @@ def read_docx(docx_path, progress=None):
                     if k < first_kw and FRONT_MATTER.match(_plain(blocks[k]).strip()):
                         blocks[k].tag = "h2"
                         candidates.remove(k)
-            # Que «Acto 1» se repita no convierte «Parte 1» y «Parte 2» en apartados.
-            families = collections.defaultdict(dict)
-            for k in candidates:
-                name = _plain(blocks[k]).strip()
-                if is_subpart(name):
-                    match = SUBPART.fullmatch(name)
-                    families[match[1].casefold() if match else ""][k] = _key(name)
-            demoted = {k for group in families.values() if len(set(group.values())) < len(group) for k in group}
+            demoted = repeated_subparts((k, _plain(blocks[k])) for k in candidates)
             for k in demoted:
                 blocks[k].tag = "h2"
             candidates = [k for k in candidates if k not in demoted]

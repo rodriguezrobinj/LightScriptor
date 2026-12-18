@@ -651,7 +651,29 @@ def test_regression_art_insert_position_uses_lines_after_resplit():
         B("p", 2, "Párrafo después del título.", rect=(72, 400, 500, 430)),
         B("heading", 3, "Capítulo 3: Fin", rect=(72, 80, 300, 105)),
     ]
-    assert pdf_title_art._insert_position(blocks, pymupdf.Rect(140, 300, 450, 335), 1, 3) == 2
+    page = pymupdf.open().new_page()
+    assert pdf_title_art._insert_position(blocks, pymupdf.Rect(140, 300, 450, 335), 1, 3, page) == 2
+
+
+def test_regression_art_image_rect_compared_unrotated_on_rotated_page():
+    # Las imágenes guardan su rect girado (_shown); los banners y bandas van sin girar.
+    from lnc.motor.convert.pdf_pictures import _shown
+    for rot in (0, 90, 180, 270):
+        page = pymupdf.open().new_page(width=400, height=600)
+        page.set_rotation(rot)
+        info = {"bbox": (50, 300, 250, 350)}
+        image = convert.Block("image", 1, rect=tuple(_shown(page, info)))
+        got = pdf_title_art._reading_rect(page, image)
+        assert all(abs(a - b) < 0.01 for a, b in zip(got, info["bbox"])), (rot, got)
+        text = convert.Block("p", 1, "x", rect=(50, 300, 250, 350))
+        assert tuple(pdf_title_art._reading_rect(page, text)) == (50, 300, 250, 350)
+
+
+def test_regression_art_repeated_subparts_per_family_in_pdf_and_docx():
+    titles = [(0, "Acto 1"), (1, "Parte 1"), (2, "Acto 1"), (3, "Parte 2")]
+    assert pdf_headings.repeated_subparts(titles) == {0, 2}
+    assert pdf_headings.repeated_subparts([(0, "Parte 1"), (1, "Parte 2")]) == set()
+    assert pdf_headings.repeated_subparts([(0, "Sección 1"), (1, "Seccion 1")]) == {0, 1}
 
 
 def test_regression_art_gap_recovers_small_banner_only_divider_page():

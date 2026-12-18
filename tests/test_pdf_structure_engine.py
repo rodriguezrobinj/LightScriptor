@@ -260,7 +260,7 @@ def test_pdf_illustrations_after_last_text_chapter_are_not_read_as_cards():
     doc = _pdf([FIRST, PROSE], [SECOND, PROSE], [], [PROSE], [], [PROSE])
     for n in (2, 4):
         doc[n].insert_image(doc[n].rect, pixmap=painted(300, 420, (235, 235, 235)), keep_proportion=False)
-    with patch.object(pdf_structure_blocks, "card_title", side_effect=AssertionError("lectura de portadilla")), \
+    with patch.object(pdf_structure_blocks, "cached_card_title", side_effect=AssertionError("lectura de portadilla")), \
             patch("lnc.motor.convert.pdf_title_art.cached_card_title",
                   side_effect=AssertionError("lectura de cola")):
         book = _read(doc, "laminas-tras-ultimo-capitulo")
@@ -302,6 +302,20 @@ def test_regression_pdf_toc_only_bookmark_keeps_visual_chapters():
                [(100, "Un amanecer", 18), PROSE], [(100, "La tormenta", 18), PROSE],
                toc=[[1, "Contenido", 1]])
     assert _titles(_read(doc, "solo-marcador-indice")) == ["Un amanecer", "La tormenta"]
+
+
+def test_regression_pdf_outline_root_with_cover_bookmark_is_normalized():
+    # Un marcador «Portada» de nivel 1 junto al título del volumen no impide subir los capítulos.
+    entries = [(1, "Portada", 1), (1, "Índice", 2), (1, "Mi novela Vol. 3", 3),
+               (2, "Capítulo 1", 4), (2, "Capítulo 2", 10)]
+    assert pdf_structure_rows._normalize_outline(entries) == [
+        (1, "Portada", 1), (1, "Capítulo 1", 4), (1, "Capítulo 2", 10)]
+    two_roots = [(1, "Libro 1", 1), (2, "Capítulo 1", 2), (2, "Capítulo 2", 5), (1, "Libro 2", 8), (2, "Capítulo 1", 9)]
+    assert pdf_structure_rows._normalize_outline(two_roots) == two_roots
+    # Capítulos ya en nivel 1: «Extras» con hijos no es la raíz del volumen.
+    chapters_first = [(1, "Capítulo 1", 1), (1, "Capítulo 2", 5), (1, "Extras", 15),
+                      (2, "Extra 1", 16), (2, "Epílogo", 20)]
+    assert pdf_structure_rows._normalize_outline(chapters_first) == chapters_first
 
 
 def test_regression_pdf_gap_art_enables_last_banner():

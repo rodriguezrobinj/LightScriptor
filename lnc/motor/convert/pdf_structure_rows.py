@@ -30,7 +30,7 @@ from .pdf_layout import _borderless_tables, _column_layout, _frames, _word_table
 from .pdf_ocr import _image_lines, _image_title, _renumber
 from .pdf_paragraphs import dialogue_indent
 from .pdf_profile import _document_profile
-from .pdf_title_art import VECTOR_MAX_BANDS, ocr_title, remove_band_drawings, vector_title_bands
+from .pdf_title_art import VECTOR_MAX_BANDS, band_digest, ocr_title, remove_band_drawings, vector_title_bands
 from .sections import BARE_PART, LINKS
 from .structure import title_role
 
@@ -179,7 +179,7 @@ def _vector_titles(doc, pages, drawings, tables, frames, body, marked_pages, toc
             bands = [b for b in bands if b.y1 <= first_body + body * 0.5]
         for b in bands[:VECTOR_MAX_BANDS]:
             # Una plantilla fija puede llevar números distintos sobre la misma caja.
-            spot = tuple(round(v) for v in b), cache[i, "ink", tuple(b)][1]
+            spot = tuple(round(v) for v in b), band_digest(page, b, cache)
             counts[spot] += 1
             raw.append((i, b, spot))
     # Un encabezado vectorial repetido en el mismo sitio de muchas páginas no es un título de capítulo.
@@ -190,11 +190,17 @@ def _vector_titles(doc, pages, drawings, tables, frames, body, marked_pages, toc
 def _normalize_outline(entries):
     """Si hay un único marcador raíz de nivel 1 (título del libro/volumen, no un capítulo) y varios de nivel 2
     que parecen capítulos, descarta la raíz y sube un nivel a sus hijos."""
-    root = [(t, p) for lvl, t, p in entries if lvl == 1 and not TOC_TITLE.fullmatch(t.strip())]
-    level2 = [(t, p) for lvl, t, p in entries if lvl == 2 and not TOC_TITLE.fullmatch(t.strip())]
-    if (len(root) == 1 and title_role(root[0][0]) != "chapter" and len(level2) >= 2
-            and sum(title_role(t) in ("chapter", "back") for t, _ in level2) >= 2):
-        return [(max(1, lvl - 1), t, p) for lvl, t, p in entries if lvl > 1]
+    first_child = next((i for i, (lvl, _, _) in enumerate(entries) if lvl == 2), len(entries))
+    # «Portada» u otro marcador sin hijos antes del primer hijo no es la raíz: se queda en nivel 1. Un capítulo
+    # sí cuenta como raíz: si el nivel 1 ya tiene capítulos, el esquema no se toca.
+    loose = {i for i in range(first_child - 1) if entries[i][0] == 1 and entries[i + 1][0] == 1
+             and not TOC_TITLE.fullmatch(entries[i][1].strip()) and title_role(entries[i][1]) != "chapter"}
+    root = [t for i, (lvl, t, _) in enumerate(entries)
+            if lvl == 1 and i not in loose and not TOC_TITLE.fullmatch(t.strip())]
+    level2 = [t for lvl, t, _ in entries if lvl == 2 and not TOC_TITLE.fullmatch(t.strip())]
+    if (len(root) == 1 and title_role(root[0]) != "chapter" and len(level2) >= 2
+            and sum(title_role(t) in ("chapter", "back") for t in level2) >= 2):
+        return [(max(1, lvl - 1), t, p) for i, (lvl, t, p) in enumerate(entries) if lvl > 1 or i in loose]
     return entries
 
 
