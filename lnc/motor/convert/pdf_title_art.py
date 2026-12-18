@@ -39,9 +39,21 @@ BORDERLESS_MAX_STRIPS = 4
 GAP_PAGES_PER_CHAPTER = 60  # un hueco de n capítulos abarca n + 1 capítulos (Azure Sword 2: 46 páginas para uno)
 
 
+def _ink_key(page_number, band):
+    return page_number, "ink", tuple(band)
+
+
+def band_digest(page, band, cache):
+    """Huella del recorte de tinta de una banda de vector_title_bands; la mide si aún no está en cache."""
+    key = _ink_key(page.number, band)
+    if key not in cache:
+        _band_ink_coverage(_ReadingSpace(page), band, cache)
+    return cache.get(key, (0.0, None))[1]
+
+
 def _band_ink_coverage(space, band, cache=None):
     """Tinta y huella comparten el recorte que también usa la recuperación de huecos."""
-    key = space.page.number, "ink", tuple(band)
+    key = _ink_key(space.page.number, band)
     padded = (band + (-3, -3, 3, 3)) & space.rect
     if padded.is_empty or band.is_empty:
         return 0.0
@@ -142,7 +154,7 @@ def vector_title_bands(page, drawings, rows, body, avoid=(), cache=None):
                 continue
             if any(band.intersects(rb) for rb in row_boxes) or any(band.intersects(ab) for ab in avoid_boxes):
                 continue
-            ink_key = page.number, "ink", tuple(band)
+            ink_key = _ink_key(page.number, band)
             cov = cache[ink_key][0] if cache is not None and ink_key in cache else _band_ink_coverage(space, band, cache)
             if VECTOR_INK_MIN <= cov <= VECTOR_INK_MAX:
                 found.append(band)
@@ -388,11 +400,17 @@ class _PageIndex:
         return self.starts[self.pages[i]] if i < len(self.pages) else self.size
 
 
-def _insert_position(blocks, box, lo, hi):
+def _reading_rect(page, block):
+    """rect del bloque en el espacio de las bandas: las imágenes lo guardan girado (_shown), el resto sin girar."""
+    rect = pymupdf.Rect(block.rect)
+    return rect * page.derotation_matrix if block.kind == "image" and page.rotation else rect
+
+
+def _insert_position(blocks, box, lo, hi, page):
     """Una banda a media página va después de los párrafos que la preceden (también tras resplit sin rect)."""
     for k in range(lo, hi):
         blk = blocks[k]
-        rect = blk.rect
+        rect = _reading_rect(page, blk) if blk.rect else blk.rect
         if not rect and blk.lines:
             ys = [ln[4] for ln in blk.lines if ln[0] == blk.page]
             if ys:
@@ -568,10 +586,10 @@ def _recover_from_page_art(doc, blocks, p, lo, hi, plan, pages, uses, cache, mat
                 )
                 if decision is None:
                     continue
-                at = _insert_position(blocks, box, lo, hi)
+                at = _insert_position(blocks, box, lo, hi, page)
                 lives_in_img = (at < hi and blocks[at].page == p and blocks[at].kind == "image"
                                 and blocks[at].keep and blocks[at].rect
-                                and pymupdf.Rect(blocks[at].rect).intersects(box))
+                                and _reading_rect(page, blocks[at]).intersects(box))
                 heading = Block(
                     "heading", p, html.escape(name), opening=HIDDEN_TITLE if lives_in_img else "",
                     rect=tuple(box), evidence=_evidence_pairs(decision),
@@ -600,12 +618,13 @@ def _recover_from_page_art(doc, blocks, p, lo, hi, plan, pages, uses, cache, mat
                 )
                 if decision is None:
                     continue
-                at = _insert_position(blocks, box, lo, hi)
+                at = _insert_position(blocks, box, lo, hi, page)
                 # Solo los trazos de esta banda pudieron salir ya como adornos de escena.
                 drawn = getattr(plan, "drawn_breaks", ())
                 clip = box + (-3, -3, 3, 3)
                 for j in range(lo, hi):
                     b = blocks[j]
+                    # _drawn sale de get_drawings: sin girar, como la banda.
                     if b.kind == "break" and id(b) in drawn and b.rect and clip.contains(pymupdf.Rect(b.rect)):
                         index.covered_breaks.add(j)
                 heading = Block("heading", p, html.escape(name), rect=tuple(box), evidence=_evidence_pairs(decision))

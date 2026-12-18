@@ -17,11 +17,11 @@ from .pdf_headings import (
     _rect,
     _title_prefix,
     _toc_match,
+    repeated_subparts,
     starts_numbered_chapter,
 )
-from .pdf_ocr import card_title
 from .pdf_pictures import _ReadingSpace, _images, _picture_image
-from .pdf_title_art import _append_evidence, recover_gaps
+from .pdf_title_art import _append_evidence, cached_card_title, recover_gaps
 from .sections import is_subpart
 from .structure import (
     BOOKMARK,
@@ -300,10 +300,8 @@ def finalize_structure(doc, blocks, plan, contents, heading_size, inferred_subti
     candidates = [k for k in candidates if id(blocks[k]) not in inferred_subtitles]
     # "Parte 1", "Parte 2"… sin nombre y con la numeración que vuelve a empezar en cada capítulo
     # (Re Zero) son apartados del capítulo: subtítulos. "Parte uno: Stifled Shadow" sí es una parte.
-    bare = [k for k in candidates if is_subpart(html.unescape(blocks[k].html))]
-    if len({_key(blocks[k].html) for k in bare}) < len(bare):
-        bare_set = set(bare)
-        candidates = [k for k in candidates if k not in bare_set]
+    demoted = repeated_subparts((k, _plain(blocks[k])) for k in candidates)
+    candidates = [k for k in candidates if k not in demoted]
     # Farming Life 1: el capítulo solo está en su portadilla, una ilustración sola en su página; los marcadores
     # son los episodios. Abre capítulo con el título del OCR, oculto (ya lo dice el dibujo). Solo la que abre
     # algo (la sigue un capítulo, o texto antes del primero): el OCR de cada ilustración costaba medio segundo
@@ -314,13 +312,6 @@ def finalize_structure(doc, blocks, plan, contents, heading_size, inferred_subti
         ocr_cache = {}
     ocr_titles = getattr(plan, "ocr_titles", set())
     ocr_blocks = getattr(plan, "ocr_blocks", ())
-
-    def read_card(page):
-        key = (page.number, "card")
-        if key not in ocr_cache:
-            ocr_cache[key] = card_title(page)
-        return ocr_cache[key]
-
     after, cards, card_ids = None, {}, set()
     for k in range(len(blocks) - 1, -1, -1):
         b = blocks[k]
@@ -331,7 +322,7 @@ def finalize_structure(doc, blocks, plan, contents, heading_size, inferred_subti
                 and (id(after) in chosen_ids or after.kind == "p" and after.page < first_chapter)
                 and not any(o.page == b.page and o.kind != "break"
                             for o in blocks[max(0, k - 3):k] + blocks[k + 1:k + 4])
-                and (name := read_card(doc[b.page - 1]))):
+                and (name := cached_card_title(doc[b.page - 1], ocr_cache))):
             after = cards[k] = Block("heading", b.page, html.escape(name), opening=HIDDEN_TITLE)
             chosen_ids.add(id(after))
             card_ids.add(id(after))

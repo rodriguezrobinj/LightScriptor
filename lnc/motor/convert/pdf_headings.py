@@ -8,7 +8,7 @@ from dataclasses import replace
 import pymupdf
 
 from .model import Block
-from .structure import HEADING_DECOR, KEYWORDS, LABEL_DECOR, SUBPART, _chapter_parts, chapter_number
+from .structure import HEADING_DECOR, KEYWORDS, LABEL_DECOR, SUBPART, _chapter_parts, _strip_accents, chapter_number, is_subpart
 
 
 BAND = 0.12     # franja superior/inferior (fracción de la altura) donde viven encabezados y pies
@@ -330,6 +330,20 @@ def _key(text):
             # «Capítulo 1: 5 caminos» no es el capítulo 15.
             return label.lower().replace(" ", "") + number + ("|" if name[:1].isdigit() else "") + name
     return re.sub(r"[\W_]+", "", text.lower())
+
+
+def repeated_subparts(titles):
+    """Posiciones de «Parte 1», «Acto 2»… sin nombre cuya numeración se repite en su familia: son apartados que
+    vuelven a empezar en cada capítulo (Re Zero). Que «Acto 1» se repita no rebaja «Parte 1» y «Parte 2».
+    titles: [(posición, texto plano)]."""
+    families = collections.defaultdict(dict)
+    for k, name in titles:
+        name = name.strip()
+        if is_subpart(name):
+            match = SUBPART.fullmatch(name)
+            # Sin tildes: «Sección 1» y «Seccion 1» son la misma familia y el mismo número.
+            families[_strip_accents(match[1]).casefold() if match else ""][k] = _strip_accents(_key(name))
+    return {k for group in families.values() if len(set(group.values())) < len(group) for k in group}
 
 
 def _rect(rows):
