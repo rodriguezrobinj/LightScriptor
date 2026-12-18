@@ -226,9 +226,13 @@ class ChapterMixin:
         entry.show()
         entry.setFocus()
         state = {"open": True}
+        book = self.book
 
         def save():
             if not state["open"]:  # ya cerrado por otro camino (scroll, Intro, Esc)
+                return
+            if self.book is not book or not self.tree.exists(item):  # se abrió otro libro: su fila ya no es esta
+                close()
                 return
             text = entry.text().strip()
             if text and text != self.tree.set(item, "title"):
