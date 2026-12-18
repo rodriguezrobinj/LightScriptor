@@ -146,6 +146,21 @@ def test_epub_has_series_metadata():
         assert b"belongs-to-collection" not in z.read("OEBPS/content.opf")  # sin serie, nada
 
 
+def test_epub_says_which_app_made_it():
+    from lnc.util import updater
+    mark = f'<meta name="generator" content="LightScriptor {updater.APP_VERSION}"/>'
+    book = convert.analyze(make_novel())
+    for epub2 in (False, True):
+        out = TMP / f"generador{int(epub2)}.epub"
+        convert.write_epub(book, [], out, epub2=epub2)
+        with zipfile.ZipFile(out) as z:
+            pages = [n for n in z.namelist() if n.endswith(".xhtml")]
+            assert mark in z.read("OEBPS/content.opf").decode(), epub2
+            missing = [n for n in pages if mark not in z.read(n).decode()]
+            assert pages and not missing, (epub2, missing)  # en el <head>: ningún lector lo enseña
+        assert not convert.check_epub(out), convert.check_epub(out)
+
+
 def test_counted_uses_singular_for_one():
     """«1 capítulo detectado», no «1 capítulos detectados»."""
     assert convert.counted(1, "capítulo detectado", "capítulos detectados") == "1 capítulo detectado"

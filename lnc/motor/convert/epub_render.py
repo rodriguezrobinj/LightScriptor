@@ -11,6 +11,8 @@ from datetime import datetime
 
 from PIL import Image
 
+from lnc.util.updater import APP_VERSION
+
 from .markup import BAD_XML, TAGS, _balanced, is_rule
 from .storage import MAX_IMAGE_PIXELS
 from .svg import icon_html, trace_svg
@@ -316,6 +318,10 @@ CONTAINER = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 
+# qué versión hizo el libro, para los reportes de errores: en el <head>, que ningún lector enseña
+GENERATOR = f'<meta name="generator" content="LightScriptor {APP_VERSION}"/>'
+
+
 def _xhtml(title, body, lang, epub2=False, kind=None, css="style.css"):
     """Página XHTML del libro. epub2: XHTML 1.1, como pide EPUB 2 (sin <meta charset> ni lang, que no existen en él).
     kind: (frontmatter|bodymatter|backmatter, epub:type, role) de EPUB 3: el lector y el lector de pantalla saben
@@ -331,7 +337,7 @@ def _xhtml(title, body, lang, epub2=False, kind=None, css="style.css"):
              '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>') if epub2 else
             ('<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"'
              f' lang="{lang}" xml:lang="{lang}">\n<head><meta charset="utf-8"/>'))
-    return ('<?xml version="1.0" encoding="utf-8"?>\n' + head
+    return ('<?xml version="1.0" encoding="utf-8"?>\n' + head + GENERATOR
             + f'<title>{html.escape(BAD_XML.sub("", title))}</title>'
             f'<link rel="stylesheet" type="text/css" href="{css}"/></head>\n'
             f'<body>\n{BAD_XML.sub("", body)}\n</body>\n</html>\n')  # un carácter de control rompe el XML

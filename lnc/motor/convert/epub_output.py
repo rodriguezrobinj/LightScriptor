@@ -18,6 +18,7 @@ from .epub_render import (
     BASE_CSS,
     BOX_STYLES,
     CONTAINER,
+    GENERATOR,
     NOTE_STYLES,
     STYLES,
     TITLE_STYLES,
@@ -395,7 +396,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     # el mismo libro exportado otra vez conserva su identificador: el lector no lo duplica ni pierde la posición
     uid = f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, f'{book.series}|{book.volume}|{book.title}|{book.author}')}"
     title = html.escape(book.title)
-    meta = _metadata(book, epub2)
+    meta = _metadata(book, epub2) + [GENERATOR]
     if not epub2:
         meta.append(f'<meta property="dcterms:modified">{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}</meta>')
         described = any(b.kind == "image" and image_key(b.image) in (alts or {}) for b in book.blocks)
