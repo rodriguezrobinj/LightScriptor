@@ -67,6 +67,34 @@ def test_window_title_editor_closes_on_scroll():
     assert not left and title == "Nuevo titulo", (left, title)
 
 
+def test_window_title_editor_dropped_when_book_changes():
+    """Con el cuadro de un título abierto se abre otro libro: el scroll no guarda en una fila que ya no
+    existe (KeyError en cada scroll) ni pone el título viejo en la fila del mismo número del libro nuevo."""
+    from lnc.ventana import app
+
+    root, window = visible_window()
+    for i in range(3):
+        window.tree.insert("", "end", iid=str(i), values=(app.ON, f"Titulo {i}", i))
+    root.update()
+    window.edit_title("2")
+    window.title_entry.setText("Del libro viejo")
+    window.book = object()  # «Abrir libro…» cambia el libro y vacía la lista
+    window.tree.delete(*window.tree.get_children())
+    window.on_scroll()
+    gone = window.editor_save
+    # El libro nuevo también tiene fila "0": el cuadro abierto en el viejo no debe escribir en ella
+    window.book = None
+    window.tree.insert("", "end", iid="0", values=(app.ON, "Titulo 0", 0))
+    root.update()
+    window.edit_title("0")
+    window.title_entry.setText("Del libro viejo")
+    window.book = object()
+    window.on_scroll()
+    title = window.tree.set("0", "title")
+    root.destroy()
+    assert gone is None and title == "Titulo 0", (gone, title)
+
+
 def test_window_keyboard_shortcuts_change_type():
     from lnc.ventana import app
 
