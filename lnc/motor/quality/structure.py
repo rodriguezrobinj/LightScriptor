@@ -12,6 +12,7 @@ from lnc.motor.convert.pdf_paragraphs import PARAGRAPH_SCORE
 from lnc.motor.convert.sections import CARD_TITLE, END_PUNCT, PART_TITLE, TOC_SKIPPED
 from lnc.motor.convert.structure import number_gaps
 
+from .lemma import synonyms
 from .model import KIND_CONFIDENCE, Issue, _around, _cut, _remojibake
 from .names import prepare_glossary, prepare_honorifics
 from .spelling import prepare_spelling
@@ -23,6 +24,7 @@ from .typos import (
     _all_typos,
     _echo,
     _facts,
+    _find_echo,
     _fix_title_case,
     _typos,
     _unpaired,
@@ -118,6 +120,7 @@ class ReportContext:
     proper_names: frozenset | None = None
     duplicate_blocks: set = field(default_factory=set)
     prev_text: str | None = None
+    prev_crutch: str | None = None
     unpaired_signs: dict = field(default_factory=dict)
 
 
@@ -346,14 +349,23 @@ def check_unpaired(ctx, k, b, text, nxt, link):
 
 
 def check_echo(ctx, k, b, text):
-    """Aviso de estilo por palabra larga repetida a poca distancia."""
+    """Aviso de estilo por palabra larga o raíz verbal repetida a poca distancia, con sinónimos del tesauro."""
     echo = _echo(text) if ctx.spanish else None
     if not echo:
         return []
+    hit = _find_echo(text)
+    word = text[echo[0]:echo[1]]
+    first = hit[2] if hit else word
+    if first.lower() == word.lower():
+        problem = f"«{word}» sale dos veces en pocas palabras: suena repetido."
+    else:
+        problem = f"«{first}» y «{word}» repiten la misma raíz verbal en pocas palabras: suena repetido."
+    syns = synonyms(word, limit=5)
+    solution = "Cambia una por un sinónimo o reescribe la frase con «Editar texto…» (tecla E)."
+    if syns:
+        solution += f" Sinónimos: {', '.join(syns)}."
     return [Issue("echo", k, b.page, "Menor", "Palabra repetida cerca",
-                  f"«{text[echo[0]:echo[1]]}» sale dos veces en pocas palabras: suena repetido.",
-                  "Cambia una por un sinónimo o reescribe la frase con «Editar texto…» (tecla E).",
-                  _around(text, *echo), text=text)]
+                  problem, solution, _around(text, *echo), text=text, confidence="medium")]
 
 
 def check_icon(ctx, k, b, line, text):

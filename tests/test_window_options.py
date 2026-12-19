@@ -1164,6 +1164,77 @@ def test_window_separator_subtitle_naming_and_contents_preview():
         window.close()
 
 
+def test_window_options_quality_layers_profile():
+    """Opciones → Informe de calidad muestra las casillas de lengua y estilo, las nuevas kinds de estilo en el
+    selector, guarda quality_language en ajustes y pasa layers explícito a convert.quality_report."""
+    from lnc.util import sidefiles
+
+    B = convert.Block
+    root, window = visible_window()
+    try:
+        window.show_book(convert.Book("Libro", "", b"", [
+            B("heading", 1, "Capítulo 1"),
+            B("p", 1, "42"),  # core: number
+            B("p", 1, "Haber si llegas pronto."),  # language: aver
+            B("p", 1, "De repente corrió y de repente frenó."),  # style: crutch
+        ], [0]))
+
+        # Por defecto: core + language, sin style
+        assert window.quality_language_var.get() is True and window.echoes_var.get() is False
+        assert window.quality_layers() == frozenset({"core", "language"})
+        default_kinds = {i.kind for i in window.quality_report()}
+        assert "number" in default_kinds and "aver" in default_kinds and "crutch" not in default_kinds, default_kinds
+
+        # En Opciones: nueva casilla quality_language, etiqueta actualizada de echoes y las nuevas kinds en el selector
+        dialog = window.open_options("Informe de calidad")
+        widgets = dialog.parts["widgets"]
+        assert "quality_language" in widgets and "echoes" in widgets, widgets.keys()
+        assert widgets["quality_language"].isChecked() is True
+        assert "Avisos de estilo" in widgets["echoes"].text(), widgets["echoes"].text()
+        assert {"echo", "crutch", "mente", "same-start", "long-sentence", "address", "units", "variant"} <= set(
+            widgets["quality"]
+        )
+
+        # Apagar lengua y encender estilo pasa layers={"core", "style"} a convert.quality_report
+        seen_layers = []
+        real_report = convert.quality_report
+
+        def spy(*args, **kwargs):
+            seen_layers.append(kwargs.get("layers"))
+            return real_report(*args, **kwargs)
+
+        convert.quality_report = spy
+        try:
+            widgets["quality_language"].setChecked(False)
+            widgets["echoes"].setChecked(True)
+            dialog.parts["accept"]()
+            after_kinds = {i.kind for i in window.quality_report()}
+        finally:
+            convert.quality_report = real_report
+
+        assert seen_layers and seen_layers[-1] == frozenset({"core", "style"}), seen_layers
+        assert "number" in after_kinds and "crutch" in after_kinds and "aver" not in after_kinds, after_kinds
+        assert window.settings.get("quality_language") is False and window.settings.get("echoes") is True
+
+        # El informe del proceso de trabajo (core+language) no se reutiliza con quality_language apagado
+        book2 = convert.Book("Libro 2", "", b"", [B("heading", 1, "Cap 1"), B("p", 1, "Haber si llegas.")], [0])
+        window.reports.clear()
+        sentinel = [convert.Issue("aver", 1, 1, "Menor", "t", "p", "s")]
+        window.show_book(book2, report=sentinel)
+        assert window.reports.get(window.report_key()) is not sentinel
+        assert "aver" not in {i.kind for i in window.quality_report()}
+
+        # Al reabrir la ventana se recuerda quality_language=False
+        settings_path = sidefiles.SETTINGS
+    finally:
+        window.close()
+    root2, again = visible_window(settings_path)
+    try:
+        assert again.quality_language_var.get() is False and again.echoes_var.get() is True
+    finally:
+        again.close()
+
+
 def qtk_key(widget, name):
     """Pulsa una tecla (Escape, Return) en widget, como el teclado."""
     from PySide6.QtCore import Qt

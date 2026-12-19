@@ -179,8 +179,14 @@ OPTIONS = (
            "Servicio que traduce e idiomas con los que empieza «Traducir». El modelo y la clave, en «Traducir» → «Motor y claves…»."),
     Option("Carpeta vigilada", "watch", "folder", "Carpeta vigilada",
            "Mientras la ventana esté abierta, cada PDF nuevo que llegue a ella se convierte solo."),
-    Option("Informe de calidad", "echoes", "check", "Buscar ecos (palabras repetidas cerca)",
-           "Muchos avisos de estilo: solo si se piden."),
+    Option("Informe de calidad", "quality_language", "check",
+           "Avisos de lengua (gramática, tildes, concordancia, restos de traducción)",
+           "Busca erratas de español, tildes, concordancia y restos de traducción; los avisos esenciales "
+           "del libro se revisan siempre."),
+    Option("Informe de calidad", "echoes", "check",
+           "Avisos de estilo (ecos, muletillas, frases largas…)",
+           "Muchos avisos de estilo (ecos, muletillas, adverbios en «-mente», frases largas, voseo/tuteo y "
+           "variantes): solo si se piden."),
     Option("Informe de calidad", "quality", "quality", "Avisos",
            "Quita la marca de los que no quieras ver y cambia su gravedad: la nota del informe cuenta más los graves."),
 )

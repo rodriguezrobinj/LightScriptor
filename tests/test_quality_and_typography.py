@@ -1680,7 +1680,8 @@ def test_quality_kinds_table_and_issue_defaults():
     assert all(conf in ("high", "medium") for *_, conf in convert.KINDS)
     by_kind = {k: (layer, conf) for k, _, _, layer, conf in convert.KINDS}
     medium_kinds = {"orphan-note", "paronym-check", "imperative", "agreement-verb",
-                    "english-left", "cjk-mark", "dialog-action", "false-friend"}
+                    "english-left", "cjk-mark", "dialog-action", "false-friend",
+                    "echo", "crutch", "mente", "same-start", "long-sentence", "address", "units", "variant"}
     assert by_kind["orphan-note"] == ("core", "medium"), by_kind["orphan-note"]
     assert all(conf == ("medium" if k in medium_kinds else "high") for k, *_, conf in convert.KINDS)
     for new_kind in ("hyphen-break", "glued", "split-word", "ocr", "invisible", "homoglyph",
@@ -1730,7 +1731,8 @@ def test_quality_report_layers_and_issue_layer_metadata():
     assert {"aver", "english", "honorific", "name-variant"} <= {i.kind for i in lang_only}
 
     style_only = convert.quality_report(book, layers={"style"})
-    assert [i.kind for i in style_only] == ["echo"] and style_only[0].layer == "style", style_only
+    assert style_only and "echo" in {i.kind for i in style_only}, style_only
+    assert all(i.layer == "style" for i in style_only), style_only
 
 
 def test_window_quality_fix_all_only_counts_high_confidence():

@@ -567,6 +567,7 @@ from lnc.motor.quality.typos import (
     DOUBLED,
     DOUBLED_SKIP,
     ECHO_SKIP,
+    ECHO_SKIP_VERBS,
     ENGLISH,
     ENGLISH_TITLE,
     ENGLISH_TITLES,
@@ -606,6 +607,7 @@ from lnc.motor.quality.typos import (
     _echo,
     _englishy,
     _facts,
+    _find_echo,
     _fix_title_case,
     _ion,
     _open_space,
@@ -618,7 +620,19 @@ from lnc.motor.quality.typos import (
     _unpaired,
     _words,
 )
-from lnc.motor.quality.model import KIND_CONFIDENCE
+from lnc.motor.quality.lemma import match_case, synonyms, synonyms_title, verb_lemma
+from lnc.motor.quality.model import KIND_CONFIDENCE, KIND_LAYER
+from lnc.motor.quality.style import (
+    CRUTCHES,
+    VARIANT_FAMILIES,
+    _crutch_scan,
+    _long_sentence_scan,
+    _mente_scan,
+    check_crutch,
+    check_long_sentence,
+    check_mente,
+    check_style_book,
+)
 from lnc.motor.quality.usage import (
     ACTION_VERBS,
     CJK_LETTERS,

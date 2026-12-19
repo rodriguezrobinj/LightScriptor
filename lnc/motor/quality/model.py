@@ -66,7 +66,7 @@ KINDS = [
     ("unpaired", "Signo sin pareja", "Revisar", "core", "high"),
     ("short", "Capítulo muy corto", "Revisar", "core", "high"),
     ("link", "Enlace o red social", "Menor", "core", "high"),
-    ("echo", "Palabra repetida cerca", "Menor", "style", "high"),
+    ("echo", "Palabra repetida cerca", "Menor", "style", "medium"),
     ("icon", "Icono sin reconocer", "Menor", "core", "high"),
     ("honorific", "Honorífico escrito de varias formas", "Menor", "language", "high"),
     ("glossary", "Nombre distinto al glosario", "Menor", "language", "high"),
@@ -103,6 +103,13 @@ KINDS = [
     ("cjk-mark", "Marca japonesa en texto en español", "Menor", "language", "medium"),
     ("dialog-action", "Puntuación de inciso con verbo de acción", "Menor", "language", "medium"),
     ("false-friend", "Posible falso amigo del inglés", "Menor", "language", "medium"),
+    ("crutch", "Muletilla repetida", "Menor", "style", "medium"),
+    ("mente", "Abuso de adverbios en «-mente»", "Menor", "style", "medium"),
+    ("same-start", "Párrafos seguidos con el mismo inicio", "Menor", "style", "medium"),
+    ("long-sentence", "Oración muy larga", "Menor", "style", "medium"),
+    ("address", "Mezcla de voseo y tuteo", "Menor", "style", "medium"),
+    ("units", "Abreviatura de nivel inconsistente", "Menor", "style", "medium"),
+    ("variant", "Variante léxica inconsistente", "Menor", "style", "medium"),
 ] + [(kind, title, "Menor", "language", "high") for kind, title, _, _, _ in TYPOS]
 
 # Compatibilidad con Opciones y App.quality_kinds(), que desempaquetan 3-tuplas (kind, título, gravedad)

@@ -169,7 +169,7 @@ class FilesMixin:
         self.book_line.setText("")
         self.status.setText("Analizando…")  # el resumen del libro anterior no
         self.stack.setCurrentIndex(1)
-        self.run(_analyze, (path,), lambda result: self.show_book(*result), report=True)
+        self.run(_analyze, (path, self.echoes_var.get()), lambda result: self.show_book(*result), report=True)
 
     def show_book(self, book, twins=None, report=None, memos=None, shown=None):
         """Pone en la ventana un libro analizado. twins, report, memos y shown: sus ilustraciones repetidas, su
@@ -189,9 +189,9 @@ class FilesMixin:
         self.glossary, self.tr_glossary, self.snippets, self.comments, self.alts = [], [], [], [], {}
         self.tr_notes, self.editor_at, self.work, self.marks = "", None, {}, []
         self.editor_history = {}
-        # el del proceso: sin opciones, en español, sin diccionario personal y con enlaces mirados en el libro
-        if (report is not None and not self.echoes_var.get() and self.spanish()
-                and not self.settings.get("spell_personal")
+        # el del proceso es core+language: solo vale con estilo apagado, lengua encendida, en español y sin extras
+        if (report is not None and not self.echoes_var.get() and self.quality_language_var.get()
+                and self.spanish() and not self.settings.get("spell_personal")
                 and not any("lnc:cap:" in b.html for b in book.blocks)):
             self.reports[self.report_key()] = report
         if memos:
