@@ -1,6 +1,7 @@
 """Reexportación del informe de calidad desde lnc.motor.quality para compatibilidad."""
 
 from lnc.motor.quality.engine import REPORT_MEMOS, _issue_span, quality_report, report_memos, seed_report_memos
+from lnc.motor.quality.lexicon import LOANWORDS, known, words
 from lnc.motor.quality.links import _APP_ANCHOR, _HREF, _ID, _origin_ids, _values, broken_links
 from lnc.motor.quality.model import (
     KIND_LAYER,
@@ -16,6 +17,7 @@ from lnc.motor.quality.model import (
     quality_score,
 )
 from lnc.motor.quality.names import MID_NAME, _name_variants, _one_apart
+from lnc.motor.quality.spelling import _spell_tokens, check_spelling, suggestions
 from lnc.motor.quality.structure import (
     DIALOGUE_INSIDE,
     DIALOGUE_INSIDE_LINE,
@@ -41,6 +43,7 @@ __all__ = [
     "KINDS",
     "KIND_LAYER",
     "LEVELS",
+    "LOANWORDS",
     "MID_NAME",
     "QUALITY_KINDS",
     "REPORT_MEMOS",
@@ -57,12 +60,17 @@ __all__ = [
     "_one_apart",
     "_origin_ids",
     "_remojibake",
+    "_spell_tokens",
     "_split_merged",
     "_values",
     "broken_links",
+    "check_spelling",
     "export_report",
+    "known",
     "quality_report",
     "quality_score",
     "report_memos",
     "seed_report_memos",
+    "suggestions",
+    "words",
 ]

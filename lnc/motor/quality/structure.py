@@ -13,6 +13,7 @@ from lnc.motor.convert.structure import number_gaps
 
 from .model import Issue, _around, _cut, _remojibake
 from .names import prepare_glossary, prepare_honorifics
+from .spelling import prepare_spelling
 from .typos import (
     LABEL,
     MOJIBAKE,
@@ -110,12 +111,13 @@ class ReportContext:
     honorific: re.Pattern | None
     named: dict
     names: re.Pattern | None
+    spelling_hits: dict = field(default_factory=dict)
     prev_text: str | None = None
     unpaired_signs: dict = field(default_factory=dict)
 
 
-def build_context(book, glossary, lang, active_layers):
-    """Prepara las tablas compartidas (frecuencias, líneas del PDF, honoríficos y glosario) según las capas."""
+def build_context(book, glossary, lang, active_layers, known=()):
+    """Prepara las tablas compartidas (frecuencias, líneas del PDF, honoríficos, glosario y ortografía)."""
     blocks = book.blocks
     spanish, in_english = lang.lower().startswith("es"), lang.lower().startswith("en")
     if "core" in active_layers:
@@ -134,9 +136,11 @@ def build_context(book, glossary, lang, active_layers):
     if "language" in active_layers:
         honorifics, honorific = prepare_honorifics(blocks)
         named, names = prepare_glossary(book, glossary)
+        spelling_hits = prepare_spelling(book, glossary, known) if spanish else {}
     else:
-        honorifics, honorific, named, names = {}, None, {}, None
-    return ReportContext(book, blocks, lines, owner, heads, spanish, in_english, honorifics, honorific, named, names)
+        honorifics, honorific, named, names, spelling_hits = {}, None, {}, None, {}
+    return ReportContext(book, blocks, lines, owner, heads, spanish, in_english, honorifics, honorific, named, names,
+                         spelling_hits)
 
 
 def _drop(k):

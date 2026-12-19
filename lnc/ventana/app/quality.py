@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSplitter,
@@ -27,7 +28,15 @@ from PySide6.QtWidgets import (
 from lnc.editor.texteditor import TextEditor
 from lnc.motor import convert, grammar
 from lnc.qt import qtk, theme
-from lnc.qt.qtk import button as _button, filedialog, label as _label, lock as _lock, messagebox, row as _row
+from lnc.qt.qtk import (
+    button as _button,
+    filedialog,
+    label as _label,
+    lock as _lock,
+    menu_button as _menu_button,
+    messagebox,
+    row as _row,
+)
 from lnc.ventana import report
 from lnc.ventana.report import issue_key as _issue_key, mark_block, mark_kind, mark_print
 from lnc.ventana.rows import ON
@@ -139,6 +148,10 @@ class QualityMixin:
         editor.goto_issue(issue)
         return editor
 
+    def _known_words(self):
+        """Palabras aceptadas por la ortografía del informe: diccionario de la serie, glosario y personal."""
+        return tuple(self.words) + tuple(self.glossary) + tuple(self.settings.get("spell_personal") or ())
+
     def quality_report(self):
         """convert.quality_report del libro, recordado por su contenido: tarda ~1 s en un libro largo, y
         deshacer, cambiar de tema o abrir el informe lo pedían otra vez con el mismo texto."""
@@ -148,7 +161,8 @@ class QualityMixin:
                 del self.reports[next(iter(self.reports))]
             self.reports[key] = convert.quality_report(self.book, self.echoes_var.get(), self.glossary,
                                                        self.lang_var.get().strip() or "es", key[-1],
-                                                       chapters=key[2] if self.tree.get_children() else None)
+                                                       chapters=key[2] if self.tree.get_children() else None,
+                                                       known=self._known_words())
         found = list(self.reports[key]) + self.toc_issues() + self.comment_issues() + self.grammar_issues()
         off, levels = set(self.settings.get("quality_off") or ()), self.settings.get("quality_levels") or {}
         # Opciones → Informe de calidad: los apagados no salen; los de otra gravedad cuentan como ella en la nota
@@ -313,7 +327,7 @@ class QualityMixin:
         heads = tuple(self.section_heads()) if self.tree.get_children() else tuple(b.candidates)
         return (b.title, b.cover, heads, tuple(tuple(s) for s in b.skipped),
                 tuple((x.kind, x.page, x.html, x.image, x.keep, x.layout, x.align, x.opening) for x in b.blocks),
-                self.echoes_var.get(), tuple(self.glossary), self.lang_var.get().strip(),
+                self.echoes_var.get(), tuple(self.glossary), self._known_words(), self.lang_var.get().strip(),
                 # los títulos de la lista: a ellos llegan los enlaces «lnc:cap:» (renombrar uno los rompe)
                 tuple(self.tree.set(str(k), "title") for k in self.section_heads()))
 
@@ -469,6 +483,11 @@ class QualityMixin:
         fix_btn = _button("Arreglar", lambda: apply([chosen_issue()]), "primary")
         all_btn = _button("Arreglar todos", lambda: confirm_all(same_kind(chosen_kind())))
         all_btn.setToolTip("Arreglar todos los avisos automáticos de este tipo")
+        dict_menu = QMenu(win)
+        dict_series_action = dict_menu.addAction("De la serie", lambda: add_word(personal=False))
+        dict_personal_action = dict_menu.addAction("Personal (todos los libros)", lambda: add_word(personal=True))
+        dict_btn = _menu_button("Añadir al diccionario", dict_menu)
+        dict_btn.setToolTip("Añade la palabra al diccionario de la serie o al personal para que no vuelva a avisar")
         ignore_btn = _button("Ignorar", lambda: ignore(chosen_issue()))
         edit_btn = _button("Abrir en el editor", lambda: open_issue())
         edit_btn.setToolTip("Abre el capítulo con el trozo del aviso elegido (también con doble clic en la lista o la tecla E)")
@@ -478,7 +497,7 @@ class QualityMixin:
         aside_column.setContentsMargins(0, 0, 0, 0)
         aside_column.addWidget(detail, 1)
         aside_column.addWidget(no_fix)  # fuera del área con scroll: bajo su borde, el aviso no se veía
-        actions_row = _row(fix_btn, all_btn, edit_btn, 1, ignore_btn)
+        actions_row = _row(fix_btn, all_btn, edit_btn, 1, dict_btn, ignore_btn)
         actions_row.setContentsMargins(theme.SPACE["section"], 0, 0, 0)
         aside_column.addLayout(actions_row)
         panes.addWidget(aside)
@@ -711,6 +730,12 @@ class QualityMixin:
             fix_btn.setToolTip(no_fix_tip if issue and not fixable else "")
             ignore_btn.setEnabled(bool(issue))
             edit_btn.setEnabled(bool(issue))
+            can_add = bool(issue and issue.kind == "unknown-word" and issue.text)
+            dict_btn.setEnabled(can_add)
+            dict_btn.setToolTip(
+                "Añade la palabra al diccionario de la serie o al personal para que no vuelva a avisar"
+                if can_add else "Solo disponible para avisos de «Palabra desconocida»"
+            )
             count = len(same_kind(kind)) if kind else 0
             all_btn.setText(f"Arreglar todos ({count})")
             all_btn.setEnabled(count > 1 or (count == 1 and not issue))
@@ -795,6 +820,27 @@ class QualityMixin:
             box.show()
             self.fix_all_window = box
 
+        def add_word(personal=False):
+            """Añade la palabra de «Palabra desconocida» al diccionario de la serie o al personal y recalcula."""
+            issue = chosen_issue()
+            if not issue or issue.kind != "unknown-word" or not issue.text:
+                return
+            word = issue.text
+            if personal:
+                saved = list(self.settings.get("spell_personal") or ())
+                if word not in saved:
+                    saved.append(word)
+                self.settings["spell_personal"] = saved
+                self.save_settings()
+                self.status.setText(f"«{word}» añadida al diccionario personal")
+            else:
+                if word not in self.words:
+                    self.words.append(word)
+                self.autosave()
+                self.status.setText(f"«{word}» añadida al diccionario de la serie")
+            self.update_quality()
+            fill(position())
+
         def ignore(issue):
             """Ignorar (o volver a mostrar) un aviso: se recuerda en la revisión. Un comentario del revisor se quita."""
             if issue is None:
@@ -828,7 +874,9 @@ class QualityMixin:
             QApplication.restoreOverrideCursor()
         win.show()
         win.parts = {"table": table, "summary": summary, "heading": heading, "texts": texts, "previews": previews,
-                     "fix": fix_btn, "all": all_btn, "ignore": ignore_btn, "show": show, "fill": fill,
+                     "fix": fix_btn, "all": all_btn, "ignore": ignore_btn, "dict": dict_btn,
+                     "dict_series": dict_series_action, "dict_personal": dict_personal_action,
+                     "show": show, "fill": fill,
                      "echoes": options_btn, "place": place, "edit": edit_btn, "no_fix": no_fix, "ring": ring, "chips": chips,
                      "bars": bars, "strip": strip, "filters": filters, "clear": clear_filter,
                      "empty": empty, "empty_title": empty_title,

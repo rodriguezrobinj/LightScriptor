@@ -79,6 +79,7 @@ KINDS = [
     ("joined", "Posible párrafo unido (línea corta)", "Revisar", "core", "high"),
     ("confidence", "Capítulo con cortes de párrafo dudosos", "Revisar", "core", "high"),
     ("twice", "Línea del PDF en dos párrafos", "Revisar", "core", "high"),
+    ("unknown-word", "Palabra desconocida", "Menor", "language", "high"),
 ] + [(kind, title, "Menor", "language", "high") for kind, title, _, _, _ in TYPOS]
 
 # Compatibilidad con Opciones y App.quality_kinds(), que desempaquetan 3-tuplas (kind, título, gravedad)

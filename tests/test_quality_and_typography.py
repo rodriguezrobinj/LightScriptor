@@ -1755,3 +1755,281 @@ def test_window_quality_fix_all_only_counts_high_confidence():
     assert med_fix_enabled is True
     assert all_text == "Arreglar todos (1)" and all_enabled is False, (all_text, all_enabled)
 
+
+def test_lexicon_header_sha1_matches_es_es_dictionary():
+    """dict/es_ES.words.gz existe, pesa menos de 3 MB y su cabecera #sha1 coincide con dict/es_ES.dic+aff."""
+    from lnc.motor.convert import language
+    from lnc.motor.quality import lexicon
+
+    gz = language.SPELL_DIR / "es_ES.words.gz"
+    assert gz.is_file(), gz
+    assert gz.stat().st_size < 3 * 1024 * 1024, gz.stat().st_size
+    assert lexicon.header_sha1(gz) == lexicon.dict_sha1(language.SPELL_DIR / "es_ES")
+
+
+def test_lexicon_known_accepts_spanish_morphology_and_suggestions():
+    """known() acepta -mente, enclíticos, diminutivos, superlativos y prefijos productivos, y rechaza erratas;
+    suggestions() prioriza tildes, luego distancia 1 y distancia 2 solo con 7+ letras sin distancia 1."""
+    from lnc.motor.quality import lexicon, spelling
+
+    valid = (
+        # -mente
+        "absurdamente", "jodidamente", "desinteresadamente",
+        # enclíticos
+        "permítame", "vámonos", "hagámoslo", "pruébalo", "sálveme", "obligarles", "patearle",
+        "vigilarme", "retorcerle", "endosárselo", "transfórmate", "sentaos",
+        # diminutivos
+        "gatita", "gatito", "golpecitos", "toquecito", "pequeñajos",
+        # superlativos
+        "divertidísima",
+        # prefijos
+        "semidestruido", "semiautónomas", "archienemigo", "supergigante", "subcomandante",
+        "cuasinobles", "multirrol", "nanomáquinas",
+    )
+    missing = [w for w in valid if not lexicon.known(w)]
+    assert not missing, missing
+    rejected = [w for w in ("atmosfera", "blason", "despues", "caminno", "palacoi") if lexicon.known(w)]
+    assert not rejected, rejected
+
+    assert spelling.suggestions("atmosfera", 4)[0] == "atmósfera"
+    assert spelling.suggestions("blason", 4)[0] == "blasón"
+    assert "camino" in spelling.suggestions("caminno", 4)
+    # 7+ letras sin candidatos a distancia 1: busca a distancia 2
+    assert "caballero" in spelling.suggestions("caballeorx", 8) or spelling.suggestions("cabaellro", 8)
+
+
+def test_quality_report_spelling_anti_noise_and_strong_suggestions():
+    """El informe no avisa palabras morfológicas, risas, tartamudeos, honoríficos, extranjerismos, nombres propios
+    ni términos repetidos; sí avisa tildes únicas (edit sobre _line) y distancia 1 frecuente (confidence medium)."""
+    from lnc.motor.convert import language
+    from lnc.motor.quality import lexicon
+
+    B = convert.Block
+    clean_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Hablaba absurdamente, jodidamente y desinteresadamente de todo."),
+        B("p", 1, "Permítame decirle: vámonos, hagámoslo, pruébalo, sálveme y transfórmate; sentaos."),
+        B("p", 1, "Quiso obligarles, patearle, vigilarme, retorcerle el brazo y endosárselo."),
+        B("p", 1, "La gatita y el gatito daban golpecitos y un toquecito a los pequeñajos."),
+        B("p", 1, "La escena resultó divertidísima para todos los presentes."),
+        B("p", 1, "El archienemigo semidestruido activó las nanomáquinas semiautónomas y el supergigante."),
+        B("p", 1, "El subcomandante de los cuasinobles llevaba un traje multirrol."),
+        B("p", 1, "—Jajaja, jajajajajajajá, ahaha, kukuku, pff, cof, ehm, uhm, heh, tch, haah, ups."),
+        B("p", 1, "—N-No puede ser, Subaru-kun entró en shock al ver la katana en el tatami."),
+        # Nombre propio inventado en mayúscula a mitad de frase y en minúscula tras guion
+        B("p", 1, "Entonces apareció Blason frente al puente y dijo que odiaba todo lo anti-blason."),
+        # Término repetido 3 veces: buscado, no errata
+        B("p", 1, "Un goblin cruzó el río, otro goblin saltó y el tercer goblin corrió."),
+        # Dígitos, mayúsculas internas, CJK e inglés
+        B("p", 1, "El modelo v2 del iPhone resistió bien la caída."),
+        B("p", 1, "これは日本語のテスト段落です。"),
+        B("p", 1, "The castle stood on the hill above the village and its towers were dark."),
+    ]
+    clean_book = convert.Book("Limpio", "", b"", clean_blocks, [0])
+    clean_unknown = [i for i in convert.quality_report(clean_book) if i.kind == "unknown-word"]
+    assert not clean_unknown, clean_unknown
+
+    # Aviso con arreglo automático (única variante de tilde) conservando <i>…</i> y <span class="nota">
+    # + aviso a distancia 1 con palabra frecuente (3+ veces) con confidence="medium" sin edit
+    note = '<span class="nota">Nota del traductor.</span>'
+    issue_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, f"La <i>atmosfera</i> era muy densa.{note}"),
+        B("p", 1, "El camino del norte era largo, el camino del sur también y el camino del este igual."),
+        B("p", 1, "Aquella tarde tomó el caminno equivocado sin darse cuenta."),
+    ]
+    issue_book = convert.Book("Erratas", "", b"", issue_blocks, [0])
+    found = [i for i in convert.quality_report(issue_book) if i.kind == "unknown-word"]
+    by_word = {i.text: i for i in found}
+    assert set(by_word) == {"atmosfera", "caminno"}, found
+
+    hi = by_word["atmosfera"]
+    assert hi.layer == "language" and hi.confidence == "high" and hi.edit is not None, hi
+    assert "«atmosfera»" in hi.problem and "«atmósfera»" in hi.problem, hi.problem
+    assert "«atmósfera»" in hi.solution, hi.solution
+    assert "<i>atmósfera</i>" in hi.edit[2] and "[Nota: Nota del traductor.]" in hi.edit[2], hi.edit
+    convert.edit_section(issue_book, *hi.edit)
+    assert "<i>atmósfera</i>" in issue_book.blocks[1].html and note in issue_book.blocks[1].html, issue_book.blocks[1].html
+
+    med = by_word["caminno"]
+    assert med.layer == "language" and med.confidence == "medium" and med.edit is None, med
+    assert "«caminno»" in med.problem and "«camino»" in med.problem, med.problem
+    assert "Editar texto" in med.solution, med.solution
+
+    # Con known=["atmosfera"] desaparece ese aviso
+    issue_book2 = convert.Book("Erratas", "", b"", list(issue_blocks), [0])
+    with_known = [i.text for i in convert.quality_report(issue_book2, known=["atmosfera"]) if i.kind == "unknown-word"]
+    assert with_known == ["caminno"], with_known
+
+    # Si el diccionario propio falla, la capa de ortografía no avisa ni lanza error
+    old_custom = language._CUSTOM_DICT
+    try:
+        language._CUSTOM_DICT = str(TMP / "no_existe_diccionario")
+        assert lexicon.words() == frozenset()
+        failed = [i for i in convert.quality_report(issue_book2) if i.kind == "unknown-word"]
+        assert not failed, failed
+    finally:
+        language._CUSTOM_DICT = old_custom
+
+
+def test_quality_report_spelling_round2_false_positives():
+    """Casos reales de 23 libros: quitar o mover tilde y homógrafos morfológicos son medium sin edit;
+    formas dobles -iaco/-íaco, aloe y rasgos no españoles no avisan."""
+    from lnc.motor.quality import lexicon
+
+    B = convert.Block
+    # Formas dobles válidas (-iaco / -íaco) y reverse
+    doubles = ("demoniaco", "maniaca", "cardiaco", "policiaco", "zodiaco", "afrodisiaco", "austriaco",
+               "paradisiaco", "demoníaco", "maníaca", "afrodisíaco", "paradisíaco")
+    assert all(lexicon.known(w) for w in doubles), [w for w in doubles if not lexicon.known(w)]
+    assert "aloe" in lexicon.LOANWORDS
+
+    # Ningún aviso para formas dobles, aloe y palabras con rasgos impropios del español (aunque su vecino
+    # a distancia 1 aparezca 3+ veces en el libro)
+    no_warn_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "El poder demoniaco, la risa maniaca, el ritmo cardiaco y el caso policiaco."),
+        B("p", 1, "El signo zodiaco, el filtro afrodisiaco, el baile austriaco, el lugar paradisiaco y el aloe."),
+        # Vecinos repetidos 3+ veces para forzar que solo el filtro no-español los descarte
+        B("p", 1, "El busto, el busto, el busto; el show, el show, el show; el flash, el flash, el flash."),
+        B("p", 1, "El casting, el casting, el casting; el display, el display, el display; la miss, la miss, la miss."),
+        B("p", 1, "Los shows, los shows, los shows; hola, hola, hola; el clan, el clan, el clan."),
+        B("p", 1, "Probó magnum, maximum, items, item, busty, shop, flesh, wasting, displays, hiss, shots, hold y clank."),
+    ]
+    no_warn_book = convert.Book("SinFalsos", "", b"", no_warn_blocks, [0])
+    got_clean = [i for i in convert.quality_report(no_warn_book) if i.kind == "unknown-word"]
+    assert not got_clean, [(i.text, i.confidence, i.problem) for i in got_clean]
+
+    # Quitar o mover tilde, y diminutivos con homógrafo acentuado: siempre medium sin edit (nunca high)
+    medium_words = ("pudín", "nomás", "evacúen", "réferi", "déme", "bién", "déja", "solitos", "sequito")
+    med_blocks = [B("heading", 1, "Capítulo 1")] + [
+        B("p", 1, f"Aquí apareció la palabra {w} en la frase.") for w in medium_words
+    ]
+    med_book = convert.Book("Medium", "", b"", med_blocks, [0])
+    med_issues = {i.text: i for i in convert.quality_report(med_book) if i.kind == "unknown-word"}
+    assert set(med_issues) == set(medium_words), med_issues
+    bad = [(w, i.confidence, i.edit) for w, i in med_issues.items() if i.confidence != "medium" or i.edit is not None]
+    assert not bad, bad
+
+    # Tartamudeo partido por puntos suspensivos, párrafo en inglés y latín tras un género en mayúscula
+    context_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "—Gra... cias... por todo."),
+        B("p", 1, "A staff member who appeared to be the manager bowed, and she was a proven master."),
+        B("p", 1, "Ahora el agua tiene Dugesia japonica, que es un buen indicio."),
+    ]
+    found = {i.text: i for i in convert.quality_report(convert.Book("Contexto", "", b"", context_blocks, [0]))
+             if i.kind == "unknown-word"}
+    assert "cias" not in found and "manager" not in found and "proven" not in found, found
+    assert "japonica" not in found or (found["japonica"].confidence == "medium" and not found["japonica"].edit)
+
+
+def test_window_show_book_ignores_worker_report_when_spell_personal_is_set():
+    """El informe del proceso de trabajo se calcula con known=(): si spell_personal tiene palabras, show_book
+    no cachea ese informe para no enseñar avisos de palabras ya añadidas al diccionario personal."""
+    B = convert.Block
+    book = convert.Book("Libro", "", b"", [B("heading", 1, "Capítulo 1"), B("p", 1, "La atmosfera era densa.")], [0])
+    worker_report = convert.quality_report(book)  # calculado sin known: trae «atmosfera»
+    assert any(i.kind == "unknown-word" and i.text == "atmosfera" for i in worker_report)
+    root, window = visible_window()
+    try:
+        window.settings["spell_personal"] = ["atmosfera"]
+        window.show_book(book, [], worker_report)
+        unknowns = [i for i in window.quality_report() if i.kind == "unknown-word"]
+        assert not unknowns, unknowns
+    finally:
+        window.close()
+
+
+def test_window_quality_unknown_word_fix_all_and_add_to_dictionary():
+    """En el informe de la ventana: «atmosfera» entra en «Arreglar todos», el botón «Añadir al diccionario»
+    solo se activa en «Palabra desconocida», y añadir a la serie o al personal quita el aviso al instante."""
+    B = convert.Block
+    blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "42"),
+        B("p", 1, "La <i>atmosfera</i> era densa y el blason brillaba."),
+        B("p", 1, "El camino largo, el camino viejo y el camino nuevo seguían abiertos."),
+        B("p", 1, "Al final eligió el caminno menos transitado."),
+    ]
+    book = convert.Book("Libro", "", b"", blocks, [0])
+    root, window = visible_window()
+    try:
+        window.show_book(book)
+        window.quality()
+        root.update()
+        parts = window.quality_window.parts
+        table, all_btn, dict_btn = parts["table"], parts["all"], parts["dict"]
+
+        def select_where(pred):
+            for iid in parts["rows"]():
+                issue = parts["state"]["report"][int(iid)]
+                if pred(issue):
+                    table.selection_set(iid)
+                    root.update()
+                    return issue
+            return None
+
+        # En un aviso que no es «Palabra desconocida», el botón está desactivado
+        assert select_where(lambda i: i.kind == "number") is not None
+        assert not dict_btn.isEnabled()
+
+        # En «atmosfera» (confidence high): entra en «Arreglar todos» (2: atmosfera y blason; caminno es medium)
+        assert select_where(lambda i: i.kind == "unknown-word" and i.text == "atmosfera") is not None
+        assert dict_btn.isEnabled()
+        assert all_btn.text() == "Arreglar todos (2)" and all_btn.isEnabled(), all_btn.text()
+
+        # Añadir «atmosfera» al diccionario de la serie: desaparece y se guarda en self.words
+        parts["dict_series"].trigger()
+        root.update()
+        assert "atmosfera" in window.words, window.words
+        remaining = [i.text for i in window.quality_report() if i.kind == "unknown-word"]
+        assert "atmosfera" not in remaining and "caminno" in remaining, remaining
+
+        # Añadir «caminno» al diccionario personal: desaparece, se guarda en settings y lo salta spell_candidates
+        assert select_where(lambda i: i.kind == "unknown-word" and i.text == "caminno") is not None
+        parts["dict_personal"].trigger()
+        root.update()
+        assert "caminno" in window.settings.get("spell_personal", ()), window.settings
+        remaining_after = [i.text for i in window.quality_report() if i.kind == "unknown-word"]
+        assert "caminno" not in remaining_after, remaining_after
+        assert "caminno" not in window.spell_candidates()
+    finally:
+        window.close()
+
+
+def test_check_spelling_performance_3000_paragraphs_cold():
+    """check_spelling en ~3000 párrafos sintéticos tarda menos de 1,5 s en frío incluida la carga de la lista."""
+    from lnc.motor.quality import lexicon, spelling, structure
+
+    lexicon._default_words.cache_clear()
+    spelling._spell_tokens.cache.clear()
+    B = convert.Block
+    samples = (
+        "El caballero caminaba por el sendero oscuro hacia el castillo antiguo del norte.",
+        "La princesa observaba las nubes desde la ventana alta mientras recordaba la batalla.",
+        "—¿Estás seguro de que podremos cruzar el bosque antes del anochecer? —preguntó ella.",
+        "—Sí, si avanzamos rápido llegaremos al pueblo antes de que caiga la lluvia —respondió él.",
+        "Los aventureros reunieron sus espadas, escudos y pociones para la misión siguiente.",
+        "Aquella noche la luna brillaba absurdamente sobre el lago silencioso y tranquilo.",
+        "Permítame comprobar los mapas del reino, vámonos enseguida antes de que anochezca.",
+        "Unos gatitos pequeños jugaban con toquecitos suaves cerca de la chimenea encendida.",
+        "El archienemigo parecía semidestruido tras el ataque de las nanomáquinas antiguas.",
+        "En el cielo se veía una sombra extraña, pero nadie dijo nada al respecto.",
+    )
+    blocks = [B("heading", 1, "Capítulo 1")] + [
+        B("p", 1 + i // 20, f"{samples[i % len(samples)]} ({i})") for i in range(3000)
+    ] + [B("p", 151, "La atmosfera del valle era fría.")]
+    book = convert.Book("Rendimiento", "", b"", blocks, [0])
+
+    t0 = time_ns()
+    ctx = structure.build_context(book, (), "es", {"language"})
+    found = []
+    for k, b in enumerate(blocks):
+        if b.kind == "p":
+            found.extend(spelling.check_spelling(ctx, k, b, convert._plain(b).strip()))
+    elapsed = (time_ns() - t0) / 1e9
+    assert [i.text for i in found] == ["atmosfera"], found
+    assert elapsed < 1.5, f"check_spelling en 3000 párrafos tardó {elapsed:.2f} s (> 1,5 s)"
+
+
