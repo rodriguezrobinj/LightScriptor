@@ -38,7 +38,7 @@ _ACTIONS = (
     "se detuvo un instante para ajustar la hebilla de su capa gris",
     "repasó en silencio cada detalle del mapa trazado a tinta",
     "encendió una linterna pequeña cuando las sombras se alargaron",
-    "intercambió un gesto amable con los vecinos que abrían sus tiendas",
+    "luego intercambió un gesto amable con los vecinos que abrían sus tiendas",  # «y intercambió» sería «e»
     "midió la distancia restante hasta la puerta principal de la ciudad",
 )
 _FOLLOWS = (

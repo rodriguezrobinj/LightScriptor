@@ -12,15 +12,15 @@ from lnc.motor.convert.pdf_paragraphs import PARAGRAPH_SCORE
 from lnc.motor.convert.sections import CARD_TITLE, END_PUNCT, PART_TITLE, TOC_SKIPPED
 from lnc.motor.convert.structure import number_gaps
 
-from .model import Issue, _around, _cut, _remojibake
+from .model import KIND_CONFIDENCE, Issue, _around, _cut, _remojibake
 from .names import prepare_glossary, prepare_honorifics
 from .spelling import prepare_spelling
 from .typos import (
     LABEL,
     MOJIBAKE,
     QUOTE_LEAD,
-    TYPOS,
     UNPAIRED_STYLE,
+    _all_typos,
     _echo,
     _facts,
     _fix_title_case,
@@ -115,6 +115,7 @@ class ReportContext:
     spelling_hits: dict = field(default_factory=dict)
     extra_known: frozenset = frozenset()
     ocr_proper: frozenset | None = None
+    proper_names: frozenset | None = None
     duplicate_blocks: set = field(default_factory=set)
     prev_text: str | None = None
     unpaired_signs: dict = field(default_factory=dict)
@@ -368,17 +369,18 @@ def check_icon(ctx, k, b, line, text):
 
 
 def check_typos(ctx, k, b, line, text, link, japanese):
-    """Avisos de erratas típicas de traducciones fan (tabla TYPOS) en el párrafo."""
+    """Avisos de erratas típicas de traducciones fan (tablas TYPOS y USAGE_TYPOS) en el párrafo."""
     if not (ctx.spanish and not link and not japanese):
         return []
+    rules = _all_typos()
     found = []
     for t, fixed in _typos(line):
-        kind, title, _, why, solution = TYPOS[t]
+        kind, title, _, why, solution = rules[t]
         before, after = TAGS.sub("", line), TAGS.sub("", fixed)
         n = len(os.path.commonprefix([before, after]))
         found.append(Issue(kind, k, b.page, "Menor", title, why, solution,
                            _around(before, n, n), _around(after, n, n + len(after) - len(before)),
-                           (k, k + 1, fixed), text))
+                           (k, k + 1, fixed), text, confidence=KIND_CONFIDENCE.get(kind, "high")))
     return found
 
 

@@ -598,6 +598,7 @@ from lnc.motor.quality.typos import (
     VERB,
     _TITLE_SKIP,
     _after,
+    _all_typos,
     _beside_icons,
     _case,
     _close,
@@ -616,4 +617,17 @@ from lnc.motor.quality.typos import (
     _typos,
     _unpaired,
     _words,
+)
+from lnc.motor.quality.model import KIND_CONFIDENCE
+from lnc.motor.quality.usage import (
+    ACTION_VERBS,
+    CJK_LETTERS,
+    CJK_PUNCT_MAP,
+    FEMININE_NOUNS,
+    MASCULINE_A_NOUNS,
+    TONIC_A_NOUNS,
+    USAGE_TYPOS,
+    _english_left_scan,
+    _usage_scan,
+    check_usage,
 )
