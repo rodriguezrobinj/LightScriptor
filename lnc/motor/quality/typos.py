@@ -249,6 +249,37 @@ TENER = {"toma": "tiene", "tomó": "tuvo", "tomaba": "tenía", "tomará": "tendr
          "tomado": "tenido", "tomar": "tener", "toman": "tienen", "tomaron": "tuvieron", "tomaban": "tenían",
          "hace": "tiene", "hizo": "tuvo", "hacía": "tenía", "hará": "tendrá", "haría": "tendría", "hacen": "tienen",
          "hacer": "tener"}
+# «realizar que» -> «darse cuenta de que» y «hacer una decisión» -> «tomar una decisión»
+_REALIZAR_QUE = {
+    "realizar": "darse cuenta de", "realizó": "se dio cuenta de", "realicé": "me di cuenta de",
+    "realizaba": "se daba cuenta de", "realizaron": "se dieron cuenta de",
+}
+_DECISION_VERBS = {
+    "hacer": "tomar", "hizo": "tomó", "hice": "tomé", "hacía": "tomaba",
+    "hará": "tomará", "haría": "tomaría", "hecho": "tomado",
+}
+_DIALOG_ACTION_OVERLAP = re.compile(r"(?<!\S)([—―─–]\s*)(Ri[oó])\b")
+
+
+def _realizar_que(m):
+    """«realizó que» → «se dio cuenta de que», evitando «sin/por realizar que» (relativo) y «se/me realizó que»."""
+    verb = m[1].lower()
+    prev = re.search(r"([^\W\d_]+)\s+$", m.string[max(0, m.start() - 30):m.start()])
+    if prev:
+        pw = prev[1].lower()
+        if verb == "realizar" and pw in ("sin", "por") or pw in ("se", "me"):
+            return m[0]
+    return _case(_REALIZAR_QUE[verb], m[1]) + " que"
+
+
+def _dialog_case_rule(line):
+    """Regla dialog-case para TYPOS: protege «—Rio» / «—Rió» para no chocar con dialog-action."""
+    if "Rio" not in line and "Rió" not in line:
+        return _dialog_case(line)
+    held = _DIALOG_ACTION_OVERLAP.sub(lambda m: m[1] + "\ue002" + m[2], line)
+    return _dialog_case(held).replace("\ue002", "")
+
+
 DAYS_MONTHS = ("Lunes|Martes|Miércoles|Jueves|Viernes|Sábado|Enero|Febrero|Marzo|Mayo|Junio|Julio|Agosto|"
                "Septiembre|Setiembre|Octubre|Noviembre|Diciembre")  # Abril y Domingo también son nombres
 # «el Señor Demonio», «el Señor Oscuro»: títulos de fantasía que hacen de nombre, con mayúscula
@@ -459,7 +490,7 @@ TYPOS = (  # (tipo, título, arreglo de la línea, por qué, solución): erratas
     ("dialog-quotes", "Comillas inglesas en un diálogo", _dialog_quotes,
      "En español las citas dentro de un diálogo van con comillas angulares «…»; las inglesas “…” o \"…\" son "
      "un resto del texto original.", "Corregirlo."),
-    ("dialog-case", "Mayúscula o minúscula tras el inciso", _dialog_case,
+    ("dialog-case", "Mayúscula o minúscula tras el inciso", _dialog_case_rule,
      "El inciso del narrador va en minúscula tras su raya y, tras el cierre «—. », la narración sigue en "
      "mayúscula.", "Corregirlo."),
     ("calque", "Calco del inglés", _subs(
@@ -469,9 +500,14 @@ TYPOS = (  # (tipo, título, arreglo de la línea, por qué, solución): erratas
         (r"\b((?i:hace|hizo|hacía|hará|haría|hacen|hacer))(?= sentido\b)",
          lambda m: _case(TENER[m[1].lower()], m[1]), ("sentido",)),
         (rf"\b([Ee])n orden (?:de|a) (?=(?!(?:{NOT_INFINITIVE})\b)[a-záéíóúñ]+(?:ar|er|ir)\b)",
-         lambda m: ("Para" if m[1] == "E" else "para") + " ", ("orden",))),
+         lambda m: ("Para" if m[1] == "E" else "para") + " ", ("orden",)),
+        (r"\b((?i:realizar|realizó|realicé|realizaba|realizaron)) que\b", _realizar_que,
+         ("realiz", "Realiz", "realic", "Realic")),
+        (r"\b((?i:hacer|hizo|hice|hacía|hará|haría|hecho))(?= una decisión\b)",
+         lambda m: _case(_DECISION_VERBS[m[1].lower()], m[1]), ("decisión",))),
      "Traducción literal del inglés: «based on» es «con base en», «take place» es «tener lugar», «make sense» es "
-     "«tener sentido», «in order to» es «para».", "Corregirlo."),
+     "«tener sentido», «in order to» es «para», «realize that» es «darse cuenta de que» y «make a decision» es "
+     "«tomar una decisión».", "Corregirlo."),
     ("uppercase", "Mayúscula innecesaria", _subs(
         (rf"(?<=[a-záéíóúñ,] )({DAYS_MONTHS})\b", lambda m: m[1].lower()),
         (rf"(?<=[a-záéíóúñ,] )(Señor|Señora|Señorita|Don|Doña)(?= (?!(?:{TITLE_NOUNS})\b)[A-ZÁÉÍÓÚÑ][a-záéíóúñ])",
@@ -497,12 +533,24 @@ def _beside_icons(fix, line):
     return "".join(p if n % 2 else fix(p) for n, p in enumerate(parts))
 
 
+_ALL_TYPOS = None
+
+
+def _all_typos():
+    """Reglas de línea activas: TYPOS más USAGE_TYPOS (carga diferida para evitar import circular)."""
+    global _ALL_TYPOS
+    if _ALL_TYPOS is None:
+        from .usage import USAGE_TYPOS
+        _ALL_TYPOS = TYPOS + USAGE_TYPOS
+    return _ALL_TYPOS
+
+
 @_memo
 def _typos(line):
-    """Las erratas de TYPOS de una línea: ((índice en TYPOS, línea arreglada)…). Recordadas por línea: tras un
-    arreglo, el informe solo vuelve a mirar los párrafos que cambiaron."""
+    """Las erratas de TYPOS y USAGE_TYPOS de una línea: ((índice en _all_typos(), línea arreglada)…).
+    Recordadas por línea: tras un arreglo, el informe solo vuelve a mirar los párrafos que cambiaron."""
     found = []
-    for n, (_, _, rule, _, _) in enumerate(TYPOS):
+    for n, (_, _, rule, _, _) in enumerate(_all_typos()):
         fixed = _beside_icons(rule, line)
         # Lo que la limpieza tipográfica del EPUB ya arregla («— dijo» -> «—dijo»), no se avisa
         if fixed != line and _typography(_inline(fixed)) != _typography(_inline(line)):

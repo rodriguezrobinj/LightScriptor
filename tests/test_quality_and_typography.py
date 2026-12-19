@@ -1679,8 +1679,10 @@ def test_quality_kinds_table_and_issue_defaults():
     assert all(layer in ("core", "language", "style") for *_, layer, _ in convert.KINDS)
     assert all(conf in ("high", "medium") for *_, conf in convert.KINDS)
     by_kind = {k: (layer, conf) for k, _, _, layer, conf in convert.KINDS}
+    medium_kinds = {"orphan-note", "paronym-check", "imperative", "agreement-verb",
+                    "english-left", "cjk-mark", "dialog-action", "false-friend"}
     assert by_kind["orphan-note"] == ("core", "medium"), by_kind["orphan-note"]
-    assert all(conf == "high" for k, *_, conf in convert.KINDS if k != "orphan-note")
+    assert all(conf == ("medium" if k in medium_kinds else "high") for k, *_, conf in convert.KINDS)
     for new_kind in ("hyphen-break", "glued", "split-word", "ocr", "invisible", "homoglyph",
                      "draft", "orphan-note", "duplicate-far", "scene-break", "scene-text"):
         assert by_kind[new_kind][0] == "core", (new_kind, by_kind.get(new_kind))

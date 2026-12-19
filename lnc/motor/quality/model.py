@@ -91,11 +91,24 @@ KINDS = [
     ("duplicate-far", "Párrafo repetido en otro capítulo", "Revisar", "core", "high"),
     ("scene-break", "Separador de escena sobrante", "Menor", "core", "high"),
     ("scene-text", "Separador escrito como texto", "Menor", "core", "high"),
+    ("cacophony", "Cacofonía («y»/«e», «o»/«u»)", "Menor", "language", "high"),
+    ("paronym", "Palabra confundida con otra parecida", "Menor", "language", "high"),
+    ("paronym-check", "Posible confusión de palabra parecida", "Menor", "language", "medium"),
+    ("verb-accent", "Falta tilde en verbo o pronombre", "Menor", "language", "high"),
+    ("imperative", "Infinitivo usado como imperativo", "Menor", "language", "medium"),
+    ("agreement", "Concordancia de género", "Menor", "language", "high"),
+    ("agreement-verb", "Concordancia de sujeto y verbo", "Menor", "language", "medium"),
+    ("english-left", "Fragmento en inglés sin traducir", "Menor", "language", "medium"),
+    ("cjk-punct", "Puntuación japonesa en texto en español", "Menor", "language", "high"),
+    ("cjk-mark", "Marca japonesa en texto en español", "Menor", "language", "medium"),
+    ("dialog-action", "Puntuación de inciso con verbo de acción", "Menor", "language", "medium"),
+    ("false-friend", "Posible falso amigo del inglés", "Menor", "language", "medium"),
 ] + [(kind, title, "Menor", "language", "high") for kind, title, _, _, _ in TYPOS]
 
 # Compatibilidad con Opciones y App.quality_kinds(), que desempaquetan 3-tuplas (kind, título, gravedad)
 QUALITY_KINDS = [(kind, title, level) for kind, title, level, _, _ in KINDS]
 KIND_LAYER = {kind: layer for kind, _, _, layer, _ in KINDS}
+KIND_CONFIDENCE = {kind: conf for kind, _, _, _, conf in KINDS}
 
 
 SCORE_WEIGHTS = {"Grave": 10, "Revisar": 3, "Menor": 1}

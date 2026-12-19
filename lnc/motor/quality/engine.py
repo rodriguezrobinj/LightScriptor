@@ -46,11 +46,13 @@ from .structure import (
     filter_unpaired_style,
 )
 from .typos import MOJIBAKE, _echo, _englishy, _facts, _typos, _unpaired
+from .usage import _english_left_scan, _usage_scan, check_usage
 
 
 REPORT_MEMOS = (
     _unhtml, _letters, _honorific_key, _honorific_forms, _facts, _typos, _unpaired, _echo,
     _englishy, _spell_tokens, _ocr_unicode_scan, _ocr_spanish_scan, _draft_scan,
+    _usage_scan, _english_left_scan,
 )
 
 
@@ -86,7 +88,8 @@ def _issue_span(issue, blocks):
         m = re.search(rf"(?<![\w-]){re.escape(issue.text)}(?![\w-])", shown)
         if m:
             return m.span()
-    if issue.kind in ("draft", "orphan-note") and issue.text:
+    if (issue.kind in ("draft", "orphan-note", "paronym-check", "imperative",
+                       "english-left", "cjk-mark", "false-friend") and issue.text):
         pos = shown.find(issue.text)
         if pos >= 0:
             return pos, pos + len(issue.text)
@@ -162,6 +165,8 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
                 report.extend(check_icon(ctx, k, b, line, text))
             if language:
                 report.extend(check_typos(ctx, k, b, line, text, link, japanese))
+                report.extend(check_usage(ctx, k, b, line, text, link=link, broken=broken,
+                                          english=english, japanese=japanese))
                 report.extend(check_spelling(ctx, k, b, text, link=link, broken=broken,
                                              english=english, japanese=japanese, line=line))
                 bare = ICON.sub("\ufffc", line)  # honoríficos y nombres, no en las letras del PNG de un icono
