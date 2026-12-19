@@ -127,6 +127,7 @@ class ReportContext:
 def build_context(book, glossary, lang, active_layers, known=()):
     """Prepara las tablas compartidas (frecuencias, líneas del PDF, honoríficos, glosario y ortografía)."""
     blocks = book.blocks
+    known = tuple(known)  # se recorre dos veces: un generador llegaría vacío a la ortografía
     spanish, in_english = lang.lower().startswith("es"), lang.lower().startswith("en")
     extra_known = set()
     for entry in (*glossary, *known):

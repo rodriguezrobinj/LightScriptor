@@ -349,7 +349,7 @@ def test_quality_report_capital_ignores_footnotes():
 def _structure_window_book(titles):
     blocks = []
     for i, title in enumerate(titles, 1):
-        blocks.extend([convert.Block("heading", i, title), convert.Block("p", i, "Un cuento. " * 50)])
+        blocks.extend([convert.Block("heading", i, title), convert.Block("p", i, f"Un cuento {i}. " * 50)])
     return convert.Book("Libro", "", b"", blocks, list(range(0, len(blocks), 2)))
 
 

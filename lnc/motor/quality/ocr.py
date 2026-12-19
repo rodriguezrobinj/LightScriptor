@@ -55,7 +55,8 @@ _SPLIT_SKIP = HONORIFICS | LOANWORDS | _SPLIT_PREFIXES | frozenset(w for w in IN
 _OCR_SKIP = HONORIFICS | ENGLISH | LOANWORDS | INTERJECTIONS | ACCENTS.keys() | SPELLING.keys()
 
 # Caracteres invisibles de copia/OCR (nunca U+00AD, que usa la partición de palabras de la app)
-INVISIBLE = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u180e]")
+# Los de unión (ZWJ, ZWNJ) solo junto a una letra: entre emojis forman uno solo («👩‍👩‍👧»)
+INVISIBLE = re.compile("[\u200b\u2060\ufeff\u180e]|(?<=[^\\W\\d_])[\u200c\u200d]|[\u200c\u200d](?=[^\\W\\d_])")
 
 # Cirílicas y griegas visualmente confundibles con letras latinas
 HOMOGLYPHS = {
@@ -126,7 +127,16 @@ def _replace_fragment(line, old, new, word_bounds=True):
 
     def swap(chunk):
         parts = _SKIP_MARK.split(chunk)
-        return "".join(p if n % 2 else pattern.sub(new, p) for n, p in enumerate(parts))
+        texts = parts[0::2]
+
+        def glued(n, i, m):
+            """True si la coincidencia sigue a una letra de otro tramo: «anti<i>delmundo</i>» es una palabra."""
+            before = texts[i - 1][-1:] if m.start() == 0 and i else ""
+            after = texts[i + 1][:1] if m.end() == len(parts[n]) and i + 1 < len(texts) else ""
+            return any(c.isalnum() or c in "_-" for c in before + after)
+
+        return "".join(p if n % 2 else pattern.sub(
+            lambda m, n=n: m[0] if word_bounds and glued(n, n // 2, m) else new, p) for n, p in enumerate(parts))
 
     return _beside_icons(swap, line)
 
