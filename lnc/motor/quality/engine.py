@@ -10,6 +10,7 @@ from lnc.util import registro
 from .links import broken_links
 from .model import KIND_LAYER
 from .names import _name_variants, check_glossary, check_honorific
+from .spelling import _spell_tokens, check_spelling
 from .structure import (
     build_context,
     check_book_confidence,
@@ -38,7 +39,7 @@ from .structure import (
 from .typos import MOJIBAKE, _echo, _facts, _typos, _unpaired
 
 
-REPORT_MEMOS = (_unhtml, _letters, _honorific_key, _honorific_forms, _facts, _typos, _unpaired, _echo)
+REPORT_MEMOS = (_unhtml, _letters, _honorific_key, _honorific_forms, _facts, _typos, _unpaired, _echo, _spell_tokens)
 
 
 def report_memos():
@@ -69,6 +70,10 @@ def _issue_span(issue, blocks):
         start = len(os.path.commonprefix([shown, after]))
         tail = len(os.path.commonprefix([shown[start:][::-1], after[start:][::-1]]))
         return _words_around(shown, start, max(start, len(shown) - tail))
+    if issue.kind == "unknown-word" and issue.text:
+        m = re.search(rf"(?<![\w-]){re.escape(issue.text)}(?![\w-])", shown)
+        if m:
+            return m.span()
     if b.kind != "p" or text != _plain(b).strip():  # con notas, las posiciones de _plain no valen aquí
         return (lead, lead + len(text)) if text else None
     if issue.kind == "capital":
@@ -90,17 +95,18 @@ def _issue_span(issue, blocks):
 
 
 @registro.timed
-def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chapters=None, layers=None):
+def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chapters=None, layers=None, known=()):
     """Lo sospechoso del libro, para revisarlo: [Issue], por página. Cada aviso dice el problema, la
     solución y, si se puede arreglar solo, el cambio para edit_section y su vista previa. Con echoes, también
     las palabras repetidas cerca (muchos avisos de estilo); glossary, los nombres de la serie como deben ir.
     lang: idioma del libro; las erratas, calcos y ecos son del español, y «sin traducir» busca inglés.
     titles: los títulos de capítulo de la lista de la ventana, a los que llegan los enlaces «lnc:cap:».
     chapters: índices activos de capítulo en la lista de la ventana (por defecto book.candidates).
-    layers: capas activas ("core", "language", "style"); None aplica core+language y style solo con echoes."""
+    layers: capas activas ("core", "language", "style"); None aplica core+language y style solo con echoes.
+    known: palabras adicionales que la ortografía del informe da por buenas (diccionarios de serie y personal)."""
     active = ({"core", "language"} | ({"style"} if echoes else set())) if layers is None else set(layers)
     core, language, style = "core" in active, "language" in active, "style" in active
-    ctx = build_context(book, glossary, lang, active)
+    ctx = build_context(book, glossary, lang, active, known=known)
     blocks = ctx.blocks
     report = check_skipped(ctx) if core else []
 
@@ -140,6 +146,8 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
                 report.extend(check_icon(ctx, k, b, line, text))
             if language:
                 report.extend(check_typos(ctx, k, b, line, text, link, japanese))
+                report.extend(check_spelling(ctx, k, b, text, link=link, broken=broken,
+                                             english=english, japanese=japanese, line=line))
                 bare = ICON.sub("\ufffc", line)  # honoríficos y nombres, no en las letras del PNG de un icono
                 report.extend(check_honorific(ctx, k, b, line, bare, text))
                 report.extend(check_glossary(ctx, k, b, line, bare, text))

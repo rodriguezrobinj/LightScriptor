@@ -45,7 +45,8 @@ OUT_NAMES = ["Como el PDF", "Título del libro", "Serie - Volumen N"]  # Opcione
 # Lo de «La aplicación» en Opciones que no es del editor: sus valores de fábrica
 APP_DEFAULTS = {"accent": "Azul", "ui_font": "9 pt", "reopen_last": False, "recent_max": RECENT, "check_updates": True,
                 "out_name": OUT_NAMES[0],
-                "out_folder": "", "spell_caps": False, "spell_dict": "", "quality_off": [], "quality_levels": {},
+                "out_folder": "", "spell_caps": False, "spell_dict": "", "spell_personal": [],
+                "quality_off": [], "quality_levels": {},
                 "grammar": {"engine": "local", "url": "", "user": "", "key": ""}}  # key: cifrada (translate.protect)
 BOOK_FIELDS = ("title", "author", "series", "volume", "publisher", "translator", "description", "illustrator",
                "proofreader", "editor", "original_title", "subjects", "date")  # datos del libro en la revisión

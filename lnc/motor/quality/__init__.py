@@ -5,6 +5,7 @@
 from lnc.motor.convert.memo import _memo as _convert_memo  # noqa: F401
 
 from .engine import REPORT_MEMOS, _issue_span, quality_report, report_memos, seed_report_memos
+from .lexicon import LOANWORDS, PREFIXES, build as build_lexicon, dict_sha1, expand as expand_lexicon, header_sha1, known, words
 from .links import _APP_ANCHOR, _HREF, _ID, _origin_ids, _values, broken_links
 from .model import (
     KIND_LAYER,
@@ -20,6 +21,7 @@ from .model import (
     quality_score,
 )
 from .names import MID_NAME, _name_variants, _one_apart
+from .spelling import INTERJECTIONS, LAUGH_RE, _spell_tokens, check_spelling, prepare_spelling, suggestions
 from .structure import (
     DIALOGUE_INSIDE,
     DIALOGUE_INSIDE_LINE,
@@ -115,13 +117,16 @@ __all__ = [
     "ENGLISH_TITLES",
     "HELD_DOT",
     "INLINE_NOTE",
+    "INTERJECTIONS",
     "INTERROGATIVE",
     "Issue",
     "KINDS",
     "KIND_LAYER",
     "LABEL",
+    "LAUGH_RE",
     "LEAD",
     "LEVELS",
+    "LOANWORDS",
     "LONE_CLOSE",
     "MID_NAME",
     "MOJIBAKE",
@@ -129,6 +134,7 @@ __all__ = [
     "NOT_INFINITIVE",
     "PAIRS",
     "PLACES",
+    "PREFIXES",
     "PREPOSITIONS",
     "PRONOUN_NEXT",
     "QUALITY_KINDS",
@@ -175,6 +181,7 @@ __all__ = [
     "_question",
     "_quote_space",
     "_remojibake",
+    "_spell_tokens",
     "_split_merged",
     "_table",
     "_typos",
@@ -182,9 +189,18 @@ __all__ = [
     "_values",
     "_words",
     "broken_links",
+    "build_lexicon",
+    "check_spelling",
+    "dict_sha1",
+    "expand_lexicon",
     "export_report",
+    "header_sha1",
+    "known",
+    "prepare_spelling",
     "quality_report",
     "quality_score",
     "report_memos",
     "seed_report_memos",
+    "suggestions",
+    "words",
 ]

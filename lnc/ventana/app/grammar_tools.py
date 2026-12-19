@@ -42,9 +42,10 @@ class GrammarMixin:
         del editor tardaba 0,16 s (Strange Grief 1, 8033 palabras). Se rehacen si cambia el texto o el diccionario
         propio."""
         blocks = [b for b in self.book.blocks if b.kind in ("p", "heading")]
-        key = (id(self.book), len(blocks), sum(len(b.html) for b in blocks), tuple(sorted(self.words)))
+        personal = tuple(sorted(self.settings.get("spell_personal") or ()))
+        key = (id(self.book), len(blocks), sum(len(b.html) for b in blocks), tuple(sorted(self.words)), personal)
         if getattr(self, "spell_memo", (None,))[0] != key:
-            skip = convert.spell_skip(self.words)
+            skip = convert.spell_skip((*self.words, *personal))
             text = " ".join(convert._plain(b) for b in blocks)
             # cada palabra distinta una vez: con las 78.000 del libro, la primera apertura del editor tardaba 0,2 s
             self.spell_memo = (key, {w for w in set(convert.spell_words(text)) if convert.spell_candidate(w, skip)})
@@ -60,7 +61,8 @@ class GrammarMixin:
                                               f"(Herramientas › Opciones › Idioma del libro).")
             return
         texts = [convert._plain(b) for b in self.book.blocks if b.kind == "p"]
-        if self.run(convert.unknown_words, (texts, self.words, bool(self.settings.get("spell_caps"))),
+        known = list(self.words) + list(self.settings.get("spell_personal") or ())
+        if self.run(convert.unknown_words, (texts, known, bool(self.settings.get("spell_caps"))),
                     self.spelling_dialog, report=True, busy="Revisando la ortografía…"):
             self.status.setText("Revisando la ortografía…")
         else:  # el menú no se desactiva como los botones
