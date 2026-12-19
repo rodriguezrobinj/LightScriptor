@@ -1663,3 +1663,95 @@ def test_quality_report_flags_a_pdf_line_in_two_paragraphs():
               convert.Block("p", 1, "No", lines=(short,), why=why)]
     found = [i.block for i in convert.quality_report(convert.Book("L", "", b"", blocks, [0])) if i.kind == "twice"]
     assert found == [2], found
+
+
+def test_quality_kinds_table_and_issue_defaults():
+    """QUALITY_KINDS deriva de KINDS como 3-tuplas sin tipos repetidos; Issue trae confidence='high' y layer='core'."""
+    from lnc.motor import quality
+
+    assert quality.KINDS == convert.KINDS
+    assert quality.QUALITY_KINDS == convert.QUALITY_KINDS
+    assert all(len(entry) == 5 for entry in convert.KINDS), convert.KINDS
+    assert all(len(entry) == 3 for entry in convert.QUALITY_KINDS), convert.QUALITY_KINDS
+    assert convert.QUALITY_KINDS == [(k, t, lv) for k, t, lv, _, _ in convert.KINDS]
+    kinds = [k for k, *_ in convert.KINDS]
+    assert len(kinds) == len(set(kinds)), kinds
+    assert all(layer in ("core", "language", "style") for *_, layer, _ in convert.KINDS)
+    assert all(conf == "high" for *_, conf in convert.KINDS)
+
+    issue = convert.Issue("lower", 1, 1, "Revisar", "Título", "Problema", "Solución")
+    assert issue.confidence == "high" and issue.layer == "core", issue
+
+
+def test_quality_report_layers_and_issue_layer_metadata():
+    """layers selecciona qué capas corren; cada aviso de un informe lleva el layer definido para su kind en KINDS."""
+    B = convert.Block
+    blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "42"),  # core: number
+        B("p", 1, "Haber si llegas pronto."),  # language: aver
+        B("p", 1, "The castle stood on the hill above the village, and its towers were dark."),  # language: english
+        B("p", 1, "El tejado viejo cruje y el tejado nuevo brilla al sol."),  # style: echo
+        B("p", 1, "Subaru-kun llegó."),
+        B("p", 1, "Subaru-kun sonrió."),
+        B("p", 1, "Subaru kun saludó."),  # language: honorific
+        B("p", 1, "Luego vino Rimuru a casa."),
+    ] + [B("p", 1, "Luego vino Rimuru a casa.") for _ in range(15)] + [
+        B("p", 1, "Luego vino Rimiru a casa."),  # language: name-variant
+    ]
+    book = convert.Book("Libro", "", b"", blocks, [0])
+    by_kind = {kind: layer for kind, _, _, layer, _ in convert.KINDS}
+
+    default_report = convert.quality_report(book)
+    assert default_report
+    assert not any(i.kind == "echo" for i in default_report), [i.kind for i in default_report]
+    assert all(i.layer == by_kind[i.kind] for i in default_report), [(i.kind, i.layer) for i in default_report]
+
+    full_report = convert.quality_report(book, echoes=True)
+    assert any(i.kind == "echo" and i.layer == "style" for i in full_report)
+    assert any(i.layer == "core" for i in full_report) and any(i.layer == "language" for i in full_report)
+    assert all(i.layer == by_kind[i.kind] for i in full_report), [(i.kind, i.layer) for i in full_report]
+
+    core_only = convert.quality_report(book, echoes=True, layers={"core"})
+    assert core_only and all(i.layer == "core" for i in core_only), [(i.kind, i.layer) for i in core_only]
+    assert not any(i.layer == "language" for i in core_only)
+    assert not any(i.kind == "echo" for i in core_only)
+
+    lang_only = convert.quality_report(book, layers={"language"})
+    assert lang_only and all(i.layer == "language" for i in lang_only), [(i.kind, i.layer) for i in lang_only]
+    assert {"aver", "english", "honorific", "name-variant"} <= {i.kind for i in lang_only}
+
+    style_only = convert.quality_report(book, layers={"style"})
+    assert [i.kind for i in style_only] == ["echo"] and style_only[0].layer == "style", style_only
+
+
+def test_window_quality_fix_all_only_counts_high_confidence():
+    """«Arreglar todos» solo cuenta y ofrece avisos con edit y confidence == 'high'; «Arreglar» sigue igual."""
+    B = convert.Block
+    blocks = [B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("p", 1, "Dos.")]
+    book = convert.Book("Libro", "", b"", blocks, [0])
+    high = convert.Issue("aver", 1, 1, "Menor", "Aviso", "Problema", "Solución",
+                         "Uno.", "Uno arreglado.", (1, 2, "Uno arreglado."), "Uno.", confidence="high")
+    medium = convert.Issue("aver", 2, 1, "Menor", "Aviso", "Problema", "Solución",
+                           "Dos.", "Dos arreglado.", (2, 3, "Dos arreglado."), "Dos.", confidence="medium")
+    root, window = visible_window()
+    original = window.quality_report
+    try:
+        window.show_book(book)
+        window.quality_report = lambda: [high, medium]
+        window.quality()
+        root.update()
+        parts = window.quality_window.parts
+        table, fix_btn, all_btn = parts["table"], parts["fix"], parts["all"]
+        rows = parts["rows"]()
+        table.selection_set(rows[1])  # el aviso de confianza media
+        root.update()
+        med_fix_enabled = fix_btn.isEnabled()
+        all_text = all_btn.text()
+        all_enabled = all_btn.isEnabled()
+    finally:
+        window.quality_report = original
+        window.close()
+    assert med_fix_enabled is True
+    assert all_text == "Arreglar todos (1)" and all_enabled is False, (all_text, all_enabled)
+

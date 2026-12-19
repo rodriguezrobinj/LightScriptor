@@ -658,7 +658,8 @@ class QualityMixin:
                 qtk.after(0, drain)
 
         def same_kind(kind):
-            return [i for i in state["report"] if i.kind == kind and i.edit]
+            # «Arreglar todos» solo incluye avisos con arreglo automático y confianza alta
+            return [i for i in state["report"] if i.kind == kind and i.edit and i.confidence == "high"]
 
         def pick():
             issue, kind = chosen_issue(), chosen_kind()
@@ -755,6 +756,7 @@ class QualityMixin:
 
         def confirm_all(issues):
             """Antes de «Arreglar todos»: cada cambio con su casilla; solo los marcados, en un único Ctrl+Z."""
+            issues = [i for i in issues if i.edit and i.confidence == "high"]
             if not issues:
                 return
             box, layout = self.dialog("Arreglar todos", parent=win)
