@@ -452,9 +452,12 @@ def _convert_block(sheet, edit, block, want_separator, occ):
 
     if want_separator:
         # Si el bloque se cargó como [Separador N] y su recurso sigue disponible, restaurar el objeto exacto
-        orig_m = convert.TOKEN.fullmatch(original.strip()) if isinstance(original, str) else None
-        if orig_m and orig_m.group(1) == "Separador" and int(orig_m.group(2)) in sheet.pictures:
+        orig_m = convert.object_match(original.strip()) if isinstance(original, str) else None
+        if orig_m and orig_m.group(1) == "Separador" and orig_m.group(2).isdigit() and int(orig_m.group(2)) in sheet.pictures:
             f.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            sm = convert.BREAK_PREFIX.match(original.strip()) if original.strip().startswith("<separador") else None
+            if sm and sm[1]:
+                f.setProperty(editor.SCENE_TITLE, html.unescape(sm[1]).strip())
             edit.setBlockFormat(f)
             editor._insert_object(edit, "Separador", int(orig_m.group(2)), sheet.pictures, sheet.color)
             sheet.look.rehighlightBlock(block)
@@ -564,23 +567,26 @@ def apply_decisions(ed, variants):
 
 
 def _preview_separator_html(ed, occ):
-    """Representación fiel en la vista previa del separador según el estilo actual del libro."""
+    """Representación fiel en la vista previa del separador según el estilo y color actuales del libro."""
     choice = convert.separator_choice(ed.app.separator_var.get())
     style = ed.app.style_var.get()
+    color = convert.separator_color_value(ed.app.separator_color_var.get())
+    ink = f' style="color: {color}"' if color else ""
     if choice == "Línea":
-        return '<div class="sep-wrap"><hr class="sep-rule"/></div>'
+        rule = f' style="border-top-color: {color}"' if color else ""
+        return f'<div class="sep-wrap"><hr class="sep-rule"{rule}/></div>'
     if choice == "Espacio en blanco":
         return '<div class="sep-gap">· espacio en blanco ·</div>'
     if choice == "Icono propio":
-        return '<p class="sep">❖ <span class="sep-note">(icono propio)</span></p>'
+        return f'<p class="sep"{ink}>❖ <span class="sep-note">(icono propio)</span></p>'
     if choice in ("Imagen del original", "Icono del original", convert.ORIGINAL):
         shown = convert._single_line_separator(occ.plain) or "* * *"
-        return f'<p class="sep">{html.escape(shown)}</p>'
+        return f'<p class="sep"{ink}>{html.escape(shown)}</p>'
     if choice == "Según el estilo":
         shown = convert.SEPARATORS.get(style, "* * *")
-        return f'<p class="sep">{html.escape(shown)}</p>'
+        return f'<p class="sep"{ink}>{html.escape(shown)}</p>'
     shown = convert._single_line_separator(choice) or "* * *"
-    return f'<p class="sep">{html.escape(shown)}</p>'
+    return f'<p class="sep"{ink}>{html.escape(shown)}</p>'
 
 
 def show(ed):

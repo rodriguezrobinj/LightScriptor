@@ -8,6 +8,7 @@ from lnc.motor import convert, translate
 from lnc.qt.qtk import Dialog, button as _button, messagebox, row as _row
 from lnc.util.sidefiles import images as _images
 from lnc.ventana import translation
+from lnc.ventana.rows import OFF, SEP, SEP_SUB
 from .chapters import _block_title
 from .constants import CONTENTS, COVER, NEXT
 
@@ -186,12 +187,21 @@ class EditingMixin:
                 self.edits.append(["title", int(k), title])
         for n, edit in enumerate(edits):
             # de ahora: un párrafo que deja de estar centrado no vuelve a estarlo (EXACT, en la revisión también)
+            old_total = len(self.book.blocks)
             mapping = convert.edit_section(self.book, *edit[:3], _images(), exact=True)
             self.edits.append([*edit[:3], EXACT])
             rows = {str(mapping[int(k)]): v for k, v in rows.items() if int(k) in mapping}
+            new_end = edit[1] + (len(self.book.blocks) - old_total)
+            for j in range(edit[0], new_end):
+                blk = self.book.blocks[j]
+                if blk.kind == "break" and not convert.is_rule(blk):
+                    done = rows[str(j)][2] if str(j) in rows and len(rows[str(j)]) > 2 else ""
+                    if blk.title:
+                        rows[str(j)] = [SEP_SUB, blk.title, done]
+                    elif str(j) in rows and rows[str(j)][0] in (SEP_SUB, OFF):
+                        rows[str(j)] = [SEP, self._break_label(blk), done]
             if kinds and kinds[n]:  # títulos escritos en el editor: con el tipo elegido en la cinta
-                count = sum(1 for line in edit[2].splitlines() if line.strip())
-                heads = [j for j in range(edit[0], edit[0] + count) if self.book.blocks[j].kind == "heading"]
+                heads = [j for j in range(edit[0], new_end) if self.book.blocks[j].kind == "heading"]
                 for j, kind in zip(heads, kinds[n]):
                     if kind in NEXT:  # el editor da Capítulo o Subtítulo; la traducción, el que tenía la fila
                         rows[str(j)] = [kind, _block_title(self.book.blocks[j]), ""]

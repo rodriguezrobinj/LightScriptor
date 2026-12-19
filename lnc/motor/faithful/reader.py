@@ -59,7 +59,9 @@ def file_groups(z):
 
 def toc_labels(z, items, ncx_id):
     """{archivo: nombre en el índice}: del nav de EPUB 3 o, si no hay, del toc.ncx. El primero de cada archivo.
-    Un nav o toc.ncx roto o ausente no impide abrir el libro (se ignora la tabla)."""
+    También {archivo#ancla: nombre}: un separador con id al que lleva el índice es un subtítulo (los marcados así en
+    la app vuelven a serlo al abrir su EPUB). Un nav o toc.ncx roto o ausente no impide abrir el libro (se ignora la
+    tabla)."""
     labels = {}
     nav = next((p for p, kind, props in items.values() if "nav" in props.split()), None)
     if nav:
@@ -68,6 +70,8 @@ def toc_labels(z, items, ncx_id):
             toc = re.search(r"<nav\b[^>]*epub:type=\"[^\"]*\btoc\b[^\"]*\"[^>]*>(.*?)</nav>", text, re.S)
             for href, label in re.findall(r"<a\b[^>]*href=\"([^\"]*)\"[^>]*>(.*?)</a>", toc.group(1) if toc else "", re.S):
                 labels.setdefault(_resolve(nav, href), _plain(label))
+                if anchor := href.partition("#")[2]:
+                    labels.setdefault(f"{_resolve(nav, href)}#{html.unescape(anchor)}", _plain(label))
         except (KeyError, *ZIP_ERRORS):
             pass  # nav ausente o roto: el libro se abre sin sus nombres
     if not labels and ncx_id in items:
@@ -79,6 +83,8 @@ def toc_labels(z, items, ncx_id):
                     content = next((c.get("src") for c in point if c.tag.endswith("content")), "")
                     if content:
                         labels.setdefault(_resolve(ncx, content), " ".join(text.split()))
+                        if anchor := content.partition("#")[2]:
+                            labels.setdefault(f"{_resolve(ncx, content)}#{anchor}", " ".join(text.split()))
         except (KeyError, ET.ParseError, ValueError, *ZIP_ERRORS):
             pass  # NCX ausente o roto (KeyError «There is no item named…»): el libro se abre sin sus nombres
     return labels
@@ -284,6 +290,11 @@ def read_epub(path, progress=None):
                 continue
             page = starts[n] + 1
             found = []
+
+            def named(node, name=name):
+                """Nombre en el índice del separador node, si el índice lleva a su id: es un subtítulo."""
+                ident = _attr(node.attrs, "id")
+                return labels.get(f"{name}#{ident}", "") if ident else ""
             for what, node in leaves(root):
                 i0, i1 = node.inner, node.inner_end
                 if what == "text":  # marcas vacías al borde (página, ancla): con la etiqueta, no en el texto editable
@@ -299,19 +310,21 @@ def read_epub(path, progress=None):
                     ref = _resolve(name, href) if href and not href.startswith("data:") else ""
                     if ref in ornaments:  # el mismo dibujo entre escenas: separador, con su imagen
                         found.append(convert.Block("break", page, "", image=_member(z, ref), tag=node.tag, src=spot,
-                                                   orig="", ref=ref))
+                                                   orig="", ref=ref, title=named(node)))
                     elif ref in names:
                         found.append(convert.Block("image", page, image=_member(z, ref), tag=node.tag, src=spot, ref=ref))
                 elif what == "break":
                     # tag: «hr» es una raya (convert.is_rule); un párrafo con un icono es un separador de escena
-                    found.append(convert.Block("break", page, "", tag=node.tag, src=spot, orig=""))
+                    found.append(convert.Block("break", page, "", tag=node.tag, src=spot, orig="",
+                                               title="" if node.tag == "hr" else named(node)))
                 else:
                     html_ = _normal(inner)
                     plain = _plain(inner)
                     heading = node.tag in HEADINGS
                     # «※ ・ ※ ・ ※», «* * *»: solo símbolos de separador; «—…» o «— ¡…!» son diálogo
                     if not heading and plain and convert.SCENE_BREAK.fullmatch(plain.replace("・", "")):
-                        found.append(convert.Block("break", page, html_, tag=node.tag, src=spot, orig=html_))
+                        found.append(convert.Block("break", page, html_, tag=node.tag, src=spot, orig=html_,
+                                                   title=named(node)))
                     else:
                         opening = _start_tag(text[node.start:node.inner])
                         # Un <p> o <h1> sin atributos es el de siempre: sin prefijo en la línea, como uno de un PDF

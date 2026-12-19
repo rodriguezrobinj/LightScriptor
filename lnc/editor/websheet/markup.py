@@ -18,9 +18,11 @@ def _element(line, objects, base, layout=None):
     base: archivo de la página (para la ruta de sus imágenes)."""
     bare = line.strip()
     img_align, img_tok, img_pic = convert.split_image_token(bare)
-    token = img_tok or img_pic or convert.TOKEN.fullmatch(bare) or convert.PICTURE.fullmatch(bare)
+    token = convert.object_match(bare)
     if token:
         mark = html.escape(bare)
+        sm = convert.BREAK_PREFIX.match(bare) if bare.startswith("<separador") else None
+        sub_attr = f' data-subtitulo="{sm[1]}"' if sm and sm[1] else ""
         obj = objects.get(bare) or objects.get(token[0])
         if obj and obj[0]:  # ilustración: su imagen
             src = quote(posixpath.relpath(obj[0], posixpath.dirname(base) or "."), safe="/")
@@ -32,7 +34,7 @@ def _element(line, objects, base, layout=None):
         escaped = html.escape(text)
         size = convert._separator_font_size(escaped)
         styled = f' style="font-size: {size}"' if size else ""
-        return f'<p class="lnc-obj lnc-break" contenteditable="false" data-token="{mark}"{styled}>{escaped}</p>'
+        return f'<p class="lnc-obj lnc-break" contenteditable="false" data-token="{mark}"{sub_attr}{styled}>{escaped}</p>'
     code = editor.to_code(line)
     return _cells(line, code, layout) if convert.TABLE_PREFIX.match(line) else code
 

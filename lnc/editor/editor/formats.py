@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextFormat, QTextListFormat
 
 from lnc.motor import convert
-from lnc.qt.theme import HIGHLIGHT_INK, HIGHLIGHTS
+from lnc.qt.theme import DARK, HIGHLIGHT_INK, HIGHLIGHTS
 
 
 _USER = QTextFormat.Property.UserProperty.value
@@ -47,6 +47,9 @@ IMG_ALIGN = _USER + 25     # párrafo de imagen: 'left', 'right', 'justify' o ''
 CELL_BORDER = _USER + 26   # celda de tabla nativa: bordes propios por lado (convert.encode_cell_border)
 TABLE_GLOW = _USER + 27    # tabla (nativa o RAW_TABLE): JSON con sombras box-shadow y border-radius para la hoja
 SCENE = _USER + 28         # párrafo: marcado explícitamente como separador de escena (<separador>)
+SCENE_TITLE = _USER + 29   # separador de escena marcado manualmente como subtítulo en el índice
+HIDDEN_MARK = "⊘"  # título que no se ve como texto en el EPUB (oculto o dibujado): en el margen y en el navegador
+SUBTITLE_MARK = "§"  # marca de ese separador en el margen y en el navegador; ❖ ya es un separador posible
 LINK_COLOR = "#2a62c8"  # enlaces en la hoja, como en Word; TextEditor pone el azul del tema
 NOTE = convert.NOTE_MARK  # la de convert: con «[Arco 2]» dentro se pintaba solo hasta su «]»
 THUMB = 160  # alto de las miniaturas de ilustración en la hoja, en píxeles
@@ -84,6 +87,21 @@ HEADING_SIZES = {"h1": "1.5em", "h2": "1.3em", "h3": "1.15em", "h4": "1.05em"}
 CSS = None  # hoja del EPUB de entrada (faithful.BookStyle): sus clases y fuentes se ven en la hoja; None con un PDF
 FAMILIES = {}  # familia del CSS del libro abierto -> familia registrada en Qt (sus fuentes incrustadas)
 _REGISTERED = {}  # sha1 de la fuente -> (id en QFontDatabase, familia en Qt) de las del libro abierto
+_SYSTEM_FAMILIES = None  # fuentes instaladas en el equipo, tomadas antes de registrar las incrustadas de un EPUB
+
+
+def system_families():
+    """Nombres de todas las fuentes instaladas en el equipo (sin las incrustadas de los libros ni las @ verticales
+    de Windows), ordenados alfabéticamente."""
+    global _SYSTEM_FAMILIES
+    if _SYSTEM_FAMILIES is None:
+        from PySide6.QtGui import QFontDatabase
+        embedded = {name for _, name in _REGISTERED.values() if name}
+        _SYSTEM_FAMILIES = tuple(sorted(
+            (f for f in QFontDatabase.families() if f and not f.startswith("@") and f not in embedded),
+            key=str.casefold,
+        ))
+    return list(_SYSTEM_FAMILIES)
 
 
 def use_css(style):
@@ -93,7 +111,10 @@ def use_css(style):
     el mismo nombre interno y distinto dibujo hacían que Qt eligiera la que quisiera."""
     from PySide6.QtCore import QByteArray
     from PySide6.QtGui import QFontDatabase
+    from PySide6.QtWidgets import QApplication
     global CSS
+    if _SYSTEM_FAMILIES is None and QApplication.instance() is not None:
+        system_families()  # instantánea antes de registrar las fuentes incrustadas del libro
     CSS = style
     FAMILIES.clear()  # se vacía y no se reasigna: editor.FAMILIES es el mismo dict
     fonts = {hashlib.sha1(data).digest(): (family, data) for family, data in (style.fonts.items() if style else ())}
@@ -229,6 +250,15 @@ def visual(stack, para=None):
     return v
 
 
+def highlight_ink(color):
+    """Letra clara sobre un resaltado oscuro y oscura sobre uno claro."""
+    c = QColor(color)
+    if not c.isValid():
+        return HIGHLIGHT_INK
+    lum = 0.299 * c.redF() + 0.587 * c.greenF() + 0.114 * c.blueF()
+    return DARK["ink"] if lum < 0.5 else HIGHLIGHT_INK
+
+
 def look_format(v):
     """QTextCharFormat de un aspecto de visual()."""
     f = link_format(v["href"]) if v.get("href") else QTextCharFormat()
@@ -256,9 +286,11 @@ def look_format(v):
     if v.get("hidden"):
         f.setForeground(QColor(0, 0, 0, 0))
     elif v.get("color") and not v.get("href"):
-        f.setForeground(css_color(v["color"]))
+        c = css_color(v["color"])
+        if c.isValid():
+            f.setForeground(c)
     elif background is not None and background.isValid() and background.alpha() and not v.get("href"):
-        f.setForeground(QColor(HIGHLIGHT_INK))  # sobre el resaltado, letra oscura como en los lectores (también en oscuro)
+        f.setForeground(QColor(highlight_ink(background)))  # contraste legible sobre el resaltado (claro u oscuro)
     return f
 
 
@@ -393,6 +425,9 @@ def _wanted(f, stack, para):
         overrides.append("vertical-align: baseline")
     if v.get("background") and f.background().style() == Qt.BrushStyle.NoBrush:
         overrides.append("background-color: transparent")  # «Sin resaltado» sobre un fondo del libro
+    if (v.get("color") and css_color(v["color"]).isValid() and not v.get("hidden")
+            and not f.isAnchor() and f.foreground().style() == Qt.BrushStyle.NoBrush):
+        overrides.append("color: inherit")  # «Automático» sobre un color del libro
     if user_style := f.property(USER_STYLE):
         overrides.append(user_style)
     if overrides:

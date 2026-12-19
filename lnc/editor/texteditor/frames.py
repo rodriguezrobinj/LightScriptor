@@ -5,7 +5,6 @@ from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QColorDialog,
     QComboBox,
     QFrame,
     QGridLayout,
@@ -13,7 +12,6 @@ from PySide6.QtWidgets import (
     QMenu,
     QSizePolicy,
     QToolButton,
-    QWidgetAction,
     QPushButton,
     QSplitter,
     QVBoxLayout,
@@ -23,9 +21,9 @@ from PySide6.QtWidgets import (
 from lnc.editor import editor
 from lnc.motor import convert
 from lnc.qt import theme
-from lnc.qt.qtk import Dialog, after
+from lnc.qt.qtk import Dialog
 from lnc.qt.qtk import button as _button, label as _label, row as _row
-from . import rich_inline
+from . import color_picker, rich_inline
 
 # Plantilla -> (tipo de convert.BOX_KINDS, [líneas de ejemplo en español])
 TEMPLATES = {
@@ -50,12 +48,15 @@ def swatch(color, size=14):
     """Icono de una muestra de color (None: sin color propio, un cuadro vacío)."""
     pix = QPixmap(size, size)
     pix.fill(QColor(color) if color else QColor(0, 0, 0, 0))
+    painter = QPainter(pix)
     if not color:  # sin color: un aspa, como «Sin color» en Word
-        painter = QPainter(pix)
         painter.setPen(QColor("#888888"))
         painter.drawRect(0, 0, size - 1, size - 1)
         painter.drawLine(0, size - 1, size - 1, 0)
-        painter.end()
+    else:  # borde suave para distinguir el blanco en tema claro y el negro en oscuro
+        painter.setPen(QColor(128, 128, 128, 120))
+        painter.drawRect(0, 0, size - 1, size - 1)
+    painter.end()
     return QIcon(pix)
 
 
@@ -353,43 +354,15 @@ def show(ed, found=None):
         if shiboken6.isValid(redraw):
             redraw.start()
 
-    def more_colors(name):
-        start = QColor(chosen.get(name) if chosen.get(name, "none") != "none" else "#ffffff")
-        with_dialog = QColorDialog(start, win)
-        with_dialog.setWindowTitle(f"{convert.FRAME_COLORS[name]} del recuadro")
-        for i, color in enumerate(saved_palette(ed.app)[:16]):
-            QColorDialog.setCustomColor(i, QColor(color))
-        if with_dialog.exec():
-            pick(name, with_dialog.currentColor().name())
-
     def color_menu(name):
         menu = QMenu(win)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        menu.addAction(swatch(None), "Del tipo (sin color propio)", lambda: pick(name, None))
-        if name == "brillo":  # el resplandor de la caja y, en la Pantalla de juego, el azul de las letras
-            menu.addAction("Sin brillo", lambda: pick(name, "none"))
-        grid_box = QWidget()
-        grid = QGridLayout(grid_box)
-        grid.setContentsMargins(8, 4, 8, 4)
-        grid.setSpacing(3)
-        saved = saved_palette(ed.app)
-        shown = saved + [c for c in SWATCHES if c not in saved]
-        for i, color in enumerate(shown):
-            cell = QToolButton(grid_box)
-            cell.setIcon(swatch(color, 18))
-            cell.setAutoRaise(True)
-            cell.setToolTip(color + (" (guardado)" if color in saved else ""))
-            cell.clicked.connect(lambda _=False, c=color: (menu.close(), pick(name, c)))
-            grid.addWidget(cell, i // 8, i % 8)
-        holder = QWidgetAction(menu)
-        holder.setDefaultWidget(grid_box)
-        menu.addAction(holder)
-        menu.addSeparator()
-        # tras cerrarse el menú: un modal abierto desde su acción cerraba la app (qtk.after)
-        menu.addAction("Más colores…", lambda: after(0, lambda: shiboken6.isValid(win) and more_colors(name)))
-        if saved:
-            menu.addAction("Vaciar la paleta guardada", lambda: (ed.app.settings.pop(PALETTE_KEY, None),
-                                                                ed.app.save_settings()))
+        current = chosen.get(name)
+        # el brillo: el resplandor de la caja y, en la Pantalla de juego, el azul de las letras
+        color_picker.fill_menu(menu, win, ed.app, lambda c: pick(name, c), reset_label="Del tipo (sin color propio)",
+                               title=f"{convert.FRAME_COLORS[name]} del recuadro", current=current,
+                               groups=[("Tonos de recuadro", color_picker.FRAME_TONES)],
+                               extras=[("Sin brillo", "none")] if name == "brillo" else ())
         return menu
 
     for name, label in convert.FRAME_COLORS.items():

@@ -1,5 +1,6 @@
 """Formato de letras y párrafos de la hoja."""
 
+import html
 import re
 
 from PySide6.QtCore import Qt
@@ -34,6 +35,7 @@ from .formats import (
     FRAME_PAD,
     HEADING,
     HIGHLIGHT_INK,
+    highlight_ink,
     IMG_ALIGN,
     LEVEL,
     LINE_BREAK,
@@ -205,11 +207,41 @@ class FormattingMixin:
             return self._user_style(f, "font-size", None if new == 0 else f"{SIZES[new + 2]:g}em")
         self._each_piece(change)
 
+    def _strip_stack_style(self, f, *keys):
+        """Quita las declaraciones keys de cualquier <span style="…"> sin otros atributos en STACK (al reabrir,
+        los estilos guardados llegan en STACK y no en USER_STYLE)."""
+        stack = _stack_of(f)
+        if not stack:
+            return
+        updated, changed = [], False
+        for tag in stack:
+            if re.fullmatch(r'<span\s+style\s*=\s*"[^"]*"\s*>', tag, re.I):
+                decls = _style(_attr(tag, "style"))
+                had = any(k in decls for k in keys)
+                if had:
+                    changed = True
+                    for k in keys:
+                        decls.pop(k, None)
+                    if decls:
+                        text = "; ".join(f"{k}: {v}" for k, v in decls.items())
+                        updated.append(f'<span style="{html.escape(text)}">')
+                    continue
+            updated.append(tag)
+        if changed:
+            if updated:
+                f.setProperty(STACK, STACK_SEP.join(updated))
+            else:
+                f.clearProperty(STACK)
+
     def set_color(self, color):
         """Color del texto (QColor) o el de siempre (None): sale como color en un <span style>."""
         def change(f, _block):
             if color is None:
-                f.clearForeground()
+                self._strip_stack_style(f, "color")
+                if f.background().style() != Qt.BrushStyle.NoBrush and not f.isAnchor():
+                    f.setForeground(QColor(highlight_ink(f.background().color())))
+                else:
+                    f.clearForeground()
             else:
                 f.setForeground(QColor(color))
             return self._user_style(f, "color", QColor(color).name() if color is not None else None)
@@ -235,7 +267,7 @@ class FormattingMixin:
 
     def set_highlight(self, color):
         """Resaltado (color de fondo) de lo elegido, o sin él (None): sale como background-color en un <span style>;
-        «Sin resaltado» también quita el <mark> del libro. Sin color propio, la letra va oscura sobre el fondo."""
+        «Sin resaltado» también quita el <mark> del libro. Sin color propio, ajusta la tinta para que se lea bien."""
         def change(f, _block):
             own = _style(f.property(USER_STYLE) or "").get("color") or visual(_stack_of(f)).get("color")
             if color is None:
@@ -246,7 +278,7 @@ class FormattingMixin:
                 return self._user_style(f, "background-color", None)
             f.setBackground(QColor(color))
             if not own and not f.isAnchor():
-                f.setForeground(QColor(HIGHLIGHT_INK))
+                f.setForeground(QColor(highlight_ink(color)))
             return self._user_style(f, "background-color", QColor(color).name())
         self._each_piece(change)
 
@@ -261,6 +293,7 @@ class FormattingMixin:
             if family:
                 f.setFontFamilies([family])
             else:
+                self._strip_stack_style(f, "font-family")
                 f.clearProperty(QTextFormat.Property.FontFamilies)
             return self._user_style(f, "font-family", f'"{family}"' if family else None)
         self._each_piece(change)

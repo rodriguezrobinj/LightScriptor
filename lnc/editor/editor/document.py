@@ -4,6 +4,7 @@ import base64
 import bisect
 import binascii
 import difflib
+import html
 import re
 
 from PySide6.QtCore import Qt, QUrl
@@ -46,6 +47,7 @@ from .formats import (
     ORIGINAL,
     RIGHTED,
     SCENE,
+    SCENE_TITLE,
     SOURCE,
     SPACE,
     STACK,
@@ -284,9 +286,12 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
                 before, fresh = None, True  # el párrafo de detrás de la tabla, para la línea siguiente
                 continue
         bare = line.strip()
-        img_align, img_tok, img_pic = ("", None, None) if raw or not objects else convert.split_image_token(bare)
-        token = None if raw or not objects else (img_tok or img_pic or convert.TOKEN.fullmatch(bare)
-                                                 or convert.PICTURE.fullmatch(bare))
+        sep_match = None if raw else (convert.BREAK_PREFIX.match(bare) if bare.startswith("<separador") else None)
+        sep_title = html.unescape(sep_match[1]).strip() if sep_match and sep_match[1] else ""
+        sep_rest = bare[sep_match.end():].strip() if sep_match else bare
+        img_align, img_tok, img_pic = ("", None, None) if raw or not objects or sep_match else convert.split_image_token(bare)
+        token = None if raw or not objects else (img_tok or img_pic or convert.TOKEN.fullmatch(sep_rest)
+                                                 or convert.PICTURE.fullmatch(sep_rest))
         opened = None if raw or token else convert.OPENING.match(line)  # <p class="no-indent">, <h3>: su etiqueta
         heading = not raw and not token and (line.startswith("# ") or bool(opened and opened[1].lower() in convert.HEADING_TAGS))
         para, shape = paragraph_look(opened[0]) if opened else ({}, {})
@@ -294,7 +299,7 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
         centered, right = side_of(align) == "center", side_of(align) == "right"
         listed = align[5:] if align.startswith("list-") else None
         framed = i in frames
-        explicit_scene = not raw and not token and line.startswith(convert.BREAK)
+        explicit_scene = not raw and not token and bool(sep_match)
         scene = explicit_scene or (not raw and not token and not opened and not heading and not align and not framed
                                    and bool(bare) and bool(convert.SCENE_BREAK.fullmatch(bare)))
         ruler = not raw and bool(convert.RULE_LINE.fullmatch(bare))  # <hr>: se ve como una raya
@@ -317,6 +322,8 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
                 f.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             if explicit_scene:
                 f.setProperty(SCENE, True)
+            if sep_title and (explicit_scene or (token and token.group(1) == "Separador")):
+                f.setProperty(SCENE_TITLE, sep_title)
             if centered or right:
                 align_format(f, "center" if centered else "right")
             if framed:
@@ -474,8 +481,7 @@ def _css_px(value):
 def _canonical(line):
     """Lo que _lines daría de la línea recién cargada, sin recorrer el documento (cargar el libro entero)."""
     bare = line.strip()
-    _, img_tok, img_pic = convert.split_image_token(bare)
-    if img_tok or img_pic or convert.TOKEN.fullmatch(bare) or convert.RULE_LINE.fullmatch(bare):
+    if convert.object_match(bare) or convert.RULE_LINE.fullmatch(bare):
         return bare
     if convert.is_raw_table(line):
         return line.replace("\r", " ").replace("\n", " ")
@@ -505,13 +511,15 @@ def _plain_lines(block, bare=False):
     f = block.blockFormat()
     heading = bool(f.property(HEADING))
     scene = False if bare else bool(f.property(SCENE))
+    scene_title = "" if bare else (f.property(SCENE_TITLE) or "")
     img_align = "" if bare else (f.property(IMG_ALIGN) or "")
     side = "center" if f.property(CENTERED) else "right" if f.property(RIGHTED) else ""
     kind, border = f.property(FRAME_KIND) or "", f.property(FRAME_BORDER) or ""
     align = (convert.frame_align(side, kind, border) if f.property(FRAMED)
              else f"list-{list_style(block)}" if block.textList() else side)
     opening = None if bare else f.property(OPENING)
-    prefix = ("" if bare else convert.BREAK if scene else opening if opening else "# " if heading
+    prefix = ("" if bare else convert.break_prefix(scene_title) if scene_title and not opening and not heading
+              else convert.BREAK if scene else opening if opening else "# " if heading
               else convert.align_prefix(align))
     para = paragraph_look(opening)[0] if opening else {}
     out, seq = [], []
@@ -533,8 +541,11 @@ def _plain_lines(block, bare=False):
         name = f.property(OBJECT) if f.isImageFormat() else None
         if name:
             flush()
-            prefix_img = convert.IMAGE_ALIGNS.get(img_align, "") if name.startswith(("Ilustración ", "Imagen ")) else ""
-            out.append(f"{prefix_img}[{name}]")
+            if name.startswith("Separador ") and scene_title:
+                out.append(f"{convert.break_prefix(scene_title)}[{name}]")
+            else:
+                prefix_img = convert.IMAGE_ALIGNS.get(img_align, "") if name.startswith(("Ilustración ", "Imagen ")) else ""
+                out.append(f"{prefix_img}[{name}]")
             continue
         tags = _wanted(f, _stack_of(f), para)
         icon = f.property(ICON) if f.isImageFormat() else None
@@ -714,6 +725,28 @@ def is_scene_block(block):
         return False
     bare = block.text().strip()
     return bool(bare) and bool(convert.SCENE_BREAK.fullmatch(bare))
+
+
+def is_separator_block(block):
+    """¿Es un separador de escena (escrito o marca [Separador …])?"""
+    return is_scene_block(block) or any(name.startswith("Separador ") for name in objects_of(block))
+
+
+def hidden_title(block):
+    """("oculto" | "dibujado", nombre) del título que el EPUB no enseña como texto: oculto (en el índice, no en la
+    página) o dibujado (se ve su imagen); None en un título normal o un párrafo."""
+    f = block.blockFormat()
+    if not f.property(HEADING):
+        return None
+    if f.property(OPENING) == convert.HIDDEN_TITLE:  # igual que write_epub: con otro estilo ya se ve
+        return "oculto", block.text()
+    it = block.begin()
+    while not it.atEnd():
+        image = it.fragment().charFormat()
+        if image.isImageFormat() and image.toImageFormat().name().startswith("titulo:"):  # _insert_title
+            return "dibujado", image.toolTip()
+        it += 1
+    return None
 
 
 def _is_text(block):

@@ -846,9 +846,10 @@ def _simplify(points, tolerance):
     return [points[i] for i in range(n) if keep[i]]
 
 
-def icon_html(svg, alt="* * *"):
+def icon_html(svg, alt="* * *", color=""):
     """El SVG de trace_svg dentro del texto, ICON_HEIGHT de alto y su ancho en proporción (limitado a ICON_MAX_WIDTH
-    bajando el alto en proporción para que una raya muy ancha no desborde la página)."""
+    bajando el alto en proporción para que una raya muy ancha no desborde la página). Si color es un #rrggbb, sustituye
+    currentColor para que también salga coloreado en MuPDF y lectores que no heredan color dentro de SVG."""
     m = re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"', svg)
     height = ICON_HEIGHT
     width = height * float(m[1]) / max(float(m[2]), 1e-3) if m else height
@@ -859,7 +860,10 @@ def icon_html(svg, alt="* * *"):
         if height < 0.1:  # una raya de 1 px quedaba por debajo de un píxel de pantalla (en e-ink no se ve): se engrosa
             height, stretch = 0.1, 'preserveAspectRatio="none" '
     h_str = f"{height:.2f}".rstrip("0").rstrip(".")
-    return svg.replace("<svg ", f'<svg class="brk-icono" width="{width:.2f}em" height="{h_str}em" {stretch}'
-                                f'role="img" aria-label="{html.escape(alt)}" ', 1)
+    out = svg.replace("<svg ", f'<svg class="brk-icono" width="{width:.2f}em" height="{h_str}em" {stretch}'
+                               f'role="img" aria-label="{html.escape(alt)}" ', 1)
+    if color:
+        out = out.replace('fill="currentColor"', f'fill="{html.escape(color)}"')
+    return out
 
 

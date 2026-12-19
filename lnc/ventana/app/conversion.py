@@ -50,6 +50,7 @@ def _write_options(state, breaks=()):
             "style": style if style in convert.STYLES or style == convert.ORIGINAL else "Clásico",
             "separator": convert.separator_choice(str(state.get("separator", "Según el estilo"))),
             "separator_icon": icon if (icon := str(state.get("separator_icon") or "")).startswith("<svg") else "",
+            "separator_color": convert.separator_color_value(state.get("separator_color")),
             "shrink": int(state.get("shrink_size") or convert.SHRINK) if state.get("shrink", True) else False,
             "replacements": [tuple(rule) for rule in state.get("replacements", [])],
             "credits": bool(state.get("credits")), "gray": bool(state.get("gray")), "trim": bool(state.get("trim")),
@@ -59,7 +60,24 @@ def _write_options(state, breaks=()):
             "horizontal": bool(state.get("horizontal", True)),
             "contents": bool(state.get("contents", True)), "hyphenate": bool(state.get("hyphenate")),
             "toc_style": tcs if (tcs := str(state.get("toc_style", "Clásico"))) in convert.TOC_STYLES else "Clásico",
-            "toc_subtitles": bool(state.get("toc_subtitles", True)), "full_page": bool(state.get("full_page")),
+            "toc_subtitles": bool(state.get("toc_subtitles", True)),
+            "toc_title": str(state.get("toc_title") or "").strip() or "Contenido",
+            "toc_nav_subtitles": (nav if (nav := str(state.get("toc_nav_subtitles", "Igual que la página")))
+                                  in convert.TOC_NAV_CHOICES else "Igual que la página"),
+            "toc_heading_align": (aln if (aln := str(state.get("toc_heading_align", "Según el diseño")))
+                                  in convert.TOC_ALIGN_CHOICES else "Según el diseño"),
+            "toc_sub_layout": (lay if (lay := str(state.get("toc_sub_layout", "Según el diseño")))
+                               in convert.TOC_SUB_LAYOUT_CHOICES else "Según el diseño"),
+            "toc_sub_style": (sub if (sub := str(state.get("toc_sub_style", "Según el diseño")))
+                              in convert.TOC_SUB_STYLE_CHOICES else "Según el diseño"),
+            "toc_reading_format": (rfmt if (rfmt := str(state.get("toc_reading_format", "Junto al título")))
+                                   in convert.TOC_READING_FORMATS else "Junto al título"),
+            "toc_reading_total": bool(state.get("toc_reading_total")),
+            "toc_inc_synopsis": bool(state.get("toc_inc_synopsis")),
+            "toc_inc_credits": bool(state.get("toc_inc_credits")),
+            "toc_inc_front_imgs": bool(state.get("toc_inc_front_imgs", True)),
+            "toc_inc_notes": bool(state.get("toc_inc_notes")),
+            "full_page": bool(state.get("full_page")),
             "indent_all": bool(state.get("indent_all")), "breaks": list(breaks),
             "synopsis": bool(state.get("synopsis", True)), "endnotes": bool(state.get("endnotes")),
             "note_style": note if (note := str(state.get("note_style", "1"))) in convert.NOTE_STYLES else "1",

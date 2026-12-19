@@ -200,6 +200,12 @@ class ReviewsMixin:
         start, end = (start, end) if end > start else (0, size)
         return qtk.u16(text, start), qtk.u16(text, end)
 
+    def design_change_entry(self):
+        """(color_inicial, color_actual) si cambió el color de separadores en esta sesión, o None."""
+        now = convert.separator_color_value(self.app.separator_color_var.get())
+        before = getattr(self, "opened_separator_color", "")
+        return (before, now) if now != before else None
+
     def refresh_marks(self):
         """Marcas de la hoja, como Word: ondulado bajo el trozo exacto de cada aviso, del color de su gravedad,
         resaltado opcional del glosario y barrita en el margen de los párrafos cambiados. Solo se pintan: no se
@@ -213,10 +219,18 @@ class ReviewsMixin:
         glossary_bg = QColor(colors["glossary"]) if glossary_pat else None
         glossary_marks, selections, changed, issues = [], [], self.sheet.changed_blocks(), 0
         nav = {"Títulos": [], "Avisos": [], "Comentarios": [], "Cambios": [(b, b.text()) for b in changed]}
+        design_changed = self.design_change_entry()
+        if design_changed is not None:
+            shown_color = design_changed[1].upper() if design_changed[1] else "Automático"
+            nav["Cambios"].append((("design", "separator_color"), f"Color de separadores: {shown_color}"))
         block = self.sheet.document().firstBlock()
         while block.isValid():
-            if block.blockFormat().property(editor.HEADING):
+            if veiled := editor.hidden_title(block):  # el dibujado no tiene texto en la hoja: su nombre
+                nav["Títulos"].append((block, f"{editor.HIDDEN_MARK} {veiled[1]}"))
+            elif block.blockFormat().property(editor.HEADING):
                 nav["Títulos"].append((block, block.text()))
+            elif sub_title := block.blockFormat().property(editor.SCENE_TITLE):
+                nav["Títulos"].append((block, f"{editor.SUBTITLE_MARK} {sub_title}"))
             if glossary_pat is not None:
                 text = block.text()
                 if text:
@@ -259,7 +273,7 @@ class ReviewsMixin:
             selections[at:at] = glossary_marks
         self.sheet.setExtraSelections(selections)
         self.sheet.set_bars(changed, colors["changed"])
-        self.counts = len(changed), issues
+        self.counts = len(changed) + (1 if design_changed is not None else 0), issues
         self.comment_count = len(nav["Comentarios"])
         self.show_flags(nav)
         self.show_counts()
@@ -640,7 +654,8 @@ class ReviewsMixin:
             self.flush_web(lambda: self.show_all_changes(True))
             return
         found = self.all_changes()
-        if not found:
+        design_changed = self.design_change_entry()
+        if not found and design_changed is None:
             self.tell("Sin cambios en el libro desde que se abrió")
             return
         colors = theme.mark_colors(self.app.dark)
@@ -657,6 +672,21 @@ class ReviewsMixin:
             return (f'<td width="4%" align="right" bgcolor="{line}">{tag}</td>'
                     f'<td width="46%" bgcolor="{line}">{text}</td>')
         parts, count = [], 0
+        if design_changed is not None:
+            before_c, after_c = design_changed
+
+            def fmt_color(hex_c):
+                if not hex_c:
+                    return "Color de separadores: Automático (del texto)"
+                return (f'Color de separadores: <span style="color:{hex_c};font-weight:bold">■</span> '
+                        f'<code>{hex_c.upper()}</code>')
+
+            count += 1
+            parts.append("<h3>Diseño del libro <span style='font-weight:normal'>· 1 cambio</span></h3>"
+                         '<table width="100%" cellspacing="0" cellpadding="4">'
+                         "<tr>" + side(fmt_color(before_c), "−", solid("removed_line"))
+                         + side(fmt_color(after_c), "+", solid("added_line")) + "</tr>"
+                         '<tr><td colspan="4" style="font-size:2px">&nbsp;</td></tr></table>')
         for title, start, end, diffs in found:
             parts.append(f"<h3>{html.escape(title)} <span style='font-weight:normal'>· "
                          f"{convert.counted(len(diffs), 'cambio')}</span></h3>"
@@ -675,7 +705,10 @@ class ReviewsMixin:
         win.setWindowTitle("Todos los cambios")
         win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         column = QVBoxLayout(win)
-        column.addWidget(_label(f"{convert.counted(count, 'cambio')} en {convert.counted(len(found), 'capítulo')}: "
+        where_text = (f" en {convert.counted(len(found), 'capítulo')}" if found else "")
+        if design_changed is not None:
+            where_text += " y en Diseño" if found else " en Diseño"
+        column.addWidget(_label(f"{convert.counted(count, 'cambio')}{where_text}: "
                                 "antes a la izquierda y ahora a la derecha, como GitHub (lo quitado en rojo y lo "
                                 "puesto en verde), también lo aceptado antes; el número lleva al párrafo", "muted"))
         view = QTextBrowser()
@@ -778,6 +811,7 @@ class ReviewsMixin:
             has = any(i.kind == "comment" for i in self.block_issues(block))
             menu.addAction("Cambiar comentario…" if has else "Comentario…", lambda: self.edit_comment(block))
         self.bookmark_menu(menu, block)
+        self.separator_menu(menu, block)
         if not note and not editor.objects_of(block):  # nota nueva donde se hizo clic, escrita en un cuadro
             menu.addAction("Insertar nota aquí…", lambda: (sheet.textCursor().hasSelection() or sheet.setTextCursor(here),
                                                          self.note_dialog()))
@@ -814,6 +848,19 @@ class ReviewsMixin:
                 menu.addAction(item[0], item[1]).setEnabled(item[2])
         return menu
 
+
+    def separator_menu(self, menu, block, on_web=False):
+        """Clic derecho sobre un separador: ponerlo manualmente como subtítulo o dejarlo solo como separador."""
+        if not block.isValid() or not editor.is_separator_block(block):
+            return
+        sub = self.sheet.separator_subtitle(block)
+        target = None if on_web else block
+        if sub:
+            menu.addAction("Cambiar subtítulo del separador…", lambda b=target: self.separator_subtitle_dialog(block=b))
+            menu.addAction("Quitar de subtítulos (dejar solo separador)",
+                           lambda b=target: self.clear_separator_subtitle(block=b))
+        else:
+            menu.addAction("Poner separador como subtítulo…", lambda b=target: self.separator_subtitle_dialog(block=b))
 
     def table_menu(self, menu, here, web_selected=None):
         """Lo de la tabla de here en el clic derecho: «Editar tabla…», «Quitar tabla» y el submenú «Tabla». Desde

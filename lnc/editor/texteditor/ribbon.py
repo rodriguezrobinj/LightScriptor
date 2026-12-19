@@ -5,11 +5,14 @@ import threading
 import time
 
 import shiboken6
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSignalBlocker, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtGui import (
+    QAction, QActionGroup, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLayout,
-    QMenu, QSizePolicy, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget,
+    QMenu, QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTabBar, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
 from lnc.motor import convert
@@ -20,6 +23,7 @@ from lnc.qt import qtk
 from lnc.qt import theme
 from lnc.qt.qtk import attach as _attach, label as _label, row as _row
 
+from . import color_picker
 from .settings import CHAPTER_WIDTHS, GLYPH, SMALL_GLYPH, STYLES, WEB_TAGS
 from .reviews import ECHO_KINDS, NAME_KINDS
 
@@ -29,6 +33,50 @@ ALIGN_LINES = {theme.ICONS["left"]: [(0, 1), (0, 0.6), (0, 1), (0, 0.6)],
                theme.ICONS["center"]: [(0, 1), (0.2, 0.6), (0, 1), (0.2, 0.6)],
                theme.ICONS["right"]: [(0, 1), (0.4, 0.6), (0, 1), (0.4, 0.6)],
                theme.ICONS["justify"]: [(0, 1), (0, 1), (0, 1), (0, 1)]}
+
+
+class _FontPreviewDelegate(QStyledItemDelegate):
+    """Dibuja cada fuente del desplegable con su propia tipografía, como Word."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._symbol_only = {}
+
+    def _is_symbol_only(self, family):
+        cached = self._symbol_only.get(family)
+        if cached is None:
+            systems = QFontDatabase.writingSystems(family)
+            cached = (QFontDatabase.WritingSystem.Symbol in systems
+                      and QFontDatabase.WritingSystem.Latin not in systems)
+            self._symbol_only[family] = cached
+        return cached
+
+    def sizeHint(self, option, index):
+        return QSize(option.rect.width(), 28)
+
+    def paint(self, painter, option, index):
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        family = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        if index.row() == 0 or not family:
+            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+            return
+        pt = max(10, opt.font.pointSize() + 1)
+        if self._is_symbol_only(family):
+            # Fuentes de símbolos (Wingdings, Symbol…): nombre legible a la izquierda y muestra a la derecha, como Word
+            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+            painter.save()
+            painter.setFont(QFont(family, pt))
+            role = (opt.palette.ColorRole.HighlightedText if opt.state & QStyle.StateFlag.State_Selected
+                    else opt.palette.ColorRole.Text)
+            painter.setPen(opt.palette.color(role))
+            sample_rect = QRect(opt.rect).adjusted(0, 0, -10, 0)
+            painter.drawText(sample_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, "Abc")
+            painter.restore()
+            return
+        opt.font = QFont(family, pt)
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
 
 
 class _VoiceBox(QComboBox):
@@ -315,27 +363,73 @@ class RibbonMixin:
             font_grid.addWidget(button, 0, col)
         font_grid.addLayout(_row(self.case_btn, self.caps_btn, 1, spacing=2), 1, 0, 1, 6)
         group("Fuente", [font_grid])
+        def color_palette_tool(text, tip, reset_label, group, title, apply_color, current_color, default):
+            """Botón con el selector de color común (color_picker): Recientes, group_title, Básicos y «Más colores…»."""
+            button = QToolButton(objectName="tool")
+            button.setText(text.removesuffix(" ▾"))
+            button.setToolTip(tip)
+            button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            button.setProperty("drop", "inline")
+            menu = QMenu(button)
+            button.setMenu(menu)
+            _attach(button, menu)
+
+            # La raya bajo el texto, siempre: el color de lo elegido o, si no tiene, el último usado (como en Word)
+            last = [default]
+            bar = color_picker.color_bar(button, lambda: current_color() or last[0])
+            sheet.cursorPositionChanged.connect(bar)
+            sheet.selectionChanged.connect(bar)
+
+            def run(color):
+                if color:
+                    last[0] = color
+                self.drop_ribbon()
+                apply_color(color)
+                self.focus_page()
+                self.update_tools()
+                bar()
+
+            def rebuild():
+                menu.clear()
+                color_picker.fill_menu(menu, self.win, self.app, run, reset_label=reset_label, title=title,
+                                       current=current_color(), groups=[group])
+                bar()
+
+            menu.aboutToShow.connect(rebuild)
+            rebuild()
+            return button, menu
+
         # Letra, tamaño y color: como en Word, sobre lo elegido; salen en el libro como <span style>. En su pestaña:
         # en Inicio no cabían en 1366 px con el nombre de cada botón
         self.family_box = QComboBox()
-        self.family_box.setToolTip("Tipo de letra de lo elegido (las del libro primero)")
+        self.family_box.setToolTip("Tipo de letra de lo elegido (fuentes instaladas en el equipo)")
         self.family_box.setMinimumContentsLength(12)
+        self.family_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.family_box.setMinimumWidth(135)
+        self.family_box.setMaximumWidth(185)
+        self.family_box.setMaxVisibleItems(16)
         self.family_box.setPlaceholderText("Letra")
-        self.family_box.addItems(["(La del libro)"] + sorted(editor.FAMILIES.values()) + list(convert.FONTS))
+        self.family_box.addItems(["(La del libro)"] + editor.system_families())
+        self.family_box.setItemDelegate(_FontPreviewDelegate(self.family_box))
+        self.family_box.view().setUniformItemSizes(True)
+        self.family_box.view().setMinimumWidth(260)
         self.family_box.setCurrentIndex(-1)
         self.family_box.activated.connect(lambda n: (self.do("set_family", None if n == 0 else self.family_box.itemText(n)),
                                                      sheet.setFocus(), self.update_tools()))
         grow = tool("A⁺", "Agrandar la letra (Ctrl+Mayús+>)", lambda: self.do("grow_font", 1))
         shrink = tool("A⁻", "Reducir la letra (Ctrl+Mayús+<)", lambda: self.do("grow_font", -1))
-        self.color_btn, _ = menu_tool("Color ▾", "Color del texto elegido",
-                                      [(name, lambda c=color: self.do("set_color", c)) for name, color in theme.TEXT_COLORS])
+        self.color_btn, _ = color_palette_tool(
+            "Color ▾", "Color del texto elegido", "Automático", ("Tintas para texto", color_picker.INKS),
+            "Color del texto", lambda c: self.do("set_color", c),
+            lambda: (sheet.currentCharFormat().foreground().color().name()
+                     if sheet.currentCharFormat().foreground().style() != Qt.BrushStyle.NoBrush else None), "#c00000")
         mono_font = QFont("Consolas", 10)
         self.mono_btn = tool("Mono", "Letra monoespaciada (<code>): pantallas de estado, mensajes de chat, texto del "
                              "sistema", lambda: self.do("toggle_mono"), True, mono_font)
-        self.highlight_btn, _ = menu_tool("Resaltado ▾", "Color de fondo del texto elegido, como un rotulador",
-                                          [(name, lambda c=color: self.do("set_highlight", c))
-                                           for name, color in theme.HIGHLIGHTS]
-                                          + [None, ("Sin resaltado", lambda: self.do("set_highlight", None))])
+        self.highlight_btn, _ = color_palette_tool(
+            "Resaltado ▾", "Color de fondo del texto elegido, como un rotulador", "Sin resaltado",
+            ("Tonos suaves", color_picker.SOFT_TONES), "Color de resaltado", lambda c: self.do("set_highlight", c),
+            lambda: sheet.highlight(), "#fff59d")
         self.compact.append((self.highlight_btn, "Resaltado", "Fondo", 1))  # si la cinta no cabe
         letter = [self.family_box, self.mono_btn], [grow, shrink, self.color_btn, self.highlight_btn]
         self.style = QComboBox()

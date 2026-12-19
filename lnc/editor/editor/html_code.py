@@ -1,5 +1,6 @@
 """Conversión, presentación y validación del código HTML."""
 
+import html
 import re
 from collections import deque
 
@@ -29,10 +30,11 @@ TABLE_CSS_PROPS = FRAME_CSS_PROPS | {"width", "margin", "border-style"}
 CODE_LINE = re.compile(r'<(p|h[1-6]|li|div|blockquote|dd|dt|pre|table)((?:\s+[\w:.-]+="[^"<>]*")*)\s*>(.*)</\1>', re.S)
 CODE_TOKEN = re.compile(r"<!--\s*((?:<(?:izquierda|derecha|justificado|center)>)?\[[^\]]+\])\s*-->")  # como las escribía antes (y la hoja web): se siguen leyendo
 _IMG_ALIGN_ATTR = re.compile(r'\bclass="img-(left|right|justify)"')
+_SUB_ATTR = re.compile(r'\bdata-subtitulo="([^"<>]*)"')
 # Ilustraciones, imágenes nuevas y separadores en el código, como etiquetas: <img> y <hr> (antes un comentario, que
 # parecía texto). Su archivo no es el del EPUB: el nombre lleva el número del bloque, para volver a su marca
 CODE_OBJECT = re.compile(r'<img(?:\s+class="img-(?:left|right|justify)")?\s+src="(?:ilustracion-(\d+)\.jpg|([0-9a-f]{16}\.jpg))"[^<>]*?/?>'
-                         r'|<hr\s+class="separador"\s+id="separador-(\d+)"\s*/?>'
+                         r'|<hr\s+class="separador"\s+id="separador-(\d+)"(?:\s+data-subtitulo="[^"<>]*")?\s*/?>'
                          r'|<img\s+class="separador"\s+src="([0-9a-f]{16}\.jpg)"[^<>]*?/?>')
 # etiqueta empezada y sin su «>»; también «<» o «</» solos al final, la primera letra de «<hr>»
 HALF_TAG = re.compile(r"</?(?:[A-Za-z][\w:.-]*(?:\s[^<>]*)?)?(?=<|$)")
@@ -71,13 +73,18 @@ def code_align(opening):
 
 def code_object(token):
     """[Ilustración N], [Imagen nombre] o [Separador N] -> su etiqueta en «Código HTML» (CODE_OBJECT)."""
-    img_align, img_tok, img_pic = convert.split_image_token(token)
+    bare = token.strip()
+    sm = convert.BREAK_PREFIX.match(bare) if bare.startswith("<separador") else None
+    sub_attr = f' data-subtitulo="{sm[1]}"' if sm and sm[1] else ""
+    if sm:
+        bare = bare[sm.end():].strip()
+    img_align, img_tok, img_pic = convert.split_image_token(bare)
     cls = f' class="img-{img_align}"' if img_align else ""
-    if m := (img_pic or convert.PICTURE.fullmatch(token)):
-        return f'<img class="separador" src="{m[2]}" alt="* * *"/>' if m[1] == "Separador" else f'<img{cls} src="{m[2]}" alt=""/>'
-    m = img_tok or convert.TOKEN.fullmatch(token)
+    if m := (img_pic or convert.PICTURE.fullmatch(bare)):
+        return f'<img class="separador" src="{m[2]}" alt="* * *"{sub_attr}/>' if m[1] == "Separador" else f'<img{cls} src="{m[2]}" alt=""/>'
+    m = img_tok or convert.TOKEN.fullmatch(bare)
     if m[1] == "Separador":
-        return f'<hr class="separador" id="separador-{m[2]}"/>'
+        return f'<hr class="separador" id="separador-{m[2]}"{sub_attr}/>'
     return f'<img{cls} src="ilustracion-{m[2]}.jpg" alt=""/>'
 
 
@@ -101,7 +108,10 @@ def to_code(text):
             opening = prefix
         elif prefix == "# ":
             opening = "<h1>"
-        elif prefix == convert.BREAK or (not prefix and bare and convert.SCENE_BREAK.fullmatch(bare)):
+        elif prefix.startswith("<separador") and (sm := convert.BREAK_PREFIX.fullmatch(prefix)):
+            sub_attr = f' data-subtitulo="{sm[1]}"' if sm[1] else ""
+            opening = f'<p class="brk"{sub_attr}>'
+        elif not prefix and bare and convert.SCENE_BREAK.fullmatch(bare):
             opening = '<p class="brk">'
         else:
             opening = code_opening(align_of(line))
@@ -165,8 +175,10 @@ def _read_line(line, kept=()):
     if thing := CODE_OBJECT.fullmatch(line):
         align_m = _IMG_ALIGN_ATTR.search(line) if (thing[1] or thing[2]) else None
         prefix = convert.IMAGE_ALIGNS.get(align_m[1], "") if align_m else ""
+        sub_m = _SUB_ATTR.search(line) if (thing[3] or thing[4]) else None
+        sub_pfx = convert.break_prefix(html.unescape(sub_m[1])) if sub_m and sub_m[1] else ""
         return (f"{prefix}[Ilustración {thing[1]}]" if thing[1] else f"{prefix}[Imagen {thing[2]}]" if thing[2]
-                else f"[Separador {thing[3]}]" if thing[3] else f"[Separador {thing[4]}]")
+                else f"{sub_pfx}[Separador {thing[3]}]" if thing[3] else f"{sub_pfx}[Separador {thing[4]}]")
     if convert.RULE_LINE.fullmatch(line):
         return re.sub(r"\s*/?>$", "/>", line)
     if "<!--" in line:  # los cerrados ya se quitaron: este se comería en silencio lo que sigue
@@ -191,6 +203,9 @@ def _read_line(line, kept=()):
     elif opening == '<p class="brk">':
         plain_scene = bool(text) and "<" not in text and "&lt;" not in text and bool(convert.SCENE_BREAK.fullmatch(text))
         prefix = "" if not text or plain_scene else convert.BREAK
+    elif m_brk := re.fullmatch(r'<p class="brk" data-subtitulo="([^"<>]*)">', opening):
+        sub_name = html.unescape(m_brk[1]).strip()
+        prefix = convert.break_prefix(sub_name) if sub_name else convert.BREAK
     elif opening == "<p>":
         prefix = "<p>" if (text and convert.SCENE_BREAK.fullmatch(text)) else ""
     elif opening == "<h1>":

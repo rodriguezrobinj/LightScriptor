@@ -7,20 +7,20 @@ import unicodedata
 from collections import namedtuple
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont, QKeySequence, QShortcut
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QPushButton, QRadioButton, QScrollArea, QSpinBox,
-                               QSplitter, QVBoxLayout, QWidget)
+                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QRadioButton, QScrollArea, QSpinBox,
+                               QSplitter, QToolButton, QVBoxLayout, QWidget)
 import shiboken6
 
-from lnc.motor import grammar
+from lnc.motor import convert, grammar
 from lnc.qt import qtk
 from lnc.qt import theme
 from lnc.motor import translate
 
 BOOK, APP = "El libro", "La aplicación"
-CATEGORIES = {BOOK: ("Perfil y formato", "Aspecto", "Texto", "Páginas", "Ilustraciones", "PDF"),
+CATEGORIES = {BOOK: ("Perfil y formato", "Aspecto", "Texto", "Páginas", "Índice", "Ilustraciones", "PDF"),
               APP: ("Apariencia", "Inicio", "Salida", "Vista previa", "Editor", "Ortografía", "Traducción",
                     "Carpeta vigilada", "Informe de calidad")}
 Option = namedtuple("Option", "category key kind label help")
@@ -47,6 +47,8 @@ OPTIONS = (
            "«Del lector» deja elegir la letra en el lector. Una propia (TTF u OTF), con «Otra…» en la barra de abajo."),
     Option("Aspecto", "separator", "choice", "Separador de escena",
            "Lo que va entre dos escenas. Uno escrito a mano o «Icono propio», en la barra de abajo."),
+    Option("Aspecto", "separator_color", "color", "Color de separadores",
+           "Color de los separadores de escena (símbolos, iconos SVG y líneas). «Automático» usa el color del texto del lector."),
     _section("Aspecto", "Títulos, notas y recuadros"),
     Option("Aspecto", "title_style", "choice", "Estilo de los títulos",
            "Aspecto de los títulos de capítulo (clásico, moderno, novela ligera, editorial, línea corta, doble línea, "
@@ -80,18 +82,45 @@ OPTIONS = (
            "Tras la portada, la sinopsis del libro. **negrita** y *cursiva* en la sinopsis se ven así."),
     Option("Páginas", "logo", "file", "Logo del grupo",
            "Una imagen PNG o JPG en su propia página, tras la página de título. En «Libros nuevos», para todos."),
-    Option("Páginas", "contents", "check", "Índice («Contenido»)",
-           "Una página con los capítulos y sus subtítulos, tras la portada. También en la barra de abajo."),
-    Option("Páginas", "toc_style", "choice", "Estilo del índice",
-           "Aspecto de la página «Contenido»: clásico, novela ligera, editorial, con líneas, numerado, tarjetas, "
-           "minimalista o compacto."),
-    Option("Páginas", "toc_subtitles", "check", "Subtítulos en el índice",
-           "Muestra los subtítulos bajo cada capítulo en la página «Contenido» y en el índice del lector."),
-    Option("Páginas", "reading", "check", "Minutos de lectura en el índice",
-           "Cuánto se tarda en leer cada capítulo, en la página «Contenido»."),
     _section("Páginas", "Al final"),
     Option("Páginas", "endnotes", "check", "Notas al final del libro",
            "Todas las notas en una página «Notas», con enlace de vuelta. Si no, cada capítulo lleva las suyas al final."),
+    _section("Índice", "Qué incluir"),
+    Option("Índice", "contents", "check", "Página de índice en el libro",
+           "Añade una página con el índice de capítulos tras la portada. También en la barra de abajo."),
+    Option("Índice", "toc_title", "editable_choice", "Título de la página",
+           "El encabezado de la página de índice (Contenido, Índice, Tabla de contenido…) o el texto que prefieras."),
+    Option("Índice", "toc_subtitles", "check", "Subtítulos en la página del índice",
+           "Muestra los subtítulos bajo cada capítulo en la página de índice del libro."),
+    Option("Índice", "toc_nav_subtitles", "choice", "Índice del lector",
+           "Qué niveles lleva el menú de navegación del lector (Kindle, Kobo…): igual que la página, solo capítulos o "
+           "capítulos y subtítulos."),
+    Option("Índice", "toc_inc_synopsis", "check", "Incluir sinopsis en la página del índice",
+           "Añade un enlace a «Sinopsis» si el libro lleva página de sinopsis."),
+    Option("Índice", "toc_inc_credits", "check", "Incluir página de título en el índice",
+           "Añade un enlace a la página de título y créditos si está activada."),
+    Option("Índice", "toc_inc_front_imgs", "check", "Incluir ilustraciones iniciales en el índice",
+           "Incluye la sección «Ilustraciones» del principio del tomo en la página de índice."),
+    Option("Índice", "toc_inc_notes", "check", "Incluir notas en la página del índice",
+           "Añade un enlace a «Notas» si las notas van al final del libro."),
+    _section("Índice", "Diseño y subtítulos"),
+    Option("Índice", "toc_style", "choice", "Diseño del índice",
+           "Aspecto de la página de índice: clásico, novela ligera, editorial, con líneas, numerado, tarjetas, "
+           "minimalista o compacto."),
+    Option("Índice", "toc_heading_align", "choice", "Alineación del encabezado",
+           "Alineación del título de la página de índice: según el diseño, izquierda o centrado."),
+    Option("Índice", "toc_sub_layout", "choice", "Disposición de subtítulos",
+           "Cómo se ordenan los subtítulos bajo cada capítulo: según el diseño, lista sangrada, con raya (—), con "
+           "viñeta (•) o en línea separados por puntos."),
+    Option("Índice", "toc_sub_style", "choice", "Estilo de subtítulos",
+           "Aspecto del texto de los subtítulos: según el diseño, normal, cursiva, tenue o cursiva y tenue."),
+    _section("Índice", "Tiempo de lectura"),
+    Option("Índice", "reading", "check", "Minutos de lectura por capítulo",
+           "Cuánto se tarda en leer cada capítulo, junto a su título en la página de índice."),
+    Option("Índice", "toc_reading_format", "choice", "Formato de los minutos",
+           "Cómo se muestran los minutos: junto al título (· 12 min), entre paréntesis o alineados a la derecha."),
+    Option("Índice", "toc_reading_total", "check", "Mostrar tiempo total del libro",
+           "Muestra la duración estimada de lectura del volumen completo bajo el encabezado del índice."),
     Option("Ilustraciones", "shrink", "check", "Reducir imágenes", "Las imágenes son casi todo el peso del EPUB."),
     Option("Ilustraciones", "shrink_size", "number", "Lado mayor, en píxeles", "Tamaño de las imágenes reducidas."),
     Option("Ilustraciones", "gray", "check", "Imágenes en gris", "Para lectores de tinta electrónica: pesa menos y se ve igual."),
@@ -163,7 +192,7 @@ FILE_TYPES = {"logo": ("Imagen", "*.png *.jpg *.jpeg"), "heading_font_file": ("F
               "spell_dict": ("Diccionario Hunspell", "*.dic")}
 NUMBERS = {"shrink_size": (400, 4000, 100), "editor_zoom": (50, 200, 10), "recent_max": (3, 30, 1)}  # mín, máx, paso
 # Opciones y subfilas con etiqueta a la izquierda: comparten un único ancho para no saltar al cambiar de página
-LABELLED_KINDS = ("choice", "language", "number", "folder", "file", "grammar")
+LABELLED_KINDS = ("choice", "editable_choice", "language", "number", "folder", "file", "grammar", "color")
 EXTRA_LABELS = ("Motor:", "Modelo:", "URL:", "Clave:", "Traducir de:", "Servidor:", "Usuario:")
 
 
@@ -467,6 +496,56 @@ class OptionsDialog:
             line.addWidget(widget, 1)
             line.addWidget(pick)
             line.addWidget(stop)
+        elif option.kind == "color":
+            from lnc.editor.texteditor import color_picker
+            widget = QToolButton()
+            widget.setObjectName("menu")
+            widget.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            widget.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            widget.setIconSize(QSize(14, 14))
+            widget.setMinimumWidth(190)
+            menu = QMenu(widget)
+            widget.setMenu(menu)
+
+            def paint_color(hex_color, btn=widget):
+                clean = convert.separator_color_value(hex_color)
+                if clean:
+                    pix = QPixmap(28, 28)
+                    pix.setDevicePixelRatio(2)
+                    pix.fill(Qt.GlobalColor.transparent)
+                    p = QPainter(pix)
+                    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    p.setBrush(QColor(clean))
+                    p.setPen(QPen(QColor(128, 128, 128, 160), 1))
+                    p.drawRoundedRect(1, 1, 12, 12, 3, 3)
+                    p.end()
+                    btn.setIcon(QIcon(pix))
+                    label = color_picker.NAMES.get(clean)
+                    btn.setText(f" {label} ({clean.upper()})" if label else f" {clean.upper()}")
+                else:
+                    btn.setIcon(color_picker.none_icon(14))
+                    btn.setText(" Automático (del texto)")
+
+            def pick_color(picked, k=key, paint=paint_color):
+                clean = convert.separator_color_value(picked)
+                self.put(k, clean)
+                paint(clean)
+
+            def fill_color_menu(m=menu, k=key, opt=option, pick=pick_color):
+                m.clear()
+                color_picker.fill_menu(m, self.win, self.owner, pick, reset_label="Automático (del texto)",
+                                       title=opt.label, current=self.get(k) or None,
+                                       groups=[("Tintas para texto", color_picker.INKS)])
+
+            menu.aboutToShow.connect(fill_color_menu)
+            fill_color_menu()
+            paint_color(value)
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.addWidget(self.make_label(f"{option.label}:"))
+            line.addWidget(widget)
+            line.addStretch(1)
         elif option.kind == "check":
             widget = QCheckBox(option.label)
             widget.setChecked(bool(value))
@@ -491,6 +570,14 @@ class OptionsDialog:
                         widget.addItem(translate.LANGS.get(code, code), code)
                     widget.setCurrentIndex(max(0, widget.findData(str(value))))
                     widget.activated.connect(lambda _, w=widget, key=key: self.put(key, w.currentData()))
+                elif option.kind == "editable_choice":
+                    widget.setEditable(True)
+                    widget.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+                    if str(value) not in values and value not in (None, ""):
+                        values.append(str(value))
+                    widget.addItems(values)
+                    widget.setCurrentText(str(value or ""))
+                    widget.currentTextChanged.connect(lambda text, key=key: self.put(key, text))
                 else:
                     if str(value) not in values and value not in (None, ""):  # uno propio («◇», una letra suelta)
                         values.append(str(value))

@@ -6,7 +6,7 @@ import re
 from lnc import ROOT
 from lnc.motor import convert
 from lnc.qt import theme
-from lnc.ventana.rows import CUT, DROPPED, IMG, OFF, ON, ROTATED, SEP, SPLIT
+from lnc.ventana.rows import CUT, DROPPED, IMG, OFF, ON, ROTATED, SEP, SEP_SUB, SPLIT
 from pathlib import Path
 
 
@@ -14,6 +14,7 @@ WINDOWS = Path(os.environ.get("SystemRoot") or "C:/Windows")
 EXPLORER = str(WINDOWS / "explorer.exe")
 
 NEXT = {ON: OFF, OFF: SEP, SEP: CUT, CUT: ON}       # cada clic pasa al siguiente
+BREAK_NEXT = {SEP: SEP_SUB, SEP_SUB: SEP}            # separador manual: alterna entre solo Separador y Separador + Subtítulo
 IMAGE_NEXT = {IMG: CUT, CUT: IMG, DROPPED: IMG}      # clic en una imagen: se quita o se recupera
 WIDE_NEXT = {IMG: SPLIT, SPLIT: ROTATED, ROTATED: CUT, CUT: IMG, DROPPED: IMG}
 COVER = "cover"  # fila fija de la portada, arriba de la lista: no es un bloque del libro
@@ -21,15 +22,17 @@ CONTENTS = "contents"  # fila fija de la página «Contenido» del EPUB, bajo la
 INDEX = "Índice"  # tipo de la fila «Contenido» cuando el EPUB la lleva (si no, CUT)
 TOC_TITLES = ("contents", "table of contents", "contenido", "contenidos", "índice", "indice")  # índice impreso
 KIND_TAG = {ON: "chapter", OFF: "subtitle", CUT: "cut", IMG: "image", DROPPED: "dropped", INDEX: "chapter",
-            SPLIT: "image", ROTATED: "image", SEP: "separator"}  # estilo por tipo
+            SPLIT: "image", ROTATED: "image", SEP: "separator", SEP_SUB: "subtitle"}  # estilo por tipo
 KEYS = {"c": ON, "s": OFF, "q": CUT, "i": IMG, "d": SPLIT, "g": ROTATED, "x": SEP}  # atajos de teclado en la lista
 LANGUAGES = ["es", "en", "pt", "fr", "it", "ja"]     # idioma del EPUB: lo usan la partición de palabras y la voz
 LANG = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*")  # el idioma va tal cual en el XML del EPUB
 # Lo que comparten los tomos de una serie: al abrir un tomo sin revisión se toma de otro ya revisado
 INHERITED = ("author", "publisher", "translator", "illustrator", "subjects", "lang", "style", "separator",
-             "separator_icon",
+             "separator_icon", "separator_color",
              "typography", "shrink", "shrink_size", "gray", "trim", "font", "font_file", "epub2", "reading",
-             "contents", "toc_style", "toc_subtitles", "full_page", "credits", "profile", "replacements", "horizontal", "kepub", "words", "hyphenate", "indent_all", "glossary", "tr_glossary", "tr_notes", "snippets",
+             "contents", "toc_style", "toc_subtitles", "toc_title", "toc_nav_subtitles", "toc_heading_align",
+             "toc_sub_layout", "toc_sub_style", "toc_reading_format", "toc_reading_total", "toc_inc_synopsis",
+             "toc_inc_credits", "toc_inc_front_imgs", "toc_inc_notes", "full_page", "credits", "profile", "replacements", "horizontal", "kepub", "words", "hyphenate", "indent_all", "glossary", "tr_glossary", "tr_notes", "snippets",
              "book_type", "franchise", "author_native", "illustrator_native", "relay", "epub_by", "distributor", "links",
              "synopsis", "endnotes", "note_style", "title_style", "heading_font", "heading_font_file", "box_style", "logo")
 # De INHERITED, lo que es de toda la serie aunque el tomo ya tenga revisión: glosarios, diccionario, personajes y fragmentos

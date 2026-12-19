@@ -184,6 +184,7 @@ class App(
         self.text_editor = None                # editor de texto abierto (TextEditor), si lo hay
         self.spare_editor = None               # ventana de edición oculta, lista para otro capítulo
         self.result_window = None              # diálogo del último EPUB generado
+        self.toc_window = None                 # diálogo «Configurar índice…»
         self.matches = []                      # resultados de la búsqueda: (bloque, página, texto)
         self.dark = False                      # tema oscuro activo
         self.proc = None
@@ -237,6 +238,7 @@ class App(
         self.profile_var = qtk.Var("Personalizado")  # fija gris, tamaño de imagen, EPUB 2 y KEPUB
         self.separator_var = qtk.Var("Según el estilo")  # cómo se ven los separadores de escena
         self.separator_icon_var = qtk.Var("")  # SVG del «Icono propio» (convert.trace_svg de la imagen elegida)
+        self.separator_color_var = qtk.Var("")  # color #rrggbb de los separadores ("" = automático, el del texto)
         self.separator_before = "Según el estilo"  # al cancelar «Icono propio» sin icono, se vuelve a este
         self.style_var = qtk.Var("Clásico")  # aspecto del EPUB: letra, párrafos e inicio de capítulo
         self.font_var = qtk.Var("Del lector")  # tipografía incrustada (convert.FONTS) o nombre de la propia
@@ -250,7 +252,18 @@ class App(
         self.epub2_var, self.kepub_var = qtk.Var(False), qtk.Var(False)
         self.contents_var = qtk.Var(True)  # página «Contenido» tras la portada, con capítulos y subtítulos
         self.toc_style_var = qtk.Var("Clásico")  # aspecto de la página «Contenido» (convert.TOC_STYLES)
-        self.toc_subtitles_var = qtk.Var(True)  # subtítulos en «Contenido» y en el índice del lector
+        self.toc_subtitles_var = qtk.Var(True)  # subtítulos en la página de índice del libro
+        self.toc_title_var = qtk.Var("Contenido")  # encabezado de la página de índice
+        self.toc_nav_subtitles_var = qtk.Var("Igual que la página")  # subtítulos en nav.xhtml / toc.ncx
+        self.toc_heading_align_var = qtk.Var("Según el diseño")  # alineación del encabezado h1.toc
+        self.toc_sub_layout_var = qtk.Var("Según el diseño")  # disposición de subtítulos bajo cada capítulo
+        self.toc_sub_style_var = qtk.Var("Según el diseño")  # estilo de texto de subtítulos
+        self.toc_reading_format_var = qtk.Var("Junto al título")  # formato de minutos de lectura
+        self.toc_reading_total_var = qtk.Var(False)  # resumen del tiempo total del volumen bajo el título
+        self.toc_inc_synopsis_var = qtk.Var(False)  # enlace a «Sinopsis» en la página de índice
+        self.toc_inc_credits_var = qtk.Var(False)  # enlace a «Página de título» en la página de índice
+        self.toc_inc_front_imgs_var = qtk.Var(True)  # sección inicial «Ilustraciones» en la página de índice
+        self.toc_inc_notes_var = qtk.Var(False)  # enlace a «Notas» en la página de índice
         self.full_page_var = qtk.Var(False)  # cada ilustración sola, a pantalla completa (write_epub full_page)
         self.contents_var.listeners.append(lambda: self.book is not None and self.contents_row())  # su fila
         self.echoes_var = qtk.Var(False)  # ecos en el informe: muchos avisos de estilo, solo si se piden
@@ -290,6 +303,7 @@ class App(
             ("Ortografía…", self.spelling),
             ("Reemplazos…", self.edit_replacements), ("Glosario…", self.edit_glossary),
             ("Página de personajes…", self.character_page), ("Ilustraciones…", self.images_dialog),
+            ("Configurar índice…", self.configure_toc),
             ("Traducir…", self.translate_book),
             ("Versiones…", self.versions))]
         export_menu = tools.addMenu("Exportar como")
@@ -415,7 +429,7 @@ class App(
         column.addWidget(self.find_results)
         self.tree = qtk.RowList(("inc", "title", "min", "page", "ok"),
                                 {"inc": "Tipo", "title": "Título", "min": "Lectura", "page": "Página", "ok": "✓"},
-                                {"inc": 112, "min": 64, "page": 60, "ok": 64})  # con el margen de las flechas
+                                {"inc": 130, "min": 64, "page": 60, "ok": 64})  # con el margen de las flechas y «Sep. + Subtítulo»
         self.tree.setToolTip(SHORTCUTS)
         column.addWidget(self.tree, 1)
         split.addWidget(left)
@@ -507,11 +521,14 @@ class App(
                                       "(PNG o JPG) hecha icono del color del texto")
         index = qtk.Var.check(self.contents_var, QCheckBox("Índice"))
         index.setToolTip("Página «Contenido» tras la portada, con los capítulos y sus subtítulos")
+        self.toc_btn = _button("Configurar…", self.configure_toc, "link")
+        self.toc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.toc_btn.setToolTip("Configurar el índice de contenido (diseño, subtítulos, minutos, páginas…)")
         self.options_row.setLayout(_row(_label("Perfil:"), _combo(self.profile_var, list(PROFILES), 15,
                                                                  changed=self.apply_profile),
                             _label("Estilo:"), self.style_box,
                             _label("Separador:"), self.separator_box,
-                            _label("Letra:"), self.font_box, index, 1, self.pdf_btn, self.gen_btn))
+                            _label("Letra:"), self.font_box, index, self.toc_btn, 1, self.pdf_btn, self.gen_btn))
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setFixedWidth(160)

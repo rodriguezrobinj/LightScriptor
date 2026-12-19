@@ -74,6 +74,17 @@ def _set_attr(tag, name, value):
     return re.sub(r"\s*(/?)>$", lambda m: f' {name}="{value}"{m[1]}>', tag, count=1)
 
 
+def _add_class(tag, name):
+    """Etiqueta de apertura con la clase name añadida si no la tenía ya."""
+    m = re.search(r'\sclass\s*=\s*"([^"]*)"', tag)
+    if m:
+        classes = m[1].split()
+        if name in classes:
+            return tag
+        return tag[:m.start(1)] + " ".join(classes + [name]) + tag[m.end(1):]
+    return _set_attr(tag, "class", name)
+
+
 def _same_format(new, old):
     """new en el formato de old (el manifiesto dice su tipo): una PNG reducida a JPEG vuelve a PNG."""
     if old[:4] == b"\x89PNG" and new[:4] != b"\x89PNG":
@@ -120,6 +131,64 @@ def _cut_tree(text, container, remove, rename, missing=lambda href: False):
     return re.sub(r"\s*<ol\b[^>]*>\s*</ol>", "", text) if edits else text
 
 
+def _inject_subtitles(text, is_nav, toc_path, sep_subtitles):
+    """Pone los separadores marcados como subtítulo en nav.xhtml o toc.ncx, bajo su capítulo. Uno que ya tiene su
+    entrada (un EPUB hecho por la app, vuelto a abrir) solo toma el nombre de ahora: no se duplica."""
+    root = parse(text, "body" if is_nav else "navMap")
+    if root is None or not sep_subtitles:
+        return text
+    titles = {(target, anchor): title for target, subs in sep_subtitles.items() for anchor, title in subs}
+    edits, used, have = [], set(), set()
+    play = max((int(m) for m in re.findall(r'playOrder="(\d+)"', text)), default=0)
+    counter = 0
+
+    def entries(node):
+        """(entrada, su href) del índice, sin landmarks ni page-list: solo el nav de tipo toc."""
+        for child in node.children:
+            if child.tag == "nav" and "toc" not in _attr(child.attrs, "type").split():
+                continue
+            if child.tag in ("li", "navpoint"):
+                link = next((n for n in _descendants(child) if n.tag in ("a", "content")), None)
+                yield child, (_attr(link.attrs, "href") or _attr(link.attrs, "src")) if link else ""
+            yield from entries(child)
+
+    for child, href in entries(root):  # las que ya están: con el nombre de ahora
+        key = (_resolve(toc_path, href), html.unescape(href.partition("#")[2])) if "#" in href else None
+        if key in titles and key not in have:
+            have.add(key)
+            label = next((n for n in _descendants(child) if n.tag in ("a", "text")), None)
+            if label is not None:
+                edits.append((label.inner, label.inner_end, titles[key]))
+    for child, href in entries(root):  # las que faltan: bajo la entrada de su capítulo
+        if not href or "#" in href:
+            continue
+        target = _resolve(toc_path, href)
+        subs = [(a, title) for a, title in sep_subtitles.get(target, ()) if (target, a) not in have]
+        if not subs or target in used:
+            continue
+        used.add(target)
+        rel = _rel(toc_path, target)
+        if is_nav:
+            items_html = "".join(f'<li><a href="{rel}#{anchor}">{title}</a></li>' for anchor, title in subs)
+            sub_ol = next((c for c in child.children if c.tag == "ol"), None)
+            if sub_ol is not None:
+                edits.append((sub_ol.inner_end, sub_ol.inner_end, items_html))
+            else:
+                edits.append((child.inner_end, child.inner_end, f"<ol>{items_html}</ol>"))
+        else:
+            points = []
+            for anchor, title in subs:
+                play += 1
+                counter += 1
+                points.append(f'<navPoint id="lnc-sub-np-{counter}" playOrder="{play}">'
+                              f'<navLabel><text>{title}</text></navLabel>'
+                              f'<content src="{rel}#{anchor}"/></navPoint>')
+            edits.append((child.inner_end, child.inner_end, "".join(points)))
+    for start, end, extra in sorted(edits, reverse=True):
+        text = text[:start] + extra + text[end:]
+    return text
+
+
 @registro.timed
 def _own_opf(own, name, patched):
     """El OPF editado a mano en el explorador del editor (own[name]), con lo que la app parchea ahora (patched: datos,
@@ -139,14 +208,20 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    font="", reading=False, kepub=False, hyphenate=False, alts=None, progress=None, fit=None,
                    whole_words=False, css_extra="", synopsis=False, title_image=None, logo="", endnotes=False,
                    note_style="1", heading_font="", box_style="Sencillo", horizontal=True, preview=False,
-                   separator_icon="", stamp=False, indent_all=False, title_style="Según el estilo",
-                   toc_style="Clásico", toc_subtitles=True, full_page=False):
+                   separator_icon="", separator_color="", stamp=False, indent_all=False, title_style="Según el estilo",
+                   toc_style="Clásico", toc_subtitles=True, toc_title="Contenido",
+                   toc_nav_subtitles="Igual que la página", toc_heading_align="Según el diseño",
+                   toc_sub_layout="Según el diseño", toc_sub_style="Según el diseño",
+                   toc_reading_format="Junto al título", toc_reading_total=False,
+                   toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
+                   full_page=False):
     """Escribe el libro leído por read_epub copiando su EPUB original (book.origin) y parcheando solo lo que cambió:
     un XHTML sin cambios sale con los mismos bytes. Mismas opciones que convert.write_epub; style, font y separator
     con ORIGINAL (o vacíos) dejan el aspecto del original; indent_all no: su CSS es suyo. full_page no se usa
     (shortcut: las ilustraciones quedan donde las puso el original; partir sus XHTML si se pide para EPUB de entrada). stamp: como en write_epub, cada elemento con data-lnc."""
     rules = convert._rules(replacements)
     separator = convert.separator_choice(separator)  # «Original del PDF» de antes: el adorno como icono
+    sep_color = convert.separator_color_value(separator_color)
     hyphenate = hyphenate and not whole_words and lang.split("-")[0].lower() == "es"
     note_mark = convert.NOTE_STYLES.get(note_style, "{}").format
     limit = convert.SHRINK if shrink is True else int(shrink or 0)
@@ -231,11 +306,15 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
         def rebreak(b, k):
             if convert.is_rule(b):  # una raya <hr> no es un separador: ninguna opción la cambia
                 return "<hr/>"
+            cls = ' class="lnc-sep-color"' if sep_color else ""
+            color_decl = f"; color: {sep_color}" if sep_color else ""
             icon = separator_icon if separator == "Icono propio" else (
                 convert.trace_svg(b.image) if separator == "Icono del original" and b.image else "")
-            if icon:  # SVG en el texto, del color de la letra
-                return f'<p style="text-align: center; text-indent: 0; margin: 1em 0">{convert.icon_html(icon)}</p>'
+            if icon:  # SVG en el texto, del color de la letra (o el elegido en sep_color)
+                return f'<p{cls} style="text-align: center; text-indent: 0; margin: 1em 0{color_decl}">{convert.icon_html(icon, color=sep_color)}</p>'
             if separator == "Línea":
+                if sep_color:
+                    return f'<hr{cls} style="border: 0; border-top: 1px solid {sep_color}; width: 33%; margin: 1.2em auto"/>'
                 return "<hr/>"
             if separator == "Espacio en blanco":
                 return '<p style="margin: 1.5em 0; text-indent: 0">&#160;</p>'
@@ -245,8 +324,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             symbol = convert._single_line_separator(symbol) or "* * *"
             size = convert._separator_font_size(symbol, style)
             font = f"; font-size: {size}" if size else ""
-            return (f'<p style="text-align: center; text-indent: 0; margin: 1em 0; '
-                    f'white-space: nowrap; overflow: hidden; overflow-wrap: normal; word-wrap: normal{font}">{symbol}</p>')
+            return (f'<p{cls} style="text-align: center; text-indent: 0; margin: 1em 0; '
+                    f'white-space: nowrap; overflow: hidden; overflow-wrap: normal; word-wrap: normal{font}{color_decl}">{symbol}</p>')
 
         def render(k, b, base, notes, own, table):
             """XHTML del bloque en el archivo base; own: ocupa su propio elemento del original."""
@@ -283,8 +362,32 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 if own and b.kind == "break" and (convert.is_rule(b)
                                                   or separator in (ORIGINAL, "Imagen del original", "Según el estilo", "")
                                                   or separator == "Icono del original" and not b.image):
-                    return source(base)[b.src[3]:b.src[4]]
-                return rebreak(b, k)
+                    piece = source(base)[b.src[3]:b.src[4]]
+                    if sep_color and not convert.is_rule(b):
+                        m_open = re.match(r"<([a-zA-Z][\w:.-]*)\b[^>]*>", piece)
+                        if m_open:
+                            decl = f"border-color: {sep_color}; color: {sep_color}" if m_open[1].lower() == "hr" else f"color: {sep_color}"
+                            piece = _add_class(_with_css(m_open[0], decl), "lnc-sep-color") + piece[m_open.end():]
+                        if 'fill="currentColor"' in piece:
+                            piece = piece.replace('fill="currentColor"', f'fill="{sep_color}"')
+                else:
+                    piece = rebreak(b, k)
+                m_open = re.match(r"<[a-zA-Z][\w:.-]*\b[^>]*>", piece)
+                existing = _attr(m_open[0], "id") if m_open else ""
+                if m_open and not existing and own and b.kind == "break":  # rehecho: con el id del original, que
+                    first = re.match(r"<[a-zA-Z][\w:.-]*\b[^>]*>", source(base)[b.src[3]:b.src[4]])  # el índice
+                    if existing := (_attr(first[0], "id") if first else ""):  # o un enlace pueden llevar a él
+                        piece = _set_attr(m_open[0], "id", existing) + piece[m_open.end():]
+                        m_open = re.match(r"<[a-zA-Z][\w:.-]*\b[^>]*>", piece)
+                if b.kind == "break" and not convert.is_rule(b) and b.title:
+                    anchor = existing or f"lnc-sub-{k}"
+                    if m_open and not existing:
+                        piece = _set_attr(m_open[0], "id", anchor) + piece[m_open.end():]
+                    sep_subtitles.setdefault(base, []).append((anchor, fix(html.escape(b.title, quote=False))))
+                    sep_rows.append((k, base, anchor, sep_subtitles[base][-1][1]))
+                elif b.kind == "break" and not convert.is_rule(b) and existing:
+                    sep_plain.add((base, existing))  # ya no es subtítulo: su entrada del índice se quita
+                return piece
             new = fix(b.html)
             if b.kind == "heading" and k in titles and b.title and titles[k] != b.title:
                 new = _retitle(new, titles[k])
@@ -341,7 +444,9 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
 
         chapter_src = {title: book.blocks[k].src[0] for k, title in chapters if book.blocks[k].src}
         shells = {b.shell[0]: b.shell for b in book.blocks if b.shell and b.shell[0] in spans}
-        texts = {}  # archivo -> texto nuevo
+        texts, sep_subtitles = {}, {}  # archivo -> texto nuevo; archivo -> [(ancla, subtítulo)] de separadores manuales
+        sep_plain = set()  # (archivo, id) de separadores que no son subtítulo: fuera del índice
+        sep_rows = []  # (bloque, archivo, ancla, subtítulo): «Contenido» los pone bajo su capítulo, no bajo su archivo
 
         def row_marks(text, block, node):
             """Lleva las anclas del elemento sustituido a la primera celda para conservar los enlaces."""
@@ -410,7 +515,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             new = convert.link_targets("".join(out), lambda title, base=name: _rel(base, chapter_src[title])
                                        if title in chapter_src else "#")
             if notes:
-                back = f'<p><a href="#lnc-ref{{}}" role="doc-backlink">{{}}</a> {{}}</p>'
+                back = '<p><a href="#lnc-ref{}" role="doc-backlink">{}</a> {}</p>'
                 asides = "".join(f'\n<aside epub:type="footnote" id="lnc-nota{n}">{back.format(n, note_mark(n), body)}</aside>'
                                  for n, body, _ in notes)
                 cut = new.rfind("</body>")
@@ -443,7 +548,11 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             fonts[src] = convert.FONT_DIR / bundled if bundled else convert.Path(heading_font)
             css += (f'@font-face {{ font-family: "Titulos"; src: url("{src}"); }}\n'
                     'h1, h1 span, h2, h3 { font-family: "Titulos", serif; }\n')
-        css += convert.BOX_STYLES.get(box_style, "") + css_extra
+        sep_css = (convert.separator_color_css(sep_color)
+                   + f".lnc-sep-color, .lnc-sep-color * {{ color: {sep_color} !important; }}\n"
+                   + f"hr.lnc-sep-color {{ border-top-color: {sep_color} !important; border-color: {sep_color} !important; }}\n"
+                   if sep_color else "")
+        css += convert.BOX_STYLES.get(box_style, "") + sep_css + css_extra
         turned = {}  # separadores dibujados en vertical (区切り), girados para el texto en horizontal
         if horizontal and book.vertical:
             css += HORIZONTAL_CSS
@@ -478,8 +587,11 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
 
         # Páginas de la app: van en lnc/ con su propia hoja
         page_css = (convert.BASE_CSS + (convert.STYLES.get(style) or convert.STYLES["Clásico"])
-                    + convert.TITLE_STYLES.get(title_style, "") + convert.TOC_STYLES.get(toc_style, "")
-                    + convert.BOX_STYLES.get(box_style, ""))
+                    + convert.TITLE_STYLES.get(title_style, "")
+                    + convert.toc_css(toc_style, toc_heading_align, toc_sub_layout, toc_sub_style,
+                                      toc_reading_format if reading else "Junto al título", toc_reading_total)
+                    + convert.BOX_STYLES.get(box_style, "")
+                    + convert.separator_color_css(sep_color))
         pages = []  # (ruta, texto) en el orden en que van tras la portada
         if synopsis and convert._rich(book.description):
             pages.append((f"{lnc}/sinopsis.xhtml", convert._xhtml("Sinopsis", '<h1 id="titulo">Sinopsis</h1>\n' + "\n".join(
@@ -506,12 +618,41 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                                                                 lang, kind=("frontmatter", "colophon", "doc-colophon"), css="lnc.css")))
         keep_files = [n for n in file_order if n and n not in gone]
         if contents:
-            rows = "\n".join(f'<li><a href="{_rel(f"{lnc}/contenido.xhtml", book.blocks[k].src[0])}">'
-                             f'{html.escape(title, quote=False)}</a></li>'
-                             for k, title in chapters if book.blocks[k].src and book.blocks[k].src[0] in keep_files)
-            pages.append((f"{lnc}/contenido.xhtml", convert._xhtml("Contenido", f'<h1 class="toc" id="titulo">Contenido</h1>\n'
-                                                                    f'<ol class="toc">\n{rows}\n</ol>', lang,
-                                                                    kind=("frontmatter", "", ""), css="lnc.css")))
+            toc_heading = (toc_title or "").strip() or "Contenido"
+            toc_heading_html = html.escape(toc_heading, quote=False)
+            rows, total_minutes = [], 0
+            if toc_inc_synopsis and synopsis and convert._rich(book.description):
+                rows.append(f'<li><a href="{_rel(f"{lnc}/contenido.xhtml", f"{lnc}/sinopsis.xhtml")}">Sinopsis</a></li>')
+            if toc_inc_credits and credits:
+                rows.append(f'<li><a href="{_rel(f"{lnc}/contenido.xhtml", f"{lnc}/titulo.xhtml")}">Página de título</a></li>')
+            chap_indices = sorted(k for k, _ in chapters)
+            for k, title in chapters:
+                if not (book.blocks[k].src and book.blocks[k].src[0] in keep_files):
+                    continue
+                src_file = book.blocks[k].src[0]
+                nxt = next((j for j in chap_indices if j > k), len(book.blocks))
+                # los del capítulo, aunque compartan archivo con otro o el capítulo siga en otro archivo
+                subs = [(f'{_rel(f"{lnc}/contenido.xhtml", base)}#{anchor}', sub_text)
+                        for j, base, anchor, sub_text in sep_rows if k <= j < nxt] if toc_subtitles else []
+                sub_items = convert.toc_subtitles_html(subs, toc_sub_layout)
+                nested = f"<ol>{sub_items}</ol>" if subs else ""
+                mins = convert.reading_minutes(book.blocks[k + 1:nxt]) if (reading or toc_reading_total) else 0
+                total_minutes += mins
+                extra = convert.toc_reading_html(mins, toc_reading_format) if (reading and mins) else ""
+                href = _rel(f"{lnc}/contenido.xhtml", src_file)
+                label = html.escape(title, quote=False)
+                head = (f'<li>{extra.lstrip()}<a href="{href}">{label}</a>'
+                        if (extra and toc_reading_format == "Alineado a la derecha")
+                        else f'<li><a href="{href}">{label}</a>{extra}')
+                rows.append(f'{head}{nested}</li>')
+            if toc_inc_notes and all_notes:
+                rows.append(f'<li><a href="{_rel(f"{lnc}/contenido.xhtml", f"{lnc}/notas.xhtml")}">Notas</a></li>')
+            total_html = (f'<p class="toc-total">{convert.toc_reading_total_text(total_minutes)}</p>\n'
+                          if (toc_reading_total and total_minutes) else "")
+            pages.append((f"{lnc}/contenido.xhtml", convert._xhtml(
+                toc_heading, f'<h1 class="toc" id="titulo">{toc_heading_html}</h1>\n{total_html}'
+                f'<ol class="toc">\n' + "\n".join(rows) + "\n</ol>", lang,
+                kind=("frontmatter", "", ""), css="lnc.css")))
         notes_page = None
         if all_notes:
             notes_page = (f"{lnc}/notas.xhtml", convert._xhtml("Notas", '<h1 id="titulo">Notas</h1>\n<ol class="notes">\n' + "\n".join(
@@ -561,9 +702,12 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
         for path in [p for p in (nav_path, items.get(ncx_id, ("",))[0]) if p and p in names]:
             text = texts.get(path) or source(path)
             new = _cut_tree(text, "body" if path == nav_path else "navMap",
-                            lambda href, p=path: _resolve(p, href) in gone,
+                            lambda href, p=path: _resolve(p, href) in gone or (
+                                "#" in href and (_resolve(p, href), html.unescape(href.partition("#")[2])) in sep_plain),
                             lambda href, p=path: retitle.get(_resolve(p, href)),
                             lambda href, p=path: missing(href, p))
+            if convert.toc_nav_has_subtitles(toc_subtitles, toc_nav_subtitles) and sep_subtitles:
+                new = _inject_subtitles(new, path == nav_path, path, sep_subtitles)
             if new != source(path):
                 texts[path] = new
 
@@ -669,7 +813,6 @@ def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, c
     # manifiesto
     # una pasada para todos: en la vista previa de una sección se quitan casi todos (era una por archivo)
     text = re.sub(r"\s*<(?:\w+:)?item\b[^>]*\bid=[\"']([^\"']+)[\"'][^>]*/>", lambda m: "" if m[1] in gone_ids else m[0], text)
-    root_dir = posixpath.dirname(opf_path)
     man_match = re.search(r"</((\w+:)?manifest)>", text)
     pfx = man_match.group(2) if man_match and man_match.group(2) else ""
     lines = "".join(f'\n    <{pfx}item id="{ident}" href="{_rel(opf_path, path)}" media-type="{media}"/>'

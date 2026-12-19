@@ -1080,3 +1080,37 @@ def test_epub_of_a_book_without_cover_opens_again():
     written = TMP / "portada-crc-salida.epub"
     convert.write_epub(again, [(0, "Capítulo 1")], written)
     assert any(b.html == "Un párrafo." for b in convert.analyze(str(written)).blocks)
+
+
+def test_faithful_separator_subtitle_round_trip_without_duplicates():
+    """Un EPUB hecho por la app con un separador como subtítulo, vuelto a abrir: el separador vuelve con su nombre,
+    al exportar no se duplica en nav ni en toc.ncx (aunque el separador se rehaga con otro símbolo y conserve su id),
+    renombrarlo cambia la entrada y quitarle el nombre la quita."""
+    blocks = [convert.Block("heading", 1, "Capítulo 1"), convert.Block("p", 1, "Uno."),
+              convert.Block("break", 1, "* * *", title="El encuentro"), convert.Block("p", 1, "Dos."),
+              convert.Block("heading", 2, "Capítulo 2"), convert.Block("p", 2, "Tres.")]
+    source = TMP / "separador_subtitulo_origen.epub"
+    convert.write_epub(convert.Book("Libro", "Autor", jpeg(60, 90), blocks, [0, 4]), [(0, "Capítulo 1"), (4, "Capítulo 2")],
+                       source, contents=True)
+    book = convert.analyze(source)
+    k = next(k for k, b in enumerate(book.blocks) if b.kind == "break")
+    assert book.blocks[k].title == "El encuentro"
+
+    def index_of(path):
+        nav, ncx, sec = (epub_file(path, f"OEBPS/{name}") for name in ("nav.xhtml", "toc.ncx", "sec001.xhtml"))
+        return re.findall(r'<a href="([^"]+)">([^<]+)</a>', nav), re.findall(r"<text>([^<]+)</text>", ncx), sec
+
+    for n, (title, separator) in enumerate([("El encuentro", "Según el estilo"), ("El encuentro", "❖"),
+                                            ("Otro nombre", "❖"), ("", "❖")]):
+        book.blocks[k].title = title
+        out = TMP / f"separador_subtitulo_vuelta_{n}.epub"
+        convert.write_epub(book, faithful_chapters(book), out, contents=True, separator=separator)
+        nav, ncx, sec = index_of(out)
+        assert [label for href, label in nav if "#t2" in href] == ([title] if title else []), nav
+        assert [x for x in ncx if x in ("El encuentro", "Otro nombre")] == ([title] if title else []), ncx
+        assert 'id="t2"' in sec, sec  # rehecho con otro símbolo, con el id del original
+        with zipfile.ZipFile(out) as z:
+            page = z.read(next(n for n in z.namelist() if n.endswith("contenido.xhtml"))).decode("utf-8")
+        chapter_one = page.split("Capítulo 2")[0]  # el subtítulo, bajo su capítulo y solo bajo él
+        assert (title in chapter_one if title else "El encuentro" not in page), page
+        assert convert.check_epub(out) == [], convert.check_epub(out)

@@ -18,7 +18,7 @@ from lnc.editor import editor
 from lnc.util import sidefiles
 from lnc.qt.qtk import messagebox
 from lnc.qt.qtk import button as _button, label as _label, row as _row
-from lnc.ventana.rows import OFF, ON, title_text as _title_text
+from lnc.ventana.rows import OFF, ON, SEP_SUB, title_text as _title_text
 from lnc.util.sidefiles import draft_path as _draft_path
 
 from .history import (_history_lines, escaped_tags, history_add, history_entry, history_firsts, same_tags,
@@ -67,9 +67,9 @@ class ChapterSessionMixin:
         doc = (self.code if self.code.isVisible() else self.sheet).document()
         web = getattr(self, "web_state", {}) if getattr(self, "web_on", False) else {}
         book = self.book_wide() and not self.code.isVisible() and hasattr(self, "book_undo")
-        self.undo_btn.setEnabled(bool(web.get("canUndo")) or doc.isUndoAvailable()
+        self.undo_btn.setEnabled(bool(web.get("canUndo")) or doc.isUndoAvailable() or bool(self.sep_color_undo)
                                  or book and self.book_pending(self.book_undo, False) is not None)
-        self.redo_btn.setEnabled(bool(web.get("canRedo")) or doc.isRedoAvailable()
+        self.redo_btn.setEnabled(bool(web.get("canRedo")) or doc.isRedoAvailable() or bool(self.sep_color_redo)
                                  or book and self.book_pending(self.book_redo, True) is not None)
 
     def outline(self):
@@ -242,9 +242,17 @@ class ChapterSessionMixin:
             heads = [i for i in tree.get_children() if book.blocks[int(i)].kind == "heading"
                      and tree.set(i, "inc") in (ON, OFF)]
             return [(int(i), self.head_line(int(i))) for i in heads], {int(i): tree.set(i, "inc") for i in heads}
-        # Un título con su etiqueta (EPUB: <h1 class="lucida">) se ve como en el libro; los demás, con el nombre de la fila
-        lines = [(k, self.head_line(k) if book.blocks[k].kind == "heading" and tree.exists(str(k))
-                  and not book.blocks[k].opening else convert.section_text(book, k, k + 1)) for k in range(start, end)]
+        # Un título con su etiqueta (EPUB: <h1 class="lucida">) se ve como en el libro; los demás, con el nombre de la fila.
+        # Un separador marcado como Subtítulo en la lista entra con <separador subtitulo="…"> para conservar su nombre.
+        def line_for(k):
+            blk = book.blocks[k]
+            if blk.kind == "heading" and tree.exists(str(k)) and not blk.opening:
+                return self.head_line(k)
+            if blk.kind == "break" and not convert.is_rule(blk) and tree.exists(str(k)):
+                sub = tree.set(str(k), "title") if tree.set(str(k), "inc") in (SEP_SUB, OFF) else ""
+                return f"{convert.break_prefix(sub)}[Separador {k}]" if sub else f"[Separador {k}]"
+            return convert.section_text(book, k, k + 1)
+        lines = [(k, line_for(k)) for k in range(start, end)]
         levels = {k: tree.set(str(k), "inc") for k in range(start, end)
                   if book.blocks[k].kind == "heading" and tree.exists(str(k))}
         return lines, levels
@@ -470,9 +478,12 @@ class ChapterSessionMixin:
                     # con el texto «[Ilustración N]»
                     moved = []
                     for line in new[j1:j2]:
-                        _, img_tok, _ = convert.split_image_token(line)
-                        m = img_tok or convert.TOKEN.fullmatch(line.strip())
-                        key = m[0] if m else line.strip()
+                        bare = line.strip()
+                        sm = convert.BREAK_PREFIX.match(bare) if bare.startswith("<separador") else None
+                        rest = bare[sm.end():].strip() if sm else bare
+                        _, img_tok, _ = ("", None, None) if sm else convert.split_image_token(bare)
+                        m = img_tok or convert.TOKEN.fullmatch(rest)
+                        key = m[0] if m else bare
                         if m and (not start + i1 <= int(m[2]) < start + i2 or key in seen):
                             line = self.object_line(line)
                         seen.add(key)
@@ -606,17 +617,23 @@ class ChapterSessionMixin:
     def object_line(self, line):
         """[Ilustración N] o [Separador N] como línea que no depende del número de su bloque: su imagen guardada
         ([Imagen nombre], [Separador nombre]) o el texto del separador. Las demás líneas, igual."""
-        img_align, img_tok, _ = convert.split_image_token(line)
-        m, blocks = img_tok or convert.TOKEN.fullmatch(line.strip()), self.app.book.blocks
+        bare = line.strip()
+        sm = convert.BREAK_PREFIX.match(bare) if bare.startswith("<separador") else None
+        sub_pfx = convert.break_prefix(html.unescape(sm[1])) if sm and sm[1] else ""
+        rest = bare[sm.end():].strip() if sm else bare
+        img_align, img_tok, _ = ("", None, None) if sm else convert.split_image_token(bare)
+        m, blocks = img_tok or convert.TOKEN.fullmatch(rest), self.app.book.blocks
         if not m or not 0 <= int(m[2]) < len(blocks):
             return line
         block = blocks[int(m[2])]
         if block.image:
-            prefix = convert.IMAGE_ALIGNS.get(img_align, "") if block.kind != "break" else ""
+            prefix = sub_pfx if block.kind == "break" else convert.IMAGE_ALIGNS.get(img_align, "")
             return f"{prefix}[{'Separador' if block.kind == 'break' else 'Imagen'} {self.sheet.store_picture(block.image)}]"
         text = html.unescape(convert.TAGS.sub("", block.html)).strip()
         if not text:
-            return "* * *"
+            return f"{sub_pfx}* * *"
+        if sub_pfx:
+            return f"{sub_pfx}{text}"
         return text if convert.SCENE_BREAK.fullmatch(text) else f"{convert.BREAK}{text}"
 
     def cancel(self, _=None, asked=False):
