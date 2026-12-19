@@ -8,7 +8,7 @@ from lnc.motor import convert
 from lnc.qt import theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.util import sidefiles
-from lnc.ventana import options
+from lnc.ventana import options, toc_config
 from lnc.ventana.pages import DEVICES
 from pathlib import Path
 from .constants import APP_DEFAULTS, FONT_CHOICES, HEADING_OWN, LANGUAGES, OUT_NAMES, PROFILES
@@ -76,6 +76,9 @@ class SettingsMixin:
                 "profile": list(PROFILES), "lang": LANGUAGES, "pdf_size": list(convert.PDF_SIZES),
                 "theme": theme.CHOICES, "device": list(DEVICES), "note_style": list(convert.NOTE_STYLES),
                 "title_style": convert.TITLE_STYLE_CHOICES, "toc_style": convert.TOC_STYLE_CHOICES,
+                "toc_title": convert.TOC_TITLE_CHOICES, "toc_nav_subtitles": convert.TOC_NAV_CHOICES,
+                "toc_heading_align": convert.TOC_ALIGN_CHOICES, "toc_sub_layout": convert.TOC_SUB_LAYOUT_CHOICES,
+                "toc_sub_style": convert.TOC_SUB_STYLE_CHOICES, "toc_reading_format": convert.TOC_READING_FORMATS,
                 "heading_font": convert.HEADING_FONT_CHOICES + [HEADING_OWN], "box_style": list(convert.BOX_STYLES),
                 # lo de la barra de abajo que pide algo más (un archivo, un texto) se queda en ella
                 "style": ([convert.ORIGINAL] if self.book and self.book.origin else []) + list(convert.STYLES),
@@ -94,6 +97,13 @@ class SettingsMixin:
                                                     category or (self.settings.get("options_page") if self.book else None),
                                                     scope, on_close)
         return self.options_window
+
+    def configure_toc(self):
+        """«Configurar índice…»: diálogo dedicado con los ajustes del índice y vista previa en vivo."""
+        if not self.book:
+            return None
+        self.toc_window = toc_config.show(self)
+        return self.toc_window
 
     def app_values(self):
         """Lo de «La aplicación» en Opciones, copiado: se edita sin tocar nada hasta Aceptar."""
@@ -188,6 +198,7 @@ class SettingsMixin:
         """Opciones con las que abre un libro sin revisión ni serie: «Libros nuevos» sobre los valores de fábrica."""
         options = {**self.factory, **self.settings.get("defaults", {})}
         options["separator"] = convert.separator_choice(options.get("separator", ""))  # «Original del PDF» de antes
+        options["separator_color"] = convert.separator_color_value(options.get("separator_color", ""))
         return options
 
     def save_settings(self):

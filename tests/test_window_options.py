@@ -995,3 +995,177 @@ def test_two_windows_keep_each_others_settings():
         first.close()
     assert saved.get("watch") == "C:/vigilada" and saved.get("out_folder") == "C:/salida", saved
     assert not list(settings.parent.glob("ajustes-dos-ventanas.json*.tmp")), "quedó un temporal"
+
+
+def test_window_toc_config_dialog_and_options_category():
+    """Diálogo «Configurar índice de contenido» y categoría «Índice» en Opciones: controles dependientes, vista previa
+    en vivo (página + árbol del lector), cancelar sin tocar el libro, aceptar y guardar para libros nuevos."""
+    from lnc.ventana import app
+
+    root, window = visible_window()
+    try:
+        window.pdf = TMP / f"indice-cfg-{time_ns()}.pdf"
+        doc = pymupdf.open()
+        add_page(doc, 1, [(72, 100, "Capitulo 1: Uno", 20, "helv"), (72, 140, "Texto de prueba.", 11, "cour")])
+        doc.save(window.pdf)
+        long_p = " ".join(["palabra"] * 300)
+        book = convert.Book(
+            "Libro índice", "Autor", JPEG, [
+                convert.Block("heading", 1, "Capítulo 1: Comienzo"),
+                convert.Block("p", 1, long_p),
+                convert.Block("heading", 1, "Escena primera"),
+                convert.Block("p", 1, long_p),
+                convert.Block("heading", 1, "Capítulo 2: Desenlace"),
+                convert.Block("p", 1, long_p),
+            ], [0, 2, 4], description="Una sinopsis.",
+        )
+        window.show_book(book)
+        window.set_kind("2", "Subtítulo")
+        root.update()
+
+        # 1) Categoría «Índice» en Opciones con título editable y todas las claves
+        opt = window.open_options("Índice", "book")
+        root.update()
+        opt_keys = set(opt.parts["widgets"])
+        assert {"contents", "toc_title", "toc_subtitles", "toc_nav_subtitles", "toc_style",
+                "toc_heading_align", "toc_sub_layout", "toc_sub_style", "reading",
+                "toc_reading_format", "toc_reading_total"} <= opt_keys, opt_keys
+        assert opt.parts["widgets"]["toc_title"].isEditable()
+        opt.parts["cancel"]()
+
+        # 2) Diálogo dedicado «Configurar índice de contenido»: cancelar no cambia nada
+        dlg = window.configure_toc()
+        root.update()
+        p = dlg.parts
+        assert p["preview_label"].pixmap() is not None and not p["preview_label"].pixmap().isNull()
+        assert p["nav_tree"].topLevelItemCount() >= 3
+
+        # Desactivar página deshabilita controles de página pero mantiene índice del lector
+        p["contents"].setChecked(False)
+        root.update()
+        assert not p["toc_style"].isEnabled() and not p["toc_sub_layout"].isEnabled()
+        assert p["toc_nav_subtitles"].isEnabled()
+        p["contents"].setChecked(True)
+        # «Solo capítulos» en página deshabilita controles de subtítulos; lector sigue pudiendo llevar subtítulos
+        p["page_levels"].setCurrentIndex(0)
+        p["toc_nav_subtitles"].setCurrentText("Capítulos y subtítulos")
+        root.update()
+        assert not p["toc_sub_layout"].isEnabled() and not p["toc_sub_style"].isEnabled()
+        # Árbol del lector incluye el subtítulo porque toc_nav_subtitles == "Capítulos y subtítulos"
+        nav_texts = []
+        for idx in range(p["nav_tree"].topLevelItemCount()):
+            top = p["nav_tree"].topLevelItem(idx)
+            nav_texts.append(top.text(0))
+            for c in range(top.childCount()):
+                nav_texts.append(top.child(c).text(0))
+        assert "Escena primera" in nav_texts, nav_texts
+        p["cancel"]()
+        assert window.toc_subtitles_var.get() is True
+
+        # 3) Aceptar con «Guardar también para libros nuevos» persiste en revisión y en defaults
+        dlg = window.configure_toc()
+        root.update()
+        p = dlg.parts
+        p["toc_title"].setCurrentText("Índice de prueba")
+        p["toc_style"].setCurrentText("Editorial")
+        p["toc_sub_layout"].setCurrentText("En línea (·)")
+        p["toc_sub_style"].setCurrentText("Cursiva y tenue")
+        p["reading"].setChecked(True)
+        p["toc_reading_format"].setCurrentText("Alineado a la derecha")
+        p["toc_reading_total"].setChecked(True)
+        p["toc_inc_synopsis"].setChecked(True)
+        p["save_defaults"].setChecked(True)
+        p["refresh"]()
+        p["accept"]()
+        root.update()
+
+        assert window.toc_title_var.get() == "Índice de prueba"
+        assert window.toc_style_var.get() == "Editorial"
+        assert window.toc_sub_layout_var.get() == "En línea (·)"
+        assert window.toc_reading_format_var.get() == "Alineado a la derecha"
+        assert window.toc_reading_total_var.get() is True
+        assert window.toc_inc_synopsis_var.get() is True
+        saved_rev = json.loads(app._review_path(window.pdf).read_text(encoding="utf-8"))
+        assert saved_rev["toc_title"] == "Índice de prueba" and saved_rev["toc_sub_layout"] == "En línea (·)"
+        assert window.settings["defaults"]["toc_title"] == "Índice de prueba"
+
+        # 4) La vista previa de la fila «Contenido» en la ventana principal refleja los minutos y el título
+        window.tree.selection_set(app.CONTENTS)
+        window.show_contents()
+        root.update()
+        import zipfile
+        with zipfile.ZipFile(window.preview_path) as z:
+            toc_html = z.read("OEBPS/contents.xhtml").decode("utf-8")
+        assert "Índice de prueba" in toc_html and "min-right" in toc_html and "Lectura estimada:" in toc_html, toc_html
+    finally:
+        window.close()
+
+
+def test_window_separator_subtitle_naming_and_contents_preview():
+    """Pasar un separador a «Sep. + Subtítulo» desde la lista pide su nombre (Esc lo deja como estaba, sin paso de
+    deshacer), y la vista previa de «Contenido» se dibuja con láminas al principio e «Imágenes en gris» (la lámina
+    mínima no se decodifica) y cuenta los minutos de todo el capítulo, también lo de después del separador."""
+    import zipfile
+    from lnc.ventana import app
+    from lnc.ventana.rows import SEP, SEP_SUB
+
+    root, window = visible_window()
+    try:
+        window.pdf = TMP / f"sep-sub-{time_ns()}.pdf"
+        doc = pymupdf.open()
+        add_page(doc, 1, [(72, 100, "Capitulo 1", 20, "helv")])
+        doc.save(window.pdf)
+        long_p = " ".join(["palabra"] * 460)  # 2 min cada uno
+        window.show_book(convert.Book("Libro", "Autor", JPEG, [
+            convert.Block("image", 1, "", image=JPEG, keep=True),
+            convert.Block("heading", 2, "Capítulo 1"),
+            convert.Block("p", 2, long_p),
+            convert.Block("break", 2, "* * *"),
+            convert.Block("p", 2, long_p),
+            convert.Block("heading", 3, "Capítulo 2"),
+            convert.Block("p", 3, long_p),
+        ], [1, 5]))
+        root.update()
+        label = window.tree.set("3", "title")
+        steps = len(window.history)
+
+        # Esc sin nombre: vuelve a «Separador» con su etiqueta y sin paso de Ctrl+Z
+        window.set_kind("3", SEP_SUB)
+        root.update()
+        assert window.title_entry is not None and window.title_entry.text() == ""
+        qtk_key(window.title_entry, "Escape")
+        root.update()
+        assert window.tree.set("3", "inc") == SEP and window.tree.set("3", "title") == label
+        assert len(window.history) == steps
+
+        # Con nombre: un solo paso de deshacer, que vuelve a «Separador»
+        window.set_kind("3", SEP_SUB)
+        root.update()
+        window.title_entry.setText("Segunda escena")
+        qtk_key(window.title_entry, "Return")
+        root.update()
+        assert window.tree.set("3", "inc") == SEP_SUB and window.tree.set("3", "title") == "Segunda escena"
+        assert len(window.history) == steps + 1
+
+        window.gray_var.set(True)
+        window.reading_var.set(True)
+        window.tree.selection_set(app.CONTENTS)
+        window.show_contents()
+        root.update()
+        assert window.epub_pages != -1
+        with zipfile.ZipFile(window.preview_path) as z:
+            toc_html = z.read("OEBPS/contents.xhtml").decode("utf-8")
+        assert "Segunda escena" in toc_html and "Ilustraciones" in toc_html, toc_html
+        assert "4 min" in toc_html, toc_html  # 920 palabras del capítulo 1, no solo las de antes del separador
+
+        window.undo()
+        assert window.tree.set("3", "inc") == SEP and window.tree.set("3", "title") == label
+    finally:
+        window.close()
+
+
+def qtk_key(widget, name):
+    """Pulsa una tecla (Escape, Return) en widget, como el teclado."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    QTest.keyClick(widget, getattr(Qt.Key, f"Key_{name}"))

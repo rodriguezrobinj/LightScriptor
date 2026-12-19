@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from lnc.editor import editor
 from lnc.motor import convert
 from lnc.ventana import illustrations
 from lnc.qt import qtk, theme
@@ -193,8 +194,11 @@ class CommandsMixin:
             # con el foco en el botón, textChanged no lo pasaba a la hoja: lo deshecho seguía en ella
             self.later("codelive", 30, self.apply_code_live)
             return done
-        if name in ("undo", "redo") and not self.web_on and self.book_wide():
-            return self.book_step(name == "redo")
+        if name in ("undo", "redo") and not self.web_on:
+            if self.undo_separator_color(name == "redo"):
+                return True
+            if self.book_wide():
+                return self.book_step(name == "redo")
         if not self.web_on:
             return getattr(self.sheet, name)(*args)
         call = self.web.call
@@ -265,6 +269,42 @@ class CommandsMixin:
                 return
         separators.show(self)
         self.update_tools()
+
+    def separator_subtitle_dialog(self, block=None):
+        """Pone (o cambia) un nombre de subtítulo manual en el separador actual, o inserta uno nuevo como subtítulo.
+        En el capítulo sigue funcionando como separador, pero además entra al índice como subtítulo."""
+        def ask():
+            target = block if block is not None and block.isValid() else self.sheet.textCursor().block()
+            on_sep = target.isValid() and editor.is_separator_block(target)
+            current = self.sheet.separator_subtitle(target) if on_sep else ""
+            title = "Separador como subtítulo" if on_sep else "Insertar separador como subtítulo"
+            prompt = (
+                "Nombre del subtítulo en el índice (en el capítulo seguirá funcionando como separador; "
+                "vacío lo deja solo como separador):"
+                if on_sep else
+                "Nombre del subtítulo en el índice (en el capítulo se insertará un separador de escena):"
+            )
+            text = qtk.ask_text(self.win, title, prompt, current)
+            if text is None:
+                return None
+            clean = text.strip()
+            if on_sep:
+                return lambda: (self.sheet.set_separator_subtitle(clean, target), self.refresh_marks(), self.update_tools())
+            if not clean:
+                return None
+            return lambda: (self.sheet.insert_break(subtitle=clean), self.refresh_marks(), self.update_tools())
+
+        self.ask_on_sheet(ask)
+
+    def clear_separator_subtitle(self, block=None):
+        """Quita el subtítulo manual de un separador y lo deja solo como separador."""
+        def apply():
+            target = block if block is not None and block.isValid() else self.sheet.textCursor().block()
+            if self.sheet.set_separator_subtitle("", target):
+                self.refresh_marks()
+                self.update_tools()
+
+        self.on_sheet(apply)
 
     def note_dialog(self, note=None):
         """Nota al pie en un cuadro: nueva en el cursor o, con el cursor en una (o note), la de ahí. En la hoja va como

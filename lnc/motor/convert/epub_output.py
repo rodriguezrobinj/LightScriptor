@@ -23,6 +23,11 @@ from .epub_render import (
     STYLES,
     TITLE_STYLES,
     TOC_STYLES,
+    toc_css,
+    toc_nav_has_subtitles,
+    toc_reading_html,
+    toc_reading_total_text,
+    toc_subtitles_html,
     _accessibility,
     file_key,
     merge_edits,
@@ -40,6 +45,7 @@ from .epub_render import (
     _stamp,
     _title_page,
     _xhtml,
+    separator_color_css,
 )
 from .fonts import FONTS, FONT_DIR, HEADING_FONTS, HEADING_FONT_CHOICES, _needed_chars, _subset_font
 from .images import SHRINK, _gray, _jpeg, _rgb, _shrink, _spread, _trim, image_key
@@ -61,6 +67,7 @@ from .markup import (
     style_border,
     double_quoted,
     group_table_blocks,
+    is_rule,
     link_targets,
     table_options,
     table_parts,
@@ -91,8 +98,12 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                breaks=(), trim=False, font="", epub2=False, reading=False, kepub=False, hyphenate=False, alts=None,
                progress=None, fit=None, whole_words=False, css_extra="", synopsis=False, title_image=None, logo="",
                endnotes=False, note_style="1", heading_font="", box_style="Sencillo", horizontal=True, preview=False,
-               separator_icon="", stamp=False, indent_all=False, title_style="Según el estilo", toc_style="Clásico",
-               toc_subtitles=True, full_page=False, before=()):
+               separator_icon="", separator_color="", stamp=False, indent_all=False, title_style="Según el estilo", toc_style="Clásico",
+               toc_subtitles=True, toc_title="Contenido", toc_nav_subtitles="Igual que la página",
+               toc_heading_align="Según el diseño", toc_sub_layout="Según el diseño",
+               toc_sub_style="Según el diseño", toc_reading_format="Junto al título", toc_reading_total=False,
+               toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
+               full_page=False, before=()):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     before: los bloques del libro de antes de book, cuando book es un capítulo suelto (la vista del editor): sus
     imágenes, anclas, notas y marcas de página siguen la numeración del libro entero, como en su EPUB.
@@ -315,8 +326,15 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                     cls = f"img img-{b.align}" if b.align in ("left", "right", "justify") else "img"
                     parts.append(f'<div class="{cls}"><img src="{src}" alt="{html.escape(alt)}"{sized}/></div>')
             elif b.kind == "break" or k in breaks:
-                parts.append(_separator(b if b.kind == "break" else Block("break", b.page), k + first, style, separator, images,
-                                        separator_icon))
+                sep_html = _separator(b if b.kind == "break" else Block("break", b.page), k + first, style, separator, images,
+                                      separator_icon, separator_color)
+                if b.kind == "break" and not is_rule(b) and b.title:
+                    anchor = f"t{k + first}"
+                    sep_html = re.sub(r"<([a-zA-Z][\w:.-]*)\b", lambda m: f'<{m[1]} id="{anchor}"', sep_html, count=1)
+                    parts.append(f"{mark()}{sep_html}")
+                    subtitles.setdefault(name, []).append((here, anchor, fix(html.escape(b.title, quote=False))))
+                else:
+                    parts.append(sep_html)
             elif b.kind == "heading":  # título que no es capítulo: subtítulo ("El lado de la bruja")
                 level = b.tag if b.tag in HEADING_TAGS - {"h1"} else "h2"  # «Título 3» del editor: <h3>
                 parts.append(f'{mark()}<{level} id="t{k + first}">{NOTE.sub(noteref, fix(b.html))}</{level}>')  # fuera: el título queda limpio
@@ -421,7 +439,8 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     fonts = {}  # ruta en el EPUB -> archivo de la carpeta fonts
     css = BASE_CSS + STYLES.get(style, STYLES["Clásico"])  # «Original» rehecho (EPUB 2): el clásico
     css += TITLE_STYLES.get(title_style, "")
-    css += TOC_STYLES.get(toc_style, "")
+    css += toc_css(toc_style, toc_heading_align, toc_sub_layout, toc_sub_style,
+                   toc_reading_format if reading else "Junto al título", toc_reading_total)
     css = indent_css(css, indent_all)  # sin sangría salvo «Sangría en todos los párrafos»
     if whole_words:  # el PDF maquetado por MuPDF partía «mu-jer», «cue-ro» con hyphens: auto
         css += "p { -webkit-hyphens: none; hyphens: none; }\n"
@@ -442,6 +461,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         css += (f'@font-face {{ font-family: "Titulos"; src: url("{src}"); }}\n'
                 'h1, h1 span, h2 { font-family: "Titulos", serif; font-weight: normal; }\n')
     css += BOX_STYLES.get(box_style, "")
+    css += separator_color_css(separator_color)
     css += css_extra
     # El CSS propio del editor, detrás: gana sobre el de la app y Estilo, Letra y Perfil siguen cambiándolo; una hoja
     # completa (con las reglas de la app tocadas o quitadas) la sustituye entera
@@ -514,13 +534,14 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
 """
     # Índice en dos niveles: cada sección y, dentro, sus subtítulos con enlace a su ancla; bajo la portadilla de un
     # capítulo, también los capítulos que la siguen
-    items, shown, points, order = [], [], [], 0
+    nav_subs_on = toc_nav_has_subtitles(toc_subtitles, toc_nav_subtitles)
+    items, front_shown, shown, points, order, total_minutes = [], [], [], [], 0, 0
     card = None  # portadilla abierta: (su entrada en el índice y en «Contenido», sus hijos en cada uno, su navPoint)
 
     def close():
         head, head_shown, kids, kids_shown, point = card
         items.append(head + (f"<ol>{kids}</ol>" if kids else "") + "</li>")
-        shown.append(head_shown + (f"<ol>{kids_shown}</ol>" if kids else "") + "</li>")
+        shown.append(head_shown + (f"<ol>{kids_shown}</ol>" if kids_shown else "") + "</li>")
         points.append(point + "</navPoint>")
 
     for (name, sec) in zip(files, sections):
@@ -530,41 +551,61 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         if card and (opens or BACK_MATTER.match(t)):
             close()
             card = None
-        subs = subtitles.get(name, []) if toc_subtitles else []
-        children = "".join(f'<li><a href="{where}#{anchor}">{text}</a></li>' for where, anchor, text in subs)
-        minutes = reading_minutes([b for _, b in sec[2]]) if reading else 0
-        extra = f' <span class="min">· {minutes} min</span>' if minutes else ""
+        subs_page = subtitles.get(name, []) if toc_subtitles else []
+        subs_nav = subtitles.get(name, []) if nav_subs_on else []
+        children_nav = "".join(f'<li><a href="{where}#{anchor}">{text}</a></li>' for where, anchor, text in subs_nav)
+        children_shown = toc_subtitles_html([(f"{where}#{anchor}", text) for where, anchor, text in subs_page],
+                                            toc_sub_layout)
+        minutes = reading_minutes([b for _, b in sec[2]]) if (reading or toc_reading_total) else 0
+        if sec[1]:
+            total_minutes += minutes
+        extra = toc_reading_html(minutes, toc_reading_format) if (reading and minutes) else ""
         order += 1  # playOrder: el capítulo antes que sus subtítulos, todos correlativos
         point = (f'<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{fix(html.escape(t, quote=False))}</text></navLabel>'
                  f'<content src="{name}"/>')
-        for where, anchor, text in subs:
+        for where, anchor, text in subs_nav:
             order += 1
             point += (f'<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{text}</text></navLabel>'
                       f'<content src="{where}#{anchor}"/></navPoint>')
-        head = f'<li><a href="{name}">{fix(html.escape(t, quote=False))}</a>'
+        label = fix(html.escape(t, quote=False))
+        head = f'<li><a href="{name}">{label}</a>'
+        head_shown = (f'<li>{extra.lstrip()}<a href="{name}">{label}</a>'
+                      if (extra and toc_reading_format == "Alineado a la derecha") else head + extra)
         if opens:  # sus hijos: los subtítulos que tenga y los capítulos que la siguen
-            card = [head, head + extra, children, children, point]
+            card = [head, head_shown, children_nav, children_shown, point]
             continue
-        nested = f"<ol>{children}</ol>" if subs else ""
-        entry, entry_shown, point = head + nested + "</li>", head + extra + nested + "</li>", point + "</navPoint>"
+        nested_nav = f"<ol>{children_nav}</ol>" if subs_nav else ""
+        nested_shown = f"<ol>{children_shown}</ol>" if subs_page else ""
+        entry, entry_shown, point = head + nested_nav + "</li>", head_shown + nested_shown + "</li>", point + "</navPoint>"
         if card:
             card[2] += entry
             card[3] += entry_shown
             card[4] += point
         else:
             items.append(entry)
-            shown.append(entry_shown)
+            if name in front:
+                if toc_inc_front_imgs:
+                    front_shown.append(entry_shown)
+            else:
+                shown.append(entry_shown)
             points.append(point)
     if card:
         close()
     # El índice del lector también lleva las páginas preliminares, en el orden del libro; toc.ncx no: es el índice
     # del PDF (write_pdf) y su «Contenido» numera solo la lectura
+    toc_heading = (toc_title or "").strip() or "Contenido"
+    toc_heading_html = html.escape(toc_heading, quote=False)
     entry = lambda href, text: f'<li><a href="{href}">{text}</a></li>'
     items = ([entry("cover.xhtml", "Cubierta")] + [entry("sinopsis.xhtml", "Sinopsis")] * synopsis
              + items[:len(front)] + [entry("credits.xhtml", "Página de título")] * bool(credits)
-             + [entry("contents.xhtml", "Contenido")] * bool(contents) + items[len(front):]
+             + [entry("contents.xhtml", toc_heading_html)] * bool(contents) + items[len(front):]
              + [entry("notas.xhtml", "Notas")] * endnotes)
-    items, shown, points = "\n".join(items), "\n".join(shown), "\n".join(points)
+    shown_all = ([entry("sinopsis.xhtml", "Sinopsis")] * bool(toc_inc_synopsis and synopsis)
+                 + front_shown
+                 + [entry("credits.xhtml", "Página de título")] * bool(toc_inc_credits and credits)
+                 + shown
+                 + [entry("notas.xhtml", "Notas")] * bool(toc_inc_notes and endnotes))
+    items, shown, points = "\n".join(items), "\n".join(shown_all), "\n".join(points)
     # Puntos de referencia: los botones "Ir a la portada / al índice / al inicio" de los lectores
     marks = [("cover", "cover.xhtml", "Portada")] + [("titlepage", "credits.xhtml", "Página de título")] * bool(credits)
     # Sin página «Contenido», ninguna: nav.xhtml no está en el spine y enlazarlo es un error de epubcheck (RSC-011)
@@ -581,7 +622,9 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                  + "</ol></nav>") if pages else ""
     nav = _xhtml("Índice", f'<nav epub:type="toc" role="doc-toc" id="toc"><h1>Índice</h1><ol>\n{items}\n</ol></nav>\n{landmarks}'
                  f"{page_list}", lang)
-    contents_page = _xhtml("Contenido", f'<h1 class="toc" id="titulo">Contenido</h1>\n<ol class="toc">\n{shown}\n</ol>',
+    total_html = (f'<p class="toc-total">{toc_reading_total_text(total_minutes)}</p>\n'
+                  if (toc_reading_total and total_minutes) else "")
+    contents_page = _xhtml(toc_heading, f'<h1 class="toc" id="titulo">{toc_heading_html}</h1>\n{total_html}<ol class="toc">\n{shown}\n</ol>',
                            lang, epub2, ("frontmatter", "", ""))
     ncx = f"""<?xml version="1.0" encoding="utf-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">

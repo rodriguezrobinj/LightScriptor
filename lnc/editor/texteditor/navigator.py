@@ -62,6 +62,9 @@ class NavigatorMixin:
             entries = {"Títulos": [], "Avisos": [], "Comentarios": [], "Cambios": []}
             entries["Títulos"] = [(("web", i), text) for i, text in d.get("titles", [])]
             entries["Cambios"] = [(("web", i), text) for i, text in d.get("changed", [])]
+            if (dc := self.design_change_entry()) is not None:
+                shown_color = dc[1].upper() if dc[1] else "Automático"
+                entries["Cambios"].append((("design", "separator_color"), f"Color de separadores: {shown_color}"))
             for i, text, ident in d.get("issues", []):
                 issue = self.web_issues.get(ident)
                 if issue is not None:
@@ -523,7 +526,13 @@ class NavigatorMixin:
         if number is None:
             item.setExpanded(not item.isExpanded())
             return
-        if isinstance(number, tuple):  # ("web", párrafo) de web_nav
+        if isinstance(number, tuple):  # ("web", párrafo) de web_nav o ("design", clave)
+            if number[0] == "design":
+                tabs = getattr(self, "ribbon_tabs", None)
+                for n in range(tabs.count() if tabs is not None else 0):
+                    if tabs.tabText(n) == "Diseño":  # por su nombre: el orden de las pestañas puede cambiar
+                        tabs.setCurrentIndex(n)
+                return
             if self.web_on:
                 self.web.call("select", number[1], 0)
                 self.web.setFocus()

@@ -95,6 +95,81 @@ def test_window_title_editor_dropped_when_book_changes():
     assert gone is None and title == "Titulo 0", (gone, title)
 
 
+def test_window_title_editor_closes_on_enter_escape_and_click_outside():
+    """Al renombrar un título en la lista, el cuadro se cierra con Intro, Escape o al pulsar fuera (otra fila
+    o cualquier zona de la ventana), y nunca deja cuadros abiertos apilados."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit
+
+    from lnc.qt import qtk
+
+    B = convert.Block
+    root, window = visible_window()
+    try:
+        book = convert.Book("Libro", "Autor", b"", [
+            B("heading", 1, "Prólogo"),
+            B("heading", 2, "Capítulo 1"),
+            B("p", 2, "Texto."),
+        ], [0, 1])
+        window.show_book(book)
+        qtk.app().processEvents()
+
+        def visible_boxes():
+            return [w for w in window.tree.viewport().findChildren(QLineEdit) if w.isVisible()]
+
+        x0, y0, _, h0 = window.tree.bbox("0", "title")
+        x1, y1, _, h1 = window.tree.bbox("1", "title")
+
+        # 1. Intro guarda y cierra el cuadro
+        QTest.mouseDClick(window.tree.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                          QPoint(x0 + 5, y0 + h0 // 2))
+        qtk.app().processEvents()
+        assert len(visible_boxes()) == 1
+        window.title_entry.setText("Prólogo nuevo")
+        QTest.keyClick(window.title_entry, Qt.Key.Key_Return)
+        qtk.app().processEvents()
+        assert not visible_boxes() and window.editor_save is None
+        assert window.tree.set("0", "title") == "Prólogo nuevo"
+
+        # 2. Clic en otra fila de la lista guarda y cierra el cuadro
+        QTest.mouseDClick(window.tree.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                          QPoint(x0 + 5, y0 + h0 // 2))
+        qtk.app().processEvents()
+        window.title_entry.setText("Prólogo clic fila")
+        QTest.mouseClick(window.tree.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                         QPoint(x1 + 5, y1 + h1 // 2))
+        qtk.app().processEvents()
+        assert not visible_boxes() and window.editor_save is None
+        assert window.tree.set("0", "title") == "Prólogo clic fila"
+
+        # 3. Clic fuera en un widget sin foco (barra de estado) guarda y cierra el cuadro
+        QTest.mouseDClick(window.tree.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                          QPoint(x0 + 5, y0 + h0 // 2))
+        qtk.app().processEvents()
+        window.title_entry.setText("Prólogo clic fuera")
+        QTest.mouseClick(window.status, Qt.MouseButton.LeftButton)
+        qtk.app().processEvents()
+        assert not visible_boxes() and window.editor_save is None
+        assert window.tree.set("0", "title") == "Prólogo clic fuera"
+
+        # 4. Doble clic en otra fila cierra el cuadro anterior y deja solo uno abierto; Esc descarta
+        QTest.mouseDClick(window.tree.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                          QPoint(x0 + 5, y0 + h0 // 2))
+        qtk.app().processEvents()
+        QTest.mouseDClick(window.tree.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                          QPoint(x1 + 5, y1 + h1 // 2))
+        qtk.app().processEvents()
+        assert len(visible_boxes()) == 1 and window.title_entry.text() == "Capítulo 1"
+        window.title_entry.setText("No guardar")
+        QTest.keyClick(window.title_entry, Qt.Key.Key_Escape)
+        qtk.app().processEvents()
+        assert not visible_boxes() and window.editor_save is None
+        assert window.tree.set("1", "title") == "Capítulo 1"
+    finally:
+        root.destroy()
+
+
 def test_window_keyboard_shortcuts_change_type():
     from lnc.ventana import app
 

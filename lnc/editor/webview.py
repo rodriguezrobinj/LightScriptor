@@ -28,6 +28,8 @@ except ImportError as e:  # sin PySide6-WebEngine (o sin una de sus DLL): la vis
     AVAILABLE, ERROR, WORLD = False, str(e), 0
 
 SCHEME = b"epub"
+# Lo que Chromium guarda en memoria entre cargas de la misma ruta: si cambia, se vacía su caché (EpubView.open_url)
+CACHED = (".css", ".ttf", ".otf", ".woff", ".woff2", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg")
 # Solo lo del propio EPUB: ni scripts del libro, ni red, ni archivos del equipo, ni <base> externo
 CSP_META = (b'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'none\'; '
             b"object-src 'none'; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'; "
@@ -203,7 +205,7 @@ PAGE_JS = """
 # Hoja web en modo oscuro: como DARK, sobre la hoja (recuadros, tablas diseñadas, resaltados y colores de texto intactos)
 SHEET_DARK = """
 html, body { background: #1a1a1a !important; color: #ececec !important; }
-#lnc-sheet, #lnc-sheet *:not(img):not(svg):not(image):not(.marco):not(.marco *):not(table.lnc-word):not(table.lnc-word *):not(p.tabla.juego):not(p.tabla.juego *):not(p.tabla[style]):not(p.tabla[style] *):not(p.tabla .lnc-cell[style*="background-color"]):not(p.tabla .lnc-cell[style*="background-color"] *):not(mark):not(mark *):not(span[style*="background"]):not(span[style*="background"] *):not(span[style*="color"]):not(span[style*="color"] *) {
+#lnc-sheet, #lnc-sheet *:not(img):not(svg):not(image):not(.marco):not(.marco *):not(.brk):not(.brk *):not(.lnc-break):not(.lnc-break *):not(hr.separador):not(table.lnc-word):not(table.lnc-word *):not(p.tabla.juego):not(p.tabla.juego *):not(p.tabla[style]):not(p.tabla[style] *):not(p.tabla .lnc-cell[style*="background-color"]):not(p.tabla .lnc-cell[style*="background-color"] *):not(mark):not(mark *):not(span[style*="background"]):not(span[style*="background"] *):not(span[style*="color"]):not(span[style*="color"] *) {
   color: #ececec !important; background-color: transparent !important; border-color: #555555 !important; }
 #lnc-sheet table.lnc-word { color: #1a1a1a; }
 #lnc-sheet mark, #lnc-sheet span[style*="background-color"]:not([style*="background-color: transparent"]):not([style*="; color"]):not([style*=";color"]):not([style^="color"]) { color: #1a1a1a !important; }
@@ -488,7 +490,7 @@ GOTO_OVERFLOW_JS = """
 # Modo oscuro de lector: fondo oscuro y letra clara; ilustraciones, recuadros, tablas diseñadas, resaltados y colores de letra, tal cual
 DARK = """
 html, body { background: #1a1a1a !important; color: #ececec !important; }
-body *:not(img):not(svg):not(image):not(.marco):not(.marco *):not(table.lnc-word):not(table.lnc-word *):not(table.tabla.juego):not(table.tabla.juego *):not(table.tabla[style]):not(table.tabla[style] *):not(table.tabla td[style*="background-color"]):not(table.tabla th[style*="background-color"]):not(table.tabla td[style*="background-color"] *):not(table.tabla th[style*="background-color"] *):not(table.tabla td[style*="border-color"]):not(table.tabla th[style*="border-color"]):not(mark):not(mark *):not(span[style*="background"]):not(span[style*="background"] *):not(span[style*="color"]):not(span[style*="color"] *) {
+body *:not(img):not(svg):not(image):not(.marco):not(.marco *):not(.brk):not(.brk *):not(.lnc-sep-color):not(.lnc-sep-color *):not(table.lnc-word):not(table.lnc-word *):not(table.tabla.juego):not(table.tabla.juego *):not(table.tabla[style]):not(table.tabla[style] *):not(table.tabla td[style*="background-color"]):not(table.tabla th[style*="background-color"]):not(table.tabla td[style*="background-color"] *):not(table.tabla th[style*="background-color"] *):not(table.tabla td[style*="border-color"]):not(table.tabla th[style*="border-color"]):not(mark):not(mark *):not(span[style*="background"]):not(span[style*="background"] *):not(span[style*="color"]):not(span[style*="color"] *) {
   color: inherit !important; background-color: transparent !important; border-color: #555555 !important; }
 table.lnc-word { color: #1a1a1a; }
 mark, span[style*="background-color"]:not([style*="background-color: transparent"]):not([style*="; color"]):not([style*=";color"]):not([style^="color"]) { color: #1a1a1a !important; }
@@ -515,6 +517,12 @@ if AVAILABLE:
                     if clean:
                         files[clean] = z.read(name)
             self.files = files
+
+        def stale(self, before):
+            """¿Cambió algo que Chromium guarda de una carga a otra (hojas de estilo, letras, imágenes) respecto a
+            before ({ruta: bytes})? Solo entonces hay que vaciar su caché: vaciarla siempre hacía cada recarga lenta."""
+            return any(before.get(name) != raw for name, raw in self.files.items()
+                       if name.lower().endswith(CACHED))
 
         def requestStarted(self, job):
             path = _clean_zip_path(unquote(job.requestUrl().path()))
@@ -599,6 +607,8 @@ if AVAILABLE:
             self.profile_.setUrlRequestInterceptor(self.interceptor)
             self.zip = _Zip(self.profile_)
             self.profile_.installUrlSchemeHandler(SCHEME, self.zip)
+            self.going = None  # la URL que se carga en cuanto se vacíe la caché (open_url)
+            self.profile_.clearHttpCacheCompleted.connect(self._cleared)
             self.setPage(_Page(self.profile_, self))
             # El perfil, hijo de la página: se destruye tras ella. Hijo de la vista, caía antes y Qt avisaba al cerrar
             # («Release of profile requested but WebEnginePage still not deleted»)
@@ -668,6 +678,7 @@ if AVAILABLE:
             self.restore = anchor if keep and self.loads else None
             self.anchor = None
             self.hold()
+            before = self.zip.files
             self.zip.load(data)
             for name, raw in (override or {}).items():
                 clean = _clean_zip_path(name)
@@ -678,7 +689,24 @@ if AVAILABLE:
             self._want_end = page < 0
             self.fit()
             clean_path = _clean_zip_path(path) or path.lstrip("/")
-            self.setUrl(QUrl("epub:///" + quote(clean_path, safe="/")))
+            self.open_url(QUrl("epub:///" + quote(clean_path, safe="/")), self.zip.stale(before))
+
+        def open_url(self, url, fresh=True):
+            """Carga url; fresh: con la caché vaciada antes (con la misma ruta, Chromium seguía usando el style.css de
+            la carga de antes: cambiar el color o el diseño no se veía). clearHttpCache es asíncrono: se carga al
+            acabar, la última pedida; cargar antes cortaba la página."""
+            if not fresh and self.going is None:
+                self.setUrl(url)
+                return
+            pending, self.going = self.going is not None, url
+            if not pending:
+                self.profile_.clearHttpCache()
+                QTimer.singleShot(2000, self, self._cleared)  # si la señal no llegara, la página no se quedaría sin cargar
+
+        def _cleared(self):
+            url, self.going = self.going, None
+            if url is not None:
+                self.setUrl(url)
 
         def fit(self):
             """El zoom: el ancho del lector al de la vista, por el de quien la mira (en modo libre, 1 × scale)."""
@@ -857,10 +885,10 @@ if AVAILABLE:
                     clean_files[clean] = raw
             clean_path = _clean_zip_path(path) or "lnc/hoja.xhtml"
             clean_files[clean_path] = text.encode("utf-8")
-            self.zip.files = clean_files
+            before, self.zip.files = self.zip.files, clean_files
             self.loaded, self.dead, self.initial_dump = False, False, None  # cargar otra vez arranca otro proceso
             self.setZoomFactor(self.scale)
-            self.setUrl(QUrl("epub:///" + quote(clean_path, safe="/")))
+            self.open_url(QUrl("epub:///" + quote(clean_path, safe="/")), self.zip.stale(before))
 
         def fit(self):
             self.setZoomFactor(self.scale)  # sin la escala del lector: se lee a su tamaño, por el zoom del panel

@@ -1119,3 +1119,33 @@ def test_websheet_preserves_head_style_cdata_and_comments():
             assert js(view, "typeof lnc.dump") == "function"
         finally:
             view.close()
+
+
+def test_epub_view_reload_uses_the_new_stylesheet():
+    """La misma ruta con otro style.css (otro color de separadores, otro diseño): la vista enseña el nuevo, no el de la
+    carga de antes que Chromium guardaba en memoria."""
+    import io
+
+    def book(color):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as z:
+            z.writestr("mimetype", "application/epub+zip")
+            z.writestr("OEBPS/style.css", f"p {{ color: {color}; }}")
+            z.writestr("OEBPS/a.xhtml", '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head>'
+                       '<link rel="stylesheet" href="style.css"/></head><body><p id="x">Hola</p></body></html>')
+        return data.getvalue()
+
+    color_js = "(function(){var p=document.getElementById('x');return p?getComputedStyle(p).color:'';})()"
+    seen = []
+    with with_chromium() as webview:
+        view = webview.EpubView()
+        view.resize(400, 500)
+        view.show()
+        try:
+            for color in ("rgb(255, 0, 0)", "rgb(0, 0, 255)", "rgb(0, 128, 0)"):
+                view.show_file(book(color), "OEBPS/a.xhtml", (300, 400))
+                wait_for(lambda c=color: js(view, color_js) == c, 10)
+                seen.append(js(view, color_js))
+        finally:
+            view.close()
+    assert seen == ["rgb(255, 0, 0)", "rgb(0, 0, 255)", "rgb(0, 128, 0)"], seen

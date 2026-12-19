@@ -1,13 +1,14 @@
 """Mantiene la lista de capítulos y sus operaciones de edición."""
 
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem
+import shiboken6
+from PySide6.QtCore import QEvent, QRect, Qt
+from PySide6.QtGui import QCursor, QKeySequence, QShortcut
+from PySide6.QtWidgets import QApplication, QLineEdit, QListWidget, QListWidgetItem
 from lnc.motor import convert
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import button as _button, row as _row
-from lnc.ventana.rows import CUT, DROPPED, IMG, OFF, ON, SEP, title_text as _title_text
-from .constants import CONTENTS, COVER, IMAGE_NEXT, KIND_TAG, NEXT, WIDE_NEXT
+from lnc.ventana.rows import CUT, DROPPED, IMG, OFF, ON, SEP, SEP_SUB, title_text as _title_text
+from .constants import BREAK_NEXT, CONTENTS, COVER, IMAGE_NEXT, KIND_TAG, NEXT, WIDE_NEXT
 
 
 def _block_title(block):
@@ -38,10 +39,22 @@ class ChapterMixin:
     def row_state(self, item):
         return item, self.tree.set(item, "inc"), self.tree.set(item, "title")
 
+    def _break_label(self, block):
+        """Etiqueta por defecto de una fila de separador en la lista."""
+        symbol = convert._plain(block).strip() or ("Adorno" if block.image else "Separador")
+        return f"{symbol} · página {block.page}"
+
     def set_kind(self, item, kind):
         self.remember([self.row_state(item)])
         self.tree.set(item, "inc", kind)
         self.tree.item(item, tags=(KIND_TAG[kind],))
+        if self.is_break(item):
+            label = self._break_label(self.book.blocks[int(item)])
+            if kind == SEP:
+                self.tree.set(item, "title", label)
+            elif self.tree.set(item, "title") == label:  # «❖ · página 12» no es un nombre de índice: se pide uno
+                qtk.after(0, lambda: self.tree.exists(item) and self.tree.set(item, "inc") == kind
+                          and self.edit_title(item, naming=True))
 
     def link_rows(self):
         """Columna Tipo: una flecha baja de cada capítulo a las filas que van dentro de él en el EPUB
@@ -58,9 +71,9 @@ class ChapterMixin:
         self.tree.link(shapes, "inc")
 
     def cycle(self, item):
-        """Orden de tipos de una fila al hacer clic: título, ilustración o ilustración doble."""
+        """Orden de tipos de una fila al hacer clic: título, separador, ilustración o ilustración doble."""
         if self.is_break(item):
-            return {}
+            return BREAK_NEXT
         if not self.is_image(item):
             return NEXT
         return WIDE_NEXT if item in self.wide else IMAGE_NEXT
@@ -89,12 +102,13 @@ class ChapterMixin:
             elif block.kind == "image":
                 double = " doble" if str(i) in self.wide else ""
                 mark, title = (IMG if block.keep else DROPPED), f"Ilustración{double} · página {block.page}"
-            elif block.kind == "break" and not convert.is_rule(block):  # separador de escena: su símbolo
-                symbol = convert._plain(block).strip() or ("Adorno" if block.image else "Separador")
-                mark, title = SEP, f"{symbol} · página {block.page}"
+            elif block.kind == "break" and not convert.is_rule(block):  # separador de escena: símbolo o separador + subtítulo
+                mark, title = (SEP_SUB, block.title) if block.title else (SEP, self._break_label(block))
             else:
                 continue
             mark, title, *done = rows.get(str(i), (defaults.get(i, mark), title))
+            if block.kind == "break" and mark == OFF:  # revisiones anteriores usaban «Subtítulo»
+                mark = SEP_SUB
             if block.kind == "heading":  # revisiones de antes guardaron «<b>…» como título
                 title = _title_text(title)
             reading = f"{minutes[i]} min" if minutes.get(i) else ""
@@ -137,6 +151,8 @@ class ChapterMixin:
             self.edit_title(item)
         if self.tree.identify_row(event.y, pinned=True) == COVER:  # cambiarla, como «Portada…» de «Editar datos»
             self.choose_cover()
+        if column == "#2" and self.tree.identify_row(event.y, pinned=True) == CONTENTS:
+            self.configure_toc()
 
     def shortcut(self, kind):
         """Atajo (KEYS) sobre la fila seleccionada; se ignora si ese tipo no vale para la fila (C en una
@@ -145,6 +161,8 @@ class ChapterMixin:
         if not selected:
             return
         item = selected[0]
+        if self.is_break(item) and kind == OFF:  # tecla S en un separador: Separador + Subtítulo
+            kind = SEP_SUB
         if kind in self.cycle(item) and kind != self.tree.set(item, "inc"):
             self.set_kind(item, kind)
             self.update_reviewed()
@@ -215,42 +233,121 @@ class ChapterMixin:
         win.show()
         entry.setFocus()
 
-    def edit_title(self, item):
-        if self.is_image(item) or self.is_break(item):  # el nombre de una ilustración o un separador no se edita
+    def edit_title(self, item, naming=False):
+        """Cuadro para renombrar la fila. naming: un separador recién pasado a «Sep. + Subtítulo», sin nombre aún;
+        sin escribir uno (Esc, vacío) vuelve a «Separador» y el paso de set_kind se quita del Ctrl+Z."""
+        if self.editor_save:  # cerrar y guardar cualquier cuadro previo antes de abrir otro
+            self.editor_save()
+        if not self.tree.exists(item):
+            return
+        if self.is_image(item) or (self.is_break(item) and self.tree.set(item, "inc") not in (SEP_SUB, OFF)):
             return
         self.tree.see(item)
         x, y, w, h = self.tree.bbox(item, "title")
-        entry = QLineEdit(self.tree.set(item, "title"), self.tree.viewport())
+        entry = QLineEdit("" if naming else self.tree.set(item, "title"), self.tree.viewport())
+        if naming:
+            entry.setPlaceholderText("Nombre del subtítulo en el índice")
+        undo_mark = len(self.history)  # el paso de set_kind, si naming
         entry.setGeometry(x, y, w, max(h, entry.sizeHint().height()))
         entry.selectAll()
         entry.show()
         entry.setFocus()
         state = {"open": True}
         book = self.book
+        app_inst = QApplication.instance()
 
-        def save():
-            if not state["open"]:  # ya cerrado por otro camino (scroll, Intro, Esc)
+        def close(focus_tree=True):
+            if not state["open"]:
+                return
+            state["open"] = False
+            if app_inst is not None:
+                app_inst.removeEventFilter(outside_watch)
+            if shiboken6.isValid(entry):
+                entry.hide()
+                entry.deleteLater()
+            if self.editor_save is save:
+                self.editor_save = None
+            if getattr(self, "title_entry", None) is entry:
+                self.title_entry = None
+            if focus_tree and shiboken6.isValid(self.tree):
+                self.tree.setFocus()
+
+        def unnamed():
+            """Separador que se quedó sin nombre: vuelve a «Separador», como si no se hubiera tocado."""
+            if not (naming and self.book is book and self.tree.exists(item) and self.tree.set(item, "inc") == SEP_SUB):
+                return False
+            last = self.history[-1] if len(self.history) == undo_mark else None
+            if isinstance(last, list) and last and last[0][0] == item:
+                self.history.pop()
+            self.tree.set(item, "inc", SEP)
+            self.tree.item(item, tags=(KIND_TAG[SEP],))
+            self.tree.set(item, "title", self._break_label(book.blocks[int(item)]))
+            self.update_reviewed()
+            return True
+
+        def cancel():
+            gone = unnamed()
+            close(focus_tree=True)
+            if gone:
+                self.update_preview()
+
+        def save(focus_tree=True):
+            if not state["open"]:  # ya cerrado por otro camino (scroll, Intro, Esc, clic fuera)
                 return
             if self.book is not book or not self.tree.exists(item):  # se abrió otro libro: su fila ya no es esta
-                close()
+                close(focus_tree=False)
                 return
-            text = entry.text().strip()
+            text = entry.text().strip() if shiboken6.isValid(entry) else ""
             if text and text != self.tree.set(item, "title"):
-                self.remember([self.row_state(item)])
+                if not naming:  # al nombrarlo, el paso de set_kind ya vuelve a «Separador» con Ctrl+Z
+                    self.remember([self.row_state(item)])
                 self.tree.set(item, "title", text)
                 self.update_reviewed()
-            close()
+            elif not text:
+                unnamed()
+            close(focus_tree=focus_tree)
             self.update_preview()
 
-        def close():
-            state["open"] = False
-            entry.deleteLater()
-            self.editor_save = None
-            self.tree.setFocus()
+        def on_outside(event):
+            if not state["open"]:
+                return False
+            kind = event.type()
+            if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.NonClientAreaMouseButtonPress):
+                if not shiboken6.isValid(entry):
+                    close(focus_tree=False)
+                    return False
+                if QApplication.activePopupWidget() is not None:  # menú contextual del propio QLineEdit
+                    return False
+                pos = event.globalPosition().toPoint() if hasattr(event, "globalPosition") else QCursor.pos()
+                top_left = entry.mapToGlobal(entry.rect().topLeft())
+                if not QRect(top_left, entry.size()).contains(pos):
+                    save(focus_tree=False)
+            elif kind == QEvent.Type.WindowDeactivate and QApplication.activePopupWidget() is None:
+                save(focus_tree=False)
+            return False
 
+        def on_entry(event):
+            if not state["open"]:
+                return False
+            kind = event.type()
+            if kind == QEvent.Type.KeyPress:
+                if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                    save(focus_tree=True)
+                    return True
+                if event.key() == Qt.Key.Key_Escape:
+                    cancel()
+                    return True
+            elif kind == QEvent.Type.FocusOut and event.reason() != Qt.FocusReason.PopupFocusReason:
+                save(focus_tree=False)
+            return False
+
+        outside_watch = qtk._Filter(self.root, on_outside)
+        if app_inst is not None:
+            app_inst.installEventFilter(outside_watch)
+        qtk.watch(entry, on_entry)
         self.editor_save = save
-        entry.editingFinished.connect(save)  # Intro o perder el foco
-        QShortcut(QKeySequence("Escape"), entry, close, context=Qt.ShortcutContext.WidgetShortcut)
+        entry.returnPressed.connect(lambda: save(focus_tree=True))
+        entry.editingFinished.connect(lambda: save(focus_tree=False))
         self.title_entry = entry
 
     def on_scroll(self):

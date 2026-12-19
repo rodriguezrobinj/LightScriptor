@@ -42,6 +42,8 @@ class WebMixin:
                                                       and section == self.current and self.web_section == self.current
                                                       and self.take_web(d)))
                 self.poll_web()
+            elif not ok and self.undo_separator_color(redo):
+                return
             elif not ok and self.book_wide():  # lo de otro capítulo: se pasa a él y se sigue en la hoja
                 self.flush_web(lambda: (self.web_done(), self.book_step(redo)))
             elif not ok and (doc.isRedoAvailable() if redo else doc.isUndoAvailable()):
@@ -223,6 +225,10 @@ class WebMixin:
         css = faithful.HORIZONTAL_CSS if self.app.book.vertical and self.app.horizontal_var.get() else ""
         if self.app.box_style_var.get() == "Pantalla de juego":
             css += websheet.GAME_BOX_CSS
+        if sep_color := convert.separator_color_value(self.app.separator_color_var.get()):
+            css += (convert.separator_color_css(sep_color)
+                    + f"#lnc-sheet p.brk, #lnc-sheet p.brk *, #lnc-sheet p.lnc-break, #lnc-sheet p.lnc-break * {{ color: {sep_color}; }}\n"
+                    + f"#lnc-sheet hr.brk, #lnc-sheet hr.separador {{ border-top-color: {sep_color}; border-color: {sep_color}; }}\n")
         text = websheet.page(lines, objects, head, body, path, css)
         self.note_scripts(files.get(path))  # el archivo original del capítulo: su head ya va sin <script>
         self.web_gen = getattr(self, "web_gen", 0) + 1
@@ -546,6 +552,7 @@ class WebMixin:
                 lambda: self.sheet.set_ruby(self.sheet.textCursor().selectionStart(), "")))
         self.table_menu(menu, QTextCursor(block), selected)
         self.frame_menu(menu, QTextCursor(block), selected)
+        self.separator_menu(menu, block, on_web=True)
         if info.get("edited") or self.sheet.can_restore(block, self.loaded()):
             menu.addAction("Volver al original", lambda: self.on_sheet(self.restore_current))
         if word and word.isalpha() and word.lower() not in {w.lower() for w in self.unknown - self.ignored_words} and self.app.spanish():

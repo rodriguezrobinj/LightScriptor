@@ -1,8 +1,9 @@
 """Pruebas del analizador de separadores y párrafos del editor (Diseño → Separadores → Analizar…)."""
 
+import sys
 import zipfile
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QPoint, QTimer
 from PySide6.QtGui import QTextCursor
 
 from lnc.editor import editor
@@ -412,3 +413,274 @@ def test_separator_dialog_lists_drawn_ornaments_as_fixed_separators():
     assert seen["label"] == "Adorno dibujado 1" and seen["count"] == "2", seen
     assert not seen["para"] and seen["decision"] == "separator" and not seen["ok"], seen
     assert "no editables" not in seen["summary"] and "2 adornos dibujados" in seen["summary"], seen
+
+
+def test_manual_separator_as_subtitle_in_editor_window_and_epub():
+    """Un separador no se detecta solo como subtítulo, pero el usuario puede marcarlo manualmente como subtítulo
+    desde el editor o desde la lista principal; entra en el índice (nav, ncx, Contenido y Títulos) y en el capítulo
+    sigue funcionando y pintándose como separador."""
+    from lnc.ventana import rows as row_plan
+    from lnc.ventana.rows import SEP, SEP_SUB
+
+    B = convert.Block
+    blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Escena inicial."),
+        B("break", 1, "* * *"),
+        B("p", 1, "Escena segunda."),
+    ]
+    _, window, ed = editor_on(blocks, [0])
+    try:
+        # 1. Por defecto NO se detecta como subtítulo: en la ventana principal es Separador
+        assert window.tree.set("2", "inc") == SEP
+        assert not window.book.blocks[2].title
+
+        # 2. En el editor, marcar el separador existente como subtítulo e insertar uno nuevo como subtítulo
+        doc = ed.sheet.document()
+        sep_block = doc.findBlockByNumber(2)
+        assert editor.is_separator_block(sep_block)
+        assert ed.sheet.set_separator_subtitle("El encuentro", sep_block)
+        assert ed.sheet.separator_subtitle(sep_block) == "El encuentro"
+        assert editor.is_separator_block(sep_block)
+
+        last_block = doc.findBlockByNumber(3)
+        ed.sheet.setTextCursor(QTextCursor(last_block))
+        ed.sheet.insert_break(subtitle="Cierre de escena")
+
+        # La hoja pinta la § del margen sin fallar (un error en paintEvent no corta el test solo)
+        errors, hook = [], sys.excepthook
+        sys.excepthook = lambda *exc: errors.append(repr(exc[1]))
+        try:
+            ed.sheet.viewport().grab()
+        finally:
+            sys.excepthook = hook
+        assert errors == [], errors
+        # El nombre sale al pasar por la § del margen, no sobre el texto
+        y = ed.sheet.cursorRect(QTextCursor(sep_block)).center().y()
+        assert ed.sheet.subtitle_at(QPoint(10, y)) == "El encuentro"
+        assert ed.sheet.subtitle_at(QPoint(ed.sheet.viewport().width() // 2, y)) == ""
+
+        dumped = ed.sheet.content()
+        assert '<separador subtitulo="El encuentro">[Separador 2]' in dumped, dumped
+        assert '<separador subtitulo="Cierre de escena">* * *' in dumped, dumped
+
+        # Código HTML hace ida y vuelta conservando data-subtitulo
+        code = editor.to_code(dumped)
+        assert 'data-subtitulo="El encuentro"' in code and 'data-subtitulo="Cierre de escena"' in code, code
+        assert editor.from_code(code) == dumped, editor.from_code(code)
+
+        # Navegación → Títulos incluye ambos separadores marcados manualmente
+        ed.refresh_marks()
+        titles_nav = [label for _, label in ed.nav_entries["Títulos"]]
+        assert any("El encuentro" in t for t in titles_nav), titles_nav
+        assert any("Cierre de escena" in t for t in titles_nav), titles_nav
+
+        # Aceptar sincroniza la lista de la ventana principal distinguiendo «Sep. + Subtítulo» de «Separador»
+        ed.save()
+        assert window.tree.set("2", "inc") == SEP_SUB and window.tree.set("2", "title") == "El encuentro"
+        assert window.tree.set("4", "inc") == SEP_SUB and window.tree.set("4", "title") == "Cierre de escena"
+
+        # 3. Exportar EPUB: salen en nav.xhtml, toc.ncx y contents.xhtml, y en el capítulo siguen siendo separadores
+        chapters, removed, breaks = row_plan.plan(window.book, window.rows())
+        out = TMP / "separador_subtitulo.epub"
+        convert.write_epub(window.book, chapters, out, removed=removed, breaks=breaks, contents=True, separator="❖")
+        sec = epub_file(out, "OEBPS/sec001.xhtml")
+        nav = epub_file(out, "OEBPS/nav.xhtml")
+        ncx = epub_file(out, "OEBPS/toc.ncx")
+        toc = epub_file(out, "OEBPS/contents.xhtml")
+        assert sec.count('class="brk"') == 2 and sec.count("❖") == 2, sec
+        assert 'id="t2"' in sec and 'id="t4"' in sec, sec
+        assert "El encuentro" in nav and "Cierre de escena" in nav, nav
+        assert "El encuentro" in ncx and "Cierre de escena" in ncx, ncx
+        assert "El encuentro" in toc and "Cierre de escena" in toc, toc
+        assert "El encuentro" not in sec  # en el cuerpo del capítulo solo se ve el separador, no un <h2>
+
+        # 4. Desde la ventana principal, alternar un separador entre «Sep. + Subtítulo» y «Separador»
+        assert window.cycle("2") == {SEP: SEP_SUB, SEP_SUB: SEP}
+        window.set_kind("2", SEP)
+        assert window.tree.set("2", "inc") == SEP
+        chapters2, removed2, breaks2 = row_plan.plan(window.book, window.rows())
+        assert window.book.blocks[2].title == ""
+        out2 = TMP / "separador_subtitulo_quitado.epub"
+        convert.write_epub(window.book, chapters2, out2, removed=removed2, breaks=breaks2, contents=True, separator="❖")
+        nav2 = epub_file(out2, "OEBPS/nav.xhtml")
+        assert "El encuentro" not in nav2 and "Cierre de escena" in nav2, nav2
+
+        # 5. En un EPUB fiel de entrada (write_faithful), un separador marcado como subtítulo también entra al índice
+        faithful_book = convert.analyze(out2)
+        brk_idx = next(k for k, b in enumerate(faithful_book.blocks) if b.kind == "break")
+        faithful_book.blocks[brk_idx].title = "Subtítulo fiel"
+        out3 = TMP / "separador_subtitulo_fiel.epub"
+        convert.write_epub(faithful_book, faithful_chapters(faithful_book), out3, contents=True, separator="❖")
+        sec3 = epub_file(out3, "OEBPS/sec001.xhtml")
+        nav3 = epub_file(out3, "OEBPS/nav.xhtml")
+        ncx3 = epub_file(out3, "OEBPS/toc.ncx")
+        assert "❖" in sec3 and "Subtítulo fiel" not in sec3, sec3
+        assert "Subtítulo fiel" in nav3 and "Subtítulo fiel" in ncx3, (nav3, ncx3)
+    finally:
+        if not ed.closed:
+            ed.win.done(0)
+        window.close()
+
+
+def test_separator_color_in_epub_svg_line_and_faithful():
+    """El color de separadores tiñe símbolos, iconos SVG (sin depender de currentColor en MuPDF), líneas y EPUB fiel."""
+    B = convert.Block
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path fill="currentColor" d="M0 0 L20 20 Z"/></svg>'
+    book = convert.Book("Novela", "Autor", b"", [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Antes."),
+        B("break", 1, "* * *"),
+        B("p", 1, "Después."),
+    ], [0])
+    chapters = [(0, "Capítulo 1")]
+
+    # Validación y normalización de color
+    assert convert.separator_color_value("#8B2635") == "#8b2635"
+    assert convert.separator_color_value("rojo") == ""
+    assert convert.separator_color_value("#123") == ""
+
+    # Sin color (automático): sin reglas extra y el SVG conserva currentColor
+    auto_out = TMP / "sep_color_auto.epub"
+    convert.write_epub(book, chapters, auto_out, separator="Icono propio", separator_icon=svg, separator_color="")
+    assert "p.brk { color:" not in epub_file(auto_out, "OEBPS/style.css")
+    assert 'fill="currentColor"' in epub_file(auto_out, "OEBPS/sec001.xhtml")
+
+    # Con color en símbolo, línea e icono SVG propio
+    sym_out = TMP / "sep_color_sym.epub"
+    convert.write_epub(book, chapters, sym_out, separator="❖", separator_color="#8B2635")
+    css = epub_file(sym_out, "OEBPS/style.css")
+    assert "p.brk { color: #8b2635; }" in css and "hr.brk { border-top-color: #8b2635; }" in css, css
+
+    line_out = TMP / "sep_color_line.epub"
+    convert.write_epub(book, chapters, line_out, separator="Línea", separator_color="#1a3e8c")
+    assert '<hr class="brk"/>' in epub_file(line_out, "OEBPS/sec001.xhtml")
+    assert "hr.brk { border-top-color: #1a3e8c; }" in epub_file(line_out, "OEBPS/style.css")
+
+    icon_out = TMP / "sep_color_icon.epub"
+    convert.write_epub(book, chapters, icon_out, separator="Icono propio", separator_icon=svg, separator_color="#8b2635")
+    icon_sec = epub_file(icon_out, "OEBPS/sec001.xhtml")
+    assert 'fill="#8b2635"' in icon_sec and 'fill="currentColor"' not in icon_sec, icon_sec
+
+    # EPUB de entrada (faithful): sin color queda idéntico; con color tiñe tanto el original como rebreak/línea/icono
+    base_epub = TMP / "sep_color_base.epub"
+    convert.write_epub(book, chapters, base_epub, separator="* * *")
+    fbook = convert.analyze(base_epub)
+    fchaps = faithful_chapters(fbook)
+
+    f_same = TMP / "sep_color_faithful_same.epub"
+    convert.write_epub(fbook, fchaps, f_same, style=convert.ORIGINAL, separator=convert.ORIGINAL, separator_color="")
+    with zipfile.ZipFile(base_epub) as z0, zipfile.ZipFile(f_same) as z1:
+        assert z0.read("OEBPS/sec001.xhtml") == z1.read("OEBPS/sec001.xhtml")
+
+    f_orig = TMP / "sep_color_faithful_orig.epub"
+    convert.write_epub(fbook, fchaps, f_orig, style=convert.ORIGINAL, separator=convert.ORIGINAL, separator_color="#2e5e2e")
+    assert "color: #2e5e2e" in epub_file(f_orig, "OEBPS/sec001.xhtml")
+
+    f_line = TMP / "sep_color_faithful_line.epub"
+    convert.write_epub(fbook, fchaps, f_line, style=convert.ORIGINAL, separator="Línea", separator_color="#2e5e2e")
+    assert "border-top: 1px solid #2e5e2e" in epub_file(f_line, "OEBPS/sec001.xhtml")
+
+    f_icon = TMP / "sep_color_faithful_icon.epub"
+    convert.write_epub(fbook, fchaps, f_icon, style=convert.ORIGINAL, separator="Icono propio", separator_icon=svg,
+                       separator_color="#2e5e2e")
+    f_icon_sec = epub_file(f_icon, "OEBPS/sec001.xhtml")
+    assert 'fill="#2e5e2e"' in f_icon_sec and "color: #2e5e2e" in f_icon_sec, f_icon_sec
+
+
+def test_separator_color_in_editor_design_and_options():
+    """Opciones → Aspecto y Editor → Diseño → Separadores cambian, persisten y muestran el color de separadores."""
+    import json
+    import pymupdf
+    from lnc.ventana import app, versions
+    B = convert.Block
+    book = convert.Book("Novela", "Autor", b"", [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Antes."),
+        B("break", 1, "* * *"),
+        B("p", 1, "Después."),
+    ], [0])
+    root, window = visible_window()
+    pdf_path = TMP / "sep_color_ui.pdf"
+    doc = pymupdf.open()
+    doc.new_page()
+    doc.save(pdf_path)
+    doc.close()
+    window.pdf = pdf_path
+    window.show_book(book)
+    ed = None
+    try:
+        # 1. Opciones → Aspecto: elegir color, cancelar revierte, aceptar guarda en la revisión
+        dlg = window.open_options("Aspecto")
+        root.update()
+        assert "separator_color" in dlg.parts["widgets"]
+        dlg.put("separator_color", "#8b0000")
+        assert window.separator_color_var.get() == "#8b0000"
+        dlg.parts["cancel"]()
+        assert window.separator_color_var.get() == ""
+
+        dlg = window.open_options("Aspecto")
+        root.update()
+        dlg.put("separator_color", "#1a3e8c")
+        dlg.parts["accept"]()
+        assert window.separator_color_var.get() == "#1a3e8c"
+        saved_rev = json.loads(app._review_path(window.pdf).read_text(encoding="utf-8"))
+        assert saved_rev["separator_color"] == "#1a3e8c", saved_rev
+
+        # Comparación de versiones muestra el cambio legible
+        diff = versions._data_changes({"separator_color": ""}, {"separator_color": "#1a3e8c"})
+        flat = "".join(t for line in diff for t, _ in line)
+        assert "Color de separadores" in flat and "#1A3E8C" in flat, flat
+
+        # 2. Editor → Diseño → Separadores: arranca sincronizado, cambia la hoja y la vista previa del analizador
+        ed = app.TextEditor(window, "0", *window.section_bounds(0))
+        root.update()
+        assert ed.sheet.separator_color == "#1a3e8c"
+        assert ed.sheet.look.separator_color == "#1a3e8c"
+        assert hasattr(ed, "design_separator_color_btn")
+
+        ed.set_design_separator_color("#8b2635")
+        root.update()
+        assert window.separator_color_var.get() == "#8b2635"
+        assert ed.sheet.separator_color == "#8b2635"
+        assert ed.sheet.look.separator_color == "#8b2635"
+        assert ed.undo_btn.isEnabled()
+        assert "Cambios (1)" in ed.changes_btn.text(), ed.changes_btn.text()
+        assert any("Color de separadores: #8B2635" in t for _, t in ed.nav_entries["Cambios"]), ed.nav_entries["Cambios"]
+        ed.show_all_changes()
+        root.update()
+        assert ed.changes_window is not None
+        from PySide6.QtWidgets import QTextBrowser
+        browser = ed.changes_window.findChild(QTextBrowser)
+        assert browser is not None and "Diseño del libro" in browser.toPlainText() and "#8B2635" in browser.toPlainText()
+        ed.changes_window.close()
+
+        # Ctrl+Z / Ctrl+Y deshacen y rehacen el color de separadores
+        ed.do("undo")
+        root.update()
+        assert window.separator_color_var.get() == "#1a3e8c" and ed.sheet.separator_color == "#1a3e8c"
+        assert ed.redo_btn.isEnabled()
+        assert ed.changes_btn.text() == "Cambios"
+        ed.do("redo")
+        root.update()
+        assert window.separator_color_var.get() == "#8b2635" and ed.sheet.separator_color == "#8b2635"
+
+        occ = separators.Occurrence((0, 4), "Capítulo 1", 2, 2, 1, True, "* * *", "* * *", "* * *", "* * *")
+        prev_html = separators._preview_separator_html(ed, occ)
+        assert "color: #8b2635" in prev_html, prev_html
+
+        # Modo oscuro de EPUB y hoja web no pisa el color de separadores
+        from lnc.editor import webview
+        assert ":not(.brk)" in webview.DARK and ":not(.lnc-sep-color)" in webview.DARK
+        assert ":not(.brk)" in webview.SHEET_DARK and ":not(.lnc-break)" in webview.SHEET_DARK
+
+        # Volver a automático
+        ed.set_design_separator_color(None)
+        root.update()
+        assert window.separator_color_var.get() == ""
+        assert ed.sheet.separator_color == ""
+        assert "color:" not in separators._preview_separator_html(ed, occ)
+    finally:
+        if ed is not None and not ed.closed:
+            ed.win.done(0)
+        window.close()

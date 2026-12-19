@@ -1,6 +1,7 @@
 """Edición y búsqueda en el texto de la hoja."""
 
 import difflib
+import html
 import re
 
 from PySide6.QtCore import QRegularExpression, Qt
@@ -20,6 +21,7 @@ from .document import (
     frame_format,
     insert_lines,
     is_heading_line,
+    is_separator_block,
     list_style,
     objects_of,
     original_of,
@@ -41,6 +43,8 @@ from .formats import (
     LISTS,
     OPENING,
     ORIGINAL,
+    SCENE,
+    SCENE_TITLE,
     SOURCE,
     SPACE,
     _plain_format,
@@ -471,14 +475,42 @@ class EditingMixin:
         cursor.endEditBlock()
         self.setTextCursor(cursor)
 
-    def insert_break(self):
-        """Separador de escena escrito, como párrafo propio tras el del cursor."""
+    def insert_break(self, subtitle=""):
+        """Separador de escena escrito, como párrafo propio tras el del cursor (con subtítulo manual opcional)."""
         cursor = self.textCursor()
         cursor.beginEditBlock()
         cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
-        insert_lines(cursor, [(source_of(cursor.block()), "* * *")], self.pictures, color=self.color)
+        line = f"{convert.break_prefix(subtitle)}* * *" if (subtitle or "").strip() else "* * *"
+        insert_lines(cursor, [(source_of(cursor.block()), line)], self.pictures, color=self.color)
         cursor.endEditBlock()
         self.setTextCursor(cursor)
+        self.viewport().update()
+
+    def separator_subtitle(self, block=None):
+        """Nombre de subtítulo asignado manualmente a un separador, o ''."""
+        block = block if block is not None else self.textCursor().block()
+        return (block.blockFormat().property(SCENE_TITLE) or "") if block.isValid() and is_separator_block(block) else ""
+
+    def set_separator_subtitle(self, title, block=None):
+        """Marca o desmarca un separador como subtítulo manual (sin dejar de ser separador). Un deshacer."""
+        block = block if block is not None else self.textCursor().block()
+        if not block.isValid() or not is_separator_block(block):
+            return False
+        title = (title or "").strip()
+        f = block.blockFormat()
+        if (f.property(SCENE_TITLE) or "") == title:
+            return False
+        cursor = QTextCursor(block)
+        cursor.beginEditBlock()
+        if title:
+            f.setProperty(SCENE_TITLE, title)
+        else:
+            f.clearProperty(SCENE_TITLE)
+        cursor.setBlockFormat(f)
+        cursor.endEditBlock()
+        self.look.rehighlightBlock(block)
+        self.viewport().update()
+        return True
 
     def selected_lines(self):
         """Líneas de section_text de los párrafos elegidos (con sus etiquetas); vacía si no hay selección."""
@@ -650,6 +682,16 @@ class EditingMixin:
                          kind=kind, border=border)
         elif f.property(FRAMED):
             unframe_format(f)
+        sm = convert.BREAK_PREFIX.match(original) if original.startswith("<separador") else None
+        if sm:
+            f.setProperty(SCENE, True)
+            if sm[1]:
+                f.setProperty(SCENE_TITLE, html.unescape(sm[1]).strip())
+            else:
+                f.clearProperty(SCENE_TITLE)
+        else:
+            f.clearProperty(SCENE)
+            f.clearProperty(SCENE_TITLE)
         f.setObjectIndex(-1)
         cursor.setBlockFormat(f)
         self.refit_frames([block])

@@ -587,7 +587,8 @@ def test_frame_dialog_wraps_selection_colors_and_global_palette():
             menu = dlg.parts["color_menu"]("brillo")
             tips = [w.toolTip() for w in menu.findChildren(frames.QToolButton)]
             assert tips[:3] == ["#aa0000 (guardado)", "#112233 (guardado)", "#ffeedd (guardado)"], tips
-            assert "Más colores…" in [a.text() for a in menu.actions()]
+            assert [b.text() for b in menu.findChildren(frames.QToolButton) if b.objectName() == "more_colors"] == [
+                "Más colores…"]
             menu.close()
             dlg.parts["cancel"].click()
 
@@ -740,6 +741,93 @@ def test_frame_dialog_ephemeral_undo_redo_history():
         QTimer.singleShot(40, drive_second)
         ed.frame_dialog()
         assert "err2" not in seen, seen.get("err2")
+    finally:
+        ed.win.done(0)
+        window.close()
+
+
+def test_color_picker_sections_current_and_own_dialog():
+    """El selector común separa Recientes, los del contexto y Básicos, marca el color actual, «Vaciar» borra los
+    recientes y «Más colores…» abre el diálogo propio en español: HEX, RGB y Aceptar devuelven el color."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QToolButton, QWidgetAction
+
+    from lnc.editor.texteditor import color_picker, frames
+
+    B = convert.Block
+    _, window, ed = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto.")], [0])
+    try:
+        window.settings[frames.PALETTE_KEY] = ["#123456"]
+        picked = []
+        menu = QMenu(ed.win)
+        color_picker.fill_menu(menu, ed.win, window, picked.append, reset_label="Sin resaltado", title="Resaltado",
+                               current="#fff59d", groups=[("Tonos suaves", [("#fff59d", "Amarillo"),
+                                                                             ("#b3e5fc", "Celeste")])])
+        box = [a for a in menu.actions() if isinstance(a, QWidgetAction)][0].defaultWidget()
+        heads = [w.text() for w in box.findChildren(QLabel) if w.text() in ("Recientes", "Tonos suaves", "Básicos")]
+        assert heads == ["Recientes", "Tonos suaves", "Básicos"], heads
+        assert box.findChild(QToolButton, "more_colors").text() == "Más colores…"
+        cells = [b for b in box.findChildren(QToolButton) if b.objectName() == "swatch"]
+        assert cells[0].toolTip() == "#123456 (guardado)"
+        assert [c.toolTip() for c in cells if c.isChecked()] == ["Amarillo · #FFF59D"]
+        assert "#FFF59D" in [w.text() for w in box.findChildren(QLabel)]  # pie: el color actual con su código
+        cells[2].click()  # celeste: se aplica y entra primero en Recientes
+        assert picked == ["#b3e5fc"] and frames.saved_palette(window)[:2] == ["#b3e5fc", "#123456"]
+        empty = next(b for b in box.findChildren(QPushButton) if b.text() == "Vaciar")
+        empty.click()
+        assert frames.saved_palette(window) == []
+
+        failed = []
+
+        def drive():
+            dlg = QApplication.activeModalWidget()
+            try:
+                assert isinstance(dlg, color_picker.ColorDialog), dlg
+                assert dlg.windowTitle() == "Borde de la tabla" and dlg.hex.text() == "#FFFFFF"
+                dlg.hex.setText("#aa3300")
+                dlg.hex.textEdited.emit("#aa3300")
+                assert [s.value() for s in dlg.rgb] == [170, 51, 0]
+                dlg.rgb[2].setValue(255)  # RGB mueve HEX y el tono
+                assert dlg.hex.text() == "#AA33FF" and dlg.hue.value() > 260, (dlg.hex.text(), dlg.hue.value())
+                assert (dlg.cancel_btn.text(), dlg.ok_btn.text(), dlg.ok_btn.objectName()) == (
+                    "Cancelar", "Aceptar", "primary")
+            except AssertionError as error:  # sin esto el modal quedaba abierto y la prueba no acababa
+                failed.append(error)
+            if dlg is not None:
+                dlg.accept()
+
+        QTimer.singleShot(200, drive)
+        chosen = color_picker.ask_color(ed.win, window, "Borde de la tabla", None)
+        assert not failed, failed
+        assert chosen == "#aa33ff", chosen
+    finally:
+        ed.win.done(0)
+        window.close()
+
+
+def test_ribbon_color_buttons_always_show_their_color_bar():
+    """«Color» y «Resaltado» llevan siempre la raya de color bajo el texto: el de lo elegido o, si no tiene, el
+    último usado (amarillo y rojo al empezar), como en la propuesta A."""
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtWidgets import QFrame
+
+    B = convert.Block
+    _, window, ed = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto de prueba.")], [0])
+    try:
+        def bar_css(button):
+            bars = [f for f in button.findChildren(QFrame) if f.parent() is button]
+            assert len(bars) == 1 and not bars[0].isHidden(), bars
+            return bars[0].styleSheet()
+
+        assert "#fff59d" in bar_css(ed.highlight_btn) and "#c00000" in bar_css(ed.color_btn)
+        cur = QTextCursor(ed.sheet.document().findBlockByNumber(1))
+        cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+        ed.sheet.setTextCursor(cur)
+        ed.sheet.set_highlight("#b3e5fc")
+        inside = QTextCursor(ed.sheet.document().findBlockByNumber(1))
+        inside.setPosition(inside.position() + 4)
+        ed.sheet.setTextCursor(inside)  # el cursor dentro del resaltado: la raya lo sigue
+        assert "#b3e5fc" in bar_css(ed.highlight_btn)
     finally:
         ed.win.done(0)
         window.close()

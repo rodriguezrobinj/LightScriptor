@@ -87,7 +87,7 @@ def object_image(doc, n):
     if picture is None and not str(n).isdigit() and IMAGES:  # imagen nueva de otra sesión: en su archivo
         picture = QImage(str(Path(IMAGES) / str(n)))
     if isinstance(picture, str) and picture:  # separador escrito: su texto, como en la hoja
-        picture = _symbol(picture, getattr(sheet, "color", "#888888"))
+        picture = _symbol(picture, getattr(sheet, "separator_color", "") or getattr(sheet, "color", "#888888"))
     if not isinstance(picture, QImage) or picture.isNull():
         return None
     doc.addResource(QTextDocument.ResourceType.ImageResource, url, picture)
