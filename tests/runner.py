@@ -69,6 +69,7 @@ AREAS = [
     ("lnc/motor/grammar", "test_quality_and_typography,test_external_tools,test_editor_review_tools"),
     ("lnc/motor/upscale", "test_external_tools"),
     ("lnc/motor/online_metadata", "test_window_series"),
+    ("lnc/motor/quality", "test_quality_and_typography,test_window_search_and_commands,test_external_tools,test_translation,test_window_options,test_architecture"),
     ("lnc/motor/", MOTOR),
     ("lnc/editor/websheet/", "test_web_*"),
     ("lnc/editor/webview", "test_web_*"),
