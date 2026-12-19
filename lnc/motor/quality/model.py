@@ -80,6 +80,17 @@ KINDS = [
     ("confidence", "Capítulo con cortes de párrafo dudosos", "Revisar", "core", "high"),
     ("twice", "Línea del PDF en dos párrafos", "Revisar", "core", "high"),
     ("unknown-word", "Palabra desconocida", "Menor", "language", "high"),
+    ("hyphen-break", "Palabra partida por guion", "Menor", "core", "high"),
+    ("glued", "Palabras pegadas", "Menor", "core", "high"),
+    ("split-word", "Palabra partida por un espacio", "Menor", "core", "high"),
+    ("ocr", "Letra confundida al escanear", "Menor", "core", "high"),
+    ("invisible", "Carácter invisible", "Menor", "core", "high"),
+    ("homoglyph", "Letra de otro alfabeto", "Revisar", "core", "high"),
+    ("draft", "Nota de trabajo olvidada", "Revisar", "core", "high"),
+    ("orphan-note", "Llamada a nota sin nota", "Revisar", "core", "medium"),
+    ("duplicate-far", "Párrafo repetido en otro capítulo", "Revisar", "core", "high"),
+    ("scene-break", "Separador de escena sobrante", "Menor", "core", "high"),
+    ("scene-text", "Separador escrito como texto", "Menor", "core", "high"),
 ] + [(kind, title, "Menor", "language", "high") for kind, title, _, _, _ in TYPOS]
 
 # Compatibilidad con Opciones y App.quality_kinds(), que desempaquetan 3-tuplas (kind, título, gravedad)

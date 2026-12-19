@@ -7,9 +7,18 @@ from lnc.motor.convert.language import CJK, _honorific_forms, _honorific_key
 from lnc.motor.convert.markup import ICON, TAGS, _letters, _line, _plain, _unhtml, _words_around, shown_text
 from lnc.util import registro
 
+from .coherence import (
+    _draft_scan,
+    check_draft,
+    check_duplicate_far,
+    check_orphan_notes,
+    check_scene_breaks,
+    check_scene_text,
+)
 from .links import broken_links
 from .model import KIND_LAYER
 from .names import _name_variants, check_glossary, check_honorific
+from .ocr import _ocr_spanish_scan, _ocr_unicode_scan, check_ocr
 from .spelling import _spell_tokens, check_spelling
 from .structure import (
     build_context,
@@ -36,10 +45,13 @@ from .structure import (
     check_unpaired,
     filter_unpaired_style,
 )
-from .typos import MOJIBAKE, _echo, _facts, _typos, _unpaired
+from .typos import MOJIBAKE, _echo, _englishy, _facts, _typos, _unpaired
 
 
-REPORT_MEMOS = (_unhtml, _letters, _honorific_key, _honorific_forms, _facts, _typos, _unpaired, _echo, _spell_tokens)
+REPORT_MEMOS = (
+    _unhtml, _letters, _honorific_key, _honorific_forms, _facts, _typos, _unpaired, _echo,
+    _englishy, _spell_tokens, _ocr_unicode_scan, _ocr_spanish_scan, _draft_scan,
+)
 
 
 def report_memos():
@@ -74,6 +86,10 @@ def _issue_span(issue, blocks):
         m = re.search(rf"(?<![\w-]){re.escape(issue.text)}(?![\w-])", shown)
         if m:
             return m.span()
+    if issue.kind in ("draft", "orphan-note") and issue.text:
+        pos = shown.find(issue.text)
+        if pos >= 0:
+            return pos, pos + len(issue.text)
     if b.kind != "p" or text != _plain(b).strip():  # con notas, las posiciones de _plain no valen aquí
         return (lead, lead + len(text)) if text else None
     if issue.kind == "capital":
@@ -154,6 +170,10 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
             if core:
                 report.extend(check_capital(ctx, k, b, text, capital, link))
                 report.extend(check_end(ctx, k, b, text, nxt, letter_end, link))
+                report.extend(check_ocr(ctx, k, b, text, line=line, link=link, broken=broken,
+                                        english=english, japanese=japanese))
+                report.extend(check_draft(ctx, k, b, text))
+                report.extend(check_scene_text(ctx, k, b, text))
             ctx.prev_text = text
 
     if core:
@@ -170,6 +190,9 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
             report.extend(check_short_chapter(ctx, k, nxt, title))
             report.extend(check_chapter_confidence(ctx, k, nxt, title, whole))
         report.extend(check_chapter_gaps(ctx, titles, chapters))
+        report.extend(check_duplicate_far(ctx))
+        report.extend(check_orphan_notes(ctx))
+        report.extend(check_scene_breaks(ctx))
     if language and ctx.spanish:
         report += _name_variants(blocks)
     if core:

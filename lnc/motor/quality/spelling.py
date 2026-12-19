@@ -11,7 +11,7 @@ from lnc.motor.convert.memo import _memo
 
 from .lexicon import LOANWORDS, _accents, _has_accent, _morph_only, known, words
 from .model import Issue, _around, _cut
-from .typos import ACCENTS, ENGLISH, SPELLING, _beside_icons, _facts
+from .typos import ACCENTS, ENGLISH, SPELLING, _beside_icons, _englishy, _facts
 
 
 ALPHABET = "abcdefghijklmnñopqrstuvwxyzáéíóúü"
@@ -249,11 +249,7 @@ def check_spelling(ctx, k, b, text, link=None, broken=None, english=None, japane
         english = (_english and not ctx.in_english) if english is None else english
     if japanese is None:
         japanese = bool(CJK.search(text))
-    if link or broken or english or japanese:
-        return []
-    # Párrafo en inglés que _facts no marca (pocas palabras de ENGLISH): «the manager», «a proven master»
-    tokens = re.findall(r"[^\W\d_]+(?:'[a-z]+)?", text.lower())
-    if sum(t in ENGLISH for t in tokens) >= max(3, 0.15 * len(tokens)):
+    if link or broken or english or japanese or _englishy(text):
         return []
     line = _line(b, k) if line is None else line
     found = []

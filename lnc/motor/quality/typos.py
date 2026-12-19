@@ -16,12 +16,22 @@ from lnc.motor.convert.typography import (
     _typography,
 )
 
+from .lexicon import known as _known_word, words as _lexicon_words
+
 
 MOJIBAKE = re.compile(r"Ã[\x80-\xbf]|Â[\xa0-\xbf]|â€")  # UTF-8 leído como Windows-1252: "canciÃ³n"
 ENGLISH = set("the and you is are was were of to that it its this what with for on in at be have has had "
               "not but my your his her he she they we i i'm don't it's can will would there their about "
               "from as an".split())  # palabras vacías: en un texto inglés son una de cada tres o más
 SPANISH = set("el la los las de que y en un una es por con se lo su para al del me te le mi tu".split())
+_ENGLISHY_TOKEN = re.compile(r"[^\W\d_]+(?:'[a-z]+)?")
+
+
+@_memo
+def _englishy(text):
+    """True si el párrafo parece escrito en inglés (≥ max(3, 15 %) de palabras de ENGLISH), aunque _facts no lo marque."""
+    tokens = _ENGLISHY_TOKEN.findall(text.lower())
+    return sum(t in ENGLISH for t in tokens) >= max(3, 0.15 * len(tokens))
 
 
 # Una oración que acaba en ? o !, desde el corte anterior. Los puntos suspensivos, la raya y el cierre de
@@ -29,7 +39,79 @@ SPANISH = set("el la los las de que y en un una es por con se lo su para al del 
 # Nageki 1), «¿Desde cuándo el concepto de «hacer trampa» se aplica?» (Maryoku)
 SENTENCE = re.compile(r"((?:\.{2,}+|[^.!?])*?)([?!]+)")  # posesivo: «Pensé....» largo no se cuelga
 LEAD = re.compile(r"(?:\s|[«»“”\"'(—–-]|</?(?:i|b|sup)>|<small class=\"sc\">|</small>)*")  # lo que va antes de la primera palabra
-DOUBLED = re.compile(r"\b(de|la|el|que|en|y|los|las|un|una|por|con|se|lo) \1\b", re.I)
+DOUBLED = re.compile(r"(?<![\w-])([^\W\d_]+) (\1)(?![\w-])", re.I)
+# Las 14 palabras funcionales originales: siempre errata al duplicarse, incluso dentro de ¡…! o ¿…?
+_DOUBLED_ALWAYS = frozenset("de la el que en y los las un una por con se lo".split())
+# Interjecciones, risas, onomatopeyas y refuerzos coloquiales repetidos a propósito
+DOUBLED_SKIP = frozenset(
+    "ja je ji jo ju ha he hi ho hu eh ah oh uh ay ey uy bah bla toc tic tac pum bang muy más ya no sí".split()
+)
+_DOUBLED_LAUGH = re.compile(r"^[aeiouáéíóú]?(?:j[aeioáéíó]|h[aeioáéíó]|k[iuíú]|f[uú]|m[uú]){2,}h?$")
+_DOUBLED_MARK = re.compile(r"(<[^>]+>|\[Nota: |&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z]+);)")
+_DOUBLED_TURN_OPEN = frozenset(".!?…—―–─«“\"'¡¿:")
+
+
+def _enclosed_spans(text):
+    """Rangos (inicio, fin) encerrados entre ¡…! o ¿…? cerrados en text."""
+    spans = []
+    for opener, closer in (("¡", "!"), ("¿", "?")):
+        stack = []
+        for i, c in enumerate(text):
+            if c == opener:
+                stack.append(i)
+            elif c == closer and stack:
+                spans.append((stack.pop(), i))
+    return spans
+
+
+def _doubled(line):
+    """Quita la segunda aparición de una palabra repetida seguida separada solo por un espacio.
+    Las 14 funcionales originales siguen igual (salvo cantos «la la laaa»); el resto exige minúsculas,
+    posición interior (no inicio de frase/intervención), palabra conocida de ≥ 4 letras y menos de 3 repeticiones."""
+    if not DOUBLED.search(line):
+        return line
+    masked = _DOUBLED_MARK.sub(lambda m: " " * len(m[0]), line)
+    enclosed = _enclosed_spans(masked)
+    lex = _lexicon_words()
+    parts = _DOUBLED_MARK.split(line)
+    out = []
+    offset = 0
+    for n, part in enumerate(parts):
+        if n % 2:
+            out.append(part)
+        else:
+            def repl(m, base=offset):
+                w1, w2 = m[1], m[2]
+                if w1[0].isupper() and w2[0].isupper():
+                    return m[0]
+                low = w1.lower()
+                a, b = base + m.start(), base + m.end()
+                if low == "la" and (re.match(r" la+(?![\w-])", masked[b:], re.I)
+                                    or re.search(r"(?<![\w-])la+ $", masked[:a], re.I)):
+                    return m[0]
+                if low in _DOUBLED_ALWAYS:
+                    return w1
+                if not (w1.islower() and w2.islower()):
+                    return m[0]
+                if len(low) < 4 or low in DOUBLED_SKIP or _DOUBLED_LAUGH.fullmatch(low):
+                    return m[0]
+                before = masked[:a].rstrip()
+                if not before or before[-1] in _DOUBLED_TURN_OPEN:
+                    return m[0]
+                if any(s <= a and b <= e for s, e in enclosed):
+                    return m[0]
+                # Si se repite 3 o más veces seguidas («palabra palabra palabra») es énfasis u onomatopeya
+                esc = re.escape(low)
+                if (re.match(rf" {esc}(?![\w-])", masked[b:], re.I)
+                        or re.search(rf"(?<![\w-]){esc} $", masked[:a], re.I)):
+                    return m[0]
+                if not (low in lex or _known_word(low, lex)):
+                    return m[0]
+                return w1
+
+            out.append(DOUBLED.sub(repl, part))
+        offset += len(part)
+    return "".join(out)
 
 
 # Tratamientos en inglés delante de un nombre («Mr. Smith»): en español van traducidos
@@ -285,7 +367,7 @@ def _dialog_quotes(line):
 TYPOS = (  # (tipo, título, arreglo de la línea, por qué, solución): erratas típicas de las traducciones fan
     ("opening", "Falta el signo de apertura", _opening_marks,
      "En español las preguntas y exclamaciones llevan signo de apertura (¿ ¡) además del de cierre.", "Corregirlo."),
-    ("doubled", "Palabra repetida", lambda s: DOUBLED.sub(r"\1", s),
+    ("doubled", "Palabra repetida", _doubled,
      "La misma palabra dos veces seguidas suele ser un error al escribir.", "Corregirlo."),
     ("aver", "«Haber si» en vez de «a ver si»",
      lambda s: re.sub(r"(^|[¿¡—«“\"(.…]\s*)([Hh])aber si\b",

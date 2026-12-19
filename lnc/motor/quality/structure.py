@@ -3,6 +3,7 @@
 import collections
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field, replace
 
 from lnc.motor.convert.language import CJK, counted
@@ -112,6 +113,9 @@ class ReportContext:
     named: dict
     names: re.Pattern | None
     spelling_hits: dict = field(default_factory=dict)
+    extra_known: frozenset = frozenset()
+    ocr_proper: frozenset | None = None
+    duplicate_blocks: set = field(default_factory=set)
     prev_text: str | None = None
     unpaired_signs: dict = field(default_factory=dict)
 
@@ -120,6 +124,13 @@ def build_context(book, glossary, lang, active_layers, known=()):
     """Prepara las tablas compartidas (frecuencias, líneas del PDF, honoríficos, glosario y ortografía)."""
     blocks = book.blocks
     spanish, in_english = lang.lower().startswith("es"), lang.lower().startswith("en")
+    extra_known = set()
+    for entry in (*glossary, *known):
+        item = unicodedata.normalize("NFC", str(entry)).strip().lower()
+        if item:
+            extra_known.add(item)
+            for token in re.findall(r"[^\W\d_]+", item):
+                extra_known.add(token)
     if "core" in active_layers:
         # Los recuadros («HP: 10/10») se repiten por la historia: no son encabezados del PDF
         lines = collections.Counter(_plain(b).strip() for b in blocks if b.kind == "p" and b.align != "frame")
@@ -140,7 +151,7 @@ def build_context(book, glossary, lang, active_layers, known=()):
     else:
         honorifics, honorific, named, names, spelling_hits = {}, None, {}, None, {}
     return ReportContext(book, blocks, lines, owner, heads, spanish, in_english, honorifics, honorific, named, names,
-                         spelling_hits)
+                         spelling_hits, frozenset(extra_known))
 
 
 def _drop(k):
@@ -269,6 +280,7 @@ def check_repeated_or_number(ctx, k, b, text, number):
                       "pie de página del PDF.", "Quitarla (con «Arreglar todos» se quitan todas).",
                       text, "", _drop(k), text)]
     if text == ctx.prev_text and len(text) >= 20:
+        ctx.duplicate_blocks.add(k)
         return [Issue("duplicate", k, b.page, "Revisar", "Párrafo duplicado",
                       "Es igual que el párrafo anterior: el PDF lo repetía o se pegó dos veces.",
                       "Quitar la copia.", _cut(text), "", _drop(k), text)]

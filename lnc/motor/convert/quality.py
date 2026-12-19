@@ -1,5 +1,14 @@
 """Reexportación del informe de calidad desde lnc.motor.quality para compatibilidad."""
 
+from lnc.motor.quality.coherence import (
+    SCENE_TEXT,
+    _draft_scan,
+    check_draft,
+    check_duplicate_far,
+    check_orphan_notes,
+    check_scene_breaks,
+    check_scene_text,
+)
 from lnc.motor.quality.engine import REPORT_MEMOS, _issue_span, quality_report, report_memos, seed_report_memos
 from lnc.motor.quality.lexicon import LOANWORDS, known, words
 from lnc.motor.quality.links import _APP_ANCHOR, _HREF, _ID, _origin_ids, _values, broken_links
@@ -17,6 +26,14 @@ from lnc.motor.quality.model import (
     quality_score,
 )
 from lnc.motor.quality.names import MID_NAME, _name_variants, _one_apart
+from lnc.motor.quality.ocr import (
+    GLUED_FUNC,
+    HOMOGLYPHS,
+    INVISIBLE,
+    _ocr_spanish_scan,
+    _ocr_unicode_scan,
+    check_ocr,
+)
 from lnc.motor.quality.spelling import _spell_tokens, check_spelling, suggestions
 from lnc.motor.quality.structure import (
     DIALOGUE_INSIDE,
@@ -39,6 +56,9 @@ __all__ = [
     "DOUBT_PROBLEM",
     "DOUBT_SHARE",
     "DOUBT_SOLUTION",
+    "GLUED_FUNC",
+    "HOMOGLYPHS",
+    "INVISIBLE",
     "Issue",
     "KINDS",
     "KIND_LAYER",
@@ -47,6 +67,7 @@ __all__ = [
     "MID_NAME",
     "QUALITY_KINDS",
     "REPORT_MEMOS",
+    "SCENE_TEXT",
     "SCORE_WEIGHTS",
     "_APP_ANCHOR",
     "_HREF",
@@ -54,9 +75,12 @@ __all__ = [
     "_around",
     "_cut",
     "_doubts",
+    "_draft_scan",
     "_issue_span",
     "_merged_dialogue",
     "_name_variants",
+    "_ocr_spanish_scan",
+    "_ocr_unicode_scan",
     "_one_apart",
     "_origin_ids",
     "_remojibake",
@@ -64,6 +88,12 @@ __all__ = [
     "_split_merged",
     "_values",
     "broken_links",
+    "check_draft",
+    "check_duplicate_far",
+    "check_ocr",
+    "check_orphan_notes",
+    "check_scene_breaks",
+    "check_scene_text",
     "check_spelling",
     "export_report",
     "known",
