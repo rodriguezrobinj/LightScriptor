@@ -211,9 +211,9 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
             report.extend(check_short_chapter(ctx, k, nxt, title))
             report.extend(check_chapter_confidence(ctx, k, nxt, title, whole))
         report.extend(check_chapter_gaps(ctx, titles, chapters))
-        report.extend(check_duplicate_far(ctx))
-        report.extend(check_orphan_notes(ctx))
-        report.extend(check_scene_breaks(ctx))
+        report.extend(check_duplicate_far(ctx, chapters))
+        report.extend(check_orphan_notes(ctx, chapters))
+        report.extend(check_scene_breaks(ctx, chapters))
     if language and ctx.spanish:
         report += _name_variants(blocks)
     if style:

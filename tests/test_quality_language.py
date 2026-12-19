@@ -361,7 +361,7 @@ def test_quality_language_cjk_punct_and_mark():
     ], marks
     _apply_all(book, punct)
     assert book.blocks[1].html == f"<i>«Hola»</i> dijo ella.{_NOTE}", book.blocks[1].html
-    assert book.blocks[2].html == "“Secreto”:uno,dos.¡Bien!¿Qué?(sí) fin", book.blocks[2].html
+    assert book.blocks[2].html == "“Secreto”: uno, dos. ¡Bien! ¿Qué? (sí) fin", book.blocks[2].html
 
 
 def test_quality_language_dialog_action_and_no_conflict():
@@ -457,3 +457,51 @@ def test_quality_language_false_friends_and_extended_calques():
     _apply_all(c_book, c_found)
     c_got = [c_book.blocks[n].html for n in range(1, len(calque_cases) + 1)]
     assert c_got == [c[1] for c in calque_cases], [(g, c[1]) for g, c in zip(c_got, calque_cases) if g != c[1]]
+
+
+def test_quality_fixes_keep_attributes_emojis_and_valid_spanish():
+    """Revisión cruzada: los arreglos automáticos no tocan atributos, emojis ni español correcto, y los
+    separadores del libro (<hr>, imagen) no se borran solos."""
+    def kinds(paragraph, **kw):
+        return {i.kind: i for i in convert.quality_report(_book([paragraph]), **kw) if i.kind != "short"}
+
+    # Un atributo no es texto: ni avisa ni se cambia
+    assert "calque" not in kinds('<span class="en base a">La aventura acaba de comenzar.</span>')
+    calque = kinds('<span class="realizar que">Ella realizó que la aventura acaba de comenzar.</span>')["calque"]
+    assert calque.edit[2] == '<span class="realizar que">Ella se dio cuenta de que la aventura acaba de comenzar.</span>'
+    # Un emoji compuesto (ZWJ entre símbolos) no es un invisible; entre letras, sí
+    assert "invisible" not in kinds("La familia 👩\u200d👩\u200d👧 llegó tarde a la cena aquella noche.")
+    assert "invisible" in kinds("La pala\u200dbra quedó rota tras copiarla del documento original.")
+    # «la» pronombre + verbo; «hallar» + participio predicativo: correctos
+    assert "agreement" not in kinds("Marta la programa cada lunes para que no se olvide de nada.")
+    assert "paronym" not in kinds("El detective halla escondido el dinero en el sótano de la casa.")
+    assert kinds("Espero que halla llegado bien a su casa después de tanto tiempo.")["paronym"].edit[2] == (
+        "Espero que haya llegado bien a su casa después de tanto tiempo.")
+    # Pegadas: solo la palabra detectada, no la que forma otra con lo de antes de una etiqueta
+    glued = kinds("El delmundo volvió al anti<i>delmundo</i> otra vez aquella noche.")["glued"]
+    assert glued.edit[2] == "El del mundo volvió al anti<i>delmundo</i> otra vez aquella noche."
+    # El punto japonés de ancho completo deja un espacio detrás
+    assert kinds("La historia empezó。Llegaron tarde。Nadie dijo nada.")["cjk-punct"].edit[2] == (
+        "La historia empezó. Llegaron tarde. Nadie dijo nada.")
+    # known puede ser un generador
+    assert "unknown-word" not in kinds("La atmosfera era densa y nadie quería hablar en voz alta.",
+                                       known=(w for w in ["atmosfera"]))
+
+    B = convert.Block
+
+    def breaks(blocks, chapters=None):
+        book = convert.Book("Lengua", "", b"", [B("heading", 1, "Capítulo 1")] + blocks, [0])
+        return [(i.block, i.confidence, i.edit) for i in convert.quality_report(book, chapters=chapters)
+                if i.kind == "scene-break"]
+
+    scene, more = B("p", 1, "Texto de la escena primera que sigue."), B("p", 1, "Más texto de la escena siguiente.")
+    ornament = B("break", 1, image=b"png")
+    assert breaks([scene, B("p", 1, "* * *"), ornament, more]) == [(3, "medium", None)]
+    assert breaks([scene, B("break", 1, "", tag="hr"), more]) == []
+    assert breaks([B("break", 1, "", tag="hr"), scene]) == [(1, "medium", None)]
+    assert breaks([scene, B("p", 1, "* * *"), B("p", 1, "* * *"), more]) == [(3, "high", (3, 4, ""))]
+    # Tras un subtítulo que no es capítulo activo, el separador sí separa escenas
+    sub = [scene, B("heading", 1, "Una parte"), B("p", 1, "* * *"), more]
+    book = convert.Book("Lengua", "", b"", [B("heading", 1, "Capítulo 1")] + sub, [0, 2])
+    assert [i.block for i in convert.quality_report(book) if i.kind == "scene-break"] == [3]
+    assert [i.block for i in convert.quality_report(book, chapters=[0]) if i.kind == "scene-break"] == []

@@ -105,10 +105,11 @@ def check_scene_text(ctx, k, b, text):
     )]
 
 
-def _chapter_ranges(book):
-    """Rangos (inicio, fin) de cada capítulo según book.candidates (incluye el bloque inicial si hay texto antes)."""
+def _chapter_ranges(book, chapters=None):
+    """Rangos (inicio, fin) de cada capítulo activo (chapters; por defecto book.candidates), con el bloque inicial
+    si hay texto antes."""
     n = len(book.blocks)
-    bounds = sorted(i for i in set(book.candidates) if 0 <= i < n)
+    bounds = sorted(i for i in set(book.candidates if chapters is None else chapters) if 0 <= i < n)
     if not bounds:
         return [(0, n)] if n else []
     ranges = []
@@ -169,11 +170,11 @@ def _note_definition_key(text):
     return None
 
 
-def check_orphan_notes(ctx):
+def check_orphan_notes(ctx, chapters=None):
     """Avisos de llamadas a nota sin su nota correspondiente dentro del mismo capítulo."""
     blocks = ctx.blocks
     found = []
-    for start, end in _chapter_ranges(ctx.book):
+    for start, end in _chapter_ranges(ctx.book, chapters):
         candidates = []
         for k in range(start, end):
             b = blocks[k]
@@ -209,10 +210,10 @@ def check_orphan_notes(ctx):
     return found
 
 
-def check_duplicate_far(ctx):
+def check_duplicate_far(ctx, chapters=None):
     """Avisos de párrafos largos (≥ 80 letras) repetidos exactamente en un capítulo distinto."""
     blocks = ctx.blocks
-    bounds = sorted(i for i in set(ctx.book.candidates) if 0 <= i < len(blocks))
+    bounds = sorted(i for i in set(ctx.book.candidates if chapters is None else chapters) if 0 <= i < len(blocks))
     seen = {}
     found = []
     for k, b in enumerate(blocks):
@@ -249,10 +250,15 @@ def _is_separator(b):
     return False
 
 
-def check_scene_breaks(ctx):
+def _plain_separator(b):
+    """True si el separador b es solo texto («* * *», «☆»): sin imagen, sin <hr> y no leído de un EPUB."""
+    return not b.image and b.tag != "hr" and not b.src
+
+
+def check_scene_breaks(ctx, chapters=None):
     """Avisos de separadores de escena sobrantes: pegados a un título de capítulo, al final del libro o dos seguidos."""
     blocks = ctx.blocks
-    chapters = set(ctx.book.candidates)
+    chapters = set(ctx.book.candidates if chapters is None else chapters)
     # Secuencia sin descartados ni imágenes solo para detectar dos separadores seguidos sin texto entre medias
     sig = []
     for k, b in enumerate(blocks):
@@ -283,8 +289,10 @@ def check_scene_breaks(ctx):
         else:
             continue
         label = _plain(b).strip() or "* * *"
-        # Dos adornos distintos seguidos («⌘» y «◇ ◇ ◇») pueden ser a propósito: aviso sin arreglo
-        sure = k not in doubled_sep or label == (_plain(blocks[prev_sep[k]]).strip() or "* * *")
+        # Dos adornos distintos seguidos («⌘» y «◇ ◇ ◇») pueden ser a propósito, y una imagen, un <hr> o el
+        # separador de un EPUB de entrada pueden ser adornos del original: aviso sin arreglo
+        sure = _plain_separator(b) and (k not in doubled_sep or (
+            _plain_separator(blocks[prev_sep[k]]) and label == (_plain(blocks[prev_sep[k]]).strip() or "* * *")))
         found.append(Issue(
             "scene-break", k, b.page, "Menor", "Separador de escena sobrante",
             why, "Quitarlo." if sure else "Comprobar si sobra uno.", label, "",

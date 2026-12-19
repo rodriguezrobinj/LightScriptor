@@ -526,12 +526,31 @@ TYPOS = (  # (tipo, título, arreglo de la línea, por qué, solución): erratas
 )
 
 
+_ATTRS = re.compile(r"(<[A-Za-z][\w:-]*)(\s[^<>]*?)(/?>)")
+_HIDDEN = "\ue000"  # uso privado: ocupa el sitio de los atributos mientras se aplica la regla
+
+
+def _beside_attrs(fix, text):
+    """fix(texto) sin ver los atributos de sus etiquetas: «class="realizar que"» no es texto del libro.
+    Si la regla toca la marca que los guarda, no se arregla nada."""
+    if "=" not in text or _HIDDEN in text:
+        return fix(text)
+    saved = []
+    masked = _ATTRS.sub(lambda m: saved.append(m[2]) or m[1] + _HIDDEN + m[3], text)
+    fixed = fix(masked)
+    if fixed.count(_HIDDEN) != len(saved):
+        return text
+    rest = iter(saved)
+    return re.sub(_HIDDEN, lambda _: next(rest), fixed)
+
+
 def _beside_icons(fix, line):
-    """fix(texto) aplicado a line salvo a sus iconos: las letras del base64 de su PNG no son palabras."""
+    """fix(texto) aplicado a line salvo a sus iconos (las letras del base64 de su PNG no son palabras) y a los
+    atributos de sus etiquetas."""
     if "icono" not in line:
-        return fix(line)
+        return _beside_attrs(fix, line)
     parts = ICON_TAG.split(line)
-    return "".join(p if n % 2 else fix(p) for n, p in enumerate(parts))
+    return "".join(p if n % 2 else _beside_attrs(fix, p) for n, p in enumerate(parts))
 
 
 _ALL_TYPOS = None

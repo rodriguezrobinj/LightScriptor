@@ -47,6 +47,7 @@ _FIXED_PARTICIPLES = frozenset("sido estado tenido hecho habido podido".split())
 _ENTORNO_SKIP = frozenset("el su un del al este ese nuestro vuestro mi tu".split())
 _HALLA_REFLEXIVE = frozenset("se me te nos os".split())
 _HALLA_ALWAYS_AUX = frozenset("sido estado tenido habido podido".split())
+_HALLA_SUBJUNCTIVE_LEAD = frozenset("que aunque quien quienes cuando ojalá donde".split())
 
 # Listas cerradas de concordancia de género (alta precisión sobre novelas ligeras)
 FEMININE_NOUNS = (
@@ -69,11 +70,6 @@ _MASCULINE_A_NOUNS_SET = frozenset(MASCULINE_A_NOUNS)
 _FEM_TO_MASC = {
     "la": "el", "una": "un", "esta": "este", "esa": "ese", "aquella": "aquel",
 }
-# «la tema» / «la programa» pueden ser pronombre «la» + verbo («no creo que la tema», «ella la programa»)
-_CLITIC_LEAD = frozenset(
-    "que no si cuando aunque nadie quien él ella yo tú usted me te se le nos".split()
-)
-
 # Femeninos con a tónica inicial: llevan artículo masculino («el agua»), pero adjetivo femenino («el agua fría»)
 TONIC_A_NOUNS = (
     "agua", "arma", "alma", "águila", "hambre", "hacha", "área", "aula", "ala", "ancla", "hada",
@@ -319,8 +315,10 @@ def _paronym_halla(s):
         nxt = m[2]
         if not (nxt.islower() and _is_participle(nxt, lex)):
             return m[0]
-        # «se halla rodeado/situado/herido» es «hallarse» + adjetivo, correcto en español
-        if _prev_word(s, m.start()) in _HALLA_REFLEXIVE and nxt not in _HALLA_ALWAYS_AUX:
+        # «halla escondido el dinero» y «se halla situado» son «hallar(se)» + participio, correctos: solo tras
+        # «que», «aunque»… (subjuntivo) o con un participio que nunca sigue a «hallar» («halla sido»)
+        if nxt not in _HALLA_ALWAYS_AUX and (_prev_word(s, m.start()) in _HALLA_REFLEXIVE
+                                             or _prev_word(s, m.start()) not in _HALLA_SUBJUNCTIVE_LEAD):
             return m[0]
         return m[1] + "aya " + nxt
 
@@ -433,7 +431,7 @@ def _fix_agreement(line):
             if _in_mark(out, m.start()):
                 return m[0]
             det, gap, noun = m[1], m[2], m[3]
-            if det.lower() == "la" and noun in ("tema", "programa") and _prev_word(out, m.start()) in _CLITIC_LEAD:
+            if det.lower() == "la" and noun in ("tema", "programa"):  # «Marta la programa»: pronombre y verbo
                 return m[0]
             return _case(_FEM_TO_MASC[det.lower()], det) + gap + noun
 
@@ -633,11 +631,16 @@ def _english_left_scan(line):
     return tuple(found)
 
 
+_CJK_SPACE = re.compile(r"([。、！？：）」』])(?=[^\s\d.,;:!?»”)\]」』。、！？：）])")
+
+
 def _fix_cjk_punct(line):
     """Convierte puntuación de ancho completo japonesa a su equivalente español, sin tocar etiquetas ni iconos."""
     def swap(chunk):
         parts = _SKIP_MARK.split(chunk)
-        return "".join(p if n % 2 else p.translate(CJK_PUNCT_MAP) for n, p in enumerate(parts))
+        # «empezó。Llegaron» -> «empezó. Llegaron»: el signo japonés de ancho completo no lleva espacio detrás
+        return "".join(p if n % 2 else _CJK_SPACE.sub(r"\1 ", p.replace("\u3000", " ")).translate(CJK_PUNCT_MAP)
+                       for n, p in enumerate(parts))
 
     return _beside_icons(swap, line)
 
