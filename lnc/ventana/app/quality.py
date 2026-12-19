@@ -76,9 +76,8 @@ class QualityMixin:
 
     @staticmethod
     def quality_kinds():
-        """[(tipo, título, gravedad)] de cada aviso del informe, para Opciones → Informe de calidad. Los ecos tienen
-        su casilla aparte."""
-        return [k for k in convert.QUALITY_KINDS if k[0] != "echo"] + [
+        """[(tipo, título, gravedad)] de cada aviso del informe, para Opciones → Informe de calidad."""
+        return list(convert.QUALITY_KINDS) + [
             ("comment", "Comentario del revisor", "Revisar"), ("toc", "Falta un capítulo del índice", "Revisar"),
             ("toc-extra", "Capítulo que no está en el índice", "Menor")] + grammar.KINDS
 
@@ -152,6 +151,15 @@ class QualityMixin:
         """Palabras aceptadas por la ortografía del informe: diccionario de la serie, glosario y personal."""
         return tuple(self.words) + tuple(self.glossary) + tuple(self.settings.get("spell_personal") or ())
 
+    def quality_layers(self):
+        """Capas activas del informe de calidad: core siempre; language y style según las casillas de Opciones."""
+        layers = {"core"}
+        if self.quality_language_var.get():
+            layers.add("language")
+        if self.echoes_var.get():
+            layers.add("style")
+        return frozenset(layers)
+
     def quality_report(self):
         """convert.quality_report del libro, recordado por su contenido: tarda ~1 s en un libro largo, y
         deshacer, cambiar de tema o abrir el informe lo pedían otra vez con el mismo texto."""
@@ -162,6 +170,7 @@ class QualityMixin:
             self.reports[key] = convert.quality_report(self.book, self.echoes_var.get(), self.glossary,
                                                        self.lang_var.get().strip() or "es", key[-1],
                                                        chapters=key[2] if self.tree.get_children() else None,
+                                                       layers=self.quality_layers(),
                                                        known=self._known_words())
         found = list(self.reports[key]) + self.toc_issues() + self.comment_issues() + self.grammar_issues()
         off, levels = set(self.settings.get("quality_off") or ()), self.settings.get("quality_levels") or {}
@@ -327,7 +336,8 @@ class QualityMixin:
         heads = tuple(self.section_heads()) if self.tree.get_children() else tuple(b.candidates)
         return (b.title, b.cover, heads, tuple(tuple(s) for s in b.skipped),
                 tuple((x.kind, x.page, x.html, x.image, x.keep, x.layout, x.align, x.opening) for x in b.blocks),
-                self.echoes_var.get(), tuple(self.glossary), self._known_words(), self.lang_var.get().strip(),
+                self.echoes_var.get(), self.quality_language_var.get(),
+                tuple(self.glossary), self._known_words(), self.lang_var.get().strip(),
                 # los títulos de la lista: a ellos llegan los enlaces «lnc:cap:» (renombrar uno los rompe)
                 tuple(self.tree.set(str(k), "title") for k in self.section_heads()))
 

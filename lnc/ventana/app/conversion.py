@@ -20,10 +20,12 @@ def _toc_page(doc):
     return None
 
 
-def _analyze(pdf, progress=None):
+def _analyze(pdf, style=False, progress=None):
     """convert.analyze, las ilustraciones repetidas, el informe de calidad y la página del índice impreso, en el
     proceso de trabajo: en la ventana congelaban al abrir (Kage 5: 2,4 s las repetidas; Nageki 1: 0,9 s el informe;
-    Strange Grief 1: 0,8 s leer sus 30 primeras páginas buscando el índice)."""
+    Strange Grief 1: 0,8 s leer sus 30 primeras páginas buscando el índice). Con style (avisos de estilo
+    encendidos) también calcula los ecos y el estilo para que la ventana los reciba ya hechos: en frío, ~1,3 s
+    parada en un libro largo."""
     book = convert.analyze(pdf, progress, threshold=_threshold(pdf, _read_review(pdf)))
     # Word / texto: su vista previa es un EPUB escrito aquí; en la ventana congelaba al abrir. Antes de la revisión: el original
     needs_epub_preview = (Path(pdf).is_dir()
@@ -38,7 +40,10 @@ def _analyze(pdf, progress=None):
         shown = {"toc": None, "jpx": []}
     if preview:
         shown["docx"] = preview
-    return book, convert.duplicate_images(book), convert.quality_report(book), convert.report_memos(), shown
+    report = convert.quality_report(book)
+    if style:
+        convert.quality_report(book, echoes=True)  # solo para lo que recuerda (report_memos)
+    return book, convert.duplicate_images(book), report, convert.report_memos(), shown
 
 
 def _write_options(state, breaks=()):

@@ -266,7 +266,8 @@ class App(
         self.toc_inc_notes_var = qtk.Var(False)  # enlace a «Notas» en la página de índice
         self.full_page_var = qtk.Var(False)  # cada ilustración sola, a pantalla completa (write_epub full_page)
         self.contents_var.listeners.append(lambda: self.book is not None and self.contents_row())  # su fila
-        self.echoes_var = qtk.Var(False)  # ecos en el informe: muchos avisos de estilo, solo si se piden
+        self.echoes_var = qtk.Var(False)  # avisos de estilo en el informe: muchos avisos, solo si se piden
+        self.quality_language_var = qtk.Var(True)  # avisos de lengua en el informe: activados por defecto
         self.hyphenate_var = qtk.Var(False)  # guiones blandos: el Kindle apenas parte palabras en español
         self.indent_all_var = qtk.Var(False)  # sangría también tras título y separador (casilla del editor)
         self.whole_words_var = qtk.Var(False)  # PDF maquetado sin palabras partidas al final de línea

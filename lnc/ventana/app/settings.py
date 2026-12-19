@@ -62,6 +62,7 @@ class SettingsMixin:
         self.settings_base = json.loads(json.dumps(self.settings))  # lo leído: save_settings mezcla con otra ventana
         self.apply_state(self.new_book_options())
         self.echoes_var.set(self.settings.get("echoes") is True)
+        self.quality_language_var.set(self.settings.get("quality_language", True) is not False)
         if self.settings.get("device") in DEVICES:
             self.device_var.set(self.settings["device"])
         self.dark_var.set(self.settings.get("dark") is True)
@@ -112,6 +113,7 @@ class SettingsMixin:
                 "translate": copy.deepcopy(self.settings.get("translate") or {}),
                 **{key: self.settings.get(key, value) for key, value in EDITOR_DEFAULTS.items()},
                 **{key: copy.deepcopy(self.settings.get(key, value)) for key, value in APP_DEFAULTS.items()},
+                "quality_language": self.quality_language_var.get(),
                 "words": list(self.words) if self.book else None}  # el diccionario del libro (y su serie)
 
     def accept_options(self, defaults, values):
@@ -127,16 +129,20 @@ class SettingsMixin:
             self.words = list(values["words"])
         if look != (values["accent"], values["ui_font"]):
             self.apply_theme()
-        if report != (values["quality_off"], values["quality_levels"]):
-            self.update_quality()
+        refresh_quality = report != (values["quality_off"], values["quality_levels"])
+        if values["echoes"] != self.echoes_var.get():
+            self.echoes_var.set(values["echoes"])
+            refresh_quality = True
+        if values["quality_language"] != self.quality_language_var.get():
+            self.quality_language_var.set(values["quality_language"])
+            refresh_quality = True
         translation = self.settings.setdefault("translate", {})
         translation.clear()  # el mismo dict: Traducir, si está abierto, lo tiene y ve lo nuevo
         translation.update(values["translate"])
         open_translation = getattr(self, "translate_window", None)
         if open_translation and shiboken6.isValid(open_translation) and hasattr(open_translation, "parts"):
             open_translation.parts["reload"]()  # Traducir abierto: el motor y la clave nuevos, no los de antes
-        if values["echoes"] != self.echoes_var.get():
-            self.echoes_var.set(values["echoes"])
+        if refresh_quality:
             self.update_quality()
         if values["theme"] != self.theme_var.get():
             self.theme_var.set(values["theme"])

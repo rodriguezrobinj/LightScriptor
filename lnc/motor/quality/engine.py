@@ -15,6 +15,7 @@ from .coherence import (
     check_scene_breaks,
     check_scene_text,
 )
+from .lemma import _verb_root
 from .links import broken_links
 from .model import KIND_LAYER
 from .names import _name_variants, check_glossary, check_honorific
@@ -45,14 +46,22 @@ from .structure import (
     check_unpaired,
     filter_unpaired_style,
 )
-from .typos import MOJIBAKE, _echo, _englishy, _facts, _typos, _unpaired
+from .style import (
+    _crutch_scan,
+    _long_sentence_scan,
+    _mente_scan,
+    check_crutch,
+    check_long_sentence,
+    check_mente,
+    check_style_book,
+)
+from .typos import MOJIBAKE, _echo, _englishy, _facts, _find_echo, _typos, _unpaired
 from .usage import _english_left_scan, _usage_scan, check_usage
 
-
 REPORT_MEMOS = (
-    _unhtml, _letters, _honorific_key, _honorific_forms, _facts, _typos, _unpaired, _echo,
+    _unhtml, _letters, _honorific_key, _honorific_forms, _facts, _typos, _unpaired, _echo, _find_echo,
     _englishy, _spell_tokens, _ocr_unicode_scan, _ocr_spanish_scan, _draft_scan,
-    _usage_scan, _english_left_scan,
+    _usage_scan, _english_left_scan, _crutch_scan, _mente_scan, _long_sentence_scan, _verb_root,
 )
 
 
@@ -89,8 +98,11 @@ def _issue_span(issue, blocks):
         if m:
             return m.span()
     if (issue.kind in ("draft", "orphan-note", "paronym-check", "imperative",
-                       "english-left", "cjk-mark", "false-friend") and issue.text):
+                       "english-left", "cjk-mark", "false-friend",
+                       "crutch", "mente", "same-start", "long-sentence", "address", "variant") and issue.text):
         pos = shown.find(issue.text)
+        if pos < 0:
+            pos = shown.lower().find(issue.text.lower())
         if pos >= 0:
             return pos, pos + len(issue.text)
     if b.kind != "p" or text != _plain(b).strip():  # con notas, las posiciones de _plain no valen aquí
@@ -133,6 +145,7 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
         for k, b in enumerate(blocks):
             if b.kind != "p":
                 ctx.prev_text = None if b.kind == "heading" else ctx.prev_text
+                ctx.prev_crutch = None
                 continue
             text = _plain(b).strip()
             if core or language:
@@ -160,6 +173,9 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
                 report.extend(check_unpaired(ctx, k, b, text, nxt, link))
             if style:
                 report.extend(check_echo(ctx, k, b, text))
+                report.extend(check_crutch(ctx, k, b, text))
+                report.extend(check_mente(ctx, k, b, text))
+                report.extend(check_long_sentence(ctx, k, b, text))
             line = _line(b, k) if core or language else ""
             if core:
                 report.extend(check_icon(ctx, k, b, line, text))
@@ -200,6 +216,8 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
         report.extend(check_scene_breaks(ctx))
     if language and ctx.spanish:
         report += _name_variants(blocks)
+    if style:
+        report.extend(check_style_book(ctx))
     if core:
         report += broken_links(book, titles)
     for issue in report:

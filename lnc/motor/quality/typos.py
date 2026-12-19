@@ -16,6 +16,7 @@ from lnc.motor.convert.typography import (
     _typography,
 )
 
+from .lemma import _irregular_lemmas, _verb_root
 from .lexicon import known as _known_word, words as _lexicon_words
 
 
@@ -608,20 +609,52 @@ ECHO_SKIP = set("cuando porque entonces también estaba estaban había habían t
                 "fueron siendo hacia contra otros otras tanto todos todas porqué quizás realmente simplemente".split())
 
 
-@_memo
-def _echo(text):
-    """(inicio, fin) de la segunda de dos palabras iguales a menos de 12 palabras, o None. Solo en minúscula (los
-    nombres se repiten a propósito), de 5 letras o más y no comunes; a menos de 3 es repetición buscada
+# Verbos auxiliares y muy comunes cuya repetición por raíz no suena a eco
+ECHO_SKIP_VERBS = frozenset(
+    "ser estar haber tener hacer ir poder decir ver dar querer saber parecer deber".split()
+)
+_ECHO_SENTENCE_START = re.compile(r"(?:^|[.!?…]\s*)[—―–─«“\"'‘¡¿(\s]*$")
+
+
+@_memo  # check_echo lo pide otra vez para la primera palabra: sin memo, ~0,3 s por informe
+def _find_echo(text):
+    """(inicio, fin, primera_palabra) de la segunda de dos palabras iguales o de la misma raíz verbal a 3–12
+    palabras, o None. Solo en minúscula para la segunda aparición (los nombres propios se repiten a propósito),
+    de 5 letras o más y excluyendo palabras comunes y verbos auxiliares; a menos de 3 es repetición buscada
     («espera, espera»)."""
-    seen = {}
+    seen_word = {}
+    seen_lemma = {}
     for n, m in enumerate(re.finditer(r"[^\W\d_]+", text)):
         w = m[0]
-        if len(w) < 5 or not w.islower() or w in ECHO_SKIP:
+        low = w.lower()
+        if len(low) < 5 or low in ECHO_SKIP:
             continue
-        if w in seen and 3 <= n - seen[w] <= 12:
-            return m.span()
-        seen[w] = n
+        if not w.islower():
+            # Un verbo al comienzo de frase («Corrió … corriendo») sí cuenta como primera aparición de su raíz
+            if not (w[0].isupper() and w[1:].islower() and _ECHO_SENTENCE_START.search(text[:m.start()])):
+                continue
+            lemma = _verb_root(low)
+            if lemma and lemma not in ECHO_SKIP_VERBS:
+                seen_lemma[lemma] = (n, w)
+            continue
+        lemma = _verb_root(low)
+        if lemma in ECHO_SKIP_VERBS or any(inf in ECHO_SKIP_VERBS for inf in _irregular_lemmas(low)):
+            continue
+        if low in seen_word and 3 <= n - seen_word[low] <= 12:
+            return m.start(), m.end(), w
+        if lemma and lemma in seen_lemma and 3 <= n - seen_lemma[lemma][0] <= 12:
+            return m.start(), m.end(), seen_lemma[lemma][1]
+        seen_word[low] = n
+        if lemma:
+            seen_lemma[lemma] = (n, w)
     return None
+
+
+@_memo
+def _echo(text):
+    """(inicio, fin) de la segunda de dos palabras iguales o de la misma raíz verbal a 3–12 palabras, o None."""
+    hit = _find_echo(text)
+    return hit[:2] if hit else None
 
 
 # Palabras funcionales españolas que van en minúscula dentro de un título (artículos, preposiciones y conjunciones)
