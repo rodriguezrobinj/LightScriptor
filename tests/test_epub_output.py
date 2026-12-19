@@ -146,6 +146,21 @@ def test_epub_has_series_metadata():
         assert b"belongs-to-collection" not in z.read("OEBPS/content.opf")  # sin serie, nada
 
 
+def test_epub_says_which_app_made_it():
+    from lnc.util import updater
+    mark = f'<meta name="generator" content="LightScriptor {updater.APP_VERSION}"/>'
+    book = convert.analyze(make_novel())
+    for epub2 in (False, True):
+        out = TMP / f"generador{int(epub2)}.epub"
+        convert.write_epub(book, [], out, epub2=epub2)
+        with zipfile.ZipFile(out) as z:
+            pages = [n for n in z.namelist() if n.endswith(".xhtml")]
+            assert mark in z.read("OEBPS/content.opf").decode(), epub2
+            missing = [n for n in pages if mark not in z.read(n).decode()]
+            assert pages and not missing, (epub2, missing)  # en el <head>: ningún lector lo enseña
+        assert not convert.check_epub(out), convert.check_epub(out)
+
+
 def test_counted_uses_singular_for_one():
     """«1 capítulo detectado», no «1 capítulos detectados»."""
     assert convert.counted(1, "capítulo detectado", "capítulos detectados") == "1 capítulo detectado"
@@ -1338,6 +1353,79 @@ def test_epub_title_styles_and_toc_styles_and_subtitles():
     assert 'content: "❖"' in css3 and "h1.toc::after { content: none; }" in css3, css3
     assert "rgba(128, 128, 128, 0.08)" in css3, css3
     assert convert.check_epub(out3) == [], convert.check_epub(out3)
+
+
+def test_epub_toc_advanced_configuration():
+    """Configuración completa del índice: título propio, separar subtítulos de la página y del lector, disposición y
+    estilo de subtítulos, formatos de minutos y tiempo total, y páginas auxiliares en contents.xhtml."""
+    from lnc.editor import editor as sheet_editor
+
+    B = convert.Block
+    long_text = " ".join(["palabra"] * 450)
+    book = convert.Book(
+        "Prueba índice", "Autor", JPEG, [
+            B("image", 1, "", image=JPEG, keep=True),
+            B("heading", 2, "Capítulo 1: Inicio"),
+            B("p", 2, f'{long_text}<span class="nota">Aclaración al final.</span>'),
+            B("heading", 2, "Escena A"),
+            B("p", 2, "Segundo párrafo."),
+            B("heading", 2, "Escena B"),
+            B("p", 2, long_text),
+            B("heading", 3, "Capítulo 2: Final"),
+            B("p", 3, long_text),
+        ], [1, 3, 5, 7], description="Sinopsis de prueba.",
+    )
+    chapters = [(1, "Capítulo 1: Inicio"), (7, "Capítulo 2: Final")]
+
+    # 1) Página sin subtítulos pero lector con subtítulos, título propio, minutos alineados y total, con páginas auxiliares
+    out1 = TMP / "toc-config-1.epub"
+    convert.write_epub(
+        book, chapters, out1, contents=True, synopsis=True, credits=True, endnotes=True,
+        toc_title="Índice general", toc_subtitles=False, toc_nav_subtitles="Capítulos y subtítulos",
+        toc_heading_align="Izquierda", reading=True, toc_reading_format="Alineado a la derecha",
+        toc_reading_total=True, toc_inc_synopsis=True, toc_inc_credits=True,
+        toc_inc_front_imgs=False, toc_inc_notes=True,
+    )
+    toc1 = epub_file(out1, "OEBPS/contents.xhtml")
+    nav1 = epub_file(out1, "OEBPS/nav.xhtml")
+    ncx1 = epub_file(out1, "OEBPS/toc.ncx")
+    css1 = epub_file(out1, "OEBPS/style.css")
+    assert convert.check_epub(out1) == [], convert.check_epub(out1)
+    assert '<h1 class="toc" id="titulo">Índice general</h1>' in toc1, toc1
+    assert "Índice general" in nav1, nav1
+    assert "Escena A" not in toc1 and "Escena A" in nav1 and "Escena A" in ncx1, (toc1, nav1)
+    assert "Sinopsis" in toc1 and "Página de título" in toc1 and "Notas" in toc1, toc1
+    assert "Ilustraciones" not in toc1, toc1
+    assert 'class="toc-total"' in toc1 and "Lectura estimada:" in toc1, toc1
+    assert 'class="min min-right"' in toc1 and "span.min-right" in css1, (toc1, css1)
+
+    # 2) Página con subtítulos en línea (·) pero lector solo capítulos, minutos entre paréntesis
+    out2 = TMP / "toc-config-2.epub"
+    convert.write_epub(
+        book, chapters, out2, contents=True, toc_style="Editorial", toc_subtitles=True,
+        toc_nav_subtitles="Solo capítulos", toc_sub_layout="En línea (·)", toc_sub_style="Cursiva y tenue",
+        reading=True, toc_reading_format="Entre paréntesis", toc_inc_front_imgs=True,
+    )
+    toc2 = epub_file(out2, "OEBPS/contents.xhtml")
+    nav2 = epub_file(out2, "OEBPS/nav.xhtml")
+    ncx2 = epub_file(out2, "OEBPS/toc.ncx")
+    assert convert.check_epub(out2) == [], convert.check_epub(out2)
+    assert "Escena A" in toc2 and "Escena B" in toc2 and "toc-sep" in toc2, toc2
+    assert "Escena A" not in nav2 and "Escena A" not in ncx2, (nav2, ncx2)
+    assert "Ilustraciones" in toc2 and "min)" in toc2, toc2
+
+    # 3) Disposiciones con raya y viñeta, y validación CSS de todas las combinaciones de toc_css
+    for layout, mark in (("Con raya (—)", "— "), ("Con viñeta (•)", "• ")):
+        out = TMP / f"toc-layout-{len(mark)}-{layout[4]}.epub"
+        convert.write_epub(book, chapters, out, contents=True, toc_subtitles=True, toc_sub_layout=layout)
+        toc = epub_file(out, "OEBPS/contents.xhtml")
+        assert mark in toc and convert.check_epub(out) == [], (layout, toc)
+    for align in convert.TOC_ALIGN_CHOICES:
+        for lay in convert.TOC_SUB_LAYOUT_CHOICES:
+            for sub in convert.TOC_SUB_STYLE_CHOICES:
+                for rfmt in convert.TOC_READING_FORMATS:
+                    css = convert.toc_css("Con líneas", align, lay, sub, rfmt, reading_total=True)
+                    assert sheet_editor.validate_css(css) == [], (align, lay, sub, rfmt)
 
 
 

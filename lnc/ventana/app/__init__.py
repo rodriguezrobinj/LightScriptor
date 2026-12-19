@@ -73,7 +73,7 @@ from lnc.qt.qtk import (ask_line as _ask_line, button as _button, label as _labe
 from lnc.ventana.pages import DEVICES, epub_block_page as _epub_block_page, match_key as _match_key, page_pixmap as _page_pixmap
 from lnc.ventana.pages import source_plain as _source_plain
 from lnc.ventana.report import issue_key as _issue_key
-from lnc.ventana.rows import CUT, DROPPED, IMG, LAYOUT, OFF, ON, ROTATED, SEP, SPLIT, plan as _plan, title_text as _title_text
+from lnc.ventana.rows import CUT, DROPPED, IMG, LAYOUT, OFF, ON, ROTATED, SEP, SEP_SUB, SPLIT, plan as _plan, title_text as _title_text
 from lnc.util.sidefiles import APP_NAME, images as _images, size_text as _size_text
 from lnc.editor.texteditor import EDITOR_DEFAULTS, EDITOR_SIDES, EXACT, UNDO_SCOPES, WORK_KEYS, TextEditor
 from lnc.qt.theme import MARK_COLORS
@@ -84,6 +84,7 @@ from .constants import (
     BLOCK_TOOLS,
     BOOK_FIELDS,
     BOOK_TOOLS,
+    BREAK_NEXT,
     CONTENTS,
     COVER,
     EPUB_DEFAULTS,

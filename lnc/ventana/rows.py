@@ -6,6 +6,7 @@ import re
 ON, OFF, CUT = "Capítulo", "Subtítulo", "Quitar"  # tipo de cada título de la lista
 
 SEP = "Separador"                                   # título que se escribe como separador de escena
+SEP_SUB = "Sep. + Subtítulo"                        # separador de escena marcado manualmente también como subtítulo en el índice
 
 IMG, DROPPED = "Ilustración", "Descartada"           # tipo de las filas de imagen
 
@@ -15,7 +16,7 @@ LAYOUT = {SPLIT: "split", ROTATED: "rotate"}         # tipo de la fila -> Block.
 
 # Etiquetas de formato en un título: en la lista (y en el índice del EPUB) el título va sin ellas. Solo estas: un
 # título como «<Interludio>» se queda como está
-TITLE_TAGS = re.compile(r"</?(?:b|i|em|strong|span|sup|sub|small|sc|u|s|br|a)\b[^>]*>", re.I)
+TITLE_TAGS = re.compile(r"</?(?:b|i|em|strong|span|sup|sub|small|sc|u|s|mark|code|br|a)\b[^>]*>", re.I)
 # la llamada a una nota (EPUB) no es parte del nombre: «saisen-box❮01❯» con la etiqueta a la vista en la lista
 NOTE_CALL = re.compile(r'<a\b[^>]*noteref[^>]*>.*?</a>', re.I | re.S)
 
@@ -34,7 +35,8 @@ def plan(book, rows):
         k = int(item)
         if not 0 <= k < len(book.blocks):  # fila de una edición que _replay ya no pudo aplicar
             continue
-        if book.blocks[k].kind == "break":  # ya es un separador: su fila solo lo muestra
+        if book.blocks[k].kind == "break":  # separador: si el usuario lo marcó como subtítulo, entra al índice con su nombre
+            book.blocks[k].title = title_text(title) if kind in (SEP_SUB, OFF) else ""
             continue
         if book.blocks[k].kind == "image":
             book.blocks[k].keep = kind in (IMG, SPLIT, ROTATED)

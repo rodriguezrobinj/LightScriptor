@@ -2,7 +2,6 @@
 
 import contextlib
 import copy
-import html
 import io
 import re
 import time
@@ -319,33 +318,21 @@ class SidePanelMixin:
     def contents_epub(self):
         """EPUB (bytes) con la página «Contenido» (OEBPS/contents.xhtml) como irá al libro, con los títulos de la hoja;
         None si no se pudo escribir. La dibujan las pestañas EPUB y Hoja web, y «Código HTML» enseña su código."""
-        from lnc.ventana.rows import OFF, ON
-        book, tree = self.app.book, self.app.tree
+        book = self.app.book
         renamed = dict(self.renamed)
         renamed.update(self.heading_texts(self.sheet.document()))
-        rows = []
-        for i in tree.get_children():
-            k = int(i)
-            kind = tree.set(i, "inc")
-            if book.blocks[k].kind == "heading" and kind in (ON, OFF):
-                raw = renamed.get(k)
-                title = convert._plain(convert.Block("heading", book.blocks[k].page, raw)) if raw else tree.set(i, "title")
-                rows.append((k, kind, title, book.blocks[k].page))
-        blocks, chapters = [], []
-        include_body = bool(self.app.reading_var.get())
-        heads = [k for k, _, _, _ in rows]
-        for idx, (k, kind, title, page) in enumerate(rows):
-            if kind == ON:
-                chapters.append((len(blocks), title))
-            blocks.append(convert.Block("heading", page, html.escape(title)))
-            if include_body:
-                nxt = heads[idx + 1] if idx + 1 < len(heads) else len(book.blocks)
-                blocks.extend(b for b in book.blocks[k + 1:nxt] if b.kind == "p")
-        part = convert.Book(book.title, "", book.cover, blocks, [],
-                            css_overrides=dict(book.css_overrides or {}))
-        options = self.app.write_options([])
-        options.update(shrink=False, trim=False, epub2=False, credits=False, contents=True, synopsis=False,
-                       logo="", kepub=False, preview=True)
+        titles = {k: convert._plain(convert.Block("heading", book.blocks[k].page, raw))
+                  for k, raw in renamed.items() if raw and 0 <= k < len(book.blocks)}
+        # Secciones abiertas en el editor: sus separadores marcados como subtítulo, los de su hoja (en vivo)
+        live = {}
+        for sec, page in self.pages.items():
+            if sec[0] >= 0:
+                b, live[sec] = page["doc"].firstBlock(), []
+                while b.isValid():
+                    if sub_title := b.blockFormat().property(editor.SCENE_TITLE):
+                        live[sec].append(sub_title)
+                    b = b.next()
+        part, chapters, options, _ = self.app.contents_preview_data(titles=titles, live=live)
         try:
             convert.write_epub(part, chapters, self.web_path, **options)
             return Path(self.web_path).read_bytes()
@@ -488,8 +475,9 @@ class SidePanelMixin:
                 continue
             whole = (whole and "[Nota:" not in new[0]
                      and convert.split_prefix(new[0])[0] == convert.split_prefix((old or [""])[0])[0])
-            html = convert._replace(convert._inline(convert.split_prefix(new[0])[1]), rules) if rules else                 convert._inline(convert.split_prefix(new[0])[1])
-            view.patch(k, convert._typography(html) if typography else html,
+            inline = convert._inline(convert.split_prefix(new[0])[1])
+            inline = convert._replace(inline, rules) if rules else inline
+            view.patch(k, convert._typography(inline) if typography else inline,
                        lambda: view is self.side_web and self.later("web", 300, self.draw_web))
         self.epub_lines = lines
         self.epub_stale = self.epub_stale or not whole  # hasta que draw_web lo rehaga

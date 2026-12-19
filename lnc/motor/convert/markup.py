@@ -108,6 +108,14 @@ CENTER = "<center>"  # al principio de una línea del editor: párrafo centrado 
 FRAME = "<marco>"  # al principio de una línea del editor: párrafo dentro de un recuadro (ventana de estado)
 RIGHT = "<derecha>"  # al principio de una línea del editor: párrafo a la derecha (firma de una carta)
 BREAK = "<separador>"  # al principio de una línea del editor: separador de escena explícito (conserva su texto)
+# «<separador>» o «<separador subtitulo="…">» (separador marcado manualmente como subtítulo en el índice)
+BREAK_PREFIX = re.compile(r'<separador(?:\s+subtitulo="([^"<>]*)")?>')
+
+
+def break_prefix(title=""):
+    """Prefijo de un separador con subtítulo manual («<separador subtitulo="…">»); sin subtítulo, BREAK."""
+    title = (title or "").strip()
+    return f'<separador subtitulo="{html.escape(title)}">' if title else BREAK
 # Alineación de una ilustración/imagen en section_text (centrada es la de siempre, sin prefijo). «A la derecha» usa
 # el mismo prefijo que un párrafo (RIGHT): split_image_token mira antes si tras él viene una marca de ilustración
 IMAGE_ALIGNS = {"left": "<izquierda>", "right": RIGHT, "justify": "<justificado>"}
@@ -131,11 +139,15 @@ def split_image_token(line):
 
 
 def object_match(line):
-    """Match de marca de ilustración, imagen o separador (con o sin prefijo de alineación), o None."""
+    """Match de marca de ilustración, imagen o separador (con o sin prefijo de alineación o subtítulo), o None."""
     _, img_tok, img_pic = split_image_token(line)
     if img_tok or img_pic:
         return img_tok or img_pic
     bare = line.strip()
+    if bare.startswith("<separador") and (sm := BREAK_PREFIX.match(bare)):
+        rest = bare[sm.end():].strip()
+        m = TOKEN.fullmatch(rest) or PICTURE.fullmatch(rest)
+        return m if m and m.group(1) == "Separador" else None
     return TOKEN.fullmatch(bare) or PICTURE.fullmatch(bare)
 # Estilos de lista del editor, con su nombre de CSS (list-style-type): viñetas y numeradas, como en Word
 LIST_STYLES = ("disc", "circle", "square", "decimal", "lower-alpha", "upper-alpha", "lower-roman", "upper-roman")
@@ -328,6 +340,8 @@ def split_prefix(line):
         return m[0], line[m.end():]
     if line.startswith("<marco") and (m := FRAME_PREFIX.match(line)):  # con sus colores: no caben en la lista
         return m[0], line[m.end():]
+    if line.startswith("<separador") and (m := BREAK_PREFIX.match(line)):
+        return m[0], line[m.end():]
     if line.startswith(_LINE_PREFIXES):  # casi nunca: una sola comparación antes de buscar cuál
         for prefix in _LINE_PREFIXES:
             if line.startswith(prefix):
@@ -360,7 +374,8 @@ def _line(b, k):
         return "<hr/>"
     if b.kind == "image":
         return f"{IMAGE_ALIGNS.get(b.align, '')}[Ilustración {k}]"
-    return f"[Separador {k}]"
+    prefix = break_prefix(b.title) if b.title else ""
+    return f"{prefix}[Separador {k}]"
 
 
 def is_rule(b):
@@ -744,21 +759,33 @@ def edit_section(book, start, end, text, folder=None, exact=False):
               or (bare[j] not in plains and words not in bare)}
     new, kept, renamed_heads, exact = [], {}, {}, {}
     for j, line in enumerate(lines):
-        img_align, img_tok, img_pic = split_image_token(line)
-        m = img_tok or TOKEN.fullmatch(line)
+        sep_match = BREAK_PREFIX.match(line) if line.startswith("<separador") else None
+        sep_title = html.unescape(sep_match[1]).strip() if sep_match and sep_match[1] else ""
+        bare_sep = line[sep_match.end():].strip() if sep_match else line
+        img_align, img_tok, img_pic = split_image_token(line) if not sep_match else ("", None, None)
+        m = img_tok or TOKEN.fullmatch(bare_sep)
         k = int(m.group(2)) if m else -1
-        picture = img_pic or PICTURE.fullmatch(line)
+        picture = img_pic or PICTURE.fullmatch(bare_sep)
         if picture:  # sin su archivo, descartada: el bloque sigue ahí y los cambios de después cuadran
             path = Path(folder) / picture[2] if folder else None
             kind = "break" if picture[1] == "Separador" else "image"
-            new.append(Block(kind, page, image=path.read_bytes(), align=img_align if kind == "image" else "")
-                       if path and path.is_file() else Block(kind, page, keep=False))
+            title = sep_title if kind == "break" else ""
+            new.append(Block(kind, page, image=path.read_bytes(), align=img_align if kind == "image" else "",
+                             title=title)
+                       if path and path.is_file() else Block(kind, page, keep=False, title=title))
             continue
         if m and start <= k < end and k not in kept and old[k].kind == ("image" if m.group(1) == "Ilustración" else "break"):
             kept[k] = start + len(new)
             blk = old[k]
-            new.append(replace(blk, align=img_align) if blk.kind == "image" and blk.align != img_align else blk)
+            if blk.kind == "image" and blk.align != img_align:
+                new.append(replace(blk, align=img_align))
+            elif blk.kind == "break" and blk.title != sep_title:
+                new.append(replace(blk, title=sep_title))
+            else:
+                new.append(blk)
             page = blk.page
+        elif sep_match:
+            new.append(Block("break", page, _inline(bare_sep) if bare_sep else "* * *", title=sep_title))
         elif line in same:
             was = same[line].pop(0) if len(same[line]) > 1 else same[line][0]  # el último sirve a las copias de más
             _drop_plain(was)
@@ -778,9 +805,6 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             if k is not None:
                 kept[k] = start + len(new)
             new.append(old[k] if k is not None else Block("break", page, "", tag="hr"))
-        elif line.startswith(BREAK):
-            body = line[len(BREAK):].strip()
-            new.append(Block("break", page, _inline(body) if body else "* * *"))
         elif SCENE_BREAK.fullmatch(line):
             new.append(Block("break", page, html.escape(line, quote=False)))
         else:

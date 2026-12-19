@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QAbstractItemDelegate,
     QApplication,
     QButtonGroup,
-    QColorDialog,
     QComboBox,
     QGridLayout,
     QHBoxLayout,
@@ -39,14 +38,12 @@ from PySide6.QtWidgets import (
     QToolButton,
     QVBoxLayout,
     QWidget,
-    QWidgetAction,
 )
 
 from lnc.editor import editor
 from lnc.motor import convert
-from lnc.qt.qtk import after
 from lnc.qt.qtk import button as _button, label as _label, row as _row
-from . import frames, rich_inline, table_borders
+from . import color_picker, frames, rich_inline, table_borders
 
 
 class RichCell(QStyledItemDelegate):
@@ -250,39 +247,12 @@ class _TablePreview(QTextBrowser):
 
 
 def open_swatch_menu(win, app, on_pick, allow_none=False, title="Color", current=None):
-    """Menú desplegable de paleta compartida (colores recientes, fijos y «Más colores…»)."""
+    """Menú del selector de color común (color_picker) para tablas: sin color propio, «Sin brillo» con allow_none."""
     menu = QMenu(win)
     menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-    menu.addAction(frames.swatch(None), "Sin color propio", lambda: on_pick(None))
-    if allow_none:
-        menu.addAction("Sin brillo", lambda: on_pick("none"))
-    box = QWidget()
-    g = QGridLayout(box)
-    g.setContentsMargins(8, 4, 8, 4)
-    g.setSpacing(3)
-    saved = frames.saved_palette(app)
-    palette = saved + [c for c in frames.SWATCHES if c not in saved]
-    for i, col in enumerate(palette):
-        b = QToolButton(box)
-        b.setIcon(frames.swatch(col, 18))
-        b.setAutoRaise(True)
-        b.setToolTip(col)
-        b.clicked.connect(lambda _=False, c=col: (menu.close(), on_pick(c)))
-        g.addWidget(b, i // 8, i % 8)
-    holder = QWidgetAction(menu)
-    holder.setDefaultWidget(box)
-    menu.addAction(holder)
-    menu.addSeparator()
-
-    def more():
-        if not shiboken6.isValid(win):
-            return
-        dlg = QColorDialog(QColor(current if current and current != "none" else "#ffffff"), win)
-        dlg.setWindowTitle(title)
-        if dlg.exec():
-            on_pick(dlg.currentColor().name())
-
-    menu.addAction("Más colores…", lambda: after(0, more))
+    color_picker.fill_menu(menu, win, app, on_pick, reset_label="Sin color propio", title=title, current=current,
+                           groups=[("Tonos de recuadro", color_picker.FRAME_TONES)],
+                           extras=[("Sin brillo", "none")] if allow_none else ())
     return menu
 
 

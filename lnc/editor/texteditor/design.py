@@ -4,10 +4,11 @@ from pathlib import Path
 
 import shiboken6
 from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QCheckBox, QComboBox
+from PySide6.QtWidgets import QCheckBox, QComboBox, QMenu, QToolButton
 
 from lnc.motor import convert
-from lnc.qt.qtk import ask_line as _ask_line, filedialog, label as _label
+from lnc.qt.qtk import ask_line as _ask_line, attach as _attach, filedialog, label as _label
+from . import color_picker
 
 HEADING_OWN = "Archivo propio"  # mismo valor que app.constants.HEADING_OWN (el editor no importa app)
 OTHER_SEPARATOR = "Otro…"
@@ -72,17 +73,43 @@ class DesignMixin:
               [_label("Estilo:"), self.design_title_style_box],
               [_label("Letra:"), self.design_heading_font_box])
 
-        # Grupo «Separadores»: única sección de separadores en la cinta (estilo del libro + insertar e iconos)
+        # Grupo «Separadores»: única sección de separadores en la cinta (estilo del libro + color + insertar e iconos)
         self.design_separator_box = compact_combo(10)
         self.design_separator_box.setToolTip(
             "Aspecto de todos los separadores de escena del libro. Elige uno, «Icono propio» o «Otro…»")
         self.design_separator_box.activated.connect(
             lambda _: self.set_design_separator(self.design_separator_box.currentText()))
 
+        self.design_separator_color_btn = QToolButton(objectName="tool")
+        self.design_separator_color_btn.setText("Color sep.")
+        self.design_separator_color_btn.setAccessibleName("Color de separadores")
+        self.design_separator_color_btn.setToolTip(
+            "Color de los separadores de escena (símbolos, iconos SVG y líneas). «Automático» usa el color del texto")
+        self.design_separator_color_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.design_separator_color_btn.setProperty("drop", "inline")
+        self.design_separator_color_menu = QMenu(self.design_separator_color_btn)
+        self.design_separator_color_btn.setMenu(self.design_separator_color_menu)
+        _attach(self.design_separator_color_btn, self.design_separator_color_menu)
+        self._design_sep_color_bar = color_picker.color_bar(
+            self.design_separator_color_btn,
+            lambda: convert.separator_color_value(self.app.separator_color_var.get()) or None)
+
+        def rebuild_sep_color_menu():
+            self.design_separator_color_menu.clear()
+            color_picker.fill_menu(
+                self.design_separator_color_menu, self.win, self.app, self.set_design_separator_color,
+                reset_label="Automático (del texto)", title="Color de separadores",
+                current=convert.separator_color_value(self.app.separator_color_var.get()) or None,
+                groups=[("Tintas para texto", color_picker.INKS)])
+
+        self.design_separator_color_menu.aboutToShow.connect(rebuild_sep_color_menu)
+        rebuild_sep_color_menu()
+
         self.break_btn, _ = menu_tool(
             "Insertar ▾",
-            "Insertar un separador de escena tras el párrafo actual, o usar iconos en los separadores del libro",
-            [("Separador de escena", lambda: self.do("insert_break")), None,
+            "Insertar un separador de escena tras el párrafo actual, marcarlo como subtítulo o usar iconos",
+            [("Separador de escena", lambda: self.do("insert_break")),
+             ("Separador como subtítulo…", self.separator_subtitle_dialog), None,
              ("Separadores del libro como icono", self.icon_separators),
              ("Icono propio desde una imagen…", self.own_icon_separator)])
 
@@ -93,7 +120,7 @@ class DesignMixin:
         self.separators_btn.setAccessibleName("Analizar separadores y párrafos")
 
         group("Separadores",
-              [self.design_separator_box],
+              [self.design_separator_box, self.design_separator_color_btn],
               [self.break_btn, self.separators_btn])
 
         # Grupo «Índice de contenido»: página Contenido, estilo visual, subtítulos, minutos y acceso directo
@@ -124,9 +151,13 @@ class DesignMixin:
             "Incluye los subtítulos debajo de cada capítulo en «Contenido» y en el índice del lector")
         self.design_toc_subtitles_box.toggled.connect(self.set_design_toc_subtitles)
 
+        self.design_toc_config_btn = tool(
+            "Configurar…", "Abre la configuración completa del índice de contenido con vista previa en vivo",
+            self.configure_toc_dialog, glyph="style", level=1)
+
         group("Índice de contenido",
               [self.design_contents_box, self.design_toc_style_box, self.design_toc_open_btn],
-              [self.design_reading_box, self.design_toc_subtitles_box])
+              [self.design_reading_box, self.design_toc_subtitles_box, self.design_toc_config_btn])
 
         self.design_full_page_box = QCheckBox("Página completa")
         self.design_full_page_box.setToolTip(
@@ -174,6 +205,8 @@ class DesignMixin:
             self.design_heading_font_box.setCurrentText(hfont if hfont in choices else choices[0])
 
         self._fill_design_separator_box()
+        if hasattr(self, "_design_sep_color_bar"):
+            self._design_sep_color_bar()
 
         contents_on = bool(app.contents_var.get())
         with QSignalBlocker(self.design_contents_box):
@@ -272,6 +305,70 @@ class DesignMixin:
         self._apply_design_change(f"Separador de escena: «{self.app.separator_var.get()}»")
         self.focus_page()
 
+    def apply_separator_color(self):
+        """Aplica el color actual de separadores a la hoja Qt y a todas las páginas abiertas del editor."""
+        color = convert.separator_color_value(self.app.separator_color_var.get())
+        self.sheet.separator_color = color
+        seen = set()
+        for page in self.pages.values():
+            look = page["look"]
+            seen.add(id(look))
+            look.separator_color = color
+            self.sheet.refresh_separator_objects(page["doc"])
+            look.rehighlight()
+        if self.sheet.look is not None and id(self.sheet.look) not in seen:
+            self.sheet.look.separator_color = color
+            self.sheet.refresh_separator_objects(self.sheet.document())
+            self.sheet.look.rehighlight()
+        self.sheet.viewport().update()
+
+    def _separator_color_label(self, value):
+        name = color_picker.NAMES.get(value) if value else ""
+        return f"{name} ({value.upper()})" if name else (value.upper() if value else "automático (del texto)")
+
+    def _apply_separator_color_value(self, value, note=""):
+        """Aplica value como color de separadores y sincroniza hoja, vistas, deshacer y panel de cambios."""
+        self.app.separator_color_var.set(value)
+        self.apply_separator_color()
+        if hasattr(self, "_design_sep_color_bar"):
+            self._design_sep_color_bar()
+        self._apply_design_change(note)
+        self.sync_undo()
+        self.refresh_marks()
+
+    def set_design_separator_color(self, color):
+        """Fija el color de todos los separadores de escena (#rrggbb) o vuelve al automático (None/'')."""
+        if self.closed:
+            return
+        before = convert.separator_color_value(self.app.separator_color_var.get())
+        value = convert.separator_color_value(color)
+        if before == value:
+            return
+        self.drop_ribbon()
+        doc = self.sheet.document()
+        self.sep_color_undo.append((before, value, id(doc), doc.availableUndoSteps()))
+        self.sep_color_redo.clear()
+        self._apply_separator_color_value(value, f"Color de separadores: {self._separator_color_label(value)}")
+        self.focus_page()
+
+    def undo_separator_color(self, redo=False):
+        """Deshace o rehace el último cambio de color de separadores si corresponde al paso actual. True si actuó."""
+        stack = self.sep_color_redo if redo else self.sep_color_undo
+        if not stack:
+            return False
+        doc = self.sheet.document()
+        before, after, doc_id, steps = stack[-1]
+        doc_has = doc.isRedoAvailable() if redo else doc.isUndoAvailable()
+        if doc_has and (id(doc) != doc_id or doc.availableUndoSteps() != steps):
+            return False
+        stack.pop()
+        target = after if redo else before
+        other = self.sep_color_undo if redo else self.sep_color_redo
+        other.append((before, after, id(doc), doc.availableUndoSteps()))
+        verb = "Rehecho" if redo else "Deshecho"
+        self._apply_separator_color_value(target, f"{verb} · color de separadores: {self._separator_color_label(target)}")
+        return True
+
     def set_design_contents(self, on):
         on = bool(on)
         if self.closed or bool(self.app.contents_var.get()) == on:
@@ -307,6 +404,10 @@ class DesignMixin:
         self.app.toc_style_var.set(style)
         self._apply_design_change(f"Estilo del índice: «{style}»")
         self.focus_page()
+
+    def configure_toc_dialog(self):
+        """Abre «Configurar índice de contenido…» desde la pestaña «Diseño» del editor."""
+        return self.app.configure_toc()
 
     def open_toc_section(self):
         """Abre la sección «Contenido» en la hoja y, si hay panel EPUB disponible, cambia a él para verlo renderizado."""

@@ -11,6 +11,8 @@ from datetime import datetime
 
 from PIL import Image
 
+from lnc.util.updater import APP_VERSION
+
 from .markup import BAD_XML, TAGS, _balanced, is_rule
 from .storage import MAX_IMAGE_PIXELS
 from .svg import icon_html, trace_svg
@@ -289,6 +291,101 @@ ol.toc ol { padding-left: 1.1em; margin-left: 0; border-left: 0; font-size: 0.88
 """,
 }
 TOC_STYLE_CHOICES = list(TOC_STYLES)
+TOC_TITLE_CHOICES = ["Contenido", "Índice", "Tabla de contenido", "Contenidos"]
+TOC_NAV_CHOICES = ["Igual que la página", "Solo capítulos", "Capítulos y subtítulos"]
+TOC_ALIGN_CHOICES = ["Según el diseño", "Izquierda", "Centrado"]
+TOC_SUB_LAYOUT_CHOICES = ["Según el diseño", "Lista sangrada", "Con raya (—)", "Con viñeta (•)", "En línea (·)"]
+TOC_SUB_STYLE_CHOICES = ["Según el diseño", "Normal", "Cursiva", "Tenue (gris)", "Cursiva y tenue"]
+TOC_READING_FORMATS = ["Junto al título", "Entre paréntesis", "Alineado a la derecha"]
+_TOC_CENTERED_STYLES = {"Clásico", "Novela ligera", "Editorial"}
+
+
+def toc_nav_has_subtitles(toc_subtitles=True, toc_nav_subtitles="Igual que la página"):
+    """Si el índice del lector (nav.xhtml / toc.ncx) incluye subtítulos."""
+    if toc_nav_subtitles == "Solo capítulos":
+        return False
+    if toc_nav_subtitles == "Capítulos y subtítulos":
+        return True
+    return bool(toc_subtitles)
+
+
+def toc_reading_html(minutes, fmt="Junto al título"):
+    """Fragmento XHTML con los minutos de lectura de un capítulo para «Contenido»."""
+    if not minutes:
+        return ""
+    if fmt == "Entre paréntesis":
+        return f' <span class="min">({minutes} min)</span>'
+    if fmt == "Alineado a la derecha":
+        return f' <span class="min min-right">{minutes} min</span>'
+    return f' <span class="min">· {minutes} min</span>'
+
+
+def toc_reading_total_text(minutes):
+    """Resumen del tiempo estimado de lectura del tomo entero."""
+    if not minutes or minutes <= 0:
+        return ""
+    hours, rem = divmod(int(minutes), 60)
+    if hours and rem:
+        return f"Lectura estimada: {hours} h {rem} min"
+    if hours:
+        return f"Lectura estimada: {hours} h"
+    return f"Lectura estimada: {rem} min"
+
+
+def toc_subtitles_html(entries, sub_layout="Según el diseño"):
+    """Elementos <li> de subtítulos para la página «Contenido»; entries es [(href, text_html)]."""
+    if not entries:
+        return ""
+    if sub_layout == "Con raya (—)":
+        return "".join(f'<li><span class="toc-mark">— </span><a href="{href}">{text}</a></li>' for href, text in entries)
+    if sub_layout == "Con viñeta (•)":
+        return "".join(f'<li><span class="toc-mark">• </span><a href="{href}">{text}</a></li>' for href, text in entries)
+    if sub_layout == "En línea (·)":
+        return "".join(
+            f'<li>{"" if i == 0 else "<span class=\"toc-sep\"> · </span>"}<a href="{href}">{text}</a></li>'
+            for i, (href, text) in enumerate(entries)
+        )
+    return "".join(f'<li><a href="{href}">{text}</a></li>' for href, text in entries)
+
+
+def toc_css(toc_style="Clásico", heading_align="Según el diseño", sub_layout="Según el diseño",
+            sub_style="Según el diseño", reading_format="Junto al título", reading_total=False):
+    """Reglas CSS de la página «Contenido»: parte del diseño elegido y aplica solo los ajustes distintos al diseño."""
+    css = TOC_STYLES.get(toc_style, "")
+    if reading_total:
+        align = ("left" if heading_align == "Izquierda"
+                 else "center" if heading_align == "Centrado"
+                 else "center" if toc_style in _TOC_CENTERED_STYLES else "left")
+        css += f"p.toc-total {{ text-indent: 0; text-align: {align}; font-size: 0.85em; color: #777777; margin: -0.6em 0 1.2em; }}\n"
+    if heading_align == "Izquierda":
+        css += "h1.toc { text-align: left; }\n"
+    elif heading_align == "Centrado":
+        css += "h1.toc { text-align: center; }\n"
+    if sub_layout == "Lista sangrada":
+        css += ("ol.toc ol { list-style: none; padding-left: 1.3em; margin-left: 0; border-left: 0; text-align: left; }\n"
+                "ol.toc ol li { display: list-item; margin: 0.2em 0; }\n")
+    elif sub_layout in ("Con raya (—)", "Con viñeta (•)"):
+        css += ("ol.toc ol { list-style: none; padding-left: 1.1em; margin-left: 0; border-left: 0; text-align: left; }\n"
+                "ol.toc ol li { display: list-item; margin: 0.2em 0; }\n"
+                "span.toc-mark { color: #777777; }\n")
+    elif sub_layout == "En línea (·)":
+        pad = "0" if toc_style == "Novela ligera" else "1em"
+        css += (f"ol.toc ol {{ list-style: none; padding-left: {pad}; margin: 0.25em 0 0.35em; border-left: 0; }}\n"
+                "ol.toc ol li { display: inline; margin: 0; padding: 0; border: 0; }\n"
+                "span.toc-sep { color: #777777; }\n")
+    if sub_style == "Normal":
+        css += "ol.toc ol { font-style: normal; font-weight: normal; color: inherit; }\n"
+    elif sub_style == "Cursiva":
+        css += "ol.toc ol { font-style: italic; font-weight: normal; color: inherit; }\n"
+    elif sub_style == "Tenue (gris)":
+        css += "ol.toc ol { font-style: normal; font-weight: normal; color: #666666; }\n"
+    elif sub_style == "Cursiva y tenue":
+        css += "ol.toc ol { font-style: italic; font-weight: normal; color: #666666; }\n"
+    if reading_format == "Alineado a la derecha":
+        css += ("ol.toc > li { clear: both; }\n"
+                "span.min-right { float: right; margin-left: 0.8em; }\n"
+                "ol.toc ol { clear: both; }\n")
+    return css
 SEPARATORS = {"Novela ligera": "❖", "Editorial": "⁂", "Novela web": "✦", "Fantasía": "◆ ◆ ◆"}  # separador de escena; el resto usa "* * *"
 # En la ventana, desplegable "Separador"; editable: un texto que no es de la lista se usa tal cual (_separator)
 # «Icono del original»: el adorno dibujado, como silueta SVG del color del texto; «Icono propio»: una imagen elegida
@@ -316,6 +413,10 @@ CONTAINER = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 
+# qué versión hizo el libro, para los reportes de errores: en el <head>, que ningún lector enseña
+GENERATOR = f'<meta name="generator" content="LightScriptor {APP_VERSION}"/>'
+
+
 def _xhtml(title, body, lang, epub2=False, kind=None, css="style.css"):
     """Página XHTML del libro. epub2: XHTML 1.1, como pide EPUB 2 (sin <meta charset> ni lang, que no existen en él).
     kind: (frontmatter|bodymatter|backmatter, epub:type, role) de EPUB 3: el lector y el lector de pantalla saben
@@ -331,7 +432,7 @@ def _xhtml(title, body, lang, epub2=False, kind=None, css="style.css"):
              '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>') if epub2 else
             ('<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"'
              f' lang="{lang}" xml:lang="{lang}">\n<head><meta charset="utf-8"/>'))
-    return ('<?xml version="1.0" encoding="utf-8"?>\n' + head
+    return ('<?xml version="1.0" encoding="utf-8"?>\n' + head + GENERATOR
             + f'<title>{html.escape(BAD_XML.sub("", title))}</title>'
             f'<link rel="stylesheet" type="text/css" href="{css}"/></head>\n'
             f'<body>\n{BAD_XML.sub("", body)}\n</body>\n</html>\n')  # un carácter de control rompe el XML
@@ -423,11 +524,28 @@ def _separator_font_size(content, style=""):
     return f"{scale:.2f}".rstrip("0").rstrip(".") + "em"
 
 
-def _separator(block, index, style, choice, images, icon=""):
+SEPARATOR_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def separator_color_value(color):
+    """Color CSS válido (#rrggbb en minúsculas) para los separadores, o '' (automático, del color del texto)."""
+    text = str(color or "").strip()
+    return text.lower() if SEPARATOR_COLOR.fullmatch(text) else ""
+
+
+def separator_color_css(color):
+    """Reglas CSS para colorear los separadores de escena (símbolos, iconos SVG y línea), o '' si es automático."""
+    value = separator_color_value(color)
+    if not value:
+        return ""
+    return f"p.brk {{ color: {value}; }}\nhr.brk {{ border-top-color: {value}; }}\n"
+
+
+def _separator(block, index, style, choice, images, icon="", color=""):
     """XHTML de un separador de escena según la opción elegida (SEPARATOR_CHOICES). Con "Imagen del original" usa
     el adorno dibujado o el texto que traía (una raya <hr> sigue siéndolo); si no trae nada, el del estilo. "Icono del
     original": el adorno dibujado como icono (trace_svg), y los demás como "Imagen del original"; "Icono propio": icon
-    (el SVG de la imagen elegida)."""
+    (el SVG de la imagen elegida). color (#rrggbb) tiñe los iconos SVG también en motores sin currentColor."""
     if is_rule(block):  # una raya <hr> no es un separador: ninguna opción la cambia
         return "<hr/>"
 
@@ -435,14 +553,15 @@ def _separator(block, index, style, choice, images, icon=""):
         size = _separator_font_size(content, style)
         return f'<p class="brk" style="font-size: {size}">{content}</p>' if size else f'<p class="brk">{content}</p>'
 
+    sep_color = separator_color_value(color)
     choice = separator_choice(choice)
     if choice == "Icono propio":
         if icon:
-            return f'<p class="brk">{icon_html(icon)}</p>'
+            return f'<p class="brk">{icon_html(icon, color=sep_color)}</p>'
         choice = "Según el estilo"
     if choice == "Icono del original":
         if block.image and (svg := trace_svg(block.image)):
-            return f'<p class="brk">{icon_html(svg)}</p>'
+            return f'<p class="brk">{icon_html(svg, color=sep_color)}</p>'
         choice = "Imagen del original"
     if choice == "Imagen del original":
         if block.image:

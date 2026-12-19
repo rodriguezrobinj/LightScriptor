@@ -447,12 +447,18 @@ class ReviewMixin:
                 "illustrator": self.illustrator_var, "proofreader": self.proofreader_var, "editor": self.editor_var,
                 "original_title": self.original_title_var, "subjects": self.subjects_var, "date": self.date_var,
                 "lang": self.lang_var, "style": self.style_var, "separator": self.separator_var,
-                "separator_icon": self.separator_icon_var,
+                "separator_icon": self.separator_icon_var, "separator_color": self.separator_color_var,
                 "typography": self.typography_var, "shrink": self.shrink_var, "shrink_size": self.shrink_size_var,
                 "credits": self.credits_var, "gray": self.gray_var, "trim": self.trim_var, "font": self.font_var,
                 "font_file": self.font_file_var, "epub2": self.epub2_var, "reading": self.reading_var, "profile": self.profile_var,
                 "horizontal": self.horizontal_var,
                 "contents": self.contents_var, "toc_style": self.toc_style_var, "toc_subtitles": self.toc_subtitles_var,
+                "toc_title": self.toc_title_var, "toc_nav_subtitles": self.toc_nav_subtitles_var,
+                "toc_heading_align": self.toc_heading_align_var, "toc_sub_layout": self.toc_sub_layout_var,
+                "toc_sub_style": self.toc_sub_style_var, "toc_reading_format": self.toc_reading_format_var,
+                "toc_reading_total": self.toc_reading_total_var, "toc_inc_synopsis": self.toc_inc_synopsis_var,
+                "toc_inc_credits": self.toc_inc_credits_var, "toc_inc_front_imgs": self.toc_inc_front_imgs_var,
+                "toc_inc_notes": self.toc_inc_notes_var,
                 "full_page": self.full_page_var,
                 "autocase": self.autocase_var, "kepub": self.kepub_var,
                 "hyphenate": self.hyphenate_var, "indent_all": self.indent_all_var, "whole_words": self.whole_words_var, "pdf_size": self.pdf_size_var,
@@ -515,7 +521,20 @@ class ReviewMixin:
             self.title_style_var.set("Según el estilo")
         if self.toc_style_var.get() not in convert.TOC_STYLES:
             self.toc_style_var.set("Clásico")
+        if self.toc_nav_subtitles_var.get() not in convert.TOC_NAV_CHOICES:
+            self.toc_nav_subtitles_var.set("Igual que la página")
+        if self.toc_heading_align_var.get() not in convert.TOC_ALIGN_CHOICES:
+            self.toc_heading_align_var.set("Según el diseño")
+        if self.toc_sub_layout_var.get() not in convert.TOC_SUB_LAYOUT_CHOICES:
+            self.toc_sub_layout_var.set("Según el diseño")
+        if self.toc_sub_style_var.get() not in convert.TOC_SUB_STYLE_CHOICES:
+            self.toc_sub_style_var.set("Según el diseño")
+        if self.toc_reading_format_var.get() not in convert.TOC_READING_FORMATS:
+            self.toc_reading_format_var.set("Junto al título")
+        if not str(self.toc_title_var.get() or "").strip():
+            self.toc_title_var.set("Contenido")
         self.separator_var.set(convert.separator_choice(self.separator_var.get()))  # «Original del PDF» de antes
+        self.separator_color_var.set(convert.separator_color_value(self.separator_color_var.get()))
         if not _font_file(self.font_file_var.get()):  # ruta de red o que no es una fuente: ni se mira
             self.font_file_var.set("")
         font, path = self.font_var.get(), Path(self.font_file_var.get())

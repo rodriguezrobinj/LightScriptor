@@ -3042,3 +3042,107 @@ def test_table_cell_with_its_own_light_background_paints_dark_ink():
         assert brushes, block.text()
         return brushes[0].color().lightnessF()
     assert ink(0, 0) < 0.3 and ink(0, 1) > 0.7, (ink(0, 0), ink(0, 1))
+
+
+def test_heading_visual_changes_show_in_sheet():
+    """Color, resaltado, subrayado y tamaño aplicados a un título se ven en Hoja (Look no pisa el color elegido),
+    sobreviven al guardar/reabrir y «Automático» devuelve el color del título."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QTextCursor, QTextFormat
+
+    sheet = visual_sheet([(0, "# Capítulo 1 - Partida"), (1, "Párrafo.")])
+    sheet.look.rehighlight()
+    block = sheet.document().firstBlock()
+    # Sin color explícito, Look aplica el color por defecto del título
+    default_fg = [r.format.foreground().color().name() for r in block.layout().formats()
+                  if r.format.foreground().style() != Qt.BrushStyle.NoBrush]
+    assert default_fg == [sheet.look.color("heading").name()], default_fg
+
+    # Aplicar color rojo, subrayado y agrandar letra sobre el título
+    cur = QTextCursor(block)
+    cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+    sheet.setTextCursor(cur)
+    sheet.set_color("#c00000")
+    sheet.toggle_underline()
+    sheet.grow_font(1)
+    sheet.look.rehighlightBlock(block)
+    # Look NO debe sobreescribir el foreground explícito del título
+    override_fg = [r.format.foreground() for r in block.layout().formats()
+                   if r.format.foreground().style() != Qt.BrushStyle.NoBrush]
+    assert not override_fg, override_fg
+    # El fragmento conserva el rojo y el subrayado, y el ajuste de tamaño suma el del título (2 + 1 = 3)
+    frag = block.begin().fragment().charFormat()
+    assert frag.foreground().color().name() == "#c00000", frag.foreground().color().name()
+    assert frag.fontUnderline()
+    adjs = [r.format.property(QTextFormat.Property.FontSizeAdjustment) for r in block.layout().formats()]
+    assert adjs and adjs[0] == 3, adjs
+
+    # Guardar y reabrir conserva el color visible en Hoja y «Automático» lo quita del todo
+    dumped = sheet.content()
+    assert "color: #c00000" in dumped, dumped
+    reopened = visual_sheet([(0, dumped.split("\n\n")[0])])
+    reopened.look.rehighlight()
+    b2 = reopened.document().firstBlock()
+    assert b2.begin().fragment().charFormat().foreground().color().name() == "#c00000"
+    assert not [r.format.foreground() for r in b2.layout().formats()
+                if r.format.foreground().style() != Qt.BrushStyle.NoBrush]
+    cur2 = QTextCursor(b2)
+    cur2.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+    reopened.setTextCursor(cur2)
+    reopened.set_color(None)
+    assert "color:" not in reopened.content(), reopened.content()
+
+    # Un resaltado oscuro elige tinta clara para seguir siendo legible
+    cur2.setPosition(b2.position())
+    cur2.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+    reopened.setTextCursor(cur2)
+    reopened.set_highlight("#00219b")
+    assert reopened.document().firstBlock().begin().fragment().charFormat().foreground().color().lightnessF() > 0.7
+
+
+def test_ribbon_color_palettes_and_system_fonts_preview():
+    """Color y Resaltado usan la paleta visual de muestras (como tablas y recuadros) y Letra lista las fuentes
+    instaladas en el sistema con vista previa en su propia tipografía."""
+    from PySide6.QtGui import QFontDatabase, QTextCursor
+    from PySide6.QtWidgets import QToolButton, QWidgetAction
+
+    from lnc.editor.texteditor import frames
+    from lnc.editor.texteditor.ribbon import _FontPreviewDelegate
+
+    B = convert.Block
+    _, window, ed = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto de prueba.")], [0])
+    try:
+        # 1. Paletas visuales en Color y Resaltado
+        for btn, reset_label in ((ed.color_btn, "Automático"), (ed.highlight_btn, "Sin resaltado")):
+            menu = btn.menu()
+            assert menu is not None
+            texts = [a.text() for a in menu.actions() if a.text()]
+            assert reset_label in texts, texts
+            widget_actions = [a for a in menu.actions() if isinstance(a, QWidgetAction)]
+            assert widget_actions, "Falta la rejilla visual de muestras"
+            cells = widget_actions[0].defaultWidget().findChildren(QToolButton)
+            assert len(cells) >= len(frames.SWATCHES), len(cells)
+            assert "Más colores…" in [c.text() for c in cells]
+
+        # Pulsar una muestra aplica el color y lo recuerda en la paleta guardada
+        blk = ed.sheet.document().findBlockByNumber(1)
+        cur = QTextCursor(blk)
+        cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+        ed.sheet.setTextCursor(cur)
+        color_cells = [a for a in ed.color_btn.menu().actions() if isinstance(a, QWidgetAction)][0].defaultWidget().findChildren(QToolButton)
+        target_cell = next(c for c in color_cells if "#c00000" in c.toolTip().lower() or "rojo" in c.toolTip().lower())
+        target_cell.click()
+        assert "color: #c00000" in ed.sheet.content(), ed.sheet.content()
+        assert "#c00000" in frames.saved_palette(window)
+
+        # 2. Fuentes instaladas del sistema con vista previa tipo Word
+        assert isinstance(ed.family_box.itemDelegate(), _FontPreviewDelegate)
+        assert ed.family_box.itemText(0) == "(La del libro)"
+        listed = [ed.family_box.itemText(i) for i in range(1, ed.family_box.count())]
+        sys_fonts = [f for f in QFontDatabase.families() if f and not f.startswith("@")]
+        assert listed == editor.system_families(), (len(listed), len(editor.system_families()))
+        assert all(not f.startswith("@") for f in listed)
+        assert len(listed) >= min(5, len(sys_fonts)), len(listed)
+    finally:
+        ed.win.done(0)
+        window.close()

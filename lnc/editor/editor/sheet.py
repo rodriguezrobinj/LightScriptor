@@ -7,7 +7,7 @@ from pathlib import Path
 
 import re
 
-from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRectF, QUrl, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -28,6 +28,7 @@ from lnc.motor import convert
 from lnc.qt import theme
 
 from .changes import (
+    label_font,
     object_boxes,
     paint_removed,
     removed_tip,
@@ -37,6 +38,7 @@ from .document import (
     DocumentMixin,
     _canonical,
     dump,
+    hidden_title,
     indent_changes,
     insert_lines,
     load,
@@ -53,12 +55,15 @@ from .formats import (
     MIME,
     OPENING,
     ORIGINAL,
+    HIDDEN_MARK,
+    SCENE_TITLE,
+    SUBTITLE_MARK,
     TABLE_PAD,
     VOID,
     VOID_CHAR,
     WHOLE,
 )
-from .objects import PictureMixin, _insert_object
+from .objects import PictureMixin, _insert_object, _symbol
 from .paste_tables import html_paste_lines, tsv_paste_lines
 from .sheet_editing import EditingMixin
 from .sheet_formatting import FormattingMixin
@@ -163,6 +168,7 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         self.paints = collections.deque(maxlen=60)  # últimos repintados (zona, desplazamiento), para diagnose
         self.marks = False  # Vista → «Marcas de formato» (¶): espacios, saltos y anclas a la vista
         self.box_style = "Sencillo"  # aspecto del recuadro por defecto (convert.BOX_STYLES)
+        self.separator_color = ""  # color #rrggbb de los separadores de escena ("" = el del tema)
         self.dark = None  # None: se deduce del fondo del tema; TextEditor lo fija al abrir o cambiar tema
         self.indent_rule = ("0", False)  # sangría del libro (document.first_line_indent): TextEditor la fija
         self.indenting = False  # refresh_indents en marcha: su propio paso de deshacer no lo vuelve a llamar
@@ -181,6 +187,8 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         document = QTextDocument(self)
         document.setDocumentMargin(48)
         load(document, lines, self.pictures, color, levels, self.indent_rule)
+        if self.separator_color:
+            self.refresh_separator_objects(document)
         # cada paso de deshacer nuevo (tecla, título, recuadro, pegar…) puede cambiar la sangría de su párrafo o del
         # siguiente: se rehace en ese mismo paso. Deshacer y rehacer no añaden pasos: vuelven con la suya
         document.undoCommandAdded.connect(lambda: self.refresh_indents(document))
@@ -207,6 +215,7 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         look.tags = self.tags
         look.dark = self.is_dark()
         look.box_style = self.box_style
+        look.separator_color = self.separator_color
         look.set_unknown(self.unknown)
         # Maqueta la hoja entera ya: Qt lo hace a trozos y pintaba con ella a medias. Sin mostrar todavía (el editor
         # que se abre), no: al mostrarse toma su ancho y resizeEvent la maqueta entera otra vez (dos veces, 0,1 s)
@@ -221,6 +230,22 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
             block = block.next()
         self.moveCursor(QTextCursor.MoveOperation.Start)
         return document, look
+
+    def refresh_separator_objects(self, document=None):
+        """Repinta los separadores de texto guardados como objeto ([Separador N]) con el color actual."""
+        document = document or self.document()
+        ink = self.separator_color or self.color
+        block = document.firstBlock()
+        while block.isValid():
+            for name in objects_of(block):
+                if name.startswith("Separador "):
+                    arg = name.split(" ", 1)[1]
+                    key = int(arg) if arg.isdigit() else arg
+                    raw = self.pictures.get(key)
+                    if isinstance(raw, str) and raw:
+                        document.addResource(QTextDocument.ResourceType.ImageResource,
+                                             QUrl(f"bloque:{arg}"), _symbol(raw, ink))
+            block = block.next()
 
     def refresh_indents(self, document=None):
         """La sangría de primera línea de cada párrafo como saldrá en el EPUB (document.first_line_indent), en el
@@ -480,7 +505,61 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
                 top = box.top() + block.blockFormat().topMargin() - dy
                 height = box.height() - block.blockFormat().topMargin() - block.blockFormat().bottomMargin()
                 painter.fillRect(QRectF(x, top, 3, max(height, 4)), self.bar_color)
+        self.paint_subtitle_marks(painter, layout, dx, dy, QRectF(event.rect()))
         painter.end()
+
+    def paint_subtitle_marks(self, painter, layout, dx, dy, area):
+        """§ en el margen izquierdo de cada separador que es subtítulo del índice, y ⊘ en el de cada título que no se
+        ve como texto (oculto o dibujado); su nombre va en el tooltip (una etiqueta en la hoja tapaba el cursor)."""
+        doc = self.document()
+        font = label_font(self.font())
+        font.setBold(True)
+        painter.save()
+        painter.setFont(font)
+        sub_ink = QColor(self.tags.get("subheading", theme.EDITOR[self.is_dark()]["subheading"])["foreground"])
+        hidden_ink = QApplication.palette().color(QPalette.ColorRole.PlaceholderText)  # tenue, como lo que no se ve
+        hidden_font = QFont(self.font())  # ⊘ en la letra de etiqueta quedaba en un punto
+        hidden_font.setPointSizeF(hidden_font.pointSizeF() * 1.2)
+        x = doc.documentMargin() - 22 - dx  # la columna del # de las anclas
+        # desde el primer párrafo a la vista, no desde el principio: el cursor que parpadea repinta cada medio segundo
+        block = self.cursorForPosition(QPoint(0, max(0, int(area.top())))).block()
+        while block.isValid():
+            box = layout.blockBoundingRect(block)
+            if box.top() - dy > area.bottom():
+                break
+            mark = (SUBTITLE_MARK if block.blockFormat().property(SCENE_TITLE)
+                    else HIDDEN_MARK if hidden_title(block) else "")
+            if mark and box.bottom() - dy >= area.top():
+                # a la altura del texto, sin márgenes; sin TextDontClip, en un título se cortaba por abajo
+                text = block.layout().boundingRect().translated(block.layout().position())
+                painter.setPen(sub_ink if mark == SUBTITLE_MARK else hidden_ink)
+                painter.setFont(font if mark == SUBTITLE_MARK else hidden_font)
+                painter.drawText(QRectF(x, text.top() - dy, 16, max(text.height(), 4)),
+                                 Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextDontClip, mark)
+            block = block.next()
+        painter.restore()
+
+    def margin_block(self, point):
+        """Párrafo a la altura de point (del viewport) si point cae en el margen izquierdo; si no, None."""
+        if point.x() > self.document().documentMargin() - self.horizontalScrollBar().value():
+            return None
+        return self.cursorForPosition(QPoint(int(self.document().documentMargin()), point.y())).block()
+
+    def subtitle_at(self, point):
+        """Nombre del subtítulo si point (del viewport) cae sobre su § del margen; si no, ""."""
+        block = self.margin_block(point)
+        return block.blockFormat().property(SCENE_TITLE) or "" if block else ""
+
+    def hidden_title_at(self, point):
+        """Aviso del título oculto o dibujado si point (del viewport) cae sobre su ⊘ del margen; si no, ""."""
+        block = self.margin_block(point)
+        found = hidden_title(block) if block else None
+        if not found:
+            return ""
+        kind, name = found
+        return (f"Título oculto: «{name}». Sale en el índice y lo leen los lectores de voz, pero no se ve en la página"
+                if kind == "oculto" else
+                f"Título dibujado: «{name}». En la página se ve el dibujo; el texto va en el índice y en su descripción")
 
     def current_band(self):
         """Rectángulo (del documento) de la banda del párrafo del cursor: a lo ancho de la hoja o, en una tabla, solo
@@ -610,6 +689,12 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         if event.type() == QEvent.Type.ToolTip and removed_tip(self, event):
             return True
         if event.type() == QEvent.Type.ToolTip:
+            if sub_title := self.subtitle_at(self.viewport().mapFromGlobal(event.globalPos())):
+                QToolTip.showText(event.globalPos(), f"Subtítulo en el índice: {sub_title}", self)
+                return True
+            if veiled := self.hidden_title_at(self.viewport().mapFromGlobal(event.globalPos())):
+                QToolTip.showText(event.globalPos(), veiled, self)
+                return True
             note = self.note_at(self.cursorForPosition(self.viewport().mapFromGlobal(event.globalPos())).position())
             if note:
                 QToolTip.showText(event.globalPos(), f"Nota: {note[2]}", self)

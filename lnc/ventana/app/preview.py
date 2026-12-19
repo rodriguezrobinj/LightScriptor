@@ -3,8 +3,10 @@
 import html
 import io
 import pymupdf
+import re
 import time
 import zipfile
+from dataclasses import replace
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QFrame, QVBoxLayout
@@ -20,7 +22,7 @@ from lnc.ventana.pages import (
     page_pixmap as _page_pixmap,
     source_plain as _source_plain,
 )
-from lnc.ventana.rows import CUT, DROPPED, LAYOUT, OFF, ON, SEP
+from lnc.ventana.rows import CUT, DROPPED, LAYOUT, OFF, ON, SEP, SEP_SUB
 from pathlib import Path
 from .constants import CONTENTS, COVER, INDEX, KIND_TAG, LOG, MARK_TIPS, PREVIEW_BOX, PREVIEW_CHROME, THUMB_HEIGHT
 from .conversion import _toc_page
@@ -153,6 +155,91 @@ class PreviewMixin:
         if self.tree.current() == CONTENTS:
             self.show_contents()
 
+    def toc_book_capabilities(self):
+        """Qué páginas auxiliares tiene el libro abierto: para informar en «Configurar índice…»."""
+        if not self.book:
+            return {"synopsis": False, "credits": False, "front_imgs": False, "notes": False}
+        first_chap = next((int(i) for i in self.tree.get_children()
+                           if self.is_title(i) and self.tree.set(i, "inc") == ON), len(self.book.blocks))
+        before = [b for b in self.book.blocks[:first_chap] if b.kind != "image" or b.keep]
+        front_imgs = bool(before) and all(b.kind == "image" for b in before)
+        has_notes = any(b.kind != "image" and convert.NOTE.search(b.html) for b in self.book.blocks)
+        return {
+            "synopsis": bool(self.synopsis_var.get() and self.description and convert._rich(self.description)),
+            "credits": bool(self.credits_var.get()),
+            "front_imgs": front_imgs,
+            "notes": bool(self.endnotes_var.get() and has_notes),
+        }
+
+    def contents_preview_data(self, overrides=None, titles=None, live=None):
+        """Construye (part, chapters, options, key) para escribir un EPUB de vista previa de la página de índice.
+        titles: {bloque: título} que manda sobre el de la fila (los títulos escritos en el editor); live: {(inicio,
+        fin): [subtítulos]} de las secciones abiertas en el editor, cuyos separadores-subtítulo son los de su hoja."""
+        live = live or {}
+        rows = []
+        for i in self.tree.get_children():
+            k, kind = int(i), self.tree.set(i, "inc")
+            if self.is_title(i) and kind in (ON, OFF):
+                rows.append((k, kind, (titles or {}).get(k) or self.tree.set(i, "title"), self.book.blocks[k].page, False))
+            elif (self.is_break(i) and kind in (SEP_SUB, OFF)
+                  and not any(start <= k < end for start, end in live)):
+                rows.append((k, OFF, self.tree.set(i, "title"), self.book.blocks[k].page, True))
+        for (start, _end), subs in live.items():  # tras el título que abre la sección (sort estable)
+            if 0 <= start < len(self.book.blocks):
+                rows += [(start, OFF, sub, self.book.blocks[start].page, True) for sub in subs]
+        rows.sort(key=lambda row: row[0])
+        options = self.write_options([])
+        if overrides:
+            options.update(overrides)
+        caps = self.toc_book_capabilities()
+        include_body = bool(options.get("reading") or options.get("toc_reading_total"))
+        blocks, chapters = [], []
+        if caps["front_imgs"]:  # láminas iniciales del tomo: basta una imagen mínima para que salga «Ilustraciones»
+            blocks.append(convert.Block("image", 1, "", image=b"\xff\xd8\xff\xe0", keep=True))
+        heads = [k for k, _, _, _, is_brk in rows if not is_brk]
+        note_needed = bool(caps["notes"] and options.get("toc_inc_notes"))
+        note_added = False
+        for k, kind, title, page, is_brk in rows:
+            if is_brk:
+                blocks.append(convert.Block("break", page, "* * *", title=title))
+                continue
+            if kind == ON:
+                chapters.append((len(blocks), title))
+            blocks.append(convert.Block("heading", page, html.escape(title)))
+            # hasta el título siguiente: un separador-subtítulo no corta el texto (los minutos, como en el EPUB)
+            next_row = next((h for h in heads if h > k), len(self.book.blocks))
+            if include_body:
+                for b in self.book.blocks[k + 1:next_row]:
+                    if b.kind == "p":
+                        blocks.append(b)
+                        if note_needed and not note_added and convert.NOTE.search(b.html):
+                            note_added = True
+            elif note_needed and not note_added:
+                for b in self.book.blocks[k + 1:next_row]:
+                    if b.kind != "image" and convert.NOTE.search(b.html):
+                        blocks.append(b)
+                        note_added = True
+                        break
+        if note_needed and not note_added:  # la nota está fuera de los títulos de la lista (antes del primero)
+            note = next((b for b in self.book.blocks if b.kind != "image" and convert.NOTE.search(b.html)), None)
+            if note is not None:
+                blocks.append(note)
+                note_added = True
+        part = convert.Book(
+            self.book.title, "", self.book.cover, blocks, [],
+            description=self.description if (caps["synopsis"] and options.get("toc_inc_synopsis")) else "",
+            css_overrides=dict(getattr(self.book, "css_overrides", None) or {}),
+        )
+        options.update(  # la imagen mínima de «Ilustraciones» no se decodifica: ni gris ni página completa
+            shrink=False, trim=False, gray=False, full_page=False, epub2=False, contents=True, logo="", kepub=False,
+            preview=True,
+            credits=bool(caps["credits"] and options.get("toc_inc_credits")),
+            synopsis=bool(caps["synopsis"] and options.get("toc_inc_synopsis")),
+            endnotes=bool(note_needed and note_added),
+        )
+        key = ("contents", chapters, rows, caps["front_imgs"], note_added, sorted(options.items()))
+        return part, chapters, options, key
+
     def show_contents(self):
         """Fila «Contenido»: el índice impreso del PDF y la página «Contenido» del EPUB, con los capítulos y
         subtítulos de la lista como irán (renombrados, sin los quitados)."""
@@ -165,18 +252,9 @@ class PreviewMixin:
         self.epub_page, self.epub_pages = 0, 0
         self.epub_cut, self.epub_message = not self.contents_var.get(), "El EPUB irá sin «Contenido»"
         if not self.epub_cut:
-            rows = [(self.tree.set(i, "inc"), self.tree.set(i, "title"), self.book.blocks[int(i)].page)
-                    for i in self.tree.get_children() if self.is_title(i) and self.tree.set(i, "inc") in (ON, OFF)]
-            # Solo los títulos: escribir el libro entero para una página de nombres tardaba
-            part = convert.Book(self.book.title, "", self.book.cover,
-                                [convert.Block("heading", page, html.escape(title)) for _, title, page in rows], [])
-            chapters = [(n, title) for n, (kind, title, _) in enumerate(rows) if kind == ON]
-            options = self.write_options([])
-            options.update(shrink=False, trim=False, epub2=False, credits=False, contents=True, reading=False,
-                           synopsis=False, logo="")
-            key = ("contents", chapters, rows, sorted(options.items()))
+            part, chapters, options, key = self.contents_preview_data()
             try:
-                if key != self.preview_key:  # «Contenido» va justo tras la portada: el capítulo 1 del EPUB
+                if key != self.preview_key:
                     self.preview_key, self.preview_doc = None, self.preview_doc and self.preview_doc[1].close()
                     convert.write_epub(part, chapters, self.preview_path, **options)
                     self.preview_key, self.preview_faithful = key, False
@@ -223,7 +301,14 @@ class PreviewMixin:
                 else:
                     # Un capítulo sigue con sus subtítulos, como en el EPUB: no se corta en el primero
                     end = self.section_of(item)[1]
-                    part_blocks = self.book.blocks[index:end]
+                    part_blocks = []
+                    for k in range(index, end):
+                        blk = self.book.blocks[k]
+                        if blk.kind == "break" and not convert.is_rule(blk) and self.tree.exists(str(k)):
+                            sub = self.tree.set(str(k), "title") if self.tree.set(str(k), "inc") in (SEP_SUB, OFF) else ""
+                            if blk.title != sub:
+                                blk = replace(blk, title=sub)
+                        part_blocks.append(blk)
                     inner = {k - index: self.tree.set(str(k), "inc") for k in range(index + 1, end)
                              if self.tree.exists(str(k)) and self.is_title(str(k))}
                 # Una ilustración sola, sin el EPUB de origen: la copia fiel solo sabe escribir bloques de sus archivos
@@ -240,7 +325,7 @@ class PreviewMixin:
                 options["fit"] = DEVICES[self.device_var.get()]  # ilustraciones que caben en la página de MuPDF
                 options["preview"] = True  # un EPUB de entrada: sin las imágenes del resto del libro
                 key = (self.book.title, self.book.cover, chapters, sorted(options.items()),
-                       [(b.kind, b.page, b.html, b.image, b.layout, b.align, b.keep) for b in part_blocks])
+                       [(b.kind, b.page, b.html, b.image, b.layout, b.align, b.keep, b.title) for b in part_blocks])
                 if key != self.preview_key:  # lo mismo que ya está escrito y maquetado: no se rehace
                     self.preview_key, self.preview_doc = None, self.preview_doc and self.preview_doc[1].close()
                     convert.write_epub(part, chapters, self.preview_path, **options)
@@ -317,8 +402,16 @@ class PreviewMixin:
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 skip = 0 if self.preview_faithful and not any(
                     n.endswith("lnc/portada.xhtml") for n in z.namelist()) else 1
-            # Todas las páginas de la sección: un capítulo de un EPUB puede ocupar varios archivos (portadilla y texto)
-            pages = [(c, p) for c in range(skip, epub.chapter_count) for p in range(epub.chapter_page_count(c))]
+                toc_chapter = None
+                if self.tree.current() == CONTENTS and "OEBPS/content.opf" in z.namelist():
+                    refs = re.findall(r'<itemref\b[^>]*idref="([^"]+)"', z.read("OEBPS/content.opf").decode("utf-8", "ignore"))
+                    if "contents" in refs:
+                        toc_chapter = refs.index("contents")
+            # Todas las páginas de la sección (en «Contenido», solo su capítulo, aunque haya sinopsis o créditos antes)
+            if toc_chapter is not None and toc_chapter < epub.chapter_count:
+                pages = [(toc_chapter, p) for p in range(epub.chapter_page_count(toc_chapter))]
+            else:
+                pages = [(c, p) for c in range(skip, epub.chapter_count) for p in range(epub.chapter_page_count(c))]
             if self.book and self.book.origin:  # sin las páginas en blanco del salto antes de cada ilustración
                 pages = [n for n in pages if epub.load_page(n).get_bboxlog()] or pages
             self.preview_doc = size, epub, pages

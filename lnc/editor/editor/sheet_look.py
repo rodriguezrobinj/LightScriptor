@@ -67,6 +67,7 @@ class Look(QSyntaxHighlighter):
         self.tags = {}
         self.dark = False  # tema oscuro de la hoja: colores de los recuadros como en el EPUB oscuro
         self.box_style = "Sencillo"  # aspecto del recuadro por defecto (convert.BOX_STYLES)
+        self.separator_color = ""  # color #rrggbb de los separadores de escena ("" = el del tema)
         self.changes = None  # color con que se subraya lo puesto en cada párrafo cambiado; None: no se marca
         self.removed = None  # color de lo quitado, tachado en su sitio (theme.mark_colors)
         self.painting = False  # repintando: el documento avisa de un cambio que no lo es (Sheet.forget)
@@ -178,18 +179,40 @@ class Look(QSyntaxHighlighter):
         def at(i):
             return u16(text, i) if wide else i
         if block.blockFormat().property(HEADING) and not block.blockFormat().property(BOOK_LOOK):  # el libro manda
-            f = QTextCharFormat()
-            f.setFontWeight(QFont.Weight.DemiBold)  # seminegrita y sin subrayado: azul + subrayado parece enlace
-            f.setFontUnderline(False)
-            # Capítulo grande; subtítulo un punto menor, como Título 1 y Título 2 en Word
+            # Capítulo grande; subtítulo un punto menor, como Título 1 y Título 2 en Word.
+            # Se aplica tramo a tramo para respetar color, resaltado, subrayado, negrita o tamaño elegidos por el usuario.
             subtitle = block.blockFormat().property(LEVEL) not in (None, "Capítulo")
-            f.setProperty(QTextFormat.Property.FontSizeAdjustment, 1 if subtitle else 2)
-            f.setForeground(self.color("subheading" if subtitle else "heading"))  # el tamaño solo no los distinguía
-            self.setFormat(0, at(len(text)), f)
+            base_adj = 1 if subtitle else 2
+            heading_color = self.color("subheading" if subtitle else "heading")
+            it = block.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                it += 1
+                cf = frag.charFormat()
+                if cf.isImageFormat():
+                    continue
+                piece = QTextCharFormat()
+                if cf.fontWeight() < QFont.Weight.DemiBold:
+                    piece.setFontWeight(QFont.Weight.DemiBold)
+                adj = int(cf.property(QTextFormat.Property.FontSizeAdjustment) or 0)
+                piece.setProperty(QTextFormat.Property.FontSizeAdjustment, max(-2, min(4, base_adj + adj)))
+                if cf.foreground().style() == Qt.BrushStyle.NoBrush and not cf.isAnchor():
+                    piece.setForeground(heading_color)
+                self.setFormat(frag.position() - block.position(), frag.length(), piece)
         elif is_scene_block(block):
-            f = QTextCharFormat()
-            f.setForeground(self.color("scene"))
-            self.setFormat(0, at(len(text)), f)
+            scene_color = (QColor(self.separator_color)
+                           if self.separator_color and QColor(self.separator_color).isValid()
+                           else self.color("scene"))
+            it = block.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                it += 1
+                cf = frag.charFormat()
+                if cf.isImageFormat() or cf.foreground().style() != Qt.BrushStyle.NoBrush or cf.isAnchor():
+                    continue
+                piece = QTextCharFormat()
+                piece.setForeground(scene_color)
+                self.setFormat(frag.position() - block.position(), frag.length(), piece)
         elif block.blockFormat().property(FRAMED):
             kind = block.blockFormat().property(FRAME_KIND) or (
                 "juego" if self.box_style == "Pantalla de juego" else "")

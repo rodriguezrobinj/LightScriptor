@@ -564,6 +564,44 @@ def test_window_editor_hidden_chapter_title():
     assert not convert.check_epub(epub), convert.check_epub(epub)
 
 
+def test_window_editor_marks_titles_that_do_not_show():
+    """Un título que no se ve como texto en el EPUB (oculto, o dibujado: se ve su imagen) lleva su marca en el margen
+    de la hoja, con su nombre al pasar el ratón, y en Navegación → Títulos; un párrafo o un título normal, no."""
+    import sys
+    from lnc.editor import editor
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QTextCursor
+    B = convert.Block
+    picture = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 80, 30), 0).tobytes("png")
+    root, window, ed = editor_on([B("heading", 1, "Capítulo dibujado", image=picture), B("p", 1, "Uno."),
+                                  B("p", 2, "Dos.")], [0])
+    sheet = ed.sheet
+    doc = sheet.document()
+    sheet.setTextCursor(QTextCursor(doc.findBlockByNumber(2)))
+    sheet.insert_hidden_title("Mapa")
+    root.update()
+    kinds = [editor.hidden_title(doc.findBlockByNumber(n)) for n in range(4)]
+    errors, hook = [], sys.excepthook
+    sys.excepthook = lambda *exc: errors.append(repr(exc[1]))
+    try:
+        sheet.viewport().grab()  # pinta las marcas sin fallar
+    finally:
+        sys.excepthook = hook
+    y = [sheet.cursorRect(QTextCursor(doc.findBlockByNumber(n))).center().y() for n in range(4)]
+    tips = [sheet.hidden_title_at(QPoint(10, y[n])) for n in range(4)]
+    on_text = sheet.hidden_title_at(QPoint(sheet.viewport().width() // 2, y[2]))
+    ed.refresh_marks()
+    titles = [label for _, label in ed.nav_entries["Títulos"]]
+    ed.save()
+    root.update()
+    window.close()
+    assert kinds == [("dibujado", "Capítulo dibujado"), None, ("oculto", "Mapa"), None], kinds
+    assert errors == [], errors
+    assert "Capítulo dibujado" in tips[0] and "Mapa" in tips[2] and not tips[1] and not tips[3], tips
+    assert on_text == "", on_text
+    assert titles == [f"{editor.HIDDEN_MARK} Capítulo dibujado", f"{editor.HIDDEN_MARK} Mapa"], titles
+
+
 def test_window_editor_undo_survives_accept():
     """Lo aceptado en el editor se deshace al reabrirlo: la hoja abre como el libro (sin cambios), Ctrl+Z vuelve a lo
     de antes de aceptar, Ctrl+Y lo rehace, y aceptar lo deshecho deja el libro como estaba (y al reabrir, por

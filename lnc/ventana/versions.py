@@ -29,11 +29,22 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "translator": "Traductor", "illustrator": "Ilustraciones", "proofreader": "Corrección",
                 "editor": "Edición", "original_title": "Título original", "subjects": "Géneros", "date": "Fecha",
                 "lang": "Idioma", "description": "Sinopsis", "cover": "Portada", "style": "Estilo",
-                "separator": "Separadores", "separator_icon": "Icono del separador", "font": "Fuente", "font_file": "Archivo de fuente", "profile": "Perfil",
+                "separator": "Separadores", "separator_icon": "Icono del separador",
+                "separator_color": "Color de separadores", "font": "Fuente", "font_file": "Archivo de fuente", "profile": "Perfil",
                 "typography": "Limpieza tipográfica", "gray": "Imágenes en gris", "shrink": "Reducir imágenes",
                 "shrink_size": "Tamaño de las imágenes", "trim": "Recortar márgenes blancos",
                 "credits": "Página de título y créditos", "reading": "Minutos de lectura", "contents": "Índice",
-                "toc_style": "Estilo del índice", "toc_subtitles": "Subtítulos en el índice", "epub2": "EPUB 2",
+                "toc_style": "Diseño del índice", "toc_subtitles": "Subtítulos en la página del índice",
+                "toc_title": "Título de la página de índice", "toc_nav_subtitles": "Índice del lector",
+                "toc_heading_align": "Alineación del encabezado del índice",
+                "toc_sub_layout": "Disposición de subtítulos en el índice",
+                "toc_sub_style": "Estilo de subtítulos en el índice",
+                "toc_reading_format": "Formato de los minutos del índice",
+                "toc_reading_total": "Tiempo total en el índice",
+                "toc_inc_synopsis": "Sinopsis en la página del índice",
+                "toc_inc_credits": "Página de título en el índice",
+                "toc_inc_front_imgs": "Ilustraciones iniciales en el índice",
+                "toc_inc_notes": "Notas en la página del índice", "epub2": "EPUB 2",
                 "full_page": "Ilustraciones a página completa",
                 "horizontal": "Texto en horizontal",
                 "kepub": "Formato Kobo (KEPUB)", "hyphenate": "Partir palabras con guiones",
@@ -125,6 +136,8 @@ def _shown(key, value):
         names = {"page": lambda: f"página {choice + 1}", "image": lambda: "una ilustración",
                  "file": lambda: Path(str(choice)).name, "text": lambda: "con título"}
         return names[kind]() if kind in names else "la del PDF"
+    if key == "separator_color":
+        return str(value).upper() if str(value or "").strip() else "automático (del texto)"
     if isinstance(value, bool):
         return "sí" if value else "no"
     if isinstance(value, list):
