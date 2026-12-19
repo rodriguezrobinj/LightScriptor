@@ -4,6 +4,15 @@
 # para evitar ciclos parciales si alguien importa lnc.motor.quality antes que lnc.motor.convert.
 from lnc.motor.convert.memo import _memo as _convert_memo  # noqa: F401
 
+from .coherence import (
+    SCENE_TEXT,
+    _draft_scan,
+    check_draft,
+    check_duplicate_far,
+    check_orphan_notes,
+    check_scene_breaks,
+    check_scene_text,
+)
 from .engine import REPORT_MEMOS, _issue_span, quality_report, report_memos, seed_report_memos
 from .lexicon import LOANWORDS, PREFIXES, build as build_lexicon, dict_sha1, expand as expand_lexicon, header_sha1, known, words
 from .links import _APP_ANCHOR, _HREF, _ID, _origin_ids, _values, broken_links
@@ -21,6 +30,14 @@ from .model import (
     quality_score,
 )
 from .names import MID_NAME, _name_variants, _one_apart
+from .ocr import (
+    GLUED_FUNC,
+    HOMOGLYPHS,
+    INVISIBLE,
+    _ocr_spanish_scan,
+    _ocr_unicode_scan,
+    check_ocr,
+)
 from .spelling import INTERJECTIONS, LAUGH_RE, _spell_tokens, check_spelling, prepare_spelling, suggestions
 from .structure import (
     DIALOGUE_INSIDE,
@@ -43,6 +60,7 @@ from .typos import (
     DETERMINERS,
     DIALOG_LEAD,
     DOUBLED,
+    DOUBLED_SKIP,
     ECHO_SKIP,
     ENGLISH,
     ENGLISH_TITLE,
@@ -80,7 +98,9 @@ from .typos import (
     _close,
     _dialog_case,
     _dialog_quotes,
+    _doubled,
     _echo,
+    _englishy,
     _facts,
     _fix_title_case,
     _ion,
@@ -106,6 +126,7 @@ __all__ = [
     "DIALOGUE_INSIDE_LINE",
     "DIALOG_LEAD",
     "DOUBLED",
+    "DOUBLED_SKIP",
     "DOUBT_BOOK",
     "DOUBT_MIN",
     "DOUBT_PROBLEM",
@@ -115,10 +136,13 @@ __all__ = [
     "ENGLISH",
     "ENGLISH_TITLE",
     "ENGLISH_TITLES",
+    "GLUED_FUNC",
     "HELD_DOT",
+    "HOMOGLYPHS",
     "INLINE_NOTE",
     "INTERJECTIONS",
     "INTERROGATIVE",
+    "INVISIBLE",
     "Issue",
     "KINDS",
     "KIND_LAYER",
@@ -141,6 +165,7 @@ __all__ = [
     "QUEISMO",
     "QUOTE_LEAD",
     "REPORT_MEMOS",
+    "SCENE_TEXT",
     "SCORE_WEIGHTS",
     "SENTENCE",
     "SPANISH",
@@ -165,14 +190,19 @@ __all__ = [
     "_cut",
     "_dialog_case",
     "_dialog_quotes",
+    "_doubled",
     "_doubts",
+    "_draft_scan",
     "_echo",
+    "_englishy",
     "_facts",
     "_fix_title_case",
     "_ion",
     "_issue_span",
     "_merged_dialogue",
     "_name_variants",
+    "_ocr_spanish_scan",
+    "_ocr_unicode_scan",
     "_one_apart",
     "_open_space",
     "_opening_marks",
@@ -190,6 +220,12 @@ __all__ = [
     "_words",
     "broken_links",
     "build_lexicon",
+    "check_draft",
+    "check_duplicate_far",
+    "check_ocr",
+    "check_orphan_notes",
+    "check_scene_breaks",
+    "check_scene_text",
     "check_spelling",
     "dict_sha1",
     "expand_lexicon",

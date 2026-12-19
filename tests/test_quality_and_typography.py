@@ -1677,7 +1677,13 @@ def test_quality_kinds_table_and_issue_defaults():
     kinds = [k for k, *_ in convert.KINDS]
     assert len(kinds) == len(set(kinds)), kinds
     assert all(layer in ("core", "language", "style") for *_, layer, _ in convert.KINDS)
-    assert all(conf == "high" for *_, conf in convert.KINDS)
+    assert all(conf in ("high", "medium") for *_, conf in convert.KINDS)
+    by_kind = {k: (layer, conf) for k, _, _, layer, conf in convert.KINDS}
+    assert by_kind["orphan-note"] == ("core", "medium"), by_kind["orphan-note"]
+    assert all(conf == "high" for k, *_, conf in convert.KINDS if k != "orphan-note")
+    for new_kind in ("hyphen-break", "glued", "split-word", "ocr", "invisible", "homoglyph",
+                     "draft", "orphan-note", "duplicate-far", "scene-break", "scene-text"):
+        assert by_kind[new_kind][0] == "core", (new_kind, by_kind.get(new_kind))
 
     issue = convert.Issue("lower", 1, 1, "Revisar", "Título", "Problema", "Solución")
     assert issue.confidence == "high" and issue.layer == "core", issue
@@ -2031,5 +2037,376 @@ def test_check_spelling_performance_3000_paragraphs_cold():
     elapsed = (time_ns() - t0) / 1e9
     assert [i.text for i in found] == ["atmosfera"], found
     assert elapsed < 1.5, f"check_spelling en 3000 párrafos tardó {elapsed:.2f} s (> 1,5 s)"
+
+
+def _phase2b_icon():
+    return '<img class="icono" src="data:image/png;base64,iVBORw0KGgo=" alt=""/>'
+
+
+def test_quality_report_ocr_detectors_and_edit_preservation():
+    """Fase 2b (ocr.py): hyphen-break, glued, split-word, ocr, invisible y homoglyph avisan en los casos reales,
+    no dan falsos positivos en casos parecidos válidos y sus arreglos conservan <i>…</i>, notas e iconos."""
+    B = convert.Block
+    note = '<span class="nota">Nota del traductor.</span>'
+    icon = _phase2b_icon()
+
+    # 1. hyphen-break
+    hb_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, f"Fue algo <i>in- creíble</i>.{note}{icon}"),
+        B("p", 1, "Vio desa- parecer la sombra entre los árboles."),
+        B("p", 1, "Desa- pareció al instante."),
+        # Parecidos correctos que NO avisan
+        B("p", 1, "—Hola —dijo ella sin dudar."),
+        B("p", 1, "–Hola –dijo él."),
+        B("p", 1, "Su ex-novio y su ex- marido llegaron tarde."),
+        B("p", 1, "Hubo posturas anti- y pro- reforma."),
+    ]
+    hb_book = convert.Book("HB", "", b"", hb_blocks, [0])
+    hb = [i for i in convert.quality_report(hb_book) if i.kind == "hyphen-break"]
+    assert [(i.block, i.text, i.layer, i.confidence) for i in hb] == [
+        (1, "in- creíble", "core", "high"),
+        (2, "desa- parecer", "core", "high"),
+        (3, "Desa- pareció", "core", "high"),
+    ], hb
+    convert.edit_section(hb_book, *hb[0].edit)
+    assert f"<i>increíble</i>.{note}{icon}" in hb_book.blocks[1].html, hb_book.blocks[1].html
+
+    # 2. glued
+    gl_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, f"El fin <i>delmundo</i> llegó pronto.{note}{icon}"),
+        B("p", 1, "Ella medijo toda la verdad."),
+        B("p", 1, "Pasó através del puente sin mirar atrás."),
+        # Parecidos correctos o cubiertos por otros detectores que NO avisan
+        B("p", 1, "Quiso deshacer el nudo enseguida."),
+        B("p", 1, "Había un sinfín de opciones."),
+        B("p", 1, "El juego terminó con un game over."),
+        B("p", 1, "Dejó el libro atras de la puerta."),
+        B("p", 1, "¡¡Us... tedes!! ¡¡Us… tedes!!"),
+        # Palabras válidas que el diccionario no trae (libros reales)
+        B("p", 1, "Todas son elfas, y él es su pariente consanguíneo, milady."),
+        B("p", 1, "Un apelador le dio el almuerzo deluxe; ¿le gustan las lolis y los onis?"),
+        B("p", 1, "—Yare yare, tengo su alter ego aquí. No, nonono..."),
+        B("p", 1, "Había un 80 porciento de acierto."),
+    ]
+    gl_book = convert.Book("GL", "", b"", gl_blocks, [0])
+    gl = [i for i in convert.quality_report(gl_book) if i.kind == "glued"]
+    assert [(i.block, i.text, i.layer, i.confidence) for i in gl] == [
+        (1, "delmundo", "core", "high"),
+        (2, "medijo", "core", "high"),
+        (3, "através", "core", "high"),
+        (12, "porciento", "core", "high"),
+    ], gl
+    assert gl[2].edit[2] == "Pasó a través del puente sin mirar atrás.", gl[2].edit
+    convert.edit_section(gl_book, *gl[0].edit)
+    assert f"<i>del mundo</i> llegó pronto.{note}{icon}" in gl_book.blocks[1].html, gl_book.blocks[1].html
+
+    # 3. split-word
+    sw_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, f"Llegó <i>des pués</i> de la cena.{note}{icon}"),
+        B("p", 1, "Sintió un profundo resent imiento hacia el rey."),
+        B("p", 1, "Los combat ientes levantaron sus espadas."),
+        # Parecidos correctos que NO avisan
+        B("p", 1, "Eso es taba de hueso antiguo."),
+        B("p", 1, "No está de más comprobar la puerta."),
+        B("p", 1, "Habló a sí mismo por que quiso."),
+        B("p", 1, "San tiago llegó antes del alba."),
+        B("p", 1, "Saltó el mini muro con una armadura super genial y super dura."),
+        B("p", 1, "Llevaban mini faldas junto al jet en la pista; el jet es rápido."),
+        B("p", 1, "—Bueno... des pués de todo no importa."),
+        B("p", 1, "Las lágrimas empezaron a bofetearse en sus ojos."),
+        B("p", 1, "Lalanoa wiped away a tear."),
+        B("p", 1, "“It was just a brief hello. Nothing major.”"),
+        B("p", 1, "Gendo cast a sharp look at Mhistri."),
+        B("p", 1, "Volvieron antes de lo que ella espe raba."),
+    ]
+    sw_book = convert.Book("SW", "", b"", sw_blocks, [0])
+    sw = [i for i in convert.quality_report(sw_book) if i.kind == "split-word"]
+    assert [(i.block, i.text, i.layer, i.confidence) for i in sw] == [
+        (1, "des pués", "core", "high"),
+        (2, "resent imiento", "core", "high"),
+        (3, "combat ientes", "core", "high"),
+        (15, "espe raba", "core", "high"),
+    ], sw
+    convert.edit_section(sw_book, *sw[0].edit)
+    assert f"<i>después</i> de la cena.{note}{icon}" in sw_book.blocks[1].html, sw_book.blocks[1].html
+
+    # Párrafos en inglés (detectados por _englishy o _facts): no disparan glued, split-word ni ocr
+    en_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "The elven scouts and elves crossed the alley, able to burn the loose ropes in time."),
+        B("p", 1, "They wonder if you or are we just a shadow stepping into a dark chamber."),
+    ]
+    en_book = convert.Book("EN", "", b"", en_blocks, [0])
+    en_ocr = [i for i in convert.quality_report(en_book)
+              if i.kind in ("hyphen-break", "glued", "split-word", "ocr")]
+    assert not en_ocr, en_ocr
+
+    # 4. ocr (dígitos/letras, rn→m, I→l)
+    ocr_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, f"La <i>c1ase</i> empezó muy tarde.{note}{icon}"),
+        B("p", 1, "0jos verdes brillaban en la sombra."),
+        B("p", 1, "Sus 0jos brillaban en la sombra."),
+        B("p", 1, "Era lo rnismo de siempre."),
+        B("p", 1, "Vio Ia casa al fondo del valle."),
+        # Parecidos correctos que NO avisan
+        B("p", 1, "Llegó en 2ª posición tras el 1.º de la lista."),
+        B("p", 1, "Llevaba un MP3, 5kg de equipo y una película 3D de 2x."),
+        B("p", 1, "Subió al rango A1 con HP alto y nivel Lv5."),
+        B("p", 1, "La carne del horno estaba tierna."),
+        B("p", 1, "Entonces saludó a Iago en el puerto. Iago sonrió."),
+    ]
+    ocr_book = convert.Book("OCR", "", b"", ocr_blocks, [0])
+    ocr_issues = [i for i in convert.quality_report(ocr_book) if i.kind == "ocr"]
+    assert [(i.block, i.text, i.layer, i.confidence) for i in ocr_issues] == [
+        (1, "c1ase", "core", "high"),
+        (2, "0jos", "core", "high"),
+        (3, "0jos", "core", "high"),
+        (4, "rnismo", "core", "high"),
+        (5, "Ia", "core", "high"),
+    ], ocr_issues
+    assert ocr_issues[1].edit[2] == "Ojos verdes brillaban en la sombra.", ocr_issues[1].edit
+    assert ocr_issues[2].edit[2] == "Sus ojos brillaban en la sombra.", ocr_issues[2].edit
+    assert ocr_issues[3].edit[2] == "Era lo mismo de siempre.", ocr_issues[3].edit
+    assert ocr_issues[4].edit[2] == "Vio la casa al fondo del valle.", ocr_issues[4].edit
+    convert.edit_section(ocr_book, *ocr_issues[0].edit)
+    assert f"<i>clase</i> empezó muy tarde.{note}{icon}" in ocr_book.blocks[1].html, ocr_book.blocks[1].html
+
+    # 5. invisible
+    inv_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, f"Una <i>pala\u200bbra</i> rara.{note}{icon}"),
+        B("p", 1, "Texto con\ufeff marca oculta."),
+        B("p", 1, "Unión\u2060 invisible aquí."),
+        # Parecidos correctos que NO avisan (incluye SOFT_HYPHEN U+00AD)
+        B("p", 1, "Palabra con guion\u00ad blando de partición."),
+        B("p", 1, "Ex\u00adtra\u00ador\u00addi\u00adna\u00adria\u00admen\u00adte larga."),
+        B("p", 1, "Texto limpio en español sin restos."),
+    ]
+    inv_book = convert.Book("INV", "", b"", inv_blocks, [0])
+    inv = [i for i in convert.quality_report(inv_book) if i.kind == "invisible"]
+    assert [(i.block, i.layer, i.confidence) for i in inv] == [
+        (1, "core", "high"), (2, "core", "high"), (3, "core", "high"),
+    ], inv
+    convert.edit_section(inv_book, *inv[0].edit)
+    assert "\u200b" not in inv_book.blocks[1].html
+    assert f"<i>palabra</i> rara.{note}{icon}" in inv_book.blocks[1].html, inv_book.blocks[1].html
+
+    # 6. homoglyph
+    hg_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, f"La <i>c\u0430sa</i> estaba vacía.{note}{icon}"),  # cirílica а
+        B("p", 1, "El \u039cundo entero tembló."),                  # griega Μ
+        B("p", 1, "Una s\u043embra cruzó la plaza."),               # cirílica о
+        # Parecidos correctos que NO avisan
+        B("p", 1, "Dijo привет antes de marcharse."),
+        B("p", 1, "Leyó Ελλάδα en el mapa antiguo."),
+        B("p", 1, "La fase α y el punto Ω del plano."),
+    ]
+    hg_book = convert.Book("HG", "", b"", hg_blocks, [0])
+    hg = [i for i in convert.quality_report(hg_book) if i.kind == "homoglyph"]
+    assert [(i.block, i.text, i.level, i.layer, i.confidence) for i in hg] == [
+        (1, "c\u0430sa", "Revisar", "core", "high"),
+        (2, "\u039cundo", "Revisar", "core", "high"),
+        (3, "s\u043embra", "Revisar", "core", "high"),
+    ], hg
+    convert.edit_section(hg_book, *hg[0].edit)
+    assert f"<i>casa</i> estaba vacía.{note}{icon}" in hg_book.blocks[1].html, hg_book.blocks[1].html
+
+
+def test_quality_report_coherence_detectors():
+    """Fase 2b (coherence.py): draft, orphan-note, duplicate-far, scene-break y scene-text con sus excepciones."""
+    B = convert.Block
+
+    # 7. draft
+    dr_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "TODO: confirmar el nombre de la ciudad."),
+        B("p", 1, "Aquí falta revisar FIXME antes de cerrar."),
+        B("p", 1, "El hechizo [revisar] cayó y [TL?] también."),
+        B("p", 1, "Queda [por traducir] este fragmento XXX."),
+        # Parecidos correctos que NO avisan
+        B("p", 1, "—¿¿¿??? —parpadeó confundida."),
+        B("p", 1, "Todo el mundo sabía todo lo ocurrido."),
+        B("p", 1, "¡LO DESTRUIRÉ TODO!"),
+        B("p", 1, "Equipó el objeto [Pendiente de rubí] del inventario."),
+    ]
+    dr_book = convert.Book("DR", "", b"", dr_blocks, [0])
+    dr = [i for i in convert.quality_report(dr_book) if i.kind == "draft"]
+    assert [(i.block, i.text, i.level, i.edit) for i in dr] == [
+        (1, "TODO", "Revisar", None),
+        (2, "FIXME", "Revisar", None),
+        (3, "[revisar]", "Revisar", None),
+        (3, "[TL?]", "Revisar", None),
+        (4, "[por traducir]", "Revisar", None),
+        (4, "XXX", "Revisar", None),
+    ], dr
+
+    # 8. orphan-note
+    on_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "El conjuro[1] resonó en la sala."),
+        B("p", 1, "Usó la espada¹ contra el dragón."),
+        B("p", 1, "La maldición† selló la puerta."),
+        # Capítulo 2: notas presentes, nota de la app, unidades métricas y censura con *
+        B("heading", 2, "Capítulo 2"),
+        B("p", 2, "El conjuro[1] resonó con fuerza."),
+        B("p", 2, "[1] Nota del traductor sobre el conjuro."),
+        B("p", 2, "La espada² brilló bajo la luna."),
+        B("p", 2, "2. Referencia a la espada legendaria."),
+        B("p", 2, "La marca‡ ardió en el suelo."),
+        B("p", 2, "‡ Símbolo antiguo del reino."),
+        B("p", 2, 'Texto con llamada[3]<span class="nota">Nota integrada.</span> en el bloque.'),
+        B("p", 2, "La sala medía 100 m² y 5 km², ¡qué m*erda!"),
+    ]
+    on_book = convert.Book("ON", "", b"", on_blocks, [0, 4])
+    on = [i for i in convert.quality_report(on_book) if i.kind == "orphan-note"]
+    assert [(i.block, i.text, i.level, i.confidence, i.edit) for i in on] == [
+        (1, "[1]", "Revisar", "medium", None),
+        (2, "espada¹", "Revisar", "medium", None),
+        (3, "†", "Revisar", "medium", None),
+    ], on
+
+    # 9. duplicate-far
+    long_a = ("El viento frío soplaba con fuerza sobre las murallas de piedra antigua mientras los guardias "
+              "observaban en silencio el horizonte cubierto de nubes oscuras.")
+    long_b = ("La biblioteca subterránea guardaba cientos de pergaminos sellados con cera roja que nadie se "
+              "había atrevido a abrir desde la caída del último imperio.")
+    short_p = "Un párrafo corto repetido en otro capítulo."
+    df_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, long_a),
+        B("p", 1, long_b),
+        B("p", 1, short_p),
+        B("p", 1, long_a, align="frame"),
+        B("p", 1, long_b, align="table"),
+        # Mismo capítulo: no debe avisar duplicate-far
+        B("p", 1, long_a),
+        B("heading", 2, "Capítulo 2"),
+        B("p", 2, "  " + long_a.replace(" ", "  ")),  # copia con espacios distintos en otro capítulo (avisa)
+        B("p", 2, short_p),                           # corto: no avisa
+        B("p", 2, long_a, align="frame"),             # recuadro: no avisa
+        B("p", 2, long_b, align="table"),             # tabla: no avisa
+        B("heading", 3, "Capítulo 3"),
+        B("p", 3, long_b),                            # copia en capítulo 3 (avisa)
+        B("p", 3, long_b),                            # consecutiva a la anterior: ya la avisa duplicate
+    ]
+    df_book = convert.Book("DF", "", b"", df_blocks, [0, 7, 12])
+    df_report = convert.quality_report(df_book)
+    df = [i for i in df_report if i.kind == "duplicate-far"]
+    assert any(i.kind == "duplicate" and i.block == 14 for i in df_report), df_report
+    assert [(i.block, i.text, i.level, i.edit) for i in df] == [
+        (8, long_a[:60], "Revisar", None),
+        (13, long_b[:60], "Revisar", None),
+    ], df
+
+    # 10. scene-break y scene-text
+    sb_blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("break", 1, "* * *"),               # 1: justo tras título -> avisa
+        B("p", 1, "Primera escena normal."),
+        B("break", 1, "* * *"),               # 3: entre dos textos -> NO avisa
+        B("p", 1, "Segunda escena normal."),
+        B("p", 1, "* * *"),                   # 5: entre dos textos -> NO avisa
+        B("p", 1, "Tercera escena normal."),
+        B("break", 1, "* * *"),               # 7: primero de dos seguidos -> NO avisa
+        B("break", 1, "* * *"),               # 8: segundo seguido sin texto -> avisa
+        B("p", 1, "Cuarta escena normal."),
+        B("break", 1, "* * *", title="Parte"),  # 10: separador con subtítulo manual -> NO avisa
+        B("p", 1, "Quinta escena normal."),
+        B("break", 1, "* * *"),               # 12: antes de subtítulo (no capítulo) -> NO avisa
+        B("heading", 1, "Punto de vista de Elena"),  # 13: subtítulo (fuera de candidates)
+        B("break", 1, "* * *"),               # 14: tras subtítulo (no capítulo) -> NO avisa
+        B("p", 1, "Sexta escena normal."),
+        B("break", 1, "* * *"),               # 16: con imagen antes del capítulo -> NO avisa
+        B("image", 1, image=b"x"),            # 17: imagen en medio
+        B("heading", 2, "Capítulo 2"),        # 18: capítulo
+        B("image", 2, image=b"x"),            # 19: imagen tras título de capítulo
+        B("break", 2, "* * *"),               # 20: separado por imagen del capítulo -> NO avisa
+        B("p", 2, "Texto del segundo capítulo."),
+        B("break", 2, "* * *"),               # 22: pegado antes de capítulo 3 -> avisa
+        B("heading", 3, "Capítulo 3"),        # 23: capítulo
+        B("p", 3, "Texto del tercer capítulo."),
+        B("p", 3, "---"),                     # 25: scene-text -> avisa
+        B("p", 3, "Más texto."),
+        B("p", 3, "= = ="),                   # 27: scene-text -> avisa
+        B("p", 3, "Aún más texto."),
+        B("p", 3, "~ ~ ~"),                   # 29: scene-text -> avisa
+        B("p", 3, "Texto con diálogo."),
+        B("p", 3, "—Hola —dijo ella."),       # 31: diálogo -> NO scene-text
+        B("p", 3, "a = b"),                   # 32: ecuación -> NO scene-text
+        B("p", 3, "—", align="table"),        # 33: celda de tabla -> NO scene-text
+        B("p", 3, "———"),                     # 34: scene-text -> avisa
+        B("p", 3, "Último párrafo real."),
+        B("break", 3, "⌘"),                   # 36: primero de dos adornos distintos
+        B("p", 3, "◇ ◇ ◇ ◇"),                 # 37: segundo, distinto -> avisa medium sin arreglo
+        B("p", 3, "Nombre de la ciudad: Winkood"),
+        B("break", 3, "* * *"),               # 39: al final del libro -> avisa
+    ]
+    sb_book = convert.Book("SB", "", b"", sb_blocks, [0, 18, 23])
+    sb_report = convert.quality_report(sb_book)
+    sb = [i for i in sb_report if i.kind == "scene-break"]
+    st = [i for i in sb_report if i.kind == "scene-text"]
+    assert [(i.block, i.edit, i.confidence) for i in sb] == [
+        (1, (1, 2, ""), "high"), (8, (8, 9, ""), "high"), (22, (22, 23, ""), "high"),
+        (37, None, "medium"), (39, (39, 40, ""), "high"),
+    ], sb
+    assert [(i.block, i.text, i.edit) for i in st] == [
+        (25, "---", (25, 26, "* * *")),
+        (27, "= = =", (27, 28, "* * *")),
+        (29, "~ ~ ~", (29, 30, "* * *")),
+        (34, "———", (34, 35, "* * *")),
+    ], st
+    # Aplicar el arreglo de scene-text convierte el párrafo en un bloque break «* * *»
+    convert.edit_section(sb_book, *st[0].edit)
+    assert sb_book.blocks[25].kind == "break" and sb_book.blocks[25].html == "* * *", sb_book.blocks[25]
+
+
+def test_quality_report_doubled_generalized_and_exceptions():
+    """Fase 2b (typos.py): «Palabra repetida» detecta cualquier palabra repetida seguida con sus excepciones y
+    conserva <i>…</i>, notas e iconos al arreglar."""
+    B = convert.Block
+    note = '<span class="nota">Nota breve.</span>'
+    icon = _phase2b_icon()
+    blocks = [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, f"Ella <i>había había</i> llegado temprano.{note}{icon}"),
+        B("p", 1, "Era para para mañana y dijo dijo la verdad."),
+        B("p", 1, "Lo vi de de lejos y dijo que que vendría."),
+        B("p", 1, "Era un soldado de rango bajo bajo su mando."),
+        B("p", 1, "¡Hola! Luego corrió corrió sin parar."),
+        # Parecidos correctos que NO avisan
+        B("p", 1, "No, no, espera, espera un momento."),
+        B("p", 1, "¡Corre corre! ¿Quién quién está ahí?"),
+        B("p", 1, "—Ja ja, toc toc, pum pum, bla bla."),
+        B("p", 1, "Era muy muy grande, más más alto, ya ya, no no, sí sí."),
+        B("p", 1, "Ana Ana avanzó poco a poco por el puente."),
+        B("p", 1, "Sacó 10 10 puntos en el nivel x x."),
+        B("p", 1, "Vaya vaya, qué sorpresa. Bien bien, sigamos."),
+        B("p", 1, "—Yare yare, qué problema. —Oi oi, espera. —Ara ara, mira eso."),
+        B("p", 1, "Cantaba kero, kero kero y también la la laaa por el camino."),
+        B("p", 1, "—Heh heh heh —rió—. Fweh heh heh, funcionó."),
+        B("p", 1, "Caminaba despacio despacio despacio por el pasillo."),
+    ]
+    book = convert.Book("DBL", "", b"", blocks, [0])
+    dbl = [i for i in convert.quality_report(book) if i.kind == "doubled"]
+    assert [(i.block, i.layer, i.confidence) for i in dbl] == [
+        (1, "language", "high"),
+        (2, "language", "high"),
+        (3, "language", "high"),
+        (4, "language", "high"),
+        (5, "language", "high"),
+    ], dbl
+    for issue in sorted(dbl, key=lambda i: -i.edit[0]):
+        convert.edit_section(book, *issue.edit)
+    assert book.blocks[1].html == f"Ella <i>había</i> llegado temprano.{note}{icon}", book.blocks[1].html
+    assert book.blocks[2].html == "Era para mañana y dijo la verdad.", book.blocks[2].html
+    assert book.blocks[3].html == "Lo vi de lejos y dijo que vendría.", book.blocks[3].html
+    assert book.blocks[4].html == "Era un soldado de rango bajo su mando.", book.blocks[4].html
+    assert book.blocks[5].html == "¡Hola! Luego corrió sin parar.", book.blocks[5].html
+
 
 
