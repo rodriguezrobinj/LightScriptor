@@ -1,8 +1,10 @@
 """Coordina la apertura y la exportación desde la ventana."""
 
 import contextlib
+import hashlib
 import html
 import multiprocessing
+import re
 import threading
 from PySide6.QtCore import QLockFile, QSize, Qt
 from PySide6.QtGui import QFont, QImage, QPixmap
@@ -34,8 +36,6 @@ from .conversion import (
 )
 from . import library
 from .paths import _epub_name, _has_epub, _out, _sources, _thumb_path
-from lnc.sesion.lock import lock_key
-from lnc.sesion.paths import out_name
 from lnc.sesion.review import Restored, restore
 from .review import _read_review, _review_path
 from .workers import _render_thumbs
@@ -57,7 +57,7 @@ class FilesMixin:
     def lock_book(self, path):
         """Candado del libro path para esta ventana, en la carpeta de ajustes (None: suelta el que tenga). False si
         otra ventana lo tiene abierto: las dos guardarían su revisión una encima de la otra."""
-        key = lock_key(path) if path else None
+        key = hashlib.sha1(str(path).lower().encode()).hexdigest()[:16] if path else None
         if key == self.lock_key:
             return True
         lock = None
@@ -469,9 +469,14 @@ class FilesMixin:
         return _plan(self.book, self.rows())
 
     def out_name(self):
-        """Nombre que propone «Generar EPUB» (ver lnc.sesion.paths.out_name)."""
-        fields = {"title": self.title_var.get(), "series": self.series_var.get(), "volume": self.volume_var.get()}
-        return out_name(self.pdf, fields, self.settings.get("out_name", OUT_NAMES[0]))
+        """Nombre que propone «Generar EPUB» (Opciones → Salida): el del PDF, el título o «Serie - Volumen N»."""
+        how = self.settings.get("out_name", OUT_NAMES[0])
+        title, series, volume = (self.title_var.get().strip(), self.series_var.get().strip(),
+                                 self.volume_var.get().strip())
+        name = (title if how == OUT_NAMES[1] else f"{series} - Volumen {volume}" if how == OUT_NAMES[2] and series
+                and volume else "")
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip(" .")  # lo que Windows no deja en un nombre
+        return name or _out(self.pdf).name
 
     def write_options(self, breaks=()):
         """Opciones de write_epub según la ventana (ver _write_options)."""

@@ -98,12 +98,6 @@ def field_value(default, value):
     return type(default)(value)
 
 
-def _same_type(value, like):
-    """Valor de ajustes.json válido para una opción: el mismo tipo que su valor de fábrica (escrito a mano puede
-    traer «sí» donde va true)."""
-    return isinstance(value, bool) if isinstance(like, bool) else type(value) is type(like)
-
-
 def book_options(factory, defaults):
     """Opciones con las que abre un libro sin revisión ni serie: «Libros nuevos» (defaults) sobre los valores de
     fábrica; los nombres viejos de separador, al de ahora."""

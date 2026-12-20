@@ -8,9 +8,8 @@ from lnc.motor import convert
 from lnc.qt import theme
 from lnc.sesion.fields import (BOOK_FIELDS, EPUB_DEFAULTS, FONT_CHOICES, HEADING_OWN, INHERITED, LANG, LANGUAGES,
                                MORE_FIELDS, SERIES_VOCAB, TOC_TITLES)
-from lnc.sesion.paths import OUT_NAMES, RECENT
-from lnc.sesion.rows import (BREAK_NEXT, CUT, DROPPED, IMAGE_NEXT, IMG, INDEX, KEYS, KIND_TAG, NEXT, OFF, ON, ROTATED,
-                             SEP, SEP_SUB, SPLIT, WIDE_NEXT)
+from lnc.sesion.rows import (BREAK_NEXT, CUT, DROPPED, IMAGE_NEXT, IMG, INDEX, KEYS, NEXT, OFF, ON, ROTATED, SEP,
+                             SEP_SUB, SPLIT, WIDE_NEXT)
 from pathlib import Path
 
 
@@ -19,9 +18,13 @@ EXPLORER = str(WINDOWS / "explorer.exe")
 
 COVER = "cover"  # fila fija de la portada, arriba de la lista: no es un bloque del libro
 CONTENTS = "contents"  # fila fija de la página «Contenido» del EPUB, bajo la portada
+KIND_TAG = {ON: "chapter", OFF: "subtitle", CUT: "cut", IMG: "image", DROPPED: "dropped", INDEX: "chapter",
+            SPLIT: "image", ROTATED: "image", SEP: "separator", SEP_SUB: "subtitle"}  # estilo por tipo
 LOG = logging.getLogger("app")  # registro.log: lo que hace la ventana (registro.py)
 
 
+RECENT = 8  # PDF recientes que recuerda el menú
+OUT_NAMES = ["Como el PDF", "Título del libro", "Serie - Volumen N"]  # Opciones → Salida → Nombre del EPUB
 # Lo de «La aplicación» en Opciones que no es del editor: sus valores de fábrica
 APP_DEFAULTS = {"accent": "Azul", "ui_font": "9 pt", "reopen_last": False, "recent_max": RECENT, "check_updates": True,
                 "out_name": OUT_NAMES[0],

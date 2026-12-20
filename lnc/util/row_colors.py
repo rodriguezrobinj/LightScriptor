@@ -1,4 +1,4 @@
-"""Colores de los tipos de fila de la lista de capítulos, en claro y en oscuro: los usan el tema Qt y Flutter."""
+"""Colores de los tipos de fila de la lista de capítulos, en claro y en oscuro, sin importar Qt."""
 
 # Colores de los tipos de fila de la lista ("" = el del texto normal). Todo texto llega a 4,5:1 (WCAG AA).
 # Ilustración en violeta y separador en pardo: el verde es «correcto» y el naranja «Revisar» en el resto de la app
