@@ -50,8 +50,9 @@ def open_std():
     sys.stdout.flush()
     inp = os.fdopen(os.dup(sys.stdin.fileno()), "rb")
     out = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
-    _point_std(sys.stdin.fileno(), os.open(os.devnull, os.O_RDONLY), -10)  # STD_INPUT_HANDLE
-    err = sys.stderr.fileno() if sys.stderr is not None else os.open(os.devnull, os.O_WRONLY)
-    _point_std(1, err, -11)  # STD_OUTPUT_HANDLE
+    nul = os.open(os.devnull, os.O_RDWR)
+    _point_std(sys.stdin.fileno(), nul, -10)  # STD_INPUT_HANDLE
+    _point_std(1, sys.stderr.fileno() if sys.stderr is not None else nul, -11)  # STD_OUTPUT_HANDLE
+    os.close(nul)  # dup2 lo copió: el original sobra
     sys.stdout = sys.stderr if sys.stderr is not None else open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
     return Channel(inp, out)
