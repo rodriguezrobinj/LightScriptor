@@ -144,7 +144,7 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
 
     def stop_spell():
         if spell["proc"]:
-            spell["proc"][2].terminate()  # nada que guardar: lo aprendido ya está en self.words
+            spell["proc"][0].put(None)  # el hilo termina; lo aprendido ya está en self.words
             spell["proc"] = None
 
     def misspelled():

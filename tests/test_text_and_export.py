@@ -158,8 +158,9 @@ def test_custom_dictionary_and_cover_tools():
     custom.with_suffix(".dic").write_text("2\nchamba\ncomputadora\n", encoding="utf-8")
     try:
         assert convert.set_dictionary(str(custom.with_suffix(".dic")))
-        assert convert._hunspell().lookup("chamba")
-        assert not convert._hunspell().lookup("inexistente")
+        from lnc.motor.quality.spelling import correct
+        assert correct("chamba") and not correct("inexistente")
+        assert [w for w, _, _ in convert.unknown_words(["la chamba inexistente"])] == ["inexistente"]
     finally:
         assert convert.set_dictionary("")  # vuelve al diccionario español integrado
 

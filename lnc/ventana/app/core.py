@@ -211,7 +211,7 @@ class App(
         self.recent_thumbs, self.thumbs_tried = None, set()
         self.ignored = []                      # avisos del informe que no se muestran (_issue_key)
         self.unknown = set()                   # palabras desconocidas de la última revisión ortográfica
-        self.spell_server = None               # proceso de ortografía del editor (spell_process)
+        self.spell_server = None               # hilo de ortografía del editor (spell_process)
         self.lt_server = None                  # LanguageTool local: (proceso, dirección, registro), uno por sesión
         self.grammar_memo = (None, [])         # (lo que mira grammar_issues, sus avisos)
         # ("page", n), ("file", ruta), ("image", k), ("text", "") o None: la que eligió el análisis
