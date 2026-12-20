@@ -1,5 +1,6 @@
-"""El puente de Flutter: lee órdenes por stdin y responde por stdout. Cada petición se responde en su hilo, así una
-página de la vista previa no espera al análisis; la sesión se toca con un candado, una orden a la vez."""
+"""El puente de Flutter: lee órdenes por stdin y responde por stdout. Los trabajos (abrir, generar) van en su hilo,
+así una página de la vista previa no espera al análisis; las órdenes cortas se responden en orden de llegada, así
+«deshacer» nunca se adelanta a la «fila» que debe revertir."""
 
 import contextlib
 import json
@@ -27,7 +28,7 @@ class _PendingJob:
     evita que dos trabajos llegados seguidos choquen en BookLock o se adelanten entre hilos."""
 
     def __init__(self):
-        self.cancelled = False
+        self.cancelled = self.finished = False
         self.job = None
 
     def cancel(self):
@@ -64,16 +65,17 @@ class Bridge:
                 with contextlib.suppress(OSError):
                     self.channel.send({"id": rid, "ok": False, "error": "Petición mal formada."})
                 continue
-            pending = None
-            if cmd in self.job_orders:
-                with self.jobs_lock:
-                    if self.jobs:
-                        with contextlib.suppress(OSError):
-                            self.channel.send({"id": rid, "ok": False,
-                                               "error": "Espera a que termine el trabajo en curso."})
-                        continue
-                    pending = _PendingJob()
-                    self.jobs[rid] = pending
+            if cmd not in self.job_orders:
+                self.answer(rid, cmd, args)
+                continue
+            with self.jobs_lock:
+                if self.jobs:
+                    with contextlib.suppress(OSError):
+                        self.channel.send({"id": rid, "ok": False,
+                                           "error": "Espera a que termine el trabajo en curso."})
+                    continue
+                pending = _PendingJob()
+                self.jobs[rid] = pending
             thread = threading.Thread(target=self.answer, args=(rid, cmd, args, pending), daemon=True)
             thread.start()
             self.threads.append(thread)
@@ -135,7 +137,7 @@ class Bridge:
                 raise UserError("Espera a que termine el trabajo en curso.")
             self.jobs[rid] = job
         try:
-            return job.run()
+            result = job.run()
         finally:
             with self.jobs_lock:
                 if isinstance(current, _PendingJob):
@@ -143,6 +145,12 @@ class Bridge:
                     self.jobs[rid] = current  # queda reservado hasta que answer() termine e instale la sesión
                 else:
                     self.jobs.pop(rid, None)
+        if isinstance(current, _PendingJob):
+            with self.jobs_lock:
+                if current.cancelled:  # «cancelar» llegó con el trabajo ya hecho y respondió que sí
+                    raise Cancelled
+                current.finished = True  # desde aquí «cancelar» responde que no
+        return result
 
     def autosave(self):
         """Guarda AUTOSAVE_MS después del último cambio, como la ventana; se llama con self.state tomado."""
@@ -163,13 +171,15 @@ class Bridge:
                 self.channel.send({"evento": "aviso", "texto": note})
 
     def close_book(self, save=True):
-        """Guarda y suelta el libro abierto; se llama con self.state tomado."""
+        """Guarda y suelta el libro abierto; devuelve sus avisos (un guardado que falló). Con self.state tomado."""
+        notes = []
         if self.saver:
             self.saver.cancel()
             self.saver = None
         if self.session:
             if save:
                 self.session.try_save()
+            notes = self.session.pop_notes()
             self.session = None
         if self.book_lock:
             self.book_lock.release()
@@ -178,6 +188,7 @@ class Bridge:
             if self.doc is not None:
                 self.doc.close()
                 self.doc = None
+        return notes
 
     def shutdown(self):
         """Flutter cerró la entrada: se cancela el trabajo en curso, se espera a las órdenes cortas y se guarda."""

@@ -31,6 +31,8 @@ class Job:
         finally:
             if self.cancelled and self.proc.is_alive():  # cancelado antes de arrancar: aún no tenía pid
                 _kill_tree(self.proc.pid)
+                self.proc.terminate()  # si taskkill falló, al menos este, como App.stop_work
+                self.proc.join(5)
 
     def _wait(self):
         while True:

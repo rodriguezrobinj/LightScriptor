@@ -45,7 +45,7 @@ def _remember(path):
     limit = keep if isinstance(keep, int) and not isinstance(keep, bool) else RECENT
     settings["recent"] = [str(path)] + recent[:max(1, limit) - 1]
     settings["folder"] = str(Path(path).parent)
-    with contextlib.suppress(OSError):  # sin poder escribir los ajustes, el libro se abre igual
+    with contextlib.suppress(OSError, ValueError):  # sin poder escribir los ajustes (o con \ud800), se abre igual
         sidefiles.write_json(sidefiles.SETTINGS, settings)
 
 
@@ -72,10 +72,12 @@ def abrir(bridge, rid, args):
         raise UserError(f"No se encuentra el archivo:\n{path}")
     settings = _settings()
     with bridge.state:
-        bridge.close_book()
         lock = BookLock(path)
+        same = bridge.book_lock is not None and bridge.book_lock.file == lock.file
+        notes = bridge.close_book() if same else []  # el mismo libro: se suelta antes de volver a tomarlo
         if not lock.acquire():
             raise UserError("El libro está abierto en LightScriptor clásico.")
+        notes += bridge.close_book()  # otro libro: el anterior se cierra solo si el nuevo está libre
     try:
         book, _twins, _report, _memos, shown = bridge.run_job(
             rid, _analyze, (str(path), settings.get("echoes") is True),
@@ -93,6 +95,7 @@ def abrir(bridge, rid, args):
             pages = len(doc) if doc is not None else 0
         result = _book(session, settings)
     result["paginas"] = pages
+    result["avisos"] = notes + result["avisos"]
     _remember(path)
     return result
 
@@ -192,6 +195,10 @@ def cancelar(bridge, rid, args):
     target = args["id"]
     with bridge.jobs_lock:
         job = bridge.jobs.get(target) if isinstance(target, (int, str)) and not isinstance(target, bool) else None
+        if job is not None and getattr(job, "finished", False):
+            job = None  # ya terminó: lo hecho se queda
+        elif job is not None:
+            job.cancelled = True  # bajo el candado: run_job lo ve antes de dar el trabajo por hecho
     if job:
         job.cancel()
     return {"cancelado": job is not None}
