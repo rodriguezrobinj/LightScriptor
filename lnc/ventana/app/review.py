@@ -597,7 +597,7 @@ class ReviewMixin:
                 continue
             kind, title, *done = row
             if self.tree.exists(item) and kind in self.cycle(item):
-                self.set_kind(item, kind)
+                self.set_kind(item, kind, ask=False)
                 self.tree.set(item, "title", title)
                 self.tree.set(item, "ok", done[0] if done else "")
         self.update_reviewed()
