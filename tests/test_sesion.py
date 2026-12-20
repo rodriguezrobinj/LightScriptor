@@ -164,3 +164,21 @@ def test_restore_sets_aside_review_of_another_pdf():
     found = restore(pdf, book)
     assert found.state is None and found.stale["title"] == "Datos viejos"
     assert found.backup and found.backup.is_file() and not _review_path(pdf).exists()
+
+
+def test_build_state_has_the_window_keys_in_order():
+    """Mismo orden de claves que la ventana: la revisión que escribe Flutter se compara byte a byte."""
+    from lnc.motor import convert
+    from lnc.sesion.fields import FIELD_DEFAULTS
+    from lnc.sesion.review import build_state
+    from tests.helpers import make_novel, visible_window
+
+    pdf = _fresh(make_novel())
+    root, window = visible_window()
+    window.pdf = pdf
+    window.show_book(convert.analyze(pdf))
+    expected = list(window.review_state())
+    book = convert.analyze(pdf)
+    root.destroy()
+    state = build_state(dict(FIELD_DEFAULTS), {}, book, len(book.blocks), (), {})
+    assert list(state) == expected
