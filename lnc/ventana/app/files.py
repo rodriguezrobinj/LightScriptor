@@ -36,7 +36,8 @@ from .conversion import (
 )
 from . import library
 from .paths import _epub_name, _has_epub, _out, _sources, _thumb_path
-from .review import _inherited, _read_review, _review_path, _set_aside
+from lnc.sesion.review import Restored, restore
+from .review import _read_review, _review_path
 from .workers import _render_thumbs
 
 
@@ -275,23 +276,22 @@ class FilesMixin:
         if book.toc:  # el índice impreso no se copia: se usa para encontrar y comprobar los capítulos
             text += f" · índice del PDF en la página {', '.join(pages)} ({convert.counted(len(book.toc), 'título')})"
         text += f" · {convert.counted(scenes, 'separador', 'separadores')}" if scenes else ""  # al final: si no cabe, se corta esto
-        loaded = self.load_review()
+        restored = restore(self.pdf, book) if self.pdf else Restored()
+        loaded = self.load_review(restored=restored)
         if loaded:
             text = "Revisión anterior recuperada"
             if loaded == "moved":  # traslado por contenido: un cambio pudo caer en otro párrafo, que se revise
                 text += " y trasladada a este análisis: comprueba los cambios (la original quedó en una copia .bak)"
             # Serie convertida antes de traducir: este tomo ya tenía revisión, pero sin glosario ni personajes; los de
             # otro tomo valen. Lo que el tomo tenga suyo no se toca
-            shared = {name: value for name, value in _inherited(self.pdf, book.series).items()
-                      if name in SERIES_VOCAB and value and not getattr(self, name)}
+            shared = {name: value for name, value in restored.inherited.items() if not getattr(self, name)}
             if shared:
                 self.apply_state(shared)
                 text += " · glosario y personajes de la serie tomados de otro tomo"
         elif self.pdf:
             # Del mismo PDF pero de otro análisis (otra versión del programa): los cambios de texto van por número
             # de bloque y ya no encajan, pero los datos del libro (título, serie, glosarios, portada…) sí valen
-            stale = _read_review(self.pdf)
-            backup = _set_aside(self.pdf)
+            stale, backup = restored.stale, restored.backup
             if backup:  # delante: si la línea no cabe, se corta el recuento y no esto
                 text = f"La revisión guardada no coincide con este análisis: copia en {backup.name} · {text}"
             if stale and book.origin and not stale.get("faithful"):
@@ -310,15 +310,9 @@ class FilesMixin:
                         pass  # la imagen de portada ya no existe: se queda la del PDF
                 text = ("La revisión guardada no coincide con este análisis: se conservan los datos del libro"
                         + (f"; los cambios de texto y de la lista quedan en {backup.name}" if backup else ""))
-            else:
-                inherited = _inherited(self.pdf, book.series)
-                if book.origin:  # el EPUB trae sus datos y su aspecto: de la serie, solo su vocabulario
-                    inherited = {k: v for k, v in inherited.items() if k in SERIES_VOCAB + ("replacements",)}
-                if book.author:
-                    inherited.pop("author", None)  # el del PDF manda
-                if inherited:
-                    self.apply_state(inherited)
-                    text += " · datos de la serie tomados de otro tomo"
+            elif restored.inherited:
+                self.apply_state(restored.inherited)
+                text += " · datos de la serie tomados de otro tomo"
         self.history = []  # lo recuperado no se deshace
         self.status.setText(text)
         self.update_header()

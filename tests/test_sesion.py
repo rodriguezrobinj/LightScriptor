@@ -126,3 +126,41 @@ def test_saved_rows_drop_what_no_longer_fits():
              str(int(head) + 1): [ON], image + "x": [IMG, "y"]}
     kept = saved_rows(book, saved, wide_items(book))
     assert kept == {head: [CUT, "Otro", "✓"]}, kept
+
+
+def test_restore_finds_matching_review_and_series_data():
+    import json
+
+    from lnc.motor import convert
+    from lnc.sesion.review import _fingerprint, _review_path, book_data, restore, series_data
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    book = convert.analyze(pdf)
+    state = {"pdf": _fingerprint(pdf), "blocks": len(book.blocks), "rows": {}, "edits": [], "title": "Guardado",
+             "comments": [{"note": "n", "text": "t"}, "roto"], "work": {"2026-12-20": {"minutes": 3, "x": 1}},
+             "words": ["Lunaria"], "replacements": [["a", "b"], "roto"]}
+    _review_path(pdf).write_text(json.dumps(state), encoding="utf-8")
+    found = restore(pdf, book)
+    assert found.state["title"] == "Guardado" and not found.moved and found.stale is None
+    assert book_data(found.state)["comments"] == [{"note": "n", "text": "t"}]
+    assert book_data(found.state)["work"] == {"2026-12-20": {"minutes": 3}}
+    data = series_data(found.state, {"replacements": [["x", "y"]], "words": []})
+    assert data["words"] == ["Lunaria"] and data["replacements"] == [["x", "y"]]  # reemplazos mal escritos: se quedan los de antes
+
+
+def test_restore_sets_aside_review_of_another_pdf():
+    import json
+
+    from lnc.motor import convert
+    from lnc.sesion.review import _fingerprint, _review_path, restore
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    book = convert.analyze(pdf)
+    print_ = _fingerprint(pdf)
+    state = {"pdf": print_, "blocks": len(book.blocks) + 7, "rows": {}, "edits": [], "title": "Datos viejos"}
+    _review_path(pdf).write_text(json.dumps(state), encoding="utf-8")
+    found = restore(pdf, book)
+    assert found.state is None and found.stale["title"] == "Datos viejos"
+    assert found.backup and found.backup.is_file() and not _review_path(pdf).exists()

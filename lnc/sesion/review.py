@@ -1,20 +1,24 @@
 """La revisión guardada junto al libro: leerla, trasladarla a un análisis nuevo, heredar la serie y repetir sus
 cambios. Sin interfaz: la usan la ventana y el puente."""
 
+import contextlib
 import dataclasses
+import glob
 import hashlib
 import json
 import os
 import shutil
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from lnc.motor import convert
 from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 
-from .fields import INHERITED
+from .fields import INHERITED, SERIES_VOCAB, WORK_KEYS
 from .migrate import anchors_match, migrate_by_anchors
 from .paths import _stored_image
+from .profiles import _learn
 
 
 def _swap_image(book, k, data):
@@ -348,3 +352,107 @@ def _replay(book, state, samples=None):
             samples += convert.edit_samples(old, book.blocks[start:end + len(book.blocks) - size])
         done.append([start, end, text, *edit[3:4]])
     return done
+
+
+SERIES_DATA = ("template", "replacements", "words", "glossary", "tr_glossary", "snippets", "tr_notes")
+
+
+def series_data(state, base):
+    """Lo de la serie que trae una revisión (o lo heredado), validado; lo que falta o está mal escrito a mano se
+    queda como en base."""
+    out = dict(base)
+    if "template" in state:
+        out["template"] = convert.clean_template(state["template"])
+    try:
+        out["replacements"] = [[str(a), str(b)] for a, b in state["replacements"]]
+    except (KeyError, TypeError, ValueError):
+        pass  # sin reemplazos guardados, o mal escritos a mano
+    if isinstance(state.get("words"), list):
+        out["words"] = [str(w) for w in state["words"]]
+    if isinstance(state.get("glossary"), list):
+        out["glossary"] = [str(w) for w in state["glossary"]]
+    if isinstance(state.get("tr_glossary"), list):
+        out["tr_glossary"] = [[str(a), str(b)] for a, b in (p for p in state["tr_glossary"]
+                                                             if isinstance(p, list) and len(p) == 2)]
+    snippets = _valid_snippets(state.get("snippets"))
+    if snippets is not None:
+        out["snippets"] = snippets
+    if isinstance(state.get("tr_notes"), str):
+        out["tr_notes"] = state["tr_notes"]
+    return out
+
+
+def book_data(state):
+    """Lo del tomo que se toma de su revisión, validado (el .json se edita a mano)."""
+    at, work = state.get("editor_at"), state.get("work") if isinstance(state.get("work"), dict) else {}
+    history = state.get("editor_history")
+    return {
+        "description": state.get("description", ""), "problems": state.get("problems"),
+        "ignored": state["ignored"] if isinstance(state.get("ignored"), list) else [],
+        "alts": {str(k): str(v) for k, v in state["alts"].items()} if isinstance(state.get("alts"), dict) else {},
+        "css_overrides": ({str(k): str(v) for k, v in state["css_overrides"].items() if isinstance(v, str)}
+                          if isinstance(state.get("css_overrides"), dict) else None),
+        "comments": [c for c in state.get("comments", []) if isinstance(c, dict)
+                     and isinstance(c.get("note"), str) and isinstance(c.get("text"), str)],
+        "marks": [{"k": m["k"] if isinstance(m.get("k"), int) else -1, "text": m["text"],
+                   "page": m["page"] if isinstance(m.get("page"), int) else 0, "note": str(m.get("note") or "")}
+                  for m in state.get("marks", []) if isinstance(m, dict) and isinstance(m.get("text"), str)],
+        "editor_history": dict(history) if isinstance(history, dict) else {},  # history_entry valida cada una
+        "editor_at": at if isinstance(at, int) and not isinstance(at, bool) else None,
+        "work": {str(day): {key: w[key] for key in WORK_KEYS if isinstance(w.get(key), (int, float))}
+                 for day, w in work.items() if isinstance(w, dict)},
+    }
+
+
+@dataclass
+class Restored:
+    """Qué revisión vale para el libro recién analizado. state: la suya (trasladada si moved); stale: la de otro
+    análisis u otro PDF, apartada en backup, de la que solo valen los datos; inherited: datos de otro tomo de la
+    serie (con state, solo su vocabulario)."""
+    state: dict | None = None
+    moved: bool = False
+    stale: dict | None = None
+    backup: Path | None = None
+    inherited: dict = field(default_factory=dict)
+
+
+def restore(pdf, book):
+    """La revisión guardada de pdf para este análisis. Una trasladada se reescribe (la original, a .bak); una que ya
+    no encaja se aparta a .bak antes de que se escriba la nueva encima."""
+    saved = _read_review(pdf)
+    state = _match_review(saved, book)
+    if state:
+        moved = state is not saved
+        if moved:  # revisión del análisis de antes, trasladada: la original queda en .bak y se guarda la de ahora
+            try:
+                shutil.copy2(_review_path(pdf), sidefiles.backup(_review_path(pdf)))
+                sidefiles.write_json(_review_path(pdf), state)
+            except OSError:
+                pass  # se vuelve a trasladar la próxima vez
+        vocab = {k: v for k, v in _inherited(pdf, book.series).items() if k in SERIES_VOCAB and v}
+        return Restored(state=state, moved=moved, inherited=vocab)
+    backup = _set_aside(pdf)
+    if saved:
+        return Restored(stale=saved, backup=backup)
+    inherited = _inherited(pdf, book.series)
+    if book.origin:  # el EPUB trae sus datos y su aspecto: de la serie, solo su vocabulario
+        inherited = {k: v for k, v in inherited.items() if k in SERIES_VOCAB + ("replacements",)}
+    if book.author:
+        inherited.pop("author", None)  # el del PDF manda
+    return Restored(backup=backup, inherited=inherited)
+
+
+def replay_saved(pdf, book, state, moved):
+    """Repite en el libro los cambios de su revisión. Lo que enseñan sus textos va al perfil del grupo; si un cambio
+    ya no encaja, la lista se corta y la revisión entera queda en .bak (una vez)."""
+    samples = []
+    edits = _replay(book, state, samples)
+    if samples and not book.origin:
+        _learn(pdf, samples)
+    if not moved and len(edits) < len(state.get("edits") or []):
+        review = _review_path(pdf)
+        with contextlib.suppress(OSError):
+            data = review.read_bytes()
+            if not any(old.read_bytes() == data for old in review.parent.glob(glob.escape(review.name) + "*.bak")):
+                shutil.copy2(review, sidefiles.backup(review))
+    return edits
