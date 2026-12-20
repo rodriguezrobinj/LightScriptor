@@ -16,7 +16,7 @@ from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 
 from .fields import INHERITED, SERIES_VOCAB, WORK_KEYS
-from .migrate import anchors_match, migrate_by_anchors
+from .migrate import anchors_match, build_anchors, migrate_by_anchors
 from .paths import _stored_image
 from .profiles import _learn
 
@@ -456,3 +456,23 @@ def replay_saved(pdf, book, state, moved):
             if not any(old.read_bytes() == data for old in review.parent.glob(glob.escape(review.name) + "*.bak")):
                 shutil.copy2(review, sidefiles.backup(review))
     return edits
+
+
+# Lo que la revisión guarda además de los campos, en su orden, con lo que vale si no hay nada
+DATA_KEYS = (("edits", []), ("description", ""), ("cover", None), ("replacements", []), ("rows", {}),
+             ("problems", None), ("words", []), ("glossary", []), ("tr_glossary", []), ("snippets", []),
+             ("ignored", []), ("comments", []), ("marks", []), ("alts", {}), ("tr_notes", ""), ("editor_at", None),
+             ("work", {}), ("editor_history", {}), ("css_overrides", {}), ("score", None), ("template", {}))
+
+
+def build_state(fields, data, book, analyzed, pristine, cache):
+    """La revisión del libro abierto: los campos y lo demás (data), en el orden de siempre. analyzed: bloques que
+    dio el análisis antes de repetir los cambios; pristine: los bloques de ese análisis, para las anclas."""
+    state = dict(fields)
+    state["blocks"] = analyzed
+    for key, empty in DATA_KEYS:
+        state[key] = data.get(key, empty)
+    state["faithful"] = bool(getattr(book, "origin", ""))  # revisión del EPUB leído por su HTML
+    state["threshold"] = getattr(book, "threshold", convert.PARAGRAPH_SCORE)  # al reabrir, los mismos párrafos
+    state["anchors"] = build_anchors(book, pristine, state["rows"], state["edits"], state["editor_at"], cache=cache)
+    return state

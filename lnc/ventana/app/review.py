@@ -21,7 +21,7 @@ from lnc.sesion.review import (_fingerprint, _fit_review, _grammar_path, _inheri
                                _migrate_dropped, _migrate_review, _read_review, _remember_series, _replay,
                                _review_for, _review_path, _same_pdf, _series_path, _series_store, _set_aside,
                                _swap_image, _valid_snippets)
-from lnc.sesion.review import SERIES_DATA, book_data, replay_saved, restore, series_data
+from lnc.sesion.review import SERIES_DATA, book_data, build_state, replay_saved, restore, series_data
 from lnc.sesion.rows import ON, saved_rows
 from pathlib import Path
 from .chapters import _new_row_kinds
@@ -146,23 +146,19 @@ class ReviewMixin:
 
     def review_state(self):
         """Lo que se guarda del trabajo en este libro: en la revisión y en cada versión."""
-        state = {name: var.get() for name, var in self.fields().items()}
-        state.update(blocks=self.analyzed, edits=self.edits, description=self.description, cover=self.cover_choice,
-                     replacements=self.replacements, rows=self.rows(), problems=self.last_problems, words=self.words,
-                     glossary=self.glossary, tr_glossary=self.tr_glossary, snippets=self.snippets,
-                     ignored=self.ignored, comments=self.comments, marks=self.marks,
-                     alts=self.alts, tr_notes=self.tr_notes, editor_at=self.editor_at, work=self.work,
-                     editor_history=self.editor_history,
-                     css_overrides=(self.text_editor.saved_css_overrides() if self.text_editor
-                                    else dict(getattr(self.book, "css_overrides", None) or {})),
-                     score=self.book_score, template=self.template,
-                     faithful=bool(getattr(self.book, "origin", "")),  # revisión del EPUB leído por su HTML
-                     threshold=getattr(self.book, "threshold", convert.PARAGRAPH_SCORE))  # el del análisis: al reabrir, los mismos párrafos
+        data = {"edits": self.edits, "description": self.description, "cover": self.cover_choice,
+                "replacements": self.replacements, "rows": self.rows(), "problems": self.last_problems,
+                "words": self.words, "glossary": self.glossary, "tr_glossary": self.tr_glossary,
+                "snippets": self.snippets, "ignored": self.ignored, "comments": self.comments, "marks": self.marks,
+                "alts": self.alts, "tr_notes": self.tr_notes, "editor_at": self.editor_at, "work": self.work,
+                "editor_history": self.editor_history,
+                "css_overrides": (self.text_editor.saved_css_overrides() if self.text_editor
+                                  else dict(getattr(self.book, "css_overrides", None) or {})),
+                "score": self.book_score, "template": self.template}
         raw_pristine = getattr(self, "pristine", None)
         pristine = raw_pristine[0] if isinstance(raw_pristine, (tuple, list)) and raw_pristine else ()
-        state["anchors"] = build_anchors(self.book, pristine, state["rows"], self.edits, self.editor_at,
-                                         cache=self.anchor_cache)
-        return state
+        return build_state({name: var.get() for name, var in self.fields().items()}, data, self.book,
+                           self.analyzed, pristine, self.anchor_cache)
 
     def save_review(self):
         """Guarda la revisión del libro abierto. False si no se pudo (el motivo queda en la línea de estado)."""
