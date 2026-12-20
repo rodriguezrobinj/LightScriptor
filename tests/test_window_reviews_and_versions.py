@@ -1,4 +1,5 @@
 import os
+import pickle
 import re
 import pymupdf
 from lnc.motor import convert
@@ -1709,10 +1710,13 @@ def test_reopening_same_pdf_reuses_saved_analysis():
         saved.write_bytes(b"roto")
         conversion._analyze(str(pdf))
         assert len(calls) == 2, calls
+        saved.write_bytes(pickle.dumps(re.compile("ajeno")))  # otra clase que el libro: no se carga, se analiza
+        conversion._analyze(str(pdf))
+        assert len(calls) == 3, calls
         doc = pymupdf.open(pdf)
         add_page(doc, 9, [(72, 100, "Página nueva con texto", 11, "helv")])
         data = doc.tobytes()
         doc.close()
         pdf.write_bytes(data)
         assert len(conversion._analyze(str(pdf))[0].blocks) > len(first.blocks)
-        assert len(calls) == 3, calls
+        assert len(calls) == 4, calls

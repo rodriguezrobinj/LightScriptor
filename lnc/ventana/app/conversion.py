@@ -28,6 +28,16 @@ def _toc_page(doc):
 ANALYSES_KEPT = 6  # análisis de PDF guardados en disco: los libros en que se trabaja (cada uno pesa como sus láminas)
 
 
+class _BookUnpickler(pickle.Unpickler):
+    """Solo clases del modelo del libro: el archivo está en la carpeta de datos, pero un pickle ajeno ejecutaría código."""
+    ALLOWED = {("lnc.motor.convert.model", name) for name in ("Book", "Block", "Row")}
+
+    def find_class(self, module, name):
+        if (module, name) not in self.ALLOWED:
+            raise pickle.UnpicklingError(f"Clase no permitida en el análisis guardado: {module}.{name}")
+        return super().find_class(module, name)
+
+
 def _engine_stamp():
     """Lo que cambia con el motor de análisis: el .exe (cada compilación) o, sin compilar, los .py de lnc/motor."""
     files = [Path(sys.executable)] if getattr(sys, "frozen", False) else \
@@ -47,7 +57,7 @@ def _cached_analysis(pdf, progress, threshold):
     saved = folder / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".pickle")
     try:
         with saved.open("rb") as f:
-            book = pickle.load(f)
+            book = _BookUnpickler(f).load()
         os.utime(saved)  # el último abierto es el último en borrarse
         LOG.info("Análisis de «%s» leído del disco", path.name)
         return book

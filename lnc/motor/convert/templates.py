@@ -64,11 +64,16 @@ def clean_template(raw):
     return out
 
 
+# la línea bajo el título sigue su alineación; sin alineación propia, centrada como hasta ahora
+LINE_MARGIN = {"": "0.55em auto 0", "center": "0.55em auto 0", "left": "0.55em 0 0", "right": "0.55em 0 0 auto"}
+
+
 def template_css(template):
     """CSS de una plantilla (clean_template). Vacía o con todo «Según el estilo»: "" (el libro sale igual)."""
     t = {**TEMPLATE_DEFAULTS, **clean_template(template)}
     ink = t["color"] or "#888888"
-    band = f"{t['color']}22" if t["color"] else "rgba(128, 128, 128, 0.12)"  # el color, muy claro, de fondo
+    # el color, muy claro, de fondo; rgba y no #rrggbbaa, que EPUB 2, RMSDK y los Kindle viejos ignoran
+    band = "rgba({}, {}, {}, 0.13)".format(*bytes.fromhex(t["color"][1:])) if t["color"] else "rgba(128, 128, 128, 0.12)"
     head = []
     if ALIGN[t["align"]]:
         head.append(f"text-align: {ALIGN[t['align']]};")
@@ -82,7 +87,7 @@ def template_css(template):
     css += NUMBER[t["number"]]
     mark = ORNAMENT[t["ornament"]]
     if mark == "line":
-        css += f'h1::after {{ content: ""; display: block; width: 32%; margin: 0.55em auto 0; border-bottom: 1px solid {ink}; }}\n'
+        css += f'h1::after {{ content: ""; display: block; width: 32%; margin: {LINE_MARGIN[ALIGN[t["align"]]]}; border-bottom: 1px solid {ink}; }}\n'
     elif mark:
         css += (f'h1::after {{ content: "{mark}"; display: block; font-size: 0.7em; font-weight: normal; '
                 f'letter-spacing: 0.2em; margin-top: 0.4em; color: {ink}; }}\n')

@@ -819,13 +819,17 @@ def test_start_screen_library_groups_series_and_acts_on_it():
         assert ran == [(app.conversion._batch, [str(vols[0])])], ran
 
         shelf, _ = library.shelves(window.settings["recent"], window.library_memo)
+        first = json.loads(app._review_path(vols[0]).read_text(encoding="utf-8"))
+        app._review_path(vols[0]).write_text(json.dumps({**first, "template": {"ornament": "❖"}}), encoding="utf-8")
         with patch.object(files.messagebox, "askyesno", return_value=True), \
                 patch.object(files.messagebox, "showinfo") as told:
             window.align_series("Mi Serie", vols[2], shelf[0][1])
         styles = [json.loads(app._review_path(p).read_text(encoding="utf-8"))["style"] for p in vols]
         assert styles == ["Clásico"] * 3, styles
+        # la fuente no tiene plantilla (la de por defecto): la del tomo 1 se quita, no se queda
+        assert "template" not in json.loads(app._review_path(vols[0]).read_text(encoding="utf-8"))
         assert app._review_path(vols[1]).with_name(app._review_path(vols[1]).name + ".bak").is_file()
-        assert "1 tomo con el diseño" in told.call_args[0][1], told.call_args
+        assert "2 tomos con el diseño" in told.call_args[0][1], told.call_args
         assert "otro diseño" not in card_text(window, 0)
     finally:
         window.close()
