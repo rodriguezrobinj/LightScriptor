@@ -482,6 +482,7 @@ class ReviewMixin:
                      editor_history=self.editor_history,
                      css_overrides=(self.text_editor.saved_css_overrides() if self.text_editor
                                     else dict(getattr(self.book, "css_overrides", None) or {})),
+                     score=self.book_score,
                      faithful=bool(getattr(self.book, "origin", "")),  # revisión del EPUB leído por su HTML
                      threshold=getattr(self.book, "threshold", convert.PARAGRAPH_SCORE))  # el del análisis: al reabrir, los mismos párrafos
         raw_pristine = getattr(self, "pristine", None)

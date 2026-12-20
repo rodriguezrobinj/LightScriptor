@@ -34,7 +34,7 @@ from .conversion import (
     _write_pdf,
     _write_text,
 )
-from .metadata import _volume_status
+from . import library
 from .paths import _epub_name, _has_epub, _out, _sources, _thumb_path
 from .review import _inherited, _read_review, _review_path, _set_aside
 from .workers import _render_thumbs
@@ -215,7 +215,7 @@ class FilesMixin:
             if hasattr(self, f"{name}_var"):
                 getattr(self, f"{name}_var").set(getattr(book, name))
         self.description = book.description
-        self.last_problems = None  # avisos del último EPUB generado (para el panel de serie)
+        self.last_problems = self.book_score = None  # avisos del último EPUB generado (para el panel de serie)
         self.replacements = []  # son de la serie: llegan con la revisión o heredados de otro tomo
         self.words, self.ignored, self.unknown = [], [], set()
         self.cover_choice = None
@@ -507,22 +507,26 @@ class FilesMixin:
         self.result_dialog(out, problems)
 
     def fill_recent(self):
-        """Menú «Recientes» y, en la pantalla vacía, una tarjeta por tomo: portada, nombre, PDF o EPUB, estado y
-        fecha de la última revisión."""
+        """Menú «Recientes» y, en la pantalla vacía, la biblioteca: los tomos de una misma serie juntos bajo su
+        tarjeta de serie (library.shelves) y los demás sueltos; cada tomo con portada, nombre, PDF o EPUB, estado,
+        capítulos revisados, nota de calidad y fecha de la última revisión."""
         self.recent_menu.clear()
         self.recent_list.clear()
         recent = [p for p in self.settings.get("recent", []) if isinstance(p, str)]
         for path in recent:
             self.recent_menu.addAction(Path(path).name, lambda p=path: self.open_path(p))
-            item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.UserRole, path)
-            item.setToolTip(path)
-            card = self.recent_card(path)
-            # Ancho 0: Qt encaja la tarjeta al viewport y el título largo se recorta antes del distintivo PDF/EPUB
-            item.setSizeHint(QSize(0, card.sizeHint().height()))
-            self.recent_list.addItem(item)
-            self.recent_list.setItemWidget(item, card)
-        missing = [(p, str(_thumb_path(p))) for p in recent if p not in self.thumbs_tried and Path(p).is_file()
+        shelf, loose = library.shelves(recent, self.library_memo)
+        shown = []
+        for series, volumes in shelf:
+            odd = library.differences(volumes)
+            self.add_recent_item(None, self.series_card(series, volumes, odd))
+            for vol in volumes:
+                shown.append(str(vol["path"]))
+                self.add_recent_item(shown[-1], self.recent_card(vol["path"], vol, odd.get(vol["path"]), inner=True))
+        for path in loose:
+            shown.append(path)
+            self.add_recent_item(path, self.recent_card(path))
+        missing = [(p, str(_thumb_path(p))) for p in shown if p not in self.thumbs_tried and Path(p).is_file()
                    and not _thumb_path(p).is_file()]
         if missing and self.recent_thumbs is None:
             self.thumbs_tried.update(p for p, _ in missing)  # un archivo que no da miniatura no se reintenta
@@ -534,12 +538,96 @@ class FilesMixin:
         if not recent:
             self.recent_menu.addAction("(ninguno)").setEnabled(False)
 
-    def recent_card(self, path):
-        """Tarjeta de un tomo reciente. La portada es la miniatura guardada al abrirlo (save_thumb): abrir cada PDF
-        al arrancar para sacarla sería lento."""
+    def add_recent_item(self, path, card):
+        """Una fila de la biblioteca; path None: la tarjeta de una serie, que no abre nada al pulsarla."""
+        item = QListWidgetItem()
+        item.setData(Qt.ItemDataRole.UserRole, path)
+        if path:
+            item.setToolTip(path)
+        else:
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        # Ancho 0: Qt encaja la tarjeta al viewport y el título largo se recorta antes del distintivo PDF/EPUB
+        item.setSizeHint(QSize(0, card.sizeHint().height()))
+        self.recent_list.addItem(item)
+        self.recent_list.setItemWidget(item, card)
+
+    def series_card(self, series, volumes, odd):
+        """Cabecera de una serie en la biblioteca: cuántos tomos, capítulos revisados, EPUB desfasados y tomos con
+        otro diseño, con «Regenerar desfasados» e «Igualar diseño»."""
+        colors = theme.colors(self.dark)
+        stale = [v["path"] for v in volumes if v["status"] == library.STALE]
+        done, total = sum(v["done"] for v in volumes), sum(v["total"] for v in volumes)
+        parts = [convert.counted(len(volumes), "tomo")] + ([f"✓ {done}/{total} capítulos"] if total else [])
+        if stale:
+            parts.append(f'<span style="color:{colors["warn"]}">'
+                         f'{convert.counted(len(stale), "EPUB desfasado", "EPUB desfasados")}</span>')
+        if odd:
+            parts.append(f'<span style="color:{colors["warn"]}">'
+                         f'{convert.counted(len(odd), "tomo con otro diseño", "tomos con otro diseño")}</span>')
+        name = StatusLabel(series)
+        bold = QFont(name.font())
+        bold.setWeight(QFont.Weight.Bold)
+        name.setFont(bold)
+        name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        line = QLabel(" · ".join(parts))
+        line.setObjectName("muted")
+        line.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        redo = qtk.button(f"Regenerar desfasados ({len(stale)})" if stale else "EPUB al día",
+                          lambda: self.regenerate_stale(series, stale))
+        redo.setEnabled(bool(stale))
+        redo.setToolTip("Vuelve a escribir los EPUB más viejos que su revisión, cada uno con lo revisado")
+        menu = QMenu()
+        for vol in volumes:
+            if vol["stamp"] is not None:
+                menu.addAction(f"Copiar el diseño de «{vol['path'].stem}» a los demás",
+                               lambda v=vol: self.align_series(series, v["path"], volumes))
+        same = qtk.menu_button("Igualar diseño", menu)
+        same.setEnabled(len([v for v in volumes if v["stamp"] is not None]) > 1)
+        same.setToolTip("Estilo, separador, letras, títulos, recuadros, notas, índice y CSS iguales en toda la serie"
+                        + ("\n" + "\n".join(f"{p.stem}: {', '.join(n)}" for p, n in odd.items()) if odd else ""))
+        layout = QVBoxLayout()  # los botones debajo: al lado cortaban el nombre de la serie en el panel estrecho
+        layout.setContentsMargins(6, 10, 6, 4)
+        layout.setSpacing(4)
+        layout.addWidget(name)
+        layout.addWidget(line)
+        layout.addLayout(_row(redo, same, 1, spacing=8))
+        card = QWidget()
+        card.setLayout(layout)
+        card.menu = menu  # vive con la tarjeta
+        return card
+
+    def regenerate_stale(self, series, pdfs):
+        """Reescribe en lote los EPUB de la serie más viejos que su revisión (_batch: cada uno con su revisión)."""
+        if not pdfs:
+            return
+        self.save_review()
+        self.run(_batch, ([str(p) for p in pdfs], self.new_book_options()),
+                 lambda results: (self.batch_done(results, title=f"Serie · {series}"), self.fill_recent()),
+                 report=True, busy="Convirtiendo…", partial=_batch_partials(pdfs))
+
+    def align_series(self, series, source, volumes):
+        """Copia el diseño de un tomo a los demás de la serie (library.align); sus EPUB quedan desfasados."""
+        targets = [v["path"] for v in volumes if v["path"] != source and v["stamp"] is not None
+                   and not (self.book and self.pdf and Path(self.pdf) == v["path"])]
+        if not targets or not messagebox.askyesno(
+                "Igualar diseño", f"Se copiará el diseño de «{source.stem}» (estilo, separador, letras, títulos, "
+                f"recuadros, notas, índice y CSS) a {convert.counted(len(targets), 'tomo')} más de «{series}».\n\n"
+                "Cada revisión se guarda antes en un .bak. ¿Seguir?"):
+            return
+        changed = library.align(source, targets)
+        self.fill_recent()
+        messagebox.showinfo("Igualar diseño", (
+            f"{convert.counted(len(changed), 'tomo')} con el diseño de «{source.stem}». Sus EPUB quedan desfasados: "
+            "«Regenerar desfasados» los vuelve a escribir.") if changed else "Todos los tomos ya tenían ese diseño.")
+
+    def recent_card(self, path, info=None, odd=None, inner=False):
+        """Tarjeta de un tomo de la biblioteca. La portada es la miniatura guardada al abrirlo (save_thumb): abrir
+        cada PDF al arrancar para sacarla sería lento. info: el tomo (library.volume); odd: en qué difiere su diseño
+        del de la serie; inner: va bajo la tarjeta de su serie (sangrada)."""
         path, colors = Path(path), theme.colors(self.dark)
         found = path.is_file()
-        status = _volume_status(path) if found else "No se encuentra"
+        info = info or (library.volume(path, self.library_memo) if found else None)
+        status = info["status"] if info else "No se encuentra"
         color = {"EPUB generado": colors["ok"], "Sin empezar": colors["muted"], "No se encuentra": colors["warn"]}.get(
             status, theme.level_colors(self.dark)["Revisar"])
         card = QWidget()
@@ -570,6 +658,10 @@ class FilesMixin:
         when = ""
         if found and _review_path(path).is_file():
             when = f" · revisado el {datetime.fromtimestamp(_review_path(path).stat().st_mtime):%d/%m/%Y}"
+        if info and info["total"]:
+            when = f" · ✓ {info['done']}/{info['total']}" + when
+        if info and info["score"] is not None:
+            when = f" · nota {info['score']}" + when
         state = QLabel(f'<span style="color:{color}">●</span> {html.escape(status)}{when}')
         state.setObjectName("muted")
         state.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -577,8 +669,13 @@ class FilesMixin:
         texts.setSpacing(2)
         texts.addLayout(_row(name, kind, 1, spacing=6))
         texts.addWidget(state)
+        if odd:
+            other = QLabel(f'<span style="color:{colors["warn"]}">{theme.ICONS["warn"]} Otro diseño que la serie: '
+                           f'{html.escape(", ".join(odd))}</span>')
+            other.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            texts.addWidget(other)
         texts.addStretch(1)
-        layout = _row(thumb, texts, margins=(6, 6, 10, 6), spacing=10)
+        layout = _row(thumb, texts, margins=(26 if inner else 6, 6, 10, 6), spacing=10)
         layout.setStretch(1, 1)
         card.setLayout(layout)
         return card
@@ -648,7 +745,7 @@ class FilesMixin:
         self.run(_batch, ([str(p) for p in pdfs], options), lambda results: self.batch_done(results, folder),
                  report=True, busy="Convirtiendo…", partial=_batch_partials(pdfs))
 
-    def batch_done(self, results, folder=None):
+    def batch_done(self, results, folder=None, title="Convertir carpeta"):
         self.progress.setValue(0)
         failed = [f"{name}: {error}" for name, error, _ in results if error]
         warned = [f"{name}: {problems[0]}" + (f" (y {len(problems) - 1} más)" if len(problems) > 1 else "")
@@ -657,9 +754,9 @@ class FilesMixin:
         if failed or warned:
             parts = (["No se pudieron convertir:\n" + "\n".join(failed)] if failed else []) + \
                     (["Generados con avisos:\n" + "\n".join(warned)] if warned else [])
-            messagebox.showwarning("Convertir carpeta", "\n\n".join(parts))
+            messagebox.showwarning(title, "\n\n".join(parts))
         else:
-            messagebox.showinfo("Convertir carpeta", f"{len(results)} EPUB generados junto a sus PDF.")
+            messagebox.showinfo(title, f"{len(results)} EPUB generados junto a sus PDF.")
         if folder:
             self.result_dialog(folder)
 

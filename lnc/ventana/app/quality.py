@@ -413,6 +413,7 @@ class QualityMixin:
         en rojo si hay algo grave."""
         report = [i for i in self.quality_report() if _issue_key(i) not in self.ignored] if self.book else []
         graves = sum(i.level == "Grave" for i in report)
+        self.book_score = convert.quality_score(report, self.word_count()) if self.book else None
         rest = _quality_summary([i for i in report if i.level != "Grave"])
         if graves:
             text = ("▲ 1 aviso grave: revísalo antes de generar" if graves == 1
