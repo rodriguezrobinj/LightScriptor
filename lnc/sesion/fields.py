@@ -33,3 +33,39 @@ HEADING_OWN = "Archivo propio"  # fuente de títulos de un archivo (heading_font
 EPUB_DEFAULTS = {"style": convert.ORIGINAL, "separator": "Icono del original", "typography": False, "contents": False,
                  "credits": False, "synopsis": False}
 WORK_KEYS = ("minutes", "paragraphs", "reviewed")
+
+# Campos de la revisión con su valor de fábrica, en el orden en que la revisión los guarda (App.fields)
+FIELD_DEFAULTS = {
+    "title": "", "author": "", "series": "", "volume": "", "publisher": "", "translator": "", "illustrator": "",
+    "proofreader": "", "editor": "", "original_title": "", "subjects": "", "date": "", "lang": "es",
+    "style": "Clásico", "separator": "Según el estilo", "separator_icon": "", "separator_color": "",
+    "typography": True, "shrink": True, "shrink_size": convert.SHRINK, "credits": False, "gray": False,
+    "trim": False, "font": "Del lector", "font_file": "", "epub2": False, "reading": False,
+    "profile": "Personalizado", "horizontal": True, "contents": True, "toc_style": "Clásico",
+    "toc_subtitles": True, "toc_title": "Contenido", "toc_nav_subtitles": "Igual que la página",
+    "toc_heading_align": "Según el diseño", "toc_sub_layout": "Según el diseño", "toc_sub_style": "Según el diseño",
+    "toc_reading_format": "Junto al título", "toc_reading_total": False, "toc_inc_synopsis": False,
+    "toc_inc_credits": False, "toc_inc_front_imgs": True, "toc_inc_notes": False, "full_page": False,
+    "autocase": False, "kepub": False, "hyphenate": False, "indent_all": False, "whole_words": False,
+    "pdf_size": "A5", **{name: "" for name, _ in MORE_FIELDS},
+    "title_image": "", "synopsis": True, "endnotes": False, "note_style": "1", "title_style": "Según el estilo",
+    "heading_font": "La del texto", "heading_font_file": "", "box_style": "Sencillo", "logo": ""}
+
+
+def field_value(default, value):
+    """value con el tipo del campo, como qtk.Var.set: sí/no solo desde bool o int; lo demás se convierte o falla
+    (TypeError, ValueError), y quien llama deja el valor de antes."""
+    if isinstance(default, bool):
+        if not isinstance(value, (bool, int)):
+            raise TypeError(f"se esperaba sí o no: {value!r}")
+        return bool(value)
+    return type(default)(value)
+
+
+def book_options(factory, defaults):
+    """Opciones con las que abre un libro sin revisión ni serie: «Libros nuevos» (defaults) sobre los valores de
+    fábrica; los nombres viejos de separador, al de ahora."""
+    options = {**factory, **defaults}
+    options["separator"] = convert.separator_choice(options.get("separator", ""))  # «Original del PDF» de antes
+    options["separator_color"] = convert.separator_color_value(options.get("separator_color", ""))
+    return options

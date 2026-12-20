@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 from lnc.motor import convert
 from lnc.qt import qtk, theme
+from lnc.sesion.fields import FIELD_DEFAULTS
 from lnc.qt.qtk import (
     Dialog,
     StatusLabel,
@@ -224,60 +225,12 @@ class App(
         self.cover_choice = None
         self.device_var, self.dark_var = qtk.Var('E-reader 6"'), qtk.Var(False)
         self.theme_var = qtk.Var("Sistema")
-        self.title_var, self.author_var, self.series_var, self.volume_var = (qtk.Var() for _ in range(4))
-        self.publisher_var, self.translator_var = qtk.Var(), qtk.Var()
-        # Datos de la página de créditos y del catálogo: en el panel «Editar datos»
-        self.illustrator_var, self.proofreader_var, self.editor_var = qtk.Var(), qtk.Var(), qtk.Var()
-        self.original_title_var, self.subjects_var, self.date_var = qtk.Var(), qtk.Var(), qtk.Var()
-        for name, _ in MORE_FIELDS:  # «Más datos…»
-            setattr(self, f"{name}_var", qtk.Var())
-        self.title_image_var = qtk.Var("")  # image_key de la ilustración de la página de título ("" sin ilustración)
-        self.synopsis_var, self.endnotes_var = qtk.Var(True), qtk.Var(False)  # página «Sinopsis»; notas al final
-        self.note_style_var = qtk.Var("1")  # cómo se ve la llamada de nota (convert.NOTE_STYLES)
-        self.title_style_var = qtk.Var("Según el estilo")  # aspecto de los títulos de capítulo (convert.TITLE_STYLES)
-        self.heading_font_var = qtk.Var("La del texto")  # convert.HEADING_FONT_CHOICES o «Archivo propio»
-        self.heading_font_file_var = qtk.Var("")  # ruta de la fuente propia de títulos
-        self.box_style_var = qtk.Var("Sencillo")  # aspecto de los recuadros (convert.BOX_STYLES)
-        self.logo_var = qtk.Var("")  # imagen del logo del grupo, en su propia página
-        self.lang_var = qtk.Var("es")
-        self.autocase_var = qtk.Var(False)
-        self.profile_var = qtk.Var("Personalizado")  # fija gris, tamaño de imagen, EPUB 2 y KEPUB
-        self.separator_var = qtk.Var("Según el estilo")  # cómo se ven los separadores de escena
-        self.separator_icon_var = qtk.Var("")  # SVG del «Icono propio» (convert.trace_svg de la imagen elegida)
-        self.separator_color_var = qtk.Var("")  # color #rrggbb de los separadores ("" = automático, el del texto)
+        for name, value in FIELD_DEFAULTS.items():  # los campos de la revisión, con sus valores de fábrica
+            setattr(self, f"{name}_var", qtk.Var(value))
         self.separator_before = "Según el estilo"  # al cancelar «Icono propio» sin icono, se vuelve a este
-        self.style_var = qtk.Var("Clásico")  # aspecto del EPUB: letra, párrafos e inicio de capítulo
-        self.font_var = qtk.Var("Del lector")  # tipografía incrustada (convert.FONTS) o nombre de la propia
-        self.font_file_var = qtk.Var("")  # ruta de la fuente propia
-        self.typography_var = qtk.Var(True)  # comillas «», puntos suspensivos, raya, espacios
-        self.gray_var = qtk.Var(False)  # para e-readers de tinta: pesa menos y se ve igual
-        self.shrink_var = qtk.Var(True)  # las imágenes son casi todo el peso del EPUB
-        self.shrink_size_var = qtk.Var(convert.SHRINK)  # lado mayor de las imágenes reducidas
-        self.trim_var, self.credits_var, self.reading_var = qtk.Var(False), qtk.Var(False), qtk.Var(False)
-        self.horizontal_var = qtk.Var(True)  # un EPUB japonés en vertical sale de izquierda a derecha
-        self.epub2_var, self.kepub_var = qtk.Var(False), qtk.Var(False)
-        self.contents_var = qtk.Var(True)  # página «Contenido» tras la portada, con capítulos y subtítulos
-        self.toc_style_var = qtk.Var("Clásico")  # aspecto de la página «Contenido» (convert.TOC_STYLES)
-        self.toc_subtitles_var = qtk.Var(True)  # subtítulos en la página de índice del libro
-        self.toc_title_var = qtk.Var("Contenido")  # encabezado de la página de índice
-        self.toc_nav_subtitles_var = qtk.Var("Igual que la página")  # subtítulos en nav.xhtml / toc.ncx
-        self.toc_heading_align_var = qtk.Var("Según el diseño")  # alineación del encabezado h1.toc
-        self.toc_sub_layout_var = qtk.Var("Según el diseño")  # disposición de subtítulos bajo cada capítulo
-        self.toc_sub_style_var = qtk.Var("Según el diseño")  # estilo de texto de subtítulos
-        self.toc_reading_format_var = qtk.Var("Junto al título")  # formato de minutos de lectura
-        self.toc_reading_total_var = qtk.Var(False)  # resumen del tiempo total del volumen bajo el título
-        self.toc_inc_synopsis_var = qtk.Var(False)  # enlace a «Sinopsis» en la página de índice
-        self.toc_inc_credits_var = qtk.Var(False)  # enlace a «Página de título» en la página de índice
-        self.toc_inc_front_imgs_var = qtk.Var(True)  # sección inicial «Ilustraciones» en la página de índice
-        self.toc_inc_notes_var = qtk.Var(False)  # enlace a «Notas» en la página de índice
-        self.full_page_var = qtk.Var(False)  # cada ilustración sola, a pantalla completa (write_epub full_page)
         self.contents_var.listeners.append(lambda: self.book is not None and self.contents_row())  # su fila
         self.echoes_var = qtk.Var(False)  # avisos de estilo en el informe: muchos avisos, solo si se piden
         self.quality_language_var = qtk.Var(True)  # avisos de lengua en el informe: activados por defecto
-        self.hyphenate_var = qtk.Var(False)  # guiones blandos: el Kindle apenas parte palabras en español
-        self.indent_all_var = qtk.Var(False)  # sangría también tras título y separador (casilla del editor)
-        self.whole_words_var = qtk.Var(False)  # PDF maquetado sin palabras partidas al final de línea
-        self.pdf_size_var = qtk.Var("A5")  # tamaño de PDF que sale primero en «PDF ▾»
 
         root.setWindowTitle(APP_NAME)
         root.on_close, root.on_drop = self.close, self.open_path

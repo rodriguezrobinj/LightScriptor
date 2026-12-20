@@ -99,8 +99,9 @@ def test_mixins_only_read_attributes_that_exist():
     """App, TextEditor y Sheet se arman con mixins que comparten estado por self: renombrar un atributo en uno
     dejaba a otro leyendo el viejo, y el fallo solo salía al usar esa función."""
     from lnc.editor import editor, texteditor
+    from lnc.sesion.fields import FIELD_DEFAULTS
     from lnc.ventana import app
-    more = {f"{name}_var" for name, _ in app.MORE_FIELDS}  # los crea un setattr en App.__init__
+    more = {f"{name}_var" for name in FIELD_DEFAULTS}  # los crea un setattr en App.__init__
     for cls, created in ((app.App, more), (texteditor.TextEditor, ()), (editor.Sheet, ())):
         missing = _missing_attributes(cls, created)
         assert not missing, f"{cls.__name__}: " + ", ".join(sorted(missing))

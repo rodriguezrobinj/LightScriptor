@@ -30,3 +30,39 @@ def test_moved_modules_keep_their_old_names():
     assert app._review_path is review._review_path and app._replay is review._replay
     assert app._worker is work._worker and app._disk_error.__module__ == "lnc.sesion.paths"
     assert app.chapters._new_row_kinds is rows._new_row_kinds
+
+
+def test_field_defaults_are_the_window_ones():
+    """Los valores de fábrica sin Qt son los de una ventana recién abierta, en su orden: la revisión de Flutter
+    sale con las mismas claves y en el mismo orden que la de la app clásica."""
+    from lnc.sesion.fields import FIELD_DEFAULTS
+    from tests.helpers import visible_window
+
+    root, window = visible_window()
+    fresh = {name: var.get() for name, var in window.fields().items()}
+    root.destroy()
+    assert list(FIELD_DEFAULTS) == list(fresh)
+    assert FIELD_DEFAULTS == fresh, {k: (v, fresh[k]) for k, v in FIELD_DEFAULTS.items() if fresh.get(k) != v}
+
+
+def test_field_value_types_like_the_window():
+    """Un valor mal escrito a mano no entra: como qtk.Var.set."""
+    from lnc.sesion.fields import field_value
+
+    assert field_value(True, 0) is False and field_value("A5", 7) == "7" and field_value(1600, "900") == 900
+    for default, wrong in ((True, "sí"), (1600, "mucho")):
+        try:
+            field_value(default, wrong)
+        except (TypeError, ValueError):
+            continue
+        raise AssertionError(f"{wrong!r} entró como {type(default).__name__}")
+
+
+def test_book_options_normalizes_old_separator_names():
+    from lnc.motor import convert
+    from lnc.sesion.fields import book_options
+
+    options = book_options({"separator": "Según el estilo", "style": "Clásico"},
+                           {"separator": "Original del PDF", "style": "Moderno"})
+    assert options["style"] == "Moderno"
+    assert options["separator"] == convert.separator_choice("Original del PDF")
