@@ -1,14 +1,10 @@
 """Lee, migra y aplica las revisiones guardadas junto al libro."""
 
-import contextlib
 import dataclasses
-import glob
 import hashlib
 import json
 import os
-import shutil
 from datetime import datetime
-from lnc.editor.texteditor import WORK_KEYS
 from lnc.motor import convert
 from lnc.qt import qtk
 from lnc.qt.qtk import messagebox
@@ -16,18 +12,16 @@ from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 from lnc.ventana import versions
 from lnc.sesion.fields import clean_fields
-from lnc.sesion.migrate import anchors_match, build_anchors, migrate_by_anchors
 from lnc.sesion.review import (_fingerprint, _fit_review, _grammar_path, _inherited, _match_review,
                                _migrate_dropped, _migrate_review, _read_review, _remember_series, _replay,
                                _review_for, _review_path, _same_pdf, _series_path, _series_store, _set_aside,
                                _swap_image, _valid_snippets)
-from lnc.sesion.review import SERIES_DATA, book_data, build_state, replay_saved, restore, series_data
+from lnc.sesion.review import SERIES_DATA, book_data as _review_book_data, build_state, replay_saved, restore, series_data
 from lnc.sesion.rows import ON, saved_rows
 from pathlib import Path
 from .chapters import _new_row_kinds
 from .constants import BLOCK_TOOLS, FONT_CHOICES, INHERITED, KIND_TAG, MORE_FIELDS
 from .paths import _stored_image
-from .profiles import _learn
 
 
 AUTOSAVE_MS = 2000  # la revisión se guarda sola este tiempo después del último cambio
@@ -219,7 +213,7 @@ class ReviewMixin:
         self.apply_state(state)
         if "profile" in state:  # el aparato va en los ajustes de la app, no en la revisión: sin esto quedaba el de antes
             self.sync_device()
-        data = book_data(state)
+        data = _review_book_data(state)
         overrides = data.pop("css_overrides")
         if overrides is not None:
             self.book.css_overrides = overrides
