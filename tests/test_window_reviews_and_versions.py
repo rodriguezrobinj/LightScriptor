@@ -1680,3 +1680,39 @@ def test_structure_version_reanchors_before_preview_and_restore():
         assert not window.restorable(state) and window.version_blocks(state) is None
     finally:
         window.close()
+
+
+def test_reopening_same_pdf_reuses_saved_analysis():
+    """Reabrir el mismo PDF no lo analiza otra vez (registro.log: 11 s de media); sí si cambia el PDF o si lo
+    guardado no se puede leer."""
+    from unittest.mock import patch
+    from lnc.util import sidefiles
+    from lnc.ventana.app import conversion
+    from tests.helpers import make_novel
+
+    pdf = TMP / "cache-analisis.pdf"
+    pdf.write_bytes(make_novel().read_bytes())
+    calls, real = [], convert.analyze
+
+    def counted(*args, **kwargs):
+        calls.append(args[0])
+        return real(*args, **kwargs)
+
+    with patch.object(sidefiles, "data_dir", return_value=TMP / "datos-cache"), \
+            patch.object(convert, "analyze", counted):
+        first = conversion._analyze(str(pdf))[0]
+        again = conversion._analyze(str(pdf))[0]
+        assert len(calls) == 1, calls
+        assert [b.html for b in again.blocks] == [b.html for b in first.blocks]
+        assert again.candidates == first.candidates and again is not first
+        [saved] = (TMP / "datos-cache" / "analisis").glob("*.pickle")
+        saved.write_bytes(b"roto")
+        conversion._analyze(str(pdf))
+        assert len(calls) == 2, calls
+        doc = pymupdf.open(pdf)
+        add_page(doc, 9, [(72, 100, "Página nueva con texto", 11, "helv")])
+        data = doc.tobytes()
+        doc.close()
+        pdf.write_bytes(data)
+        assert len(conversion._analyze(str(pdf))[0].blocks) > len(first.blocks)
+        assert len(calls) == 3, calls
