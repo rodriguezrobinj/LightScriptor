@@ -87,7 +87,7 @@ AREAS = [
     ("dict/", "test_editor_spelling_and_marks"),
 ]
 # Rutas que ninguna prueba lee.
-QUIET = ("docs/", ".github/", ".claude/", ".gitignore", "LICENSE", "LightScriptor.spec")
+QUIET = ("docs/", ".github/", ".claude/", ".gitignore", "LICENSE", "LightScriptor.spec", "app_flutter/")
 
 
 def _git(*args, env=None):
