@@ -80,3 +80,49 @@ def test_clean_fields_fixes_what_was_written_by_hand():
     assert notes == ["No se encontró la fuente Fuente Perdida: se usa la del lector."]
     assert fields["style"] == "Inventado"  # no toca el que recibe
     assert clean_fields(dict(FIELD_DEFAULTS)) == (FIELD_DEFAULTS, [])
+
+
+def _fresh(pdf):
+    """Sin revisiones ni ajustes de otras pruebas del módulo (comparten TMP)."""
+    from lnc.util import sidefiles
+    from tests.helpers import time_ns
+
+    for old in pdf.parent.glob("*.lnepub.json*"):
+        old.unlink()
+    sidefiles.SETTINGS = TMP / f"ajustes-{time_ns()}.json"
+    return pdf
+
+
+def test_list_rows_match_the_window_list():
+    """La lista sin Qt es la de la ventana: mismas filas, tipos, títulos, minutos y páginas. Al abrir, la ventana
+    propone Quitar y Descartada con set_kind: es lo mismo que los defaults de _new_row_kinds."""
+    from lnc.motor import convert
+    from lnc.sesion.rows import _new_row_kinds, list_rows
+    from tests.helpers import make_novel, visible_window
+
+    pdf = _fresh(make_novel())
+    root, window = visible_window()
+    window.pdf = pdf
+    window.show_book(convert.analyze(pdf))
+    shown = [(i, *(window.tree.set(i, c) for c in ("inc", "title", "min", "page")))
+             for i in window.tree.get_children()]
+    root.destroy()
+    book = convert.analyze(pdf)
+    rows = list_rows(book, {}, _new_row_kinds(book, {}))
+    assert [(r["item"], r["kind"], r["title"], r["reading"], str(r["page"])) for r in rows] == \
+        [(i, k, t, m, str(p)) for i, k, t, m, p in shown]
+
+
+def test_saved_rows_drop_what_no_longer_fits():
+    from lnc.motor import convert
+    from lnc.sesion.rows import CUT, IMG, ON, list_rows, saved_rows, wide_items
+    from tests.helpers import make_novel
+
+    book = convert.analyze(make_novel())
+    rows = list_rows(book, {})
+    head = next(r["item"] for r in rows if book.blocks[int(r["item"])].kind == "heading")
+    image = next(r["item"] for r in rows if book.blocks[int(r["item"])].kind == "image")
+    saved = {head: [CUT, "Otro", "✓"], image: [ON, "x"], "9999": [ON, "x"], "abc": "roto",
+             str(int(head) + 1): [ON], image + "x": [IMG, "y"]}
+    kept = saved_rows(book, saved, wide_items(book))
+    assert kept == {head: [CUT, "Otro", "✓"]}, kept
