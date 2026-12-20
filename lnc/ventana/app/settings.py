@@ -7,18 +7,12 @@ from lnc.editor.texteditor import EDITOR_DEFAULTS, EDITOR_SIDES, UNDO_SCOPES
 from lnc.motor import convert
 from lnc.qt import theme
 from lnc.qt.qtk import filedialog, messagebox
-from lnc.sesion.fields import book_options
+from lnc.sesion.fields import _same_type, book_options
 from lnc.util import sidefiles
 from lnc.ventana import options, template_designer, toc_config
 from lnc.ventana.pages import DEVICES
 from pathlib import Path
 from .constants import APP_DEFAULTS, FONT_CHOICES, HEADING_OWN, LANGUAGES, OUT_NAMES, PROFILES
-
-
-def _same_type(value, like):
-    """Valor de ajustes.json válido para una opción: el mismo tipo que su valor de fábrica (escrito a mano puede
-    traer «sí» donde va true)."""
-    return isinstance(value, bool) if isinstance(like, bool) else type(value) is type(like)
 
 
 class SettingsMixin:

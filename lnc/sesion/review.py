@@ -20,6 +20,8 @@ from .migrate import anchors_match, build_anchors, migrate_by_anchors
 from .paths import _stored_image
 from .profiles import _learn
 
+AUTOSAVE_MS = 2000  # la revisión se guarda sola este tiempo después del último cambio
+
 
 def _swap_image(book, k, data):
     """Cambia la imagen del bloque k en una lista nueva: la de antes queda intacta para deshacer."""

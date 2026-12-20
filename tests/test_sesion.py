@@ -543,3 +543,119 @@ def test_session_survives_malformed_settings_and_pops_notes():
     first = session.pop_notes()
     assert len(first) == 1 and "Fuente Inexistente" in first[0]
     assert session.pop_notes() == [] and session.notes == []
+
+
+def test_moved_names_for_the_bridge_keep_their_old_names():
+    from lnc.sesion import fields, paths, review, rows
+    from lnc.ventana.app import constants, settings
+    from lnc.ventana.app import review as window_review
+
+    assert settings._same_type is fields._same_type
+    assert constants.OUT_NAMES is paths.OUT_NAMES and constants.RECENT == paths.RECENT
+    assert constants.KIND_TAG is rows.KIND_TAG and window_review.AUTOSAVE_MS == review.AUTOSAVE_MS == 2000
+
+
+def test_session_filters_defaults_like_the_window():
+    """«Libros nuevos» escrito a mano: lo de otro tipo o que no es un campo no entra, como en load_settings."""
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    plain = _session(pdf)
+    session = _session(_fresh(pdf), {"defaults": {"hyphenate": "sí", "font": 7, "nada": 1, "style": "Moderno"}})
+    assert session.fields["style"] == "Moderno"
+    assert session.fields["hyphenate"] == plain.fields["hyphenate"] and session.fields["font"] == plain.fields["font"]
+    assert "nada" not in session.fields
+    # ajustes.json de antes de «defaults»: las opciones de libro iban en la raíz, como lee load_settings
+    legacy = _session(_fresh(pdf), {"style": "Moderno", "recent": []})
+    assert legacy.fields["style"] == "Moderno"
+
+
+def test_session_click_and_shortcut_follow_the_window_rules():
+    from lnc.sesion.rows import CUT, IMG, NEXT, OFF, ON, SEP_SUB
+    from tests.helpers import make_novel
+
+    session = _session(_fresh(make_novel()))
+    blocks = session.book.blocks
+    head = next(i for i in session.rows if blocks[int(i)].kind == "heading")
+    image = next(i for i in session.rows if blocks[int(i)].kind == "image")
+    brk = next(i for i in session.rows if blocks[int(i)].kind == "break")
+    kind = session.rows[head][0]
+    assert session.click(head) == [head] and session.rows[head][0] == NEXT[kind]
+    assert session.shortcut(image, "c") == [] and session.rows[image][0] == IMG  # C en una ilustración: nada
+    assert session.shortcut(image, "Q") == [image] and session.rows[image][0] == CUT
+    assert session.shortcut(brk, "s") == [brk] and session.rows[brk][0] == SEP_SUB  # S en un separador
+    assert session.shortcut(head, "z") == [] and session.click("9999") == []
+    session.set_kind(head, ON)
+    assert session.shortcut(head, "s") == [head] and session.rows[head][0] == OFF
+
+
+def test_out_name_matches_the_window_choices():
+    from pathlib import Path
+
+    from lnc.sesion.paths import OUT_NAMES, out_name
+
+    pdf = Path("C:/libros/Tomo 1.pdf")
+    fields = {"title": "Mi: libro?", "series": "Serie", "volume": "3"}
+    assert out_name(pdf, fields, OUT_NAMES[0]) == "Tomo 1"
+    assert out_name(pdf, fields, OUT_NAMES[1]) == "Mi libro"
+    assert out_name(pdf, fields, OUT_NAMES[2]) == "Serie - Volumen 3"
+    assert out_name(pdf, {**fields, "series": ""}, OUT_NAMES[2]) == "Tomo 1"
+    assert out_name(Path("C:/libros/Tomo 1.epub"), fields, OUT_NAMES[0]) == "Tomo 1 (LNC)"
+
+
+def test_session_generate_in_two_steps_matches_generate():
+    """El puente prepara en su proceso y escribe en el de trabajo: el EPUB es el mismo que con generate."""
+    from lnc.sesion.conversion import _write_checked
+    from tests.helpers import epub_text, make_novel
+
+    pdf = _fresh(make_novel())
+    one, two = TMP / "uno.epub", TMP / "dos.epub"
+    _session(pdf).generate(one)
+    session = _session(pdf)
+    session.check_out(two)
+    chapters, removed, options = session.output()
+    assert session.generated(_write_checked(session.book, chapters, two, removed, options)) == []
+    assert epub_text(one) == epub_text(two)
+    try:
+        session.check_out(pdf.with_suffix(".epub"))
+    except ValueError as e:
+        raise AssertionError(f"Un PDF no es el EPUB original: {e}") from e
+
+
+def test_session_and_window_agree_on_an_epub_and_inherited_series():
+    """Paridad con un EPUB de entrada y con los datos de la serie heredados de otro tomo."""
+    import json
+
+    from lnc.motor import convert
+    from lnc.sesion.review import _review_path
+    from lnc.sesion.rows import CUT
+    from tests.helpers import make_novel, visible_window
+
+    source = _fresh(make_novel())
+    first = _session(source)
+    first.set_fields({"series": "Serie Heredada", "volume": "1", "author": "Autora"})
+    first.save()
+    epub = TMP / "Serie Heredada 2.epub"
+    first.generate(epub)
+    results = []
+    for run in ("window", "session"):
+        for old in epub.parent.glob(f"{epub.name}.lnepub.json*"):
+            old.unlink()
+        if run == "window":
+            root, window = visible_window()
+            window.pdf = epub
+            window.show_book(convert.analyze(epub))
+            heads = [i for i in window.tree.get_children() if window.is_title(i)]
+            window.set_kind(heads[0], CUT)
+            assert window.save_review()
+            window.close()
+        else:
+            session = _session(epub)
+            session.set_kind(heads[0], CUT)
+            session.save()
+        state = json.loads(_review_path(epub).read_text(encoding="utf-8"))
+        state.pop("score", None)
+        state.pop("saved", None)
+        results.append(state)
+    assert results[1] == results[0], {k: (results[1].get(k), v) for k, v in results[0].items()
+                                      if results[1].get(k) != v}

@@ -9,10 +9,12 @@ from lnc.motor import convert
 from lnc.util import sidefiles
 
 from .conversion import _all_caps, _cover_image, _write_checked, _write_options
-from .fields import BOOK_FIELDS, EPUB_DEFAULTS, FIELD_DEFAULTS, SERIES_VOCAB, book_options, clean_fields, field_value
+from .fields import (BOOK_FIELDS, EPUB_DEFAULTS, FIELD_DEFAULTS, SERIES_VOCAB, _same_type, book_options,
+                     clean_fields, field_value)
 from .review import (DATA_KEYS, SERIES_DATA, _fingerprint, _remember_series, _review_path, book_data, build_state,
                      replay_saved, restore, series_data)
-from .rows import OFF, SEP, SEP_SUB, _new_row_kinds, break_label, list_rows, plan, row_cycle, saved_rows, wide_items
+from .rows import (KEYS, OFF, SEP, SEP_SUB, _new_row_kinds, break_label, list_rows, plan, row_cycle, saved_rows,
+                   wide_items)
 
 
 class Session:
@@ -27,8 +29,15 @@ class Session:
         self.fields, self.notes, self.history, self.edits = dict(FIELD_DEFAULTS), [], [], []
         self.data = {key: copy.deepcopy(value) for key, value in DATA_KEYS if key not in ("rows", "edits")}
         self.wide = wide_items(book)
-        defaults = settings.get("defaults") if isinstance(settings, dict) else None
-        self.apply(book_options(FIELD_DEFAULTS, defaults if isinstance(defaults, dict) else {}))
+        settings = settings if isinstance(settings, dict) else {}
+        defaults = settings.get("defaults")
+        if not isinstance(defaults, dict):  # ajustes de antes: las opciones de libro iban en la raíz
+            defaults = settings
+        # Como load_settings. shortcut: filtra por FIELD_DEFAULTS y no por options.BOOK_KEYS (módulo Qt); solo
+        # difiere con un ajustes.json editado a mano
+        defaults = {key: value for key, value in defaults.items()
+                    if key in FIELD_DEFAULTS and _same_type(value, FIELD_DEFAULTS[key])}
+        self.apply(book_options(FIELD_DEFAULTS, defaults))
         if book.origin:
             self.apply(EPUB_DEFAULTS)
         self.apply({name: getattr(book, name) for name in BOOK_FIELDS if name in FIELD_DEFAULTS})
@@ -95,6 +104,22 @@ class Session:
             self.rows[item][1] = break_label(block)
         return [item]
 
+    def click(self, item):
+        """Clic en el tipo: el siguiente de su ciclo, como on_click de la ventana."""
+        if item not in self.rows:
+            return []
+        kind = row_cycle(self.book, item, self.wide).get(self.rows[item][0])
+        return self.set_kind(item, kind) if kind else []
+
+    def shortcut(self, item, key):
+        """Atajo de una letra (KEYS); se ignora si el tipo no vale para la fila, como shortcut de la ventana."""
+        kind = KEYS.get(str(key).lower())
+        if item not in self.rows or kind is None:
+            return []
+        if self.book.blocks[int(item)].kind == "break" and kind == OFF:  # S en un separador: Separador + Subtítulo
+            kind = SEP_SUB
+        return self.set_kind(item, kind) if kind in row_cycle(self.book, item, self.wide) else []
+
     def rename(self, item, title):
         title = title.strip()
         if item not in self.rows or not title or title == self.rows[item][1]:
@@ -160,11 +185,17 @@ class Session:
                                   "alts": self.data["alts"], "template": self.data["template"]}, breaks)
         return chapters, removed, options
 
-    def generate(self, out, progress=None):
+    def check_out(self, out):
         if Path(out).resolve() == self.pdf:
             raise ValueError("Ese es el EPUB original: elige otro nombre.")
-        chapters, removed, options = self.output()
-        problems = _write_checked(self.book, chapters, out, removed, options, progress)
+
+    def generated(self, problems):
+        """El EPUB está escrito (aquí o en el proceso de trabajo): sus avisos quedan en la revisión."""
         self.data["problems"] = list(problems)
         self.try_save()
         return problems
+
+    def generate(self, out, progress=None):
+        self.check_out(out)
+        chapters, removed, options = self.output()
+        return self.generated(_write_checked(self.book, chapters, out, removed, options, progress))
