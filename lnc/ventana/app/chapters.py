@@ -44,7 +44,8 @@ class ChapterMixin:
         symbol = convert._plain(block).strip() or ("Adorno" if block.image else "Separador")
         return f"{symbol} · página {block.page}"
 
-    def set_kind(self, item, kind):
+    def set_kind(self, item, kind, ask=True):
+        """ask: pedir el nombre de un «Sep. + Subtítulo» nuevo; al restaurar la revisión el nombre ya viene."""
         self.remember([self.row_state(item)])
         self.tree.set(item, "inc", kind)
         self.tree.item(item, tags=(KIND_TAG[kind],))
@@ -52,7 +53,7 @@ class ChapterMixin:
             label = self._break_label(self.book.blocks[int(item)])
             if kind == SEP:
                 self.tree.set(item, "title", label)
-            elif self.tree.set(item, "title") == label:  # «❖ · página 12» no es un nombre de índice: se pide uno
+            elif ask and self.tree.set(item, "title") == label:  # «❖ · página 12» no es un nombre de índice: se pide uno
                 qtk.after(0, lambda: self.tree.exists(item) and self.tree.set(item, "inc") == kind
                           and self.edit_title(item, naming=True))
 
@@ -276,7 +277,7 @@ class ChapterMixin:
             """Separador que se quedó sin nombre: vuelve a «Separador», como si no se hubiera tocado."""
             if not (naming and self.book is book and self.tree.exists(item) and self.tree.set(item, "inc") == SEP_SUB):
                 return False
-            last = self.history[-1] if len(self.history) == undo_mark else None
+            last = self.history[-1] if undo_mark and len(self.history) == undo_mark else None  # vaciado al cargar
             if isinstance(last, list) and last and last[0][0] == item:
                 self.history.pop()
             self.tree.set(item, "inc", SEP)

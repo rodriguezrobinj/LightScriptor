@@ -1160,6 +1160,14 @@ def test_window_separator_subtitle_naming_and_contents_preview():
 
         window.undo()
         assert window.tree.set("3", "inc") == SEP and window.tree.set("3", "title") == label
+
+        # Reabrir la revisión no vuelve a pedir el nombre (antes: cuadro vacío e IndexError en bucle)
+        state = window.review_state()
+        state["rows"]["3"][:2] = [SEP_SUB, "Segunda escena"]
+        window.load_review(state)
+        root.update()
+        assert window.title_entry is None
+        assert window.tree.set("3", "inc") == SEP_SUB and window.tree.set("3", "title") == "Segunda escena"
     finally:
         window.close()
 
