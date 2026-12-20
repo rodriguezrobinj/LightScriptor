@@ -906,15 +906,14 @@ def test_text_editor_reuses_spell_process_between_openings():
 
 
 def test_app_ends_after_stopping_spell_server_with_words_pending():
-    """Cerrar el editor detiene el proceso de ortografía con palabras aún por enviar: el programa debe terminar igual
-    (se quedaba colgado al salir, esperando a mandar lo que ya nadie iba a leer)."""
+    """Salir con el hilo de ortografía ocupado en una revisión larga: el programa debe terminar igual (con el
+    proceso de antes se quedaba colgado al salir, esperando a mandar lo que ya nadie iba a leer)."""
     import subprocess
 
-    code = ("import multiprocessing, sys\nsys.path.insert(0, %r)\nfrom lnc.editor import editor\n"
-            "if __name__ == '__main__':\n"
-            "    requests, replies, proc = editor.start_spell_process()\n"
-            "    proc.terminate(); proc.join()\n"
-            "    requests.put(('check', ['palabra'] * 400000))\n") % str(REPO_ROOT)
+    code = ("import sys\nsys.path.insert(0, %r)\nfrom lnc.editor import editor\n"
+            "requests, replies, thread = editor.start_spell_process()\n"
+            "assert thread.daemon\n"
+            "requests.put(('check', ['palabrq%%d' %% n for n in range(400000)]))\n") % str(REPO_ROOT)
     script = TMP / "ortografia_al_salir.py"
     script.write_text(code, encoding="utf-8")
     run = subprocess.run([sys.executable, str(script)], capture_output=True, timeout=120,
@@ -931,6 +930,18 @@ def test_unknown_words():
     words = {w: (n, s) for w, n, s in found}
     assert set(words) == {"dijó", "ciudd"}, found
     assert words["dijó"][1][0] == "dijo" and "ciudad" in words["ciudd"][1], found
+
+
+def test_spelling_uses_quality_lexicon():
+    """El editor y «Ortografía…» deciden con el léxico del informe de calidad: aceptan enclíticos, risas y
+    extranjerismos que Hunspell marcaba y siguen marcando las faltas; las sugerencias más usadas en el libro van
+    antes («kero» -> «pero», no «cero»)."""
+    from lnc.motor.quality.spelling import correct
+    good = ("permítame", "vámonos", "Ahahaha", "kimono", "CASA", "JAPÓN")
+    assert all(correct(w) for w in good), [w for w in good if not correct(w)]
+    assert not any(correct(w) for w in ("tambien", "dijó", "caminno"))
+    found = {w: s for w, _, s in convert.unknown_words(["El kero dijo pero.", "Pero, pero y cero."])}
+    assert list(found) == ["kero"] and found["kero"][0] == "pero", found
 
 
 def test_window_spelling():

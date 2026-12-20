@@ -71,9 +71,9 @@ def _edits1(word):
     return set(deletes + transposes + replaces + inserts)
 
 
-def suggestions(word, limit=4, lexicon=None):
+def suggestions(word, limit=4, lexicon=None, far=True):
     """Sugerencias de ortografía para word: primero variantes solo de tildes, luego distancia 1 y, solo si
-    tiene 7 letras o más y no hubo de distancia 1, distancia 2."""
+    tiene 7 letras o más y no hubo de distancia 1, distancia 2 (con far: hasta 0,5 s por palabra)."""
     lex = words() if lexicon is None else lexicon
     if not lex or not word:
         return []
@@ -82,7 +82,7 @@ def suggestions(word, limit=4, lexicon=None):
     e1 = _edits1(low)
     d1 = sorted({c for c in e1 if c != low and c in lex} - set(accent_hits))
     d2 = []
-    if len(low) >= 7 and not d1:
+    if far and len(low) >= 7 and not d1:
         seen = set(accent_hits) | {low}
         found = set()
         for mid in e1:
@@ -91,6 +91,21 @@ def suggestions(word, limit=4, lexicon=None):
                     found.add(cand)
         d2 = sorted(found)
     return (accent_hits + d1 + d2)[:limit]
+
+
+# Lo que el editor y «Ortografía…» tampoco marcan, como el informe. Las erratas conocidas de check_typos
+# («tambien») sí se marcan: el informe las salta solo porque ya las avisa otro detector
+CORRECT_SKIP = HONORIFICS | ENGLISH | LOANWORDS | INTERJECTIONS
+
+
+def correct(word, lexicon=None):
+    """¿Bien escrita, para el subrayado del editor y «Ortografía…»? El léxico con su morfología y los filtros de
+    novelas ligeras del informe (risas incluidas). Sin léxico no se marca nada, como en el informe."""
+    lex = words() if lexicon is None else lexicon
+    w = unicodedata.normalize("NFC", word)
+    low = w.lower()
+    return (not lex or low in CORRECT_SKIP or bool(LAUGH_RE.fullmatch(low)) or known(w, lex)
+            or (w.isupper() and (known(low, lex) or known(w.capitalize(), lex))))
 
 
 def _is_stutter(parts):

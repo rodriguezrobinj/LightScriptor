@@ -144,7 +144,6 @@ from .language import (
     _fold,
     _honorific_forms,
     _honorific_key,
-    _hunspell,
     _name_forms,
     _one_edit,
     _roman,

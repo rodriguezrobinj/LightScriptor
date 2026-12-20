@@ -307,8 +307,8 @@ class GrammarMixin:
         self.spelling_window = win
 
     def spell_process(self):
-        """El proceso de ortografía del editor, el mismo de una apertura a otra: arrancarlo y cargar Hunspell
-        tardaba 4,4 s cada vez que se abría el editor. Lo que quede por leer era del editor anterior."""
+        """El hilo de ortografía del editor, el mismo de una apertura a otra. Lo que quede por leer era del
+        editor anterior."""
         server = self.spell_server
         if server and server[2].is_alive():
             with contextlib.suppress(queue.Empty, OSError, ValueError, EOFError):
