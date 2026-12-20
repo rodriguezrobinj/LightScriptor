@@ -176,8 +176,9 @@ def prepare_spelling(book, glossary=(), extra_known=()):
             caps_seen.update(caps)
     if not suspects:
         return {}
-    # Filtra primero lo barato (léxico, frecuencia, rasgos no españoles y saltos) antes de morfología y proper_names
-    unknowns = [w for w in suspects if w not in lex and counts[w] <= 2 and w not in _STATIC_SKIP
+    # Filtra primero lo barato (léxico, rasgos no españoles y saltos) antes de morfología y proper_names. Una
+    # repetida solo se avisa con una única tilde posible: errata sistemática («super», «voley», «hare»)
+    unknowns = [w for w in suspects if w not in lex and w not in _STATIC_SKIP
                 and not REPEAT_RE.search(w) and not LAUGH_RE.fullmatch(w) and not _looks_non_spanish(w)]
     if not unknowns:
         return {}
@@ -206,8 +207,9 @@ def prepare_spelling(book, glossary=(), extra_known=()):
             safe = (not _has_accent(word) and _has_accent(suggestion)
                     and not _morph_only(word, lex))
             cand = (suggestion, "high" if safe else "medium")
-        elif not accent_hits:
+        elif not accent_hits and counts[word] <= 2:  # repetida a distancia 1: término del libro («vampira»)
             d1 = [c for c in _edits1(word) if c != word and c in lex]
+            # Sin la buena 3+ veces en el libro es ruido: «hormigueante» (hormiguearte)
             cand = (d1[0], "medium") if len(d1) == 1 and counts[d1[0]] >= 3 else None
         else:
             cand = None
@@ -249,19 +251,25 @@ def check_spelling(ctx, k, b, text, link=None, broken=None, english=None, japane
         english = (_english and not ctx.in_english) if english is None else english
     if japanese is None:
         japanese = bool(CJK.search(text))
-    if link or broken or english or japanese or _englishy(text):
+    from .ocr import _foreign  # ocr importa de spelling
+
+    # _foreign: líneas inglesas cortas que _englishy no alcanza (Eminence 7: «You dare insult me?!»)
+    if link or broken or english or japanese or _englishy(text) or _foreign(text):
         return []
     line = _line(b, k) if line is None else line
     found = []
     for word in matched:
         suggestion, confidence = ctx.spelling_hits[word]
-        at = re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text)
-        head = text[:at.start()] if at else ""
-        if re.search(r"(?:\.\.\.|…)\s*$", head):  # tartamudeo partido: «Gra... cias»
+        heads = [text[:m.start()] for m in re.finditer(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text)]
+        stutters = [bool(re.search(r"(?:\.\.\.|…)\s*$", h)) for h in heads]  # tartamudeo partido: «Gra... cias»
+        if heads and all(stutters):
             continue
-        prev = re.search(r"([^\W\d_]+)\s+$", head)
-        if prev and prev[1][:1].isupper() and prev[1].lower() not in words():
-            confidence = "medium"  # tras otra palabra desconocida en mayúscula: latín («Dugesia japonica»)
+        if any(stutters):
+            confidence = "medium"  # el arreglo cambia todas: también rompería el tartamudeo
+        for head in heads:
+            prev = re.search(r"([^\W\d_]+)\s+$", head)
+            if prev and prev[1][:1].isupper() and prev[1].lower() not in words():
+                confidence = "medium"  # tras otra palabra desconocida en mayúscula: latín («Dugesia japonica»)
         problem = f"«{word}» no está en el diccionario y se parece a «{suggestion}»."
         edit = None
         after = ""

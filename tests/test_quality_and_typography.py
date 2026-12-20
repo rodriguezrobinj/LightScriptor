@@ -2032,13 +2032,15 @@ def test_check_spelling_performance_3000_paragraphs_cold():
     ] + [B("p", 151, "La atmosfera del valle era fría.")]
     book = convert.Book("Rendimiento", "", b"", blocks, [0])
 
-    t0 = time_ns()
+    import time
+
+    t0 = time.process_time()  # CPU de este proceso: con --paralelo 4 el reloj de pared mide la contención
     ctx = structure.build_context(book, (), "es", {"language"})
     found = []
     for k, b in enumerate(blocks):
         if b.kind == "p":
             found.extend(spelling.check_spelling(ctx, k, b, convert._plain(b).strip()))
-    elapsed = (time_ns() - t0) / 1e9
+    elapsed = time.process_time() - t0
     assert [i.text for i in found] == ["atmosfera"], found
     assert elapsed < 1.5, f"check_spelling en 3000 párrafos tardó {elapsed:.2f} s (> 1,5 s)"
 

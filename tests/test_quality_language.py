@@ -505,3 +505,47 @@ def test_quality_fixes_keep_attributes_emojis_and_valid_spanish():
     book = convert.Book("Lengua", "", b"", [B("heading", 1, "Capítulo 1")] + sub, [0, 2])
     assert [i.block for i in convert.quality_report(book) if i.kind == "scene-break"] == [3]
     assert [i.block for i in convert.quality_report(book, chapters=[0]) if i.kind == "scene-break"] == []
+
+
+def test_quality_dictionary_change_typos_and_ocr_span():
+    """Cambiar de diccionario vacía las cachés del informe; erratas de distancia 1 en palabras largas y erratas
+    repetidas se avisan; el aviso de OCR sin arreglo subraya su fragmento; una palabra dos veces en el párrafo
+    mira todas sus apariciones."""
+    from lnc.motor.convert import language
+
+    def found(paragraphs, kind):
+        return [i for i in convert.quality_report(_book(paragraphs)) if i.kind == kind]
+
+    # Diccionario propio sin «del» ni «mundo»: «delmundo» ya no son dos palabras pegadas
+    glued = ["El delmundo volvió aquella noche sin avisar a nadie."]
+    assert found(glued, "glued")
+    custom = TMP / f"mini_{id(glued)}"
+    custom.with_suffix(".aff").write_text("SET UTF-8\n", encoding="utf-8")
+    custom.with_suffix(".dic").write_text("2\nnoche\nnadie\n", encoding="utf-8")
+    try:
+        assert convert.set_dictionary(str(custom.with_suffix(".dic")))
+        assert not found(glued, "glued")
+    finally:
+        assert convert.set_dictionary("")
+    assert language._CUSTOM_DICT == "" and found(glued, "glued")
+    assert "_foreign" in convert.report_memos()
+
+    # Errata repetida en el libro con una sola tilde posible: se avisa y se arregla
+    repeated = ["La atmosfera era densa.", "La atmosfera pesaba.", "La atmosfera olía a sal."]
+    typos = found(repeated, "unknown-word")
+    assert [(i.text, bool(i.edit)) for i in typos] == [("atmosfera", True)] * 3, typos
+    # Repetida en líneas inglesas cortas, no (Eminence 7)
+    assert not found(["«Do you dare mock us?!»", "«We dare not wait!»", "«Do they dare?»",
+                      "«We’re being targeted by multiple parties!»"], "unknown-word")
+    # A distancia 1 no: palabra válida fuera del diccionario repetida con la buena en el libro (Farming Life 1:
+    # «vampira»), ni sin la buena en el libro (Strange Grief 1, Nageki 1: «hormigueante», a una letra de «hormiguearte»)
+    assert not found(["La vampira llegó.", "Otra vampira.", "Y la vampira huyó.", "El vampiro, el vampiro y el "
+                      "vampiro.", "Sintió un cosquilleo hormigueante en la mano."], "unknown-word")
+    # Aviso de OCR sin arreglo (la cursiva parte el fragmento): subraya «delmundo», no el párrafo
+    blocks = [convert.Block("p", 1, "El del<i>mundo</i> volvió aquella noche sin avisar a nadie.")]
+    issue = next(i for i in convert.quality_report(convert.Book("L", "", b"", blocks, [])) if i.kind == "glued")
+    assert issue.edit is None and convert._issue_span(issue, blocks) == (3, 11), issue
+
+    # Misma palabra dos veces: la primera tras «...» no tapa la segunda, y el arreglo no toca la primera
+    twice = found(["Era la... atmosfera, sí, la atmosfera del lugar."], "unknown-word")
+    assert [(i.text, i.confidence, i.edit) for i in twice] == [("atmosfera", "medium", None)], twice
