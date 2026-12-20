@@ -120,7 +120,10 @@ class RowList(QTreeWidget):
         if event.type() == QEvent.Type.ToolTip:  # con la ventana estrecha, el título cortado se lee entero
             text = self.full_text_at(event.pos())
             if text:
-                QToolTip.showText(event.globalPos(), text, self.viewport(), self.visualRect(self.indexAt(event.pos())))
+                index = self.indexAt(event.pos())
+                tip = self.itemFromIndex(index).toolTip(index.column())  # la explicación de tip(), debajo
+                QToolTip.showText(event.globalPos(), f"{text}\n{tip}" if tip else text, self.viewport(),
+                                  self.visualRect(index))
                 return True
         return super().viewportEvent(event)
 
@@ -326,6 +329,10 @@ class RowList(QTreeWidget):
             self.setItemDelegateForColumn(self.columns.index(column), _Branches(self))
         self.branches = shapes
         self.viewport().update()
+
+    def tip(self, iid, column, text):
+        """Explicación de una celda al pasar el ratón por encima."""
+        self.rows[iid].setToolTip(self.columns.index(column), text)
 
     def item(self, iid, tags=None):
         if tags is not None:

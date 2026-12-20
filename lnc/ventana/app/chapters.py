@@ -115,6 +115,10 @@ class ChapterMixin:
             reading = f"{minutes[i]} min" if minutes.get(i) else ""
             self.tree.insert("", "end", iid=str(i), values=(mark, title, reading, block.page, done[0] if done else ""),
                              tags=(KIND_TAG[mark],))
+            # por qué el análisis lo tomó por capítulo; las señales en contra no ayudan a revisarlo
+            if block.kind == "heading" and (signs := [convert.EVIDENCE_LABELS.get(code, code)
+                                                      for code, weight, *_ in block.evidence if weight > 0]):
+                self.tree.tip(str(i), "title", "Señales de capítulo: " + " · ".join(signs))
         self.update_reviewed()
         self.update_quality()
 
