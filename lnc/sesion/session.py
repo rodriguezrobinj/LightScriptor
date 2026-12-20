@@ -16,8 +16,10 @@ from .rows import SEP, _new_row_kinds, break_label, list_rows, plan, row_cycle, 
 
 
 class Session:
-    """pdf: el libro; book: convert.analyze ya hecho (el puente lo hace en el proceso de trabajo); settings: los
-    ajustes de la app («Libros nuevos» en settings["defaults"])."""
+    """pdf: el libro; book: el primer valor de conversion._analyze(pdf), como lo abre la ventana (el puente lo hace
+    en el proceso de trabajo): con convert.analyze a secas se ignora el umbral de la revisión guardada y el
+    constructor, que escribe en disco, la apartaría a .bak. settings: los ajustes de la app («Libros nuevos» en
+    settings["defaults"])."""
 
     def __init__(self, pdf, book, settings=None):
         self.pdf, self.book = Path(pdf).resolve(), book
