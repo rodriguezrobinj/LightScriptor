@@ -709,6 +709,7 @@ def test_runner_changes_pick_their_area_and_timings_rank_the_slowest():
     from tests.runner import patterns_for, slowest
 
     assert patterns_for({"README.md", "docs/x.png"}) == "test_architecture"
+    assert patterns_for({"app_flutter/lib/main.dart"}) == "test_architecture"  # Dart: lo prueba flutter test
     assert patterns_for({"lnc/editor/websheet/diff.py", "tests/test_pdf_images.py"}) == \
         "test_architecture,test_pdf_images,test_web_*"
     assert "test_translation" in patterns_for({"lnc/motor/translate.py"})
