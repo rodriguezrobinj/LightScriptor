@@ -41,18 +41,51 @@ WORK_KEYS = ("minutes", "paragraphs", "reviewed")
 FIELD_DEFAULTS = {
     "title": "", "author": "", "series": "", "volume": "", "publisher": "", "translator": "", "illustrator": "",
     "proofreader": "", "editor": "", "original_title": "", "subjects": "", "date": "", "lang": "es",
-    "style": "Clásico", "separator": "Según el estilo", "separator_icon": "", "separator_color": "",
-    "typography": True, "shrink": True, "shrink_size": convert.SHRINK, "credits": False, "gray": False,
-    "trim": False, "font": "Del lector", "font_file": "", "epub2": False, "reading": False,
-    "profile": "Personalizado", "horizontal": True, "contents": True, "toc_style": "Clásico",
-    "toc_subtitles": True, "toc_title": "Contenido", "toc_nav_subtitles": "Igual que la página",
-    "toc_heading_align": "Según el diseño", "toc_sub_layout": "Según el diseño", "toc_sub_style": "Según el diseño",
-    "toc_reading_format": "Junto al título", "toc_reading_total": False, "toc_inc_synopsis": False,
-    "toc_inc_credits": False, "toc_inc_front_imgs": True, "toc_inc_notes": False, "full_page": False,
-    "autocase": False, "kepub": False, "hyphenate": False, "indent_all": False, "whole_words": False,
-    "pdf_size": "A5", **{name: "" for name, _ in MORE_FIELDS},
-    "title_image": "", "synopsis": True, "endnotes": False, "note_style": "1", "title_style": "Según el estilo",
-    "heading_font": "La del texto", "heading_font_file": "", "box_style": "Sencillo", "logo": ""}
+    "style": "Clásico",  # aspecto del EPUB: letra, párrafos e inicio de capítulo
+    "separator": "Según el estilo",  # cómo se ven los separadores de escena
+    "separator_icon": "",  # SVG del «Icono propio» (convert.trace_svg de la imagen elegida)
+    "separator_color": "",  # color #rrggbb de los separadores ("" = automático, el del texto)
+    "typography": True,  # comillas «», puntos suspensivos, raya, espacios
+    "shrink": True,  # las imágenes son casi todo el peso del EPUB
+    "shrink_size": convert.SHRINK,  # lado mayor de las imágenes reducidas
+    "credits": False,
+    "gray": False,  # para e-readers de tinta: pesa menos y se ve igual
+    "trim": False,
+    "font": "Del lector",  # tipografía incrustada (convert.FONTS) o nombre de la propia
+    "font_file": "",  # ruta de la fuente propia
+    "epub2": False, "reading": False,
+    "profile": "Personalizado",  # fija gris, tamaño de imagen, EPUB 2 y KEPUB
+    "horizontal": True,  # un EPUB japonés en vertical sale de izquierda a derecha
+    "contents": True,  # página «Contenido» tras la portada, con capítulos y subtítulos
+    "toc_style": "Clásico",  # aspecto de la página «Contenido» (convert.TOC_STYLES)
+    "toc_subtitles": True,  # subtítulos en la página de índice del libro
+    "toc_title": "Contenido",  # encabezado de la página de índice
+    "toc_nav_subtitles": "Igual que la página",  # subtítulos en nav.xhtml / toc.ncx
+    "toc_heading_align": "Según el diseño",  # alineación del encabezado h1.toc
+    "toc_sub_layout": "Según el diseño",  # disposición de subtítulos bajo cada capítulo
+    "toc_sub_style": "Según el diseño",  # estilo de texto de subtítulos
+    "toc_reading_format": "Junto al título",  # formato de minutos de lectura
+    "toc_reading_total": False,  # resumen del tiempo total del volumen bajo el título
+    "toc_inc_synopsis": False,  # enlace a «Sinopsis» en la página de índice
+    "toc_inc_credits": False,  # enlace a «Página de título» en la página de índice
+    "toc_inc_front_imgs": True,  # sección inicial «Ilustraciones» en la página de índice
+    "toc_inc_notes": False,  # enlace a «Notas» en la página de índice
+    "full_page": False,  # cada ilustración sola, a pantalla completa (write_epub full_page)
+    "autocase": False, "kepub": False,
+    "hyphenate": False,  # guiones blandos: el Kindle apenas parte palabras en español
+    "indent_all": False,  # sangría también tras título y separador (casilla del editor)
+    "whole_words": False,  # PDF maquetado sin palabras partidas al final de línea
+    "pdf_size": "A5",  # tamaño de PDF que sale primero en «PDF ▾»
+    **{name: "" for name, _ in MORE_FIELDS},  # «Más datos…»
+    "title_image": "",  # image_key de la ilustración de la página de título ("" sin ilustración)
+    "synopsis": True,  # página «Sinopsis»
+    "endnotes": False,  # notas al final
+    "note_style": "1",  # cómo se ve la llamada de nota (convert.NOTE_STYLES)
+    "title_style": "Según el estilo",  # aspecto de los títulos de capítulo (convert.TITLE_STYLES)
+    "heading_font": "La del texto",  # convert.HEADING_FONT_CHOICES o «Archivo propio»
+    "heading_font_file": "",  # ruta de la fuente propia de títulos
+    "box_style": "Sencillo",  # aspecto de los recuadros (convert.BOX_STYLES)
+    "logo": ""}  # imagen del logo del grupo, en su propia página
 
 
 def field_value(default, value):

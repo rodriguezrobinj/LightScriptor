@@ -35,7 +35,6 @@ from PySide6.QtWidgets import (
 )
 from lnc.motor import convert
 from lnc.qt import qtk, theme
-from lnc.sesion.fields import FIELD_DEFAULTS
 from lnc.qt.qtk import (
     Dialog,
     StatusLabel,
@@ -47,13 +46,14 @@ from lnc.qt.qtk import (
     messagebox,
     row as _row,
 )
+from lnc.sesion.fields import FIELD_DEFAULTS
 from lnc.util import registro, sidefiles, updater
 from lnc.util.sidefiles import APP_NAME
 from lnc.ventana import options
 from lnc.ventana.pages import DEVICES
 from pathlib import Path
 from .chapters import ChapterMixin
-from .constants import FONT_CHOICES, ICON, KEYS, KIND_COLOR, KIND_TAG, LOG, MORE_FIELDS, PROFILES, THUMB_HEIGHT
+from .constants import FONT_CHOICES, ICON, KEYS, KIND_COLOR, KIND_TAG, LOG, PROFILES, THUMB_HEIGHT
 from .conversion import WATCH_MS
 from .delivery import DeliveryMixin
 from .editing import EditingMixin
