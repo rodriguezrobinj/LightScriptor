@@ -609,6 +609,8 @@ def dump_levels(document, known=None):
 
 def objects_of(block):
     """Marcas de los objetos del párrafo ("Ilustración 3")."""
+    if "￼" not in block.text():  # cada objeto es un U+FFFC: sin él, nada que recorrer (1 s en un capítulo largo)
+        return []
     found, it = [], block.begin()
     while not it.atEnd():
         f = it.fragment().charFormat()
