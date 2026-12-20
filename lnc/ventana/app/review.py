@@ -21,7 +21,7 @@ from lnc.sesion.review import (_fingerprint, _fit_review, _grammar_path, _inheri
                                _migrate_dropped, _migrate_review, _read_review, _remember_series, _replay,
                                _review_for, _review_path, _same_pdf, _series_path, _series_store, _set_aside,
                                _swap_image, _valid_snippets)
-from lnc.sesion.rows import ON
+from lnc.sesion.rows import ON, saved_rows
 from pathlib import Path
 from .chapters import _new_row_kinds
 from .constants import BLOCK_TOOLS, FONT_CHOICES, INHERITED, KIND_TAG, MORE_FIELDS
@@ -245,14 +245,11 @@ class ReviewMixin:
                 if not any(old.read_bytes() == data for old in review.parent.glob(glob.escape(review.name) + "*.bak")):
                     shutil.copy2(review, sidefiles.backup(review))
         self.fill_tree({}, defaults=_new_row_kinds(self.book, state["rows"]))
-        for item, row in state["rows"].items():
-            if not isinstance(row, list) or len(row) < 2:  # una fila rota (a mano, otra versión) no impide abrir
-                continue
-            kind, title, *done = row
-            if self.tree.exists(item) and kind in self.cycle(item):
+        for item, (kind, title, done) in saved_rows(self.book, state["rows"], self.wide).items():
+            if self.tree.exists(item):
                 self.set_kind(item, kind, ask=False)
                 self.tree.set(item, "title", title)
-                self.tree.set(item, "ok", done[0] if done else "")
+                self.tree.set(item, "ok", done)
         self.update_reviewed()
         self.apply_state(state)
         if "profile" in state:  # el aparato va en los ajustes de la app, no en la revisión: sin esto quedaba el de antes

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QListWidget, QListWidgetI
 from lnc.motor import convert
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import button as _button, row as _row
-from lnc.sesion.rows import CUT, DROPPED, IMG, OFF, ON, SEP, SEP_SUB, _block_title, _new_row_kinds, title_text as _title_text
+from lnc.sesion.rows import CUT, DROPPED, IMG, OFF, ON, SEP, SEP_SUB, _block_title, _new_row_kinds, break_label, list_rows, row_cycle, wide_items
 from .constants import BREAK_NEXT, CONTENTS, COVER, IMAGE_NEXT, KIND_TAG, NEXT, WIDE_NEXT
 
 
@@ -24,9 +24,7 @@ class ChapterMixin:
         return item, self.tree.set(item, "inc"), self.tree.set(item, "title")
 
     def _break_label(self, block):
-        """Etiqueta por defecto de una fila de separador en la lista."""
-        symbol = convert._plain(block).strip() or ("Adorno" if block.image else "Separador")
-        return f"{symbol} · página {block.page}"
+        return break_label(block)
 
     def set_kind(self, item, kind, ask=True):
         """ask: pedir el nombre de un «Sep. + Subtítulo» nuevo; al restaurar la revisión el nombre ya viene."""
@@ -57,11 +55,7 @@ class ChapterMixin:
 
     def cycle(self, item):
         """Orden de tipos de una fila al hacer clic: título, separador, ilustración o ilustración doble."""
-        if self.is_break(item):
-            return BREAK_NEXT
-        if not self.is_image(item):
-            return NEXT
-        return WIDE_NEXT if item in self.wide else IMAGE_NEXT
+        return row_cycle(self.book, item, self.wide) if self.book is not None else NEXT
 
     def fill_tree(self, rows, defaults=None):
         """Llena la lista con los títulos e ilustraciones del libro, en su orden. rows: {fila: (tipo,
@@ -71,38 +65,12 @@ class ChapterMixin:
         self.tree.delete(*self.tree.get_children())
         self.tree.pin(COVER, ("Portada", "Portada", "", self.cover_cell(), ""), ("image",))
         self.contents_row()
-        blocks = self.book.blocks
-        defaults = defaults or {}
-        chapters = set(self.book.candidates)
-        self.wide = {str(i) for i, b in enumerate(blocks) if b.kind == "image" and b.image and convert.is_wide(b.image)}
-        heads = [i for i, b in enumerate(blocks) if b.kind == "heading"]
-        on = {k for k in heads if rows.get(str(k), [defaults.get(k, ON if k in chapters else OFF)])[0] == ON}
-        # Un capítulo se lee con sus subtítulos: sus minutos llegan hasta el siguiente capítulo
-        minutes = {k: convert.reading_minutes(blocks[k + 1:next((j for j in heads if j > k and (j in on or k not in on)),
-                                                                len(blocks))]) for k in heads}
-        for i, block in enumerate(blocks):
-            if block.kind == "heading":
-                # el nombre del índice del EPUB de entrada; si no, el texto del título
-                mark, title = (ON if i in chapters else OFF), _block_title(block)
-            elif block.kind == "image":
-                double = " doble" if str(i) in self.wide else ""
-                mark, title = (IMG if block.keep else DROPPED), f"Ilustración{double} · página {block.page}"
-            elif block.kind == "break" and not convert.is_rule(block):  # separador de escena: símbolo o separador + subtítulo
-                mark, title = (SEP_SUB, block.title) if block.title else (SEP, self._break_label(block))
-            else:
-                continue
-            mark, title, *done = rows.get(str(i), (defaults.get(i, mark), title))
-            if block.kind == "break" and mark == OFF:  # revisiones anteriores usaban «Subtítulo»
-                mark = SEP_SUB
-            if block.kind == "heading":  # revisiones de antes guardaron «<b>…» como título
-                title = _title_text(title)
-            reading = f"{minutes[i]} min" if minutes.get(i) else ""
-            self.tree.insert("", "end", iid=str(i), values=(mark, title, reading, block.page, done[0] if done else ""),
-                             tags=(KIND_TAG[mark],))
-            # por qué el análisis lo tomó por capítulo; las señales en contra no ayudan a revisarlo
-            if block.kind == "heading" and (signs := [convert.EVIDENCE_LABELS.get(code, code)
-                                                      for code, weight, *_ in block.evidence if weight > 0]):
-                self.tree.tip(str(i), "title", "Señales de capítulo: " + " · ".join(signs))
+        self.wide = wide_items(self.book)
+        for row in list_rows(self.book, rows, defaults):
+            self.tree.insert("", "end", iid=row["item"], tags=(KIND_TAG[row["kind"]],),
+                             values=(row["kind"], row["title"], row["reading"], row["page"], row["done"]))
+            if row["tip"]:
+                self.tree.tip(row["item"], "title", row["tip"])
         self.update_reviewed()
         self.update_quality()
 

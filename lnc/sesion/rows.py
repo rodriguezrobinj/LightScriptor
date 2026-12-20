@@ -74,3 +74,80 @@ def _new_row_kinds(book, saved):
     if any(book.blocks[k].kind == "image" for k in missing):
         kinds.update((k, DROPPED) for k in convert.duplicate_images(book) if k in missing)
     return kinds
+
+
+def wide_items(book):
+    """Filas de ilustración doble (dos páginas en una): admiten Dividida y Girada."""
+    return {str(i) for i, b in enumerate(book.blocks) if b.kind == "image" and b.image and convert.is_wide(b.image)}
+
+
+def break_label(block):
+    """Nombre por defecto de una fila de separador en la lista."""
+    symbol = convert._plain(block).strip() or ("Adorno" if block.image else "Separador")
+    return f"{symbol} · página {block.page}"
+
+
+def row_cycle(book, item, wide):
+    """Tipos que admite la fila, en el orden en que pasan con cada clic."""
+    block = book.blocks[int(item)]
+    if block.kind == "break":
+        return BREAK_NEXT
+    if block.kind != "image":
+        return NEXT
+    return WIDE_NEXT if item in wide else IMAGE_NEXT
+
+
+def list_rows(book, rows, defaults=None):
+    """Filas de la lista en su orden: [{"item", "kind", "title", "reading", "page", "done", "tip"}]. rows:
+    {fila: [tipo, título, revisado]} de las que ya tienen tipo; las demás salen como las dejó el análisis (los
+    capítulos detectados como capítulo, los demás títulos como subtítulo, las ilustraciones que el análisis
+    descartó como «Descartada»); defaults: {bloque: tipo} propuesto al abrir."""
+    blocks, defaults = book.blocks, defaults or {}
+    chapters, wide = set(book.candidates), wide_items(book)
+    heads = [i for i, b in enumerate(blocks) if b.kind == "heading"]
+    on = {k for k in heads if rows.get(str(k), [defaults.get(k, ON if k in chapters else OFF)])[0] == ON}
+    # Un capítulo se lee con sus subtítulos: sus minutos llegan hasta el siguiente capítulo
+    minutes = {k: convert.reading_minutes(blocks[k + 1:next((j for j in heads if j > k and (j in on or k not in on)),
+                                                            len(blocks))]) for k in heads}
+    out = []
+    for i, block in enumerate(blocks):
+        if block.kind == "heading":
+            mark, title = (ON if i in chapters else OFF), _block_title(block)
+        elif block.kind == "image":
+            double = " doble" if str(i) in wide else ""
+            mark, title = (IMG if block.keep else DROPPED), f"Ilustración{double} · página {block.page}"
+        elif block.kind == "break" and not convert.is_rule(block):  # separador de escena: símbolo o con subtítulo
+            mark, title = (SEP_SUB, block.title) if block.title else (SEP, break_label(block))
+        else:
+            continue
+        mark, title, *done = rows.get(str(i), (defaults.get(i, mark), title))
+        if block.kind == "break" and mark == OFF:  # revisiones anteriores usaban «Subtítulo»
+            mark = SEP_SUB
+        if block.kind == "heading":  # revisiones de antes guardaron «<b>…» como título
+            title = title_text(title)
+        # por qué el análisis lo tomó por capítulo; las señales en contra no ayudan a revisarlo
+        signs = ([convert.EVIDENCE_LABELS.get(code, code) for code, weight, *_ in block.evidence if weight > 0]
+                 if block.kind == "heading" else [])
+        out.append({"item": str(i), "kind": mark, "title": title,
+                    "reading": f"{minutes[i]} min" if minutes.get(i) else "", "page": block.page,
+                    "done": done[0] if done else "", "tip": "Señales de capítulo: " + " · ".join(signs) if signs else ""})
+    return out
+
+
+def row_items(book):
+    """Bloques que tienen fila en la lista."""
+    return {str(i) for i, b in enumerate(book.blocks)
+            if b.kind in ("heading", "image") or (b.kind == "break" and not convert.is_rule(b))}
+
+
+def saved_rows(book, saved, wide):
+    """Filas guardadas en una revisión que aún valen: la fila existe y su tipo es uno que admite. {fila: [tipo,
+    título, revisado]}. Una fila rota (escrita a mano, de otra versión) no impide abrir."""
+    items, out = row_items(book), {}
+    for item, row in saved.items():
+        if not isinstance(row, list) or len(row) < 2 or item not in items:
+            continue
+        kind, title, *done = row
+        if kind in row_cycle(book, item, wide):
+            out[item] = [kind, title, done[0] if done else ""]
+    return out
