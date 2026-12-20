@@ -396,3 +396,57 @@ def test_bridge_opens_with_null_recent_and_bool_recent_max():
         assert bridge.request("abrir", ruta=str(pdf))["ok"]
         saved = json.loads(sidefiles.SETTINGS.read_text(encoding="utf-8"))
         assert saved["recent"] == [str(pdf.resolve()), str(other)]
+
+
+def _process(*args):
+    """El puente como lo lanza Flutter: las tres tuberías, stderr vaciado en un hilo, ajustes en TMP."""
+    env = {**os.environ, "APPDATA": str(TMP / "appdata")}
+    proc = subprocess.Popen([sys.executable, "main.py", "--puente", *args], cwd=ROOT, env=env,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    threading.Thread(target=proc.stderr.read, daemon=True).start()  # si no, la tubería se llena y Python se para
+    return proc
+
+
+def _call(proc, rid, cmd, **args):
+    proc.stdin.write(json.dumps({"id": rid, "cmd": cmd, "args": args}).encode() + b"\n")
+    proc.stdin.flush()
+    while True:
+        box = []
+        reader = threading.Thread(target=lambda: box.append(proc.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(60)
+        assert box, f"El puente no respondió a {cmd} en 60 s"
+        line = box[0]
+        assert line, f"El puente se cerró sin responder a {cmd}"
+        message = json.loads(line)
+        if message.get("id") == rid and "evento" not in message:
+            return message
+
+
+def test_bridge_process_ends_on_stdin_close_and_saves():
+    from lnc.sesion.review import _review_path
+    from lnc.sesion.rows import CUT
+
+    pdf = _novel()
+    proc = _process()
+    try:
+        opened = _call(proc, 1, "abrir", ruta=str(pdf))
+        assert opened["ok"], opened
+        head = next(r["item"] for r in opened["result"]["filas"] if r["kind"] != CUT and r["page"])
+        assert _call(proc, 2, "fila", item=head, tipo=CUT)["ok"]
+        proc.stdin.close()  # Flutter se cierra antes del autoguardado
+        assert proc.wait(60) == 0
+        assert proc.stdout.read() == b""
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    saved = json.loads(_review_path(pdf).read_text(encoding="utf-8"))
+    assert saved["rows"][head][0] == CUT
+
+
+def test_bridge_process_without_pipes_exits():
+    env = {**os.environ, "APPDATA": str(TMP / "appdata")}
+    code = ("import sys, runpy; sys.stdin = None; sys.argv = ['main.py', '--puente'];"
+            "runpy.run_path('main.py', run_name='__main__')")
+    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, timeout=60)
+    assert result.returncode == 2 and result.stdout == b"", result
