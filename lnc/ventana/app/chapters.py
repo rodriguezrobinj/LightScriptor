@@ -7,24 +7,8 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QListWidget, QListWidgetI
 from lnc.motor import convert
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import button as _button, row as _row
-from lnc.ventana.rows import CUT, DROPPED, IMG, OFF, ON, SEP, SEP_SUB, title_text as _title_text
+from lnc.sesion.rows import CUT, DROPPED, IMG, OFF, ON, SEP, SEP_SUB, _block_title, _new_row_kinds, title_text as _title_text
 from .constants import BREAK_NEXT, CONTENTS, COVER, IMAGE_NEXT, KIND_TAG, NEXT, WIDE_NEXT
-
-
-def _block_title(block):
-    """El nombre de la fila de un título: el del índice del EPUB de entrada o su texto, sin etiquetas."""
-    return block.title or _title_text(block.html)
-
-
-def _new_row_kinds(book, saved):
-    """Propuestas de apertura solo para filas que el usuario aún no ha revisado."""
-    missing = {k for k, b in enumerate(book.blocks) if b.kind in ("heading", "image") and str(k) not in saved}
-    kinds = {k: ON for k in book.candidates if k in missing}
-    if any(book.blocks[k].kind == "heading" for k in missing):
-        kinds.update((k, CUT) for k in convert.link_sections(book) if k in missing)
-    if any(book.blocks[k].kind == "image" for k in missing):
-        kinds.update((k, DROPPED) for k in convert.duplicate_images(book) if k in missing)
-    return kinds
 
 
 class ChapterMixin:

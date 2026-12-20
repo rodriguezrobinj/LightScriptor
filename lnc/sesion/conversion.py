@@ -1,0 +1,355 @@
+"""Prepara libros y ejecuta conversiones individuales, por lotes y en ómnibus."""
+
+import contextlib
+import hashlib
+import html
+import logging
+import os
+import pickle
+import sys
+from lnc.motor import convert
+from lnc.util import sidefiles
+from pathlib import Path
+from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
+from .fields import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, TOC_TITLES
+from .profiles import _threshold
+from .review import _fit_review, _inherited, _read_review, _replay, _review_for
+from .rows import _block_title, _new_row_kinds, plan as _plan
+
+LOG = logging.getLogger("app")  # el mismo nombre que la ventana: registro.log no cambia
+
+
+def _toc_page(doc):
+    """Página del índice impreso (desde 0) entre las 30 primeras de doc; None si no lo tiene."""
+    for n in range(min(30, doc.page_count if doc else 0)):
+        if any(line.strip().lower() in TOC_TITLES for line in doc[n].get_text().splitlines()):
+            return n
+    return None
+
+
+ANALYSES_KEPT = 6  # análisis de PDF guardados en disco: los libros en que se trabaja (cada uno pesa como sus láminas)
+
+
+class _BookUnpickler(pickle.Unpickler):
+    """Solo clases del modelo del libro: el archivo está en la carpeta de datos, pero un pickle ajeno ejecutaría código."""
+    ALLOWED = {("lnc.motor.convert.model", name) for name in ("Book", "Block", "Row")}
+
+    def find_class(self, module, name):
+        if (module, name) not in self.ALLOWED:
+            raise pickle.UnpicklingError(f"Clase no permitida en el análisis guardado: {module}.{name}")
+        return super().find_class(module, name)
+
+
+def _engine_stamp():
+    """Lo que cambia con el motor de análisis: el .exe (cada compilación) o, sin compilar, los .py de lnc/motor."""
+    files = [Path(sys.executable)] if getattr(sys, "frozen", False) else \
+        sorted(Path(convert.__file__).parents[1].rglob("*.py"))
+    return [(f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files]
+
+
+def _cached_analysis(pdf, progress, threshold):
+    """convert.analyze de un PDF, guardado en disco: reabrir el libro en que se trabaja lo analizaba de cero cada vez
+    (registro.log: 11 s de media, 89 s el peor). Clave: ruta, tamaño y fecha del PDF, umbral y versión del motor."""
+    path = Path(pdf)
+    if path.suffix.lower() != ".pdf" or not path.is_file():
+        return convert.analyze(pdf, progress, threshold=threshold)
+    info = path.stat()
+    key = repr((str(path.resolve()).lower(), info.st_size, info.st_mtime_ns, threshold, _engine_stamp()))
+    folder = sidefiles.data_dir() / "analisis"
+    saved = folder / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".pickle")
+    try:
+        with saved.open("rb") as f:
+            book = _BookUnpickler(f).load()
+        os.utime(saved)  # el último abierto es el último en borrarse
+        LOG.info("Análisis de «%s» leído del disco", path.name)
+        return book
+    except FileNotFoundError:
+        pass
+    except Exception:  # a medio escribir o de otra versión de Python: se analiza otra vez
+        LOG.warning("Análisis guardado ilegible de «%s»: se analiza de nuevo", path.name, exc_info=True)
+    book = convert.analyze(pdf, progress, threshold=threshold)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        part = saved.with_suffix(f".{os.getpid()}.tmp")
+        with part.open("wb") as f:
+            pickle.dump(book, f, pickle.HIGHEST_PROTOCOL)
+        os.replace(part, saved)
+        for old in sorted(folder.glob("*.pickle"), key=lambda p: p.stat().st_mtime, reverse=True)[ANALYSES_KEPT:]:
+            old.unlink(missing_ok=True)
+    except OSError:  # sin sitio o sin permiso: el libro abre igual, sin guardar
+        LOG.warning("No se pudo guardar el análisis de «%s»", path.name, exc_info=True)
+    return book
+
+
+def _analyze(pdf, style=False, progress=None):
+    """convert.analyze, las ilustraciones repetidas, el informe de calidad y la página del índice impreso, en el
+    proceso de trabajo: en la ventana congelaban al abrir (Kage 5: 2,4 s las repetidas; Nageki 1: 0,9 s el informe;
+    Strange Grief 1: 0,8 s leer sus 30 primeras páginas buscando el índice). Con style (avisos de estilo
+    encendidos) también calcula los ecos y el estilo para que la ventana los reciba ya hechos: en frío, ~1,3 s
+    parada en un libro largo."""
+    book = _cached_analysis(pdf, progress, _threshold(pdf, _read_review(pdf)))
+    # Word / texto: su vista previa es un EPUB escrito aquí; en la ventana congelaba al abrir. Antes de la revisión: el original
+    needs_epub_preview = (Path(pdf).is_dir()
+                          or str(pdf).lower().endswith((".docx", ".txt", ".md", ".markdown", ".html", ".htm")))
+    preview = convert.docx_preview(book) if needs_epub_preview else None
+    _fit_review(pdf, book)
+    doc = convert.open_pdf(pdf, preview=preview)
+    if doc is not None:
+        with contextlib.closing(doc):  # la ventana lo abre sin volver a recorrerlo
+            shown = {"toc": _toc_page(doc), "jpx": doc.jpx}
+    else:
+        shown = {"toc": None, "jpx": []}
+    if preview:
+        shown["docx"] = preview
+    report = convert.quality_report(book)
+    if style:
+        convert.quality_report(book, echoes=True)  # solo para lo que recuerda (report_memos)
+    return book, convert.duplicate_images(book), report, convert.report_memos(), shown
+
+
+def _write_options(state, breaks=()):
+    """Opciones de write_epub a partir de una revisión, de los campos de la ventana o de lo heredado."""
+    lang, style = str(state.get("lang", "es")).strip(), state.get("style")
+    font, path = state.get("font"), _font_file(state.get("font_file"))
+    return {"lang": lang if LANG.fullmatch(lang) else "es",
+            "typography": bool(state.get("typography", True)),
+            "style": style if style in convert.STYLES or style == convert.ORIGINAL else "Clásico",
+            "separator": convert.separator_choice(str(state.get("separator", "Según el estilo"))),
+            "separator_icon": icon if (icon := str(state.get("separator_icon") or "")).startswith("<svg") else "",
+            "separator_color": convert.separator_color_value(state.get("separator_color")),
+            "shrink": int(state.get("shrink_size") or convert.SHRINK) if state.get("shrink", True) else False,
+            "replacements": [tuple(rule) for rule in state.get("replacements", [])],
+            "credits": bool(state.get("credits")), "gray": bool(state.get("gray")), "trim": bool(state.get("trim")),
+            "font": font if font in convert.FONTS
+            else path if path and Path(path).name == font and Path(path).is_file() else "",
+            "epub2": bool(state.get("epub2")), "reading": bool(state.get("reading")), "kepub": bool(state.get("kepub")),
+            "horizontal": bool(state.get("horizontal", True)),
+            "contents": bool(state.get("contents", True)), "hyphenate": bool(state.get("hyphenate")),
+            "toc_style": tcs if (tcs := str(state.get("toc_style", "Clásico"))) in convert.TOC_STYLES else "Clásico",
+            "toc_subtitles": bool(state.get("toc_subtitles", True)),
+            "toc_title": str(state.get("toc_title") or "").strip() or "Contenido",
+            "toc_nav_subtitles": (nav if (nav := str(state.get("toc_nav_subtitles", "Igual que la página")))
+                                  in convert.TOC_NAV_CHOICES else "Igual que la página"),
+            "toc_heading_align": (aln if (aln := str(state.get("toc_heading_align", "Según el diseño")))
+                                  in convert.TOC_ALIGN_CHOICES else "Según el diseño"),
+            "toc_sub_layout": (lay if (lay := str(state.get("toc_sub_layout", "Según el diseño")))
+                               in convert.TOC_SUB_LAYOUT_CHOICES else "Según el diseño"),
+            "toc_sub_style": (sub if (sub := str(state.get("toc_sub_style", "Según el diseño")))
+                              in convert.TOC_SUB_STYLE_CHOICES else "Según el diseño"),
+            "toc_reading_format": (rfmt if (rfmt := str(state.get("toc_reading_format", "Junto al título")))
+                                   in convert.TOC_READING_FORMATS else "Junto al título"),
+            "toc_reading_total": bool(state.get("toc_reading_total")),
+            "toc_inc_synopsis": bool(state.get("toc_inc_synopsis")),
+            "toc_inc_credits": bool(state.get("toc_inc_credits")),
+            "toc_inc_front_imgs": bool(state.get("toc_inc_front_imgs", True)),
+            "toc_inc_notes": bool(state.get("toc_inc_notes")),
+            "full_page": bool(state.get("full_page")),
+            "indent_all": bool(state.get("indent_all")), "breaks": list(breaks),
+            "synopsis": bool(state.get("synopsis", True)), "endnotes": bool(state.get("endnotes")),
+            "note_style": note if (note := str(state.get("note_style", "1"))) in convert.NOTE_STYLES else "1",
+            "title_style": ts if (ts := str(state.get("title_style", "Según el estilo"))) in convert.TITLE_STYLES else "Según el estilo",
+            "box_style": box if (box := str(state.get("box_style", "Sencillo"))) in convert.BOX_STYLES else "Sencillo",
+            "heading_font": _heading_font(state), "logo": _image_file(state.get("logo")),
+            "template": convert.clean_template(state.get("template")),
+            "title_image": str(state.get("title_image") or ""),
+            "alts": {str(k): str(v) for k, v in state["alts"].items()} if isinstance(state.get("alts"), dict) else {}}
+
+
+def _heading_font(state):
+    """Letra de los títulos de write_epub: una de las incluidas o la ruta de la propia si sigue en su sitio."""
+    choice = str(state.get("heading_font", ""))
+    if choice in convert.HEADING_FONTS:
+        return choice
+    return _font_file(state.get("heading_font_file")) if choice == HEADING_OWN else ""
+
+
+def _write_pdf(book, chapters, out, removed, options, size, progress=None):
+    """convert.write_pdf en el proceso de trabajo (maquetar un libro largo tarda unos segundos)."""
+    convert.write_pdf(book, chapters, out, size, progress, removed=removed, **options)
+    return []
+
+
+def _write_docx(book, chapters, out, removed, options, progress=None):
+    """convert.write_docx en el proceso de trabajo."""
+    convert.write_docx(book, chapters, out, removed=removed, typography=options.get("typography", False),
+                       replacements=options.get("replacements", ()), breaks=options.get("breaks", ()),
+                       progress=progress)
+    return []
+
+
+def _review_summary(pdfs, progress=None):
+    """«Libros revisados con esta versión…» en el proceso de trabajo: cada libro con revisión, analizado con esta
+    versión y con su revisión encajada como al abrirlo, sin escribir nada. [(nombre, qué pasa)]."""
+    rows = []
+    for n, pdf in enumerate(pdfs):
+        if progress:
+            progress(n, len(pdfs))
+        saved = _read_review(pdf)
+        if not saved:
+            continue
+        name = Path(pdf).stem
+        try:
+            book = convert.analyze(pdf, threshold=_threshold(pdf, saved))
+            _fit_review(pdf, book)
+            state = _review_for(pdf, book)
+            if state is None:
+                rows.append((name, "su revisión ya no encaja: al abrirlo se aparta en .bak y se conservan título, "
+                                   "serie y portada"))
+                continue
+            before, wanted, done = saved.get("blocks"), len(state.get("edits") or []), len(_replay(book, state))
+        except (convert.BookError, OSError, ValueError) as e:
+            rows.append((name, f"no se pudo analizar: {e}"))
+            continue
+        change = ("mismos párrafos que antes" if state.get("blocks") == before
+                  else f"análisis distinto ({before} → {state.get('blocks')} bloques), revisión trasladada")
+        rows.append((name, f"{change} · {done} de {wanted} cambios aplicados"))
+    return rows
+
+
+def _annotate(book, pdf, out, progress=None):
+    """convert.annotate_pdf en el proceso de trabajo: devuelve cuántas notas puso."""
+    return convert.annotate_pdf(book, pdf, out, progress)
+
+
+def _write_text(book, chapters, out, removed, options, markdown=False, progress=None):
+    """convert.write_text en el proceso de trabajo."""
+    convert.write_text(book, chapters, out, markdown=markdown, removed=removed,
+                       typography=options.get("typography", False), replacements=options.get("replacements", ()),
+                       breaks=options.get("breaks", ()), progress=progress)
+    return []
+
+
+def _write_checked(book, chapters, out, removed, options, progress=None):
+    """write_epub y, en el mismo proceso de trabajo, check_epub: devuelve los problemas del EPUB."""
+    convert.write_epub(book, chapters, out, removed=removed, progress=progress, **options)
+    rebuilt = ["EPUB 2 no admite el HTML del EPUB original: el libro se rehízo con el aspecto de la app."
+               ] if book.origin and options.get("epub2") else []
+    return rebuilt + convert.check_epub(out)
+
+
+def _cover_image(doc, choice, book=None):
+    """Portada elegida: ("page", n) es una página del PDF (desde 0); ("file", ruta), una imagen;
+    ("image", k), la ilustración del bloque k; ("text", ""), la dibujada con los datos del libro."""
+    kind, value = choice
+    if kind == "text":
+        return convert.text_cover(book, style=value or "Clásico")
+    if kind == "page":
+        if doc is None:
+            raise convert.BookError("Este formato no tiene páginas fijas para tomar como portada.")
+        return convert._render(doc[value], crop=True)
+    if kind == "image":
+        return book.blocks[int(value)].image
+    if _network_path(value):
+        raise convert.BookError("La imagen está en una carpeta de red: cópiala al equipo y elígela desde ahí.")
+    return convert.load_cover(value)
+
+
+def _all_caps(titles):
+    """Los títulos vienen en MAYÚSCULAS (Re Zero 1): al menos 4 de cada 5."""
+    titles = [t for t in titles if any(c.isalpha() for c in t)]
+    return bool(titles) and sum(t.isupper() for t in titles) >= 0.8 * len(titles)
+
+
+def _prepare(pdf, options):
+    """Un PDF listo para escribir sin pasar por la ventana: con su revisión guardada si la hay y, si no,
+    con lo detectado y los datos heredados de otro tomo de la serie (options: las opciones de la ventana
+    para los PDF sin revisión). Devuelve (book, chapters, removed, state)."""
+    book = convert.analyze(pdf, threshold=_threshold(pdf, _read_review(pdf)))
+    _fit_review(pdf, book)
+    state = _review_for(pdf, book)
+    if state:
+        _replay(book, state)
+        rows = dict(state["rows"])
+        for k, kind in _new_row_kinds(book, rows).items():
+            rows[str(k)] = [kind, _block_title(book.blocks[k])]
+        chapters, removed, breaks = _plan(book, dict(sorted(rows.items(), key=lambda row: int(row[0]))))
+    else:
+        state = {**options, **(EPUB_DEFAULTS if book.origin else {}), **_inherited(pdf, book.series)}
+        state["author"] = book.author or state.get("author", "")
+        chapters = [(k, _block_title(book.blocks[k])) for k in book.candidates]
+        removed, breaks = convert.link_sections(book), []
+        for k in convert.duplicate_images(book):
+            book.blocks[k].keep = False
+        heads = [k for k, b in enumerate(book.blocks) if b.kind == "heading"]
+        if state.get("autocase") and _all_caps([convert._plain(book.blocks[k]) for k in heads]):
+            words = convert.body_words(book)
+            chapters = [(k, convert.spanish_case(t, words)) for k, t in chapters]
+            for k in heads:
+                book.blocks[k].html = html.escape(convert.spanish_case(convert._plain(book.blocks[k]), words))
+    for name in BOOK_FIELDS:
+        if name in state:
+            setattr(book, name, str(state[name]).strip())
+    if state.get("cover"):
+        try:
+            doc = convert.open_pdf(pdf)
+            if doc is not None:
+                with contextlib.closing(doc):
+                    book.cover = _cover_image(doc, state["cover"], book)
+            else:
+                book.cover = _cover_image(None, state["cover"], book)
+        except Exception:
+            pass  # la imagen de portada ya no existe: se queda la del original
+    state["_breaks"] = breaks
+    return book, chapters, removed, state
+
+
+def _batch_partials(pdfs):
+    """Los EPUB a medio escribir que _batch puede dejar junto a cada PDF (normal o KEPUB, según su revisión)."""
+    return [convert.partial_path(_epub_name(_out(pdf), kepub)) for pdf in pdfs for kepub in (False, True)]
+
+
+def _batch(pdfs, options, progress=None):
+    """Convierte varios PDF, cada uno junto a su EPUB (ver _prepare). Devuelve [(nombre del PDF,
+    error o "", problemas del EPUB según check_epub)]."""
+    results = []
+    for n, pdf in enumerate(pdfs):
+        try:
+            book, chapters, removed, state = _prepare(pdf, options)
+            written = _write_options(state, state["_breaks"])
+            problems = _write_checked(book, chapters, _epub_name(_out(pdf), written["kepub"]),
+                                      removed, written)
+            results.append((Path(pdf).name, "", problems))
+        except Exception as e:
+            results.append((Path(pdf).name, str(e) or type(e).__name__, []))
+        if progress:
+            progress(n + 1, len(pdfs))
+    return results
+
+
+WATCH_MS = 10_000  # cada cuánto se mira la carpeta vigilada
+
+
+def _ready(folder, sizes, skip):
+    """PDF de la carpeta vigilada listos para convertir: sin EPUB, fuera de skip y con el mismo tamaño
+    que en la vuelta anterior (si cambia, aún se está copiando o descargando).
+    Devuelve (listos, {pdf: tamaño} para la vuelta siguiente)."""
+    ready, now = [], {}
+    for pdf in _sources(folder):
+        if str(pdf) in skip or _has_epub(pdf):
+            continue
+        try:
+            now[str(pdf)] = size = pdf.stat().st_size
+        except OSError:
+            continue
+        if size and sizes.get(str(pdf)) == size:
+            ready.append(str(pdf))
+    return ready, now
+
+
+def _omnibus(pdfs, out, options, progress=None):
+    """Recopilatorio: los tomos, en el orden dado, en un solo EPUB (convert.combine). Las opciones
+    son las de la ventana; los datos del libro, los del primer tomo. Devuelve los problemas del EPUB."""
+    parts = []
+    for n, pdf in enumerate(pdfs):
+        book, chapters, removed, state = _prepare(pdf, options)
+        parts.append((book, chapters, removed, state["_breaks"]))
+        if progress:
+            progress(n + 1, len(pdfs) + 1)
+    first, last = parts[0][0], parts[-1][0]
+    title = (f"{first.series} - Volúmenes {first.volume}-{last.volume}" if first.series and first.volume and last.volume
+             else f"{first.title} (recopilatorio)")
+    book, chapters, removed, breaks = convert.combine(parts, title)
+    problems = _write_checked(book, chapters, out, removed, _write_options(options, breaks))
+    if progress:
+        progress(len(pdfs) + 1, len(pdfs) + 1)
+    return problems
