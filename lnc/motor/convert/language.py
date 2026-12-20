@@ -1,8 +1,6 @@
 """Ortografía, nombres, honoríficos y métricas de lectura."""
 
 import collections
-import difflib
-import functools
 import html
 from pathlib import Path
 import re
@@ -167,23 +165,18 @@ def set_dictionary(path=""):
     raw = str(path or "").strip()
     if not raw:
         _CUSTOM_DICT = ""
-        _hunspell.cache_clear()
         return True
     p = Path(raw)
     base = p.with_suffix("") if p.suffix.lower() in (".dic", ".aff") else p
     if base.with_suffix(".dic").is_file() and base.with_suffix(".aff").is_file():
         _CUSTOM_DICT = str(base)
-        _hunspell.cache_clear()
         return True
     return False
 
 
-@functools.lru_cache(maxsize=1)
-def _hunspell():
-    from spylls.hunspell import Dictionary  # tarda unos 4 s: solo cuando se pide la ortografía
-    if _CUSTOM_DICT and Path(_CUSTOM_DICT + ".dic").is_file() and Path(_CUSTOM_DICT + ".aff").is_file():
-        return Dictionary.from_files(_CUSTOM_DICT)
-    return Dictionary.from_files(str(SPELL_DIR / "es_ES"))
+def _cased(word, suggestions):
+    """Las sugerencias del léxico (en minúscula) con la mayúscula inicial de word."""
+    return [s[:1].upper() + s[1:] for s in suggestions] if word[:1].isupper() else suggestions
 
 
 def spell_words(text):
@@ -205,12 +198,17 @@ def spell_candidate(word, skip, caps=False):
 
 def spell_suggestions(word, good=(), limit=4):
     """Sugerencias para una palabra que no está, como en «Ortografía…»: primero la que solo cambia en tildes,
-    luego las palabras correctas parecidas de good (las del libro). Las de Hunspell tardaban de 1 a más de 15 s
-    por palabra: el clic derecho se quedaba en «Buscando sugerencias…»."""
-    spell = _hunspell()
-    accents = [v for v in _accents(word) if v != word and spell.lookup(v)]
-    near = difflib.get_close_matches(word, [g for g in good if abs(len(g) - len(word)) <= 2], limit, 0.75)
-    return list(dict.fromkeys(accents + near))[:limit]
+    luego las del léxico a una letra (las del informe de calidad), antes las que están en good (el libro)."""
+    return _ranked(word, lambda s: s not in good, limit)
+
+
+def _ranked(word, order, limit=4, same=()):
+    """Las tildes primero, same y luego el léxico a una letra ordenado por order. Sin la distancia 2 del informe:
+    con muchos nombres en el libro, «Ortografía…» tardaba 20 s."""
+    from lnc.motor.quality.spelling import correct, suggestions  # quality importa este módulo
+    accents = [v for v in _accents(word) if v != word and correct(v)]
+    lexical = sorted(_cased(word, suggestions(word, None, far=False)), key=order)
+    return list(dict.fromkeys(accents + list(same) + lexical))[:limit]
 
 
 DIALOG_START = ("—", "–", "-", "«", "“", '"', "'", "‘")  # un párrafo de diálogo empieza por raya o comillas
@@ -231,20 +229,22 @@ def unknown_words(texts, known=(), caps=False, progress=None):
     """Palabras de texts que no están en el diccionario: [(palabra, veces, [sugerencias])], las más repetidas
     primero. Solo en minúscula y de 3 letras o más: con mayúscula suelen ser nombres. No cuentan known (el
     diccionario de la serie), los honoríficos ni las onomatopeyas ("aaah"). Se sugieren palabras correctas
-    del propio libro, primero la que solo cambia en tildes: las de Hunspell tardan ~1 s cada una. caps: también
-    las que empiezan en mayúscula (Opciones → Ortografía)."""
+    del léxico, primero la que solo cambia en tildes y luego las más usadas en el libro. Decide lo mismo que el
+    informe de calidad (quality.spelling.correct). caps: también las que empiezan en mayúscula (Opciones →
+    Ortografía)."""
+    from lnc.motor.quality.spelling import correct  # quality importa este módulo
     if progress:
         progress(2, 100)
     words = collections.Counter(w for t in texts for w in spell_words(t))
     skip = spell_skip(known)
-    spell, good, bad = _hunspell(), [], []
+    good, bad = [], []
     candidates = [w for w in words if spell_candidate(w, skip, caps)]
     if progress:
         progress(15, 100)
     total_c = max(1, len(candidates))
     step_c = max(1, total_c // 50)
     for i, w in enumerate(candidates, 1):
-        (good if spell.lookup(w) else bad).append(w)
+        (good if correct(w) else bad).append(w)
         if progress and (i % step_c == 0 or i == total_c):
             progress(15 + i * 50 // total_c, 100)
     folded = {_fold(w): w for w in sorted(good, key=lambda w: words[w])}  # la más usada gana
@@ -252,10 +252,8 @@ def unknown_words(texts, known=(), caps=False, progress=None):
     total_b = max(1, len(bad))
     step_b = max(1, total_b // 35)
     for i, w in enumerate(bad, 1):
-        accents = [v for v in _accents(w) if v != w and spell.lookup(v)]
-        near = difflib.get_close_matches(w, [g for g in good if abs(len(g) - len(w)) <= 2], 4, 0.75)
         same = [folded[_fold(w)]] if _fold(w) in folded else []
-        found.append((w, words[w], list(dict.fromkeys(accents + same + near))[:4]))
+        found.append((w, words[w], _ranked(w, lambda s: -words[s], 4, same)))
         if progress and (i % step_b == 0 or i == total_b):
             progress(65 + i * 35 // total_b, 100)
     if progress:
