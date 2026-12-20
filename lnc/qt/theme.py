@@ -11,6 +11,8 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPalett
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QLineEdit, QProxyStyle,
                                QStyle, QWidget)
 
+from lnc.util.row_colors import KINDS  # también los lee el puente de Flutter, que no carga Qt
+
 CHOICES = ("Sistema", "Claro", "Oscuro")
 
 # Formato fijo de la interfaz (docs/ui-style-guide.md). El código nuevo usa estos valores, no números sueltos
@@ -42,12 +44,6 @@ DARK = {"bg": "#202020", "card": "#2b2b2b", "base": "#1f1f1f", "line": "#3d3d3d"
         "zebra": "#313131", "shine": "#555555", "edge": "#4a4a4a", "close": "#c42b1c", "close_ink": "#ffffff",
         "scroll": "#555555", "scroll_hover": "#757575"}
 
-# Colores de los tipos de fila de la lista ("" = el del texto normal). Todo texto llega a 4,5:1 (WCAG AA).
-# Ilustración en violeta y separador en pardo: el verde es «correcto» y el naranja «Revisar» en el resto de la app
-KINDS = {False: {"chapter": "", "subtitle": "#555555", "cut": "#737373", "image": "#6a4fb3", "dropped": "#6a6a6a",
-                 "separator": "#6d5c46"},
-         True: {"chapter": "", "subtitle": "#b0b0b8", "cut": "#96969e", "image": "#b39ddb", "dropped": "#a2a2aa",
-                "separator": "#c9b79c"}}
 # Estado de cada párrafo en «Traducir»: el punto y el texto de su columna
 STATES = {False: {"Pendiente": "#6b6b6b", "Traducido": "#2e7d32", "Dudoso": "#b84300", "A mano": "#1f6fd1",
                   "Aplicado": "#546e7a", "De la serie": "#6a4fb3", "Con fallos": "#c62828", "Revisado": "#00796b"},
