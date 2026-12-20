@@ -659,3 +659,103 @@ def test_session_and_window_agree_on_an_epub_and_inherited_series():
         results.append(state)
     assert results[1] == results[0], {k: (results[1].get(k), v) for k, v in results[0].items()
                                       if results[1].get(k) != v}
+
+
+def _lock_settings(path=None):
+    """Ajustes de la prueba en TMP y restauración al salir: el candado va en <ajustes>/abiertos."""
+    import contextlib
+
+    from lnc.util import sidefiles
+
+    @contextlib.contextmanager
+    def _use():
+        previous = sidefiles.SETTINGS
+        sidefiles.SETTINGS = path or (TMP / "candados" / "ajustes.json")
+        try:
+            yield sidefiles.SETTINGS
+        finally:
+            sidefiles.SETTINGS = previous
+
+    return _use()
+
+
+def test_book_lock_blocks_a_second_lock_until_released():
+    from lnc.sesion.lock import BookLock
+
+    with _lock_settings():
+        one, two = BookLock(TMP / "libro.pdf"), BookLock(TMP / "LIBRO.pdf")  # la misma clave que la ventana
+        try:
+            assert one.acquire() and not two.acquire()
+            one.release()
+            assert two.acquire()
+            two.release()
+        finally:
+            one.release()
+            two.release()
+        assert not list((TMP / "candados" / "abiertos").glob("*.lock"))
+
+
+def test_book_lock_and_qlockfile_respect_each_other():
+    from PySide6.QtCore import QLockFile
+
+    from lnc.sesion.lock import BookLock, lock_key
+
+    with _lock_settings() as settings:
+        book = (TMP / "cruzado.pdf").resolve()
+        path = settings.parent / "abiertos" / f"{lock_key(book)}.lock"
+        ours = BookLock(book)
+        qt = QLockFile(str(path))
+        qt.setStaleLockTime(0)
+        again = BookLock(book)
+        try:
+            assert ours.acquire()
+            assert not qt.tryLock(0) and qt.error() == QLockFile.LockError.LockFailedError
+            ours.release()
+            assert qt.tryLock(0)
+            assert not BookLock(book).acquire()
+            qt.unlock()
+            assert again.acquire()
+        finally:
+            ours.release()
+            again.release()
+            qt.unlock()
+
+
+def test_book_lock_removes_lock_of_dead_process():
+    """Un puente que muere sin soltar el candado no deja el libro cerrado para siempre, ni para Qt."""
+    from PySide6.QtCore import QLockFile
+
+    from lnc.sesion.lock import BookLock, lock_key
+
+    with _lock_settings() as settings:
+        for book in ((TMP / "muerto-py.pdf").resolve(), (TMP / "muerto-qt.pdf").resolve()):
+            code = ("import os, sys; from pathlib import Path; from lnc.util import sidefiles;"
+                    "sidefiles.SETTINGS = Path(sys.argv[1]); from lnc.sesion.lock import BookLock;"
+                    "assert BookLock(Path(sys.argv[2])).acquire(); os._exit(0)")
+            subprocess.run([sys.executable, "-c", code, str(settings), str(book)], cwd=REPO, check=True, timeout=60)
+            path = settings.parent / "abiertos" / f"{lock_key(book)}.lock"
+            assert path.is_file()
+            if book.stem.endswith("py"):
+                lock = BookLock(book)
+                try:
+                    assert lock.acquire()
+                finally:
+                    lock.release()
+            else:
+                qt = QLockFile(str(path))
+                qt.setStaleLockTime(0)
+                try:
+                    assert qt.tryLock(0), qt.error()
+                finally:
+                    qt.unlock()
+
+
+def test_book_lock_opens_anyway_without_a_writable_settings_folder():
+    from lnc.sesion.lock import BookLock
+
+    blocker = TMP / "no-es-carpeta"
+    blocker.write_text("x", encoding="utf-8")
+    with _lock_settings(blocker / "ajustes.json"):  # «abiertos» no se puede crear: se abre igual, como la ventana
+        lock = BookLock(TMP / "libro.pdf")
+        assert lock.acquire()
+        lock.release()

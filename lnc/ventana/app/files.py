@@ -1,7 +1,6 @@
 """Coordina la apertura y la exportación desde la ventana."""
 
 import contextlib
-import hashlib
 import html
 import multiprocessing
 import threading
@@ -35,6 +34,7 @@ from .conversion import (
 )
 from . import library
 from .paths import _epub_name, _has_epub, _out, _sources, _thumb_path
+from lnc.sesion.lock import lock_key
 from lnc.sesion.paths import out_name
 from lnc.sesion.review import Restored, restore
 from .review import _read_review, _review_path
@@ -57,7 +57,7 @@ class FilesMixin:
     def lock_book(self, path):
         """Candado del libro path para esta ventana, en la carpeta de ajustes (None: suelta el que tenga). False si
         otra ventana lo tiene abierto: las dos guardarían su revisión una encima de la otra."""
-        key = hashlib.sha1(str(path).lower().encode()).hexdigest()[:16] if path else None
+        key = lock_key(path) if path else None
         if key == self.lock_key:
             return True
         lock = None
