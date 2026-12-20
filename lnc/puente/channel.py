@@ -18,7 +18,12 @@ class Channel:
 
     def send(self, message):
         """Un mensaje, una línea: varios hilos responden a la vez y sus líneas no se mezclan."""
-        data = json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n"
+        text = json.dumps(message, ensure_ascii=False)
+        try:
+            data = text.encode("utf-8") + b"\n"
+        except UnicodeEncodeError:
+            # Sustitutos sueltos (\ud800) nunca dejan una petición sin respuesta
+            data = text.encode("utf-8", errors="replace") + b"\n"
         with self.lock:
             self.out.write(data)
             self.out.flush()
