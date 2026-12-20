@@ -4,7 +4,7 @@ import sys
 import zipfile
 
 from PySide6.QtCore import QPoint, QTimer
-from PySide6.QtGui import QTextCursor
+from PySide6.QtGui import QColor, QTextCursor
 
 from lnc.editor import editor
 from lnc.editor.texteditor import separators
@@ -692,5 +692,50 @@ def test_separator_color_in_editor_design_and_options():
         assert "color:" not in separators._preview_separator_html(ed, occ)
     finally:
         if ed is not None and not ed.closed:
+            ed.win.done(0)
+        window.close()
+
+
+def test_separator_color_tints_drawn_separator_in_sheet():
+    """Un separador dibujado (adorno del PDF, Alma en Pena 1) sale en la hoja del color de separadores: al abrir y
+    al cambiarlo en «Diseño», no del color del texto del tema."""
+    import pymupdf
+    from lnc.ventana import app
+
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 30, 30), 0)
+    pix.set_rect(pix.irect, (255, 255, 255))
+    pix.set_rect(pymupdf.IRect(8, 8, 22, 22), (0, 0, 0))  # adorno opaco, negro sobre blanco
+    B = convert.Block
+    book = convert.Book("Novela", "Autor", b"", [
+        B("heading", 1, "Capítulo 1"), B("p", 1, "Antes."),
+        B("break", 1, "", pix.tobytes("png")), B("p", 1, "Después."),
+    ], [0])
+    root, window = visible_window()
+    pdf_path = TMP / "sep_color_drawn.pdf"
+    doc = pymupdf.open()
+    doc.new_page()
+    doc.save(pdf_path)
+    doc.close()
+    window.pdf = pdf_path
+    window.show_book(book)
+    window.separator_color_var.set("#c00000")
+
+    def ink():
+        image = editor.object_image(ed.sheet.document(), 2)
+        assert image is not None
+        return image.pixelColor(15, 15).name()
+
+    ed = app.TextEditor(window, "0", *window.section_bounds(0))
+    try:
+        root.update()
+        assert ink() == "#c00000", ink()
+        ed.set_design_separator_color("#1a3e8c")
+        root.update()
+        assert ink() == "#1a3e8c", ink()
+        ed.set_design_separator_color(None)
+        root.update()
+        assert ink() == QColor(ed.colors["ink"]).name(), ink()
+    finally:
+        if not ed.closed:
             ed.win.done(0)
         window.close()

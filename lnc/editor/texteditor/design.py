@@ -309,6 +309,11 @@ class DesignMixin:
         """Aplica el color actual de separadores a la hoja Qt y a todas las páginas abiertas del editor."""
         color = convert.separator_color_value(self.app.separator_color_var.get())
         self.sheet.separator_color = color
+        blocks = self.app.book.blocks
+        for start, end in list(self.pages):  # los adornos dibujados, teñidos otra vez (pictures: color o el del texto)
+            if start >= 0:
+                self.sheet.pictures.update({k: v for k, v in self.pictures(start, end).items()
+                                            if isinstance(k, int) and blocks[k].kind == "break" and blocks[k].image})
         seen = set()
         for page in self.pages.values():
             look = page["look"]

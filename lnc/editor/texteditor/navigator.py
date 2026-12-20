@@ -835,10 +835,11 @@ class NavigatorMixin:
         # Ya leídas y reducidas, de una vez a otra del editor (registro.log: abrir un capítulo con láminas a color
         # congelaba la ventana 1,6 s leyéndolas enteras cada vez, para verlas de 160 px de alto)
         memo = self.app.__dict__.setdefault("picture_memo", {})
+        sep_ink = convert.separator_color_value(self.app.separator_color_var.get()) or self.colors["ink"]
         for k in range(start, end):
             block = self.app.book.blocks[k]
             if block.kind in ("image", "break") and block.image:
-                ink = self.colors["ink"] if block.kind == "break" else None
+                ink = sep_ink if block.kind == "break" else None
                 key = picture_key(block.image, ink)
                 image = memo.get(key)  # el hilo de warm_pictures también escribe aquí
                 if image is None:
