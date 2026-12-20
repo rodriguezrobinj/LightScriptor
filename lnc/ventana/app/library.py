@@ -18,7 +18,7 @@ DESIGN = {"style": "estilo", "separator": "separador", "separator_icon": "separa
           "font": "letra", "font_file": "letra", "typography": "tipografía", "indent_all": "sangría",
           "hyphenate": "guiones", "title_style": "títulos", "heading_font": "letra de títulos",
           "heading_font_file": "letra de títulos", "box_style": "recuadros", "note_style": "notas",
-          "toc_style": "índice", "full_page": "ilustraciones", "css_overrides": "CSS"}
+          "toc_style": "índice", "full_page": "ilustraciones", "css_overrides": "CSS", "template": "plantilla"}
 STALE = "EPUB anterior a la revisión"
 
 

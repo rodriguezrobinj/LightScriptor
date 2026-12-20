@@ -214,7 +214,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    toc_sub_layout="Según el diseño", toc_sub_style="Según el diseño",
                    toc_reading_format="Junto al título", toc_reading_total=False,
                    toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
-                   full_page=False):
+                   full_page=False, template=None):
     """Escribe el libro leído por read_epub copiando su EPUB original (book.origin) y parcheando solo lo que cambió:
     un XHTML sin cambios sale con los mismos bytes. Mismas opciones que convert.write_epub; style, font y separator
     con ORIGINAL (o vacíos) dejan el aspecto del original; indent_all no: su CSS es suyo. full_page no se usa
@@ -552,7 +552,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    + f".lnc-sep-color, .lnc-sep-color * {{ color: {sep_color} !important; }}\n"
                    + f"hr.lnc-sep-color {{ border-top-color: {sep_color} !important; border-color: {sep_color} !important; }}\n"
                    if sep_color else "")
-        css += convert.BOX_STYLES.get(box_style, "") + sep_css + css_extra
+        css += convert.BOX_STYLES.get(box_style, "") + convert.template_css(template) + sep_css + css_extra
         turned = {}  # separadores dibujados en vertical (区切り), girados para el texto en horizontal
         if horizontal and book.vertical:
             css += HORIZONTAL_CSS
@@ -590,7 +590,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     + convert.TITLE_STYLES.get(title_style, "")
                     + convert.toc_css(toc_style, toc_heading_align, toc_sub_layout, toc_sub_style,
                                       toc_reading_format if reading else "Junto al título", toc_reading_total)
-                    + convert.BOX_STYLES.get(box_style, "")
+                    + convert.BOX_STYLES.get(box_style, "") + convert.template_css(template)
                     + convert.separator_color_css(sep_color))
         pages = []  # (ruta, texto) en el orden en que van tras la portada
         if synopsis and convert._rich(book.description):

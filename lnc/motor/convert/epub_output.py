@@ -76,6 +76,7 @@ from .model import Block
 from .pdf_ocr import title_picture
 from .sections import BACK_MATTER, CARD_TITLE, skipped
 from .storage import partial_path
+from .templates import template_css
 from .typography import _hyphenate, _replace, _rules, _typography
 
 # Perfil de salida -> opciones que fija; la ventana (Opciones) y la línea de comandos usan esta misma tabla
@@ -103,7 +104,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                toc_heading_align="Según el diseño", toc_sub_layout="Según el diseño",
                toc_sub_style="Según el diseño", toc_reading_format="Junto al título", toc_reading_total=False,
                toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
-               full_page=False, before=()):
+               full_page=False, before=(), template=None):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     before: los bloques del libro de antes de book, cuando book es un capítulo suelto (la vista del editor): sus
     imágenes, anclas, notas y marcas de página siguen la numeración del libro entero, como en su EPUB.
@@ -461,6 +462,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         css += (f'@font-face {{ font-family: "Titulos"; src: url("{src}"); }}\n'
                 'h1, h1 span, h2 { font-family: "Titulos", serif; font-weight: normal; }\n')
     css += BOX_STYLES.get(box_style, "")
+    css += template_css(template)  # «Diseñar plantilla…»: tras estilo, títulos y recuadros, gana sobre ellos
     css += separator_color_css(separator_color)
     css += css_extra
     # El CSS propio del editor, detrás: gana sobre el de la app y Estilo, Letra y Perfil siguen cambiándolo; una hoja

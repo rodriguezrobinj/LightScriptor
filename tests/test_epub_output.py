@@ -1499,3 +1499,22 @@ def test_title_card_nests_its_episodes_in_the_toc():
     points = re.findall(r"<navPoint|</navPoint>|<text>[^<]*</text>", ncx)
     labels = " ".join(p[6:-7] if p.startswith("<text>") else "/" if p.startswith("</") else "<" for p in points)
     assert "Capítulo 1: El viaje < 1 - Uno / < 2 - Dos / / < Capítulo final" in labels, labels
+
+
+def test_design_template_css_goes_after_style_and_changes_only_what_it_sets():
+    """«Diseñar plantilla…»: lo elegido sale en la hoja del EPUB, tras el estilo, los títulos y los recuadros (gana);
+    una plantilla vacía o con valores que no conoce deja el EPUB como estaba."""
+    book = convert.Book("Libro", "", JPEG, [convert.Block("heading", 1, "Capítulo 1"),
+                                            convert.Block("p", 1, "Texto del capítulo."),
+                                            convert.Block("p", 1, "HP 10/10", align="frame-left")], [0])
+    plain, styled, junk = TMP / "plantilla-0.epub", TMP / "plantilla-1.epub", TMP / "plantilla-2.epub"
+    convert.write_epub(book, [(0, "Capítulo 1")], plain)
+    template = {"align": "Izquierda", "number": "Grande", "ornament": "❖", "band": "Cinta", "opening": "Capitular",
+                "color": "#AA3300", "box": "Pergamino", "note": "Discretas", "size": "Grande"}
+    convert.write_epub(book, [(0, "Capítulo 1")], styled, title_style="Recuadro", template=template)
+    convert.write_epub(book, [(0, "Capítulo 1")], junk, template={"align": "Arriba", "color": "rojo", "x": 1})
+    css = epub_file(styled, "OEBPS/style.css")
+    assert "h1 { text-align: left; font-size: 1.6em; color: #aa3300;" in css, css
+    assert css.index("border: 1px solid #888888; background-color: transparent") < css.index("background-color: #aa330022")
+    assert 'content: "❖"' in css and "h1 + p::first-letter" in css and "#fbf6e9" in css
+    assert epub_file(junk, "OEBPS/style.css") == epub_file(plain, "OEBPS/style.css")

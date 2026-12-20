@@ -34,7 +34,7 @@ INHERITED = ("author", "publisher", "translator", "illustrator", "subjects", "la
              "toc_sub_layout", "toc_sub_style", "toc_reading_format", "toc_reading_total", "toc_inc_synopsis",
              "toc_inc_credits", "toc_inc_front_imgs", "toc_inc_notes", "full_page", "credits", "profile", "replacements", "horizontal", "kepub", "words", "hyphenate", "indent_all", "glossary", "tr_glossary", "tr_notes", "snippets",
              "book_type", "franchise", "author_native", "illustrator_native", "relay", "epub_by", "distributor", "links",
-             "synopsis", "endnotes", "note_style", "title_style", "heading_font", "heading_font_file", "box_style", "logo")
+             "synopsis", "endnotes", "note_style", "title_style", "heading_font", "heading_font_file", "box_style", "logo", "template")
 # De INHERITED, lo que es de toda la serie aunque el tomo ya tenga revisión: glosarios, diccionario, personajes y fragmentos
 SERIES_VOCAB = ("words", "glossary", "tr_glossary", "tr_notes", "snippets")
 LOG = logging.getLogger("app")  # registro.log: lo que hace la ventana (registro.py)

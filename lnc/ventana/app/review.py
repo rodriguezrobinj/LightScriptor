@@ -482,7 +482,7 @@ class ReviewMixin:
                      editor_history=self.editor_history,
                      css_overrides=(self.text_editor.saved_css_overrides() if self.text_editor
                                     else dict(getattr(self.book, "css_overrides", None) or {})),
-                     score=self.book_score,
+                     score=self.book_score, template=self.template,
                      faithful=bool(getattr(self.book, "origin", "")),  # revisión del EPUB leído por su HTML
                      threshold=getattr(self.book, "threshold", convert.PARAGRAPH_SCORE))  # el del análisis: al reabrir, los mismos párrafos
         raw_pristine = getattr(self, "pristine", None)
@@ -546,6 +546,8 @@ class ReviewMixin:
                 self.font_var.set("Del lector")
                 self.status.setText(f"No se encontró la fuente {font}: se usa la del lector.")
         self.font_last = self.font_var.get()
+        if "template" in state:
+            self.template = convert.clean_template(state["template"])
         try:
             self.replacements = [[str(a), str(b)] for a, b in state["replacements"]]
         except (KeyError, TypeError, ValueError):

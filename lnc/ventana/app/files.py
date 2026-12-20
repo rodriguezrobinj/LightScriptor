@@ -216,7 +216,7 @@ class FilesMixin:
                 getattr(self, f"{name}_var").set(getattr(book, name))
         self.description = book.description
         self.last_problems = self.book_score = None  # avisos del último EPUB generado (para el panel de serie)
-        self.replacements = []  # son de la serie: llegan con la revisión o heredados de otro tomo
+        self.replacements, self.template = [], {}  # son de la serie: llegan con la revisión o heredados de otro tomo
         self.words, self.ignored, self.unknown = [], [], set()
         self.cover_choice = None
         self.cover_label.setText(f"Portada: la del {self.source_kind()}")
@@ -487,7 +487,7 @@ class FilesMixin:
     def write_options(self, breaks=()):
         """Opciones de write_epub según la ventana (ver _write_options)."""
         state = {name: var.get() for name, var in self.fields().items()}
-        state["replacements"], state["alts"] = self.replacements, self.alts
+        state["replacements"], state["alts"], state["template"] = self.replacements, self.alts, self.template
         return _write_options(state, breaks)
 
     def saved(self, out, problems=(), of_book=True):

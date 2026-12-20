@@ -1248,3 +1248,49 @@ def qtk_key(widget, name):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     QTest.keyClick(widget, getattr(Qt.Key, f"Key_{name}"))
+
+
+def test_window_design_template_dialog_saves_applies_and_cancels():
+    """«Diseñar plantilla…»: Cancelar no toca el libro; Aplicar lleva plantilla y letras a la revisión y al EPUB; las
+    plantillas con nombre van a los ajustes y se vuelven a cargar; la muestra se escribe con o sin libro."""
+    import json
+    from unittest.mock import patch
+
+    from lnc.ventana import app, template_designer
+    from tests.helpers import epub_file
+
+    root, window = visible_window()
+    try:
+        window.pdf = TMP / f"plantilla-{time_ns()}.pdf"
+        window.pdf.write_bytes(make_novel().read_bytes())
+        window.show_book(convert.Book("Libro", "", JPEG, [convert.Block("heading", 1, "Capítulo 1: Uno"),
+                                                          convert.Block("p", 1, "Primer párrafo.")], [0]))
+        dlg = window.design_template()
+        dlg.set("ornament", "✦")
+        dlg.cancel()
+        assert window.template == {} and window.write_options()["template"] == {}
+
+        dlg = window.design_template()
+        for key, value in (("number", "Grande"), ("opening", "Capitular"), ("color", "#336699"),
+                           ("heading_font", convert.HEADING_FONT_CHOICES[1]), ("font", "Bitter")):
+            dlg.set(key, value)
+        for book in (window.book, None):  # la muestra: el primer capítulo del libro, o una inventada
+            out = TMP / f"muestra-{time_ns()}.epub"
+            convert.write_epub(template_designer.sample_book(book), [(0, "Muestra")], out, **dlg.options())
+            assert "h1 + p::first-letter" in epub_file(out, "OEBPS/style.css")
+        with patch.object(app.qtk, "ask_line", return_value="Mi serie"):
+            dlg.save_as()
+        assert window.settings["design_templates"]["Mi serie"]["number"] == "Grande"
+        dlg.accept()
+        saved = json.loads(app._review_path(window.pdf).read_text(encoding="utf-8"))
+        assert saved["template"] == {"number": "Grande", "opening": "Capitular", "color": "#336699"}, saved["template"]
+        assert (saved["font"], saved["heading_font"]) == ("Bitter", convert.HEADING_FONT_CHOICES[1])
+        assert window.write_options()["template"] == saved["template"]
+
+        window.template = {}
+        dlg = window.design_template()
+        dlg.load_saved("Mi serie")
+        assert dlg.template() == saved["template"] and dlg.state["font"] == "Bitter"
+        dlg.cancel()
+    finally:
+        window.close()
