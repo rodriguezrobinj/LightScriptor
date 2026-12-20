@@ -450,3 +450,82 @@ def test_bridge_process_without_pipes_exits():
             "runpy.run_path('main.py', run_name='__main__')")
     result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True, timeout=60)
     assert result.returncode == 2 and result.stdout == b"", result
+
+
+def test_job_cancel_ends_the_worker_even_if_taskkill_fails():
+    import time
+
+    from lnc.puente import jobs
+
+    old, jobs._kill_tree = jobs._kill_tree, lambda pid: None  # taskkill falla o vence su plazo
+    try:
+        job = jobs.Job(time.sleep, (60,))
+        threading.Timer(2.0, job.cancel).start()
+        try:
+            job.run()
+        except jobs.Cancelled:
+            pass
+        else:
+            raise AssertionError("El trabajo cancelado terminó")
+        assert not job.proc.is_alive()
+    finally:
+        jobs._kill_tree = old
+
+
+def test_bridge_keeps_the_open_book_when_the_next_is_locked():
+    from lnc.sesion.lock import BookLock
+    from lnc.sesion.rows import CUT, ON
+
+    first = _novel()
+    second = TMP / "segundo.pdf"
+    second.write_bytes(first.read_bytes())
+    with _Bridge() as bridge:
+        opened = bridge.request("abrir", ruta=str(first))["result"]
+        head = next(r["item"] for r in opened["filas"] if r["kind"] == ON and r["page"])
+        other = BookLock(second)  # la app clásica tiene abierto el segundo
+        assert other.acquire()
+        try:
+            reply = bridge.request("abrir", ruta=str(second))
+            assert reply["error"] == "El libro está abierto en LightScriptor clásico.", reply
+        finally:
+            other.release()
+        assert bridge.request("fila", item=head, tipo=CUT)["ok"]  # el primero sigue abierto
+        mine = BookLock(first)
+        assert not mine.acquire()  # y con su candado
+        mine.release()
+
+
+def test_bridge_answers_short_orders_in_order_and_no_cancel_after_finish():
+    from lnc.puente.server import _PendingJob
+    from lnc.sesion.rows import ON
+
+    pdf = _novel()
+    with _Bridge() as bridge:
+        rows = bridge.request("abrir", ruta=str(pdf))["result"]["filas"]
+        head = next(r["item"] for r in rows if r["kind"] == ON and r["page"])
+        click = bridge.send("fila", item=head)
+        undo = bridge.send("deshacer")  # sin esperar a la fila: debe revertirla
+        assert bridge.wait(click)["result"]["filas"]
+        reverted = bridge.wait(undo)["result"]["filas"]
+        assert any(r["item"] == head and r["kind"] == ON for r in reverted), reverted
+        done = _PendingJob()
+        done.finished = True
+        with bridge.bridge.jobs_lock:
+            bridge.bridge.jobs[998] = done
+        try:
+            assert bridge.request("cancelar", id=998)["result"]["cancelado"] is False
+            assert not done.cancelled
+        finally:
+            with bridge.bridge.jobs_lock:
+                bridge.bridge.jobs.pop(998, None)
+
+
+def test_bridge_opens_with_a_lone_surrogate_in_settings():
+    from lnc.util import sidefiles
+
+    pdf = _novel()
+    with _Bridge() as bridge:
+        sidefiles.SETTINGS.write_text('{"recent": ["\\ud800"]}', encoding="utf-8")
+        reply = bridge.request("abrir", ruta=str(pdf))
+        assert reply["ok"], reply
+        assert bridge.request("fila", item=next(iter(r["item"] for r in reply["result"]["filas"])))["ok"]
