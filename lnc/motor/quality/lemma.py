@@ -14,7 +14,7 @@ def _load_thesaurus():
     """{palabra en minúsculas: [[sinónimos de cada acepción]]} del tesauro, leído la primera vez."""
     global _thesaurus
     if _thesaurus is None:
-        _thesaurus = {}
+        data = {}  # se publica entero al final: otro hilo (el del informe) no ve uno a medias
         try:
             lines = (language.SPELL_DIR / "th_es_v2.dat").read_text(encoding="latin-1").splitlines()
         except OSError:
@@ -23,11 +23,12 @@ def _load_thesaurus():
         while i < len(lines):
             head, _, count = lines[i].partition("|")
             n = int(count) if count.isdigit() else 0
-            found = _thesaurus.setdefault(head.lower(), [])
+            found = data.setdefault(head.lower(), [])
             for line in lines[i + 1:i + 1 + n]:
                 # «necio (fig.)»; la regex solo donde hay paréntesis: aplicada a todas, la carga tardaba ~1 s
                 found.append([(_PAREN.sub("", w) if "(" in w else w).strip() for w in line.split("|")[1:]])
             i += 1 + n
+        _thesaurus = data
     return _thesaurus
 
 

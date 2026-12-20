@@ -848,8 +848,10 @@ def edit_section(book, start, end, text, folder=None, exact=False):
     # También el emparejado por posición con otro texto: «mitad de uno + el siguiente» tomaba las del siguiente
     sources = [b for b in old[start:end] if b.kind == "p" and b.lines]
     wholes, after, last, ends = [body_text(b) for b in sources], 0, None, {}
-    for s, (o, whole) in enumerate(zip(sources, wholes)):
-        ends[id(o)] = sum(len(w) + 1 for w in wholes[:s]) + len(whole)
+    at = 0  # dónde empieza cada uno en el texto unido (sumarlos todos cada vez era cuadrático: 0,2 s)
+    for o, whole in zip(sources, wholes):
+        ends[id(o)] = at + len(whole)
+        at += len(whole) + 1
     kept_sources = {id(was) for was in exact.values()}
     free = " ".join("\0" * len(w) if id(o) in kept_sources else w for o, w in zip(sources, wholes))
     for b in new if sources else ():

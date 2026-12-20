@@ -561,6 +561,7 @@ class CodeEdit(QTextEdit):
         cursor.select(QTextCursor.SelectionType.Document)
         self.blockSignals(True)  # el código no cambió: nada de aplicarlo en vivo
         doc.setUndoRedoEnabled(False)
+        cursor.beginEditBlock()  # se maqueta una vez al final: párrafo a párrafo, 1,8 s en un capítulo largo
         cursor.mergeBlockFormat(fmt)
         # sangría por nivel, como un editor de código: en el margen del párrafo, y así sus líneas partidas por el
         # ancho siguen bajo ella (con espacios volvían al borde)
@@ -569,8 +570,10 @@ class CodeEdit(QTextEdit):
         for depth in line_depths([clean(b) for b in self.code_lines()]):
             indent = QTextBlockFormat()
             indent.setLeftMargin(depth * step)
-            QTextCursor(block).mergeBlockFormat(indent)
+            cursor.setPosition(block.position())
+            cursor.mergeBlockFormat(indent)
             block = block.next()
+        cursor.endEditBlock()
         doc.setUndoRedoEnabled(True)
         self.blockSignals(False)
 

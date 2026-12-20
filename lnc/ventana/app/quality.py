@@ -5,7 +5,10 @@ import collections
 import dataclasses
 import difflib
 import html
+import queue
 import re
+import threading
+
 import shiboken6
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
@@ -43,6 +46,8 @@ from lnc.ventana.rows import ON
 from pathlib import Path
 from .constants import LEVEL_NAMES, LEVEL_PLURAL
 from .search import _plain_fast
+
+QUALITY_THREAD = True  # el botón de calidad calcula el informe en un hilo (las pruebas lo ven al momento)
 
 
 def _quality_summary(report):
@@ -165,18 +170,27 @@ class QualityMixin:
         deshacer, cambiar de tema o abrir el informe lo pedían otra vez con el mismo texto."""
         key = self.report_key()
         if key not in self.reports:
-            if len(self.reports) >= 8:  # los últimos estados: basta para deshacer varias veces
-                del self.reports[next(iter(self.reports))]
-            self.reports[key] = convert.quality_report(self.book, self.echoes_var.get(), self.glossary,
-                                                       self.lang_var.get().strip() or "es", key[-1],
-                                                       chapters=key[2] if self.tree.get_children() else None,
-                                                       layers=self.quality_layers(),
-                                                       known=self._known_words())
+            args, kwargs = self.report_args(key)
+            self.keep_report(key, convert.quality_report(*args, **kwargs))
         found = list(self.reports[key]) + self.toc_issues() + self.comment_issues() + self.grammar_issues()
         off, levels = set(self.settings.get("quality_off") or ()), self.settings.get("quality_levels") or {}
         # Opciones → Informe de calidad: los apagados no salen; los de otra gravedad cuentan como ella en la nota
         return [dataclasses.replace(i, level=levels[i.kind]) if levels.get(i.kind) in convert.LEVELS else i
                 for i in found if i.kind not in off]
+
+    def report_args(self, key):
+        """(args, kwargs) de convert.quality_report para key (report_key), leídos en el hilo de la ventana: el
+        hilo del botón de calidad no toca la lista ni las casillas. El libro va con sus listas copiadas: una
+        edición a mitad del cálculo no le mezcla bloques de antes con capítulos de después."""
+        book = dataclasses.replace(self.book, blocks=list(self.book.blocks), candidates=list(self.book.candidates))
+        return ((book, self.echoes_var.get(), tuple(self.glossary), self.lang_var.get().strip() or "es",
+                 key[-1]), {"chapters": key[2] if self.tree.get_children() else None,
+                            "layers": self.quality_layers(), "known": self._known_words()})
+
+    def keep_report(self, key, found):
+        if len(self.reports) >= 8:  # los últimos estados: basta para deshacer varias veces
+            del self.reports[next(iter(self.reports))]
+        self.reports[key] = found
 
     def comment_issues(self):
         """Los comentarios del revisor como avisos «Revisar»: salen en F8, en el informe y al exportarlo. El de un
@@ -342,6 +356,59 @@ class QualityMixin:
                 tuple(self.tree.set(str(k), "title") for k in self.section_heads()))
 
     def update_quality(self):
+        """Pone al día el botón de calidad. Con QUALITY_THREAD, el informe se calcula en un hilo: se pedía tras cada
+        cambio y en un libro largo paraba la ventana de 1 a 8 s. Varias llamadas seguidas hacen un solo cálculo."""
+        if self.quality_due:  # ya se pondrá al día (refresh_quality, o show_book con la lista llena)
+            return
+        if not QUALITY_THREAD or not self.book:
+            self.show_quality()
+        else:
+            self.quality_due = True
+            qtk.after(0, self.refresh_quality)
+
+    def refresh_quality(self):
+        """El informe del estado de ahora: el guardado, o uno nuevo en un hilo. Al acabar solo se guarda si el libro
+        sigue igual (si no, se pide otro); uno a la vez."""
+        self.quality_due = False
+        if not shiboken6.isValid(self.quality_btn):  # la ventana se cerró antes de este turno
+            return
+        key = self.book and self.report_key()
+        if not self.book or key in self.reports:
+            self.show_quality()
+            return
+        if self.quality_busy:  # el hilo va con un estado anterior: al acabar pide el de entonces
+            return
+        args, kwargs = self.report_args(key)
+        found, current = queue.Queue(), self.book
+
+        def work():
+            try:
+                found.put(convert.quality_report(*args, **kwargs))
+            except Exception as error:  # el error sale en la ventana, al calcularlo allí
+                found.put(error)
+
+        def wait():
+            try:
+                result = found.get_nowait()
+            except queue.Empty:
+                qtk.after(100, wait)
+                return
+            self.quality_busy = False
+            if not shiboken6.isValid(self.quality_btn):  # la ventana se cerró mientras calculaba
+                return
+            if isinstance(result, Exception):
+                self.show_quality()
+            elif self.book is current and self.report_key() == key:
+                self.keep_report(key, result)
+                self.show_quality()
+            else:
+                self.update_quality()
+
+        self.quality_busy = True
+        threading.Thread(target=work, daemon=True, name="informe").start()
+        qtk.after(100, wait)
+
+    def show_quality(self):
         """Botón de la barra inferior con los avisos del informe de calidad: dice qué falta antes de generar,
         en rojo si hay algo grave."""
         report = [i for i in self.quality_report() if _issue_key(i) not in self.ignored] if self.book else []
