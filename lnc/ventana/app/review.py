@@ -21,6 +21,7 @@ from lnc.sesion.review import (_fingerprint, _fit_review, _grammar_path, _inheri
                                _migrate_dropped, _migrate_review, _read_review, _remember_series, _replay,
                                _review_for, _review_path, _same_pdf, _series_path, _series_store, _set_aside,
                                _swap_image, _valid_snippets)
+from lnc.sesion.review import SERIES_DATA, book_data, replay_saved, restore, series_data
 from lnc.sesion.rows import ON, saved_rows
 from pathlib import Path
 from .chapters import _new_row_kinds
@@ -196,54 +197,22 @@ class ReviewMixin:
         if notes:
             self.status.setText(notes[-1])
         self.font_last = self.font_var.get()
-        if "template" in state:
-            self.template = convert.clean_template(state["template"])
-        try:
-            self.replacements = [[str(a), str(b)] for a, b in state["replacements"]]
-        except (KeyError, TypeError, ValueError):
-            pass  # sin reemplazos guardados, o mal escritos a mano
-        if isinstance(state.get("words"), list):
-            self.words = [str(w) for w in state["words"]]
-        if isinstance(state.get("glossary"), list):
-            self.glossary = [str(w) for w in state["glossary"]]
-        if isinstance(state.get("tr_glossary"), list):
-            self.tr_glossary = [[str(a), str(b)] for a, b in (p for p in state["tr_glossary"]
-                                                               if isinstance(p, list) and len(p) == 2)]
-        valid_snippets = _valid_snippets(state.get("snippets"))
-        if valid_snippets is not None:
-            self.snippets = valid_snippets
-        if isinstance(state.get("tr_notes"), str):
-            self.tr_notes = state["tr_notes"]
+        for name, value in series_data(state, {name: getattr(self, name) for name in SERIES_DATA}).items():
+            setattr(self, name, value)
 
-    def load_review(self, state=None):
-        """Recupera la revisión guardada de este PDF, o la de una versión (state). False si no hay o si el PDF
-        cambió desde entonces; "moved" si se trasladó desde otro análisis (sus cambios pueden haber caído en otro
-        sitio: la ventana lo dice)."""
+    def load_review(self, state=None, restored=None):
+        """Recupera la revisión guardada de este PDF (restored: la que ya eligió restore), o la de una versión
+        (state). False si no hay o si el PDF cambió desde entonces; "moved" si se trasladó desde otro análisis
+        (sus cambios pueden haber caído en otro sitio: la ventana lo dice)."""
         moved, from_disk = False, state is None
         if state is None:
-            saved = _read_review(self.pdf) if self.pdf else None
-            state = _match_review(saved, self.book)
-            moved = bool(state) and state is not saved
+            if not self.pdf:
+                return False
+            restored = restored or restore(self.pdf, self.book)
+            state, moved = restored.state, restored.moved
         if not state:
             return False
-        if moved:  # revisión del análisis de antes, trasladada: la original queda en .bak y se guarda la de ahora
-            try:
-                shutil.copy2(_review_path(self.pdf), sidefiles.backup(_review_path(self.pdf)))
-                sidefiles.write_json(_review_path(self.pdf), state)
-            except OSError:
-                pass  # se vuelve a trasladar la próxima vez
-        samples = []
-        self.edits = _replay(self.book, state, samples)
-        if from_disk and samples and not self.book.origin:  # lo que sus correcciones enseñan, al perfil del grupo
-            _learn(self.pdf, samples)
-        if from_disk and not moved and len(self.edits) < len(state.get("edits") or []):
-            # Un cambio que ya no encaja corta la lista: el próximo guardado perdería los de después; quedan en .bak
-            # (una vez: abrir el libro de nuevo sin cambiar nada no llena la carpeta de copias iguales)
-            review = _review_path(self.pdf)
-            with contextlib.suppress(OSError):
-                data = review.read_bytes()
-                if not any(old.read_bytes() == data for old in review.parent.glob(glob.escape(review.name) + "*.bak")):
-                    shutil.copy2(review, sidefiles.backup(review))
+        self.edits = replay_saved(self.pdf, self.book, state, moved) if from_disk else _replay(self.book, state)
         self.fill_tree({}, defaults=_new_row_kinds(self.book, state["rows"]))
         for item, (kind, title, done) in saved_rows(self.book, state["rows"], self.wide).items():
             if self.tree.exists(item):
@@ -254,25 +223,13 @@ class ReviewMixin:
         self.apply_state(state)
         if "profile" in state:  # el aparato va en los ajustes de la app, no en la revisión: sin esto quedaba el de antes
             self.sync_device()
-        self.description = state.get("description", "")
-        self.last_problems = state.get("problems")
-        self.ignored = state["ignored"] if isinstance(state.get("ignored"), list) else []
-        self.alts = {str(k): str(v) for k, v in state["alts"].items()} if isinstance(state.get("alts"), dict) else {}
-        if isinstance(state.get("css_overrides"), dict):
-            self.book.css_overrides = {str(k): str(v) for k, v in state["css_overrides"].items()
-                                       if isinstance(v, str)}
-        self.comments = [c for c in state.get("comments", []) if isinstance(c, dict)  # el .json se edita a mano
-                         and isinstance(c.get("note"), str) and isinstance(c.get("text"), str)]
-        self.marks = [{"k": m["k"] if isinstance(m.get("k"), int) else -1, "text": m["text"],
-                       "page": m["page"] if isinstance(m.get("page"), int) else 0, "note": str(m.get("note") or "")}
-                      for m in state.get("marks", []) if isinstance(m, dict) and isinstance(m.get("text"), str)]
-        history = state.get("editor_history")
-        self.editor_history = dict(history) if isinstance(history, dict) else {}  # history_entry valida cada una
-        at = state.get("editor_at")
-        self.editor_at = at if isinstance(at, int) and not isinstance(at, bool) else None
-        work = state.get("work") if isinstance(state.get("work"), dict) else {}
-        self.work = {str(day): {key: w[key] for key in WORK_KEYS if isinstance(w.get(key), (int, float))}
-                     for day, w in work.items() if isinstance(w, dict)}
+        data = book_data(state)
+        overrides = data.pop("css_overrides")
+        if overrides is not None:
+            self.book.css_overrides = overrides
+        data["last_problems"] = data.pop("problems")
+        for name, value in data.items():
+            setattr(self, name, value)
         if state.get("cover"):
             try:
                 self.set_cover(state["cover"])
