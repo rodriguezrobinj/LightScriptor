@@ -29,14 +29,29 @@ class Channel:
             self.out.flush()
 
 
+def _point_std(fd, target, std_id):
+    """El descriptor fd del proceso pasa a target, también el manejador estándar de Windows (std_id), que es lo que
+    copia CreateProcess a cada hijo."""
+    os.dup2(target, fd)
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+
+        ctypes.windll.kernel32.SetStdHandle(std_id, msvcrt.get_osfhandle(fd))
+
+
 def open_std():
-    """Canal sobre stdin y stdout del proceso. El descriptor 1 pasa a stderr: un print del motor o un aviso de
-    MuPDF escrito desde C rompería el protocolo. None sin tuberías (el .exe lanzado a mano)."""
+    """Canal sobre stdin y stdout del proceso. El protocolo usa copias de las dos tuberías y los descriptores 0 y 1
+    pasan a NUL y a stderr: un print del motor o un aviso de MuPDF escrito desde C rompería el protocolo, y al
+    lanzar el proceso de trabajo Windows duplica el stdin del proceso, que se queda esperando mientras otro hilo lo
+    lee (abrir no avanzaba hasta la siguiente petición). None sin tuberías (el .exe lanzado a mano)."""
     if sys.stdin is None or sys.stdout is None:
         return None
     sys.stdout.flush()
+    inp = os.fdopen(os.dup(sys.stdin.fileno()), "rb")
     out = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
+    _point_std(sys.stdin.fileno(), os.open(os.devnull, os.O_RDONLY), -10)  # STD_INPUT_HANDLE
     err = sys.stderr.fileno() if sys.stderr is not None else os.open(os.devnull, os.O_WRONLY)
-    os.dup2(err, 1)
+    _point_std(1, err, -11)  # STD_OUTPUT_HANDLE
     sys.stdout = sys.stderr if sys.stderr is not None else open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
-    return Channel(sys.stdin.buffer, out)
+    return Channel(inp, out)
