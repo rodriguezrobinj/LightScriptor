@@ -437,6 +437,28 @@ def test_window_editor_tags_typed_as_text_stay_text():
     assert again == ["Uno <b>x</b> y &lt; z.", "<center><b>hola</b> <i> <Habilidad> a<b Dos.", "# Tres."], again
 
 
+def test_window_code_view_reopened_keeps_width_and_colors():
+    """Abrir «Código HTML» por segunda vez recolorea con la página a 0×0 (con su ancho, Qt maquetaba cada párrafo:
+    8 s con 900); después la página vuelve a su ancho y las etiquetas siguen coloreadas."""
+    B = convert.Block
+    blocks = [B("heading", 1, "Capítulo 1")] + [B("p", 1, f"Párrafo {n} con *algo* de texto.") for n in range(40)]
+    root, window, editor = editor_on(blocks, [0])
+    try:
+        editor.show_changes_action.setChecked(True)
+        for _ in range(3):  # código, hoja, código
+            editor.toggle_code()
+            root.update()
+        doc = editor.code.document()
+        width = doc.pageSize().width()
+        block = doc.findBlockByNumber(doc.blockCount() // 2)
+        formats = block.layout().formats()
+    finally:
+        editor.win.done(0)
+        window.close()
+    assert width > 0, width
+    assert formats, block.text()
+
+
 def test_window_code_view_with_changes_shown_no_error():
     """Abrir «Código HTML» con «Mostrar cambios» encendido no da error (registro.log: «'NoneType' object has no
     attribute 'findBlock'»): mientras se carga el código, sus colores no tienen documento."""

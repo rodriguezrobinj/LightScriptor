@@ -3,7 +3,7 @@
 import re
 import unicodedata
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSizeF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -475,7 +475,7 @@ class CodeEdit(QTextEdit):
                 block = block.next()
             self.look.originals = any(line is not None for line in originals)
         self.look.changes, self.look.removed = color, removed
-        self.look.rehighlight()
+        self.recolor()
         self.gutter.update()  # los números de las líneas cambiadas, de verde
 
     def event(self, event):
@@ -594,9 +594,20 @@ class CodeEdit(QTextEdit):
         bar = self.verticalScrollBar()
         bar.setValue(bar.value() + self.cursorRect().center().y() - self.viewport().height() // 2)
 
+    def recolor(self):
+        """Colorea todo el código de nuevo. Con la página a 0×0 Qt no maqueta cada párrafo al recolorearlo: con su
+        ancho, un capítulo de 900 párrafos ya mostrado antes tardaba 8 s; así se maqueta una vez, al pintar."""
+        doc = self.document()
+        size = doc.pageSize()
+        doc.setPageSize(QSizeF(0, 0))
+        try:
+            self.look.rehighlight()
+        finally:
+            doc.setPageSize(size)
+
     def set_colors(self, colors):
         self.look.colors = colors
-        self.look.rehighlight()
+        self.recolor()
         self.mark_line()
         self.gutter.update()
 
