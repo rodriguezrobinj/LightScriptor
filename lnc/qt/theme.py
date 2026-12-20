@@ -17,7 +17,7 @@ CHOICES = ("Sistema", "Claro", "Oscuro")
 
 # Formato fijo de la interfaz (docs/ui-style-guide.md). El código nuevo usa estos valores, no números sueltos
 SPACE = {"tight": 4, "gap": 6, "pad": 8, "section": 12}  # px: entre iconos y texto, entre controles, margen, entre bloques
-FONT = {"body": 9, "title": 11, "big": 13}                # pt, los de QSS (cuerpo, QLabel#title, QLabel#big)
+FONT = {"body": 9, "title": 11, "big": 14}                # pt, los de QSS (cuerpo, QLabel#title, QLabel#big)
 DIALOG = {"s": (560, 260), "m": (780, 440), "l": (980, 600)}  # tamaño mínimo de un cuadro: corto, mediano, de trabajo
 # Un icono es un glifo de texto monocromo que toma el color del tema. Nunca un emoji: Windows 10 y 11 lo dibujan
 # distinto y sale a color (Qt ignora U+FE0E). Un glifo = una acción en toda la app
@@ -29,20 +29,22 @@ ICONS = {"warn": "▲", "ok": "✓", "close": "✕", "menu": "▾", "menu_open":
          "style": "¶", "table": "▦", "inlink": "⤷", "files": "▤", "spell": "abc", "comment": "❝",
          "focus": "⛶", "side": "◫", "marks": "·¶", "spacing": "↕", "reset": "↺", "bookmark": "⚑"}
 
-# edge: borde de botones, campos y casillas; line: el de tarjetas y separadores. En claro, con el mismo gris
-# para los dos, los controles se perdían sobre el blanco (en oscuro se veían bien)
-LIGHT = {"bg": "#eef0f3", "card": "#ffffff", "base": "#ffffff", "line": "#d9dce1", "edge": "#9ea4ac",
-         "ink": "#16181b", "muted": "#545a63", "acc": "#0f5fc2", "acc_hover": "#0c4fa3", "acc_press": "#093f84",
-         "acc_ink": "#ffffff", "sel": "#d6e6fb", "hover": "#eef3fa", "press": "#dde7f5", "warn": "#c62828",
-         "ok": "#2e7d32", "drop": "#f3f7fd", "drop_line": "#9fb7dd", "sheet": "#ffffff", "sheet_line": "#c9cdd3",
-         "hint": "#80868f", "zebra": "#f4f6f9", "shine": "#f5f6f8", "close": "#c42b1c", "close_ink": "#ffffff",
+# Como Windows 11: grises neutros, controles con relieve (edge arriba y a los lados, edge_low abajo) y campos con
+# raya inferior más oscura (field_low). edge: borde de botones, campos y casillas; line: el de tarjetas y
+# separadores. ctrl: relleno de botones y listas desplegables; en oscuro, más claro que la barra para separarse
+LIGHT = {"bg": "#f3f3f3", "card": "#ffffff", "base": "#ffffff", "line": "#e5e5e5", "edge": "#adadad",
+         "edge_low": "#8f8f8f", "field_low": "#767676", "ctrl": "#fdfdfd",
+         "ink": "#16181b", "muted": "#5c5c5c", "acc": "#0f5fc2", "acc_hover": "#0c4fa3", "acc_press": "#093f84",
+         "acc_ink": "#ffffff", "sel": "#d6e6fb", "hover": "#f5f5f5", "press": "#ebebeb", "warn": "#c62828",
+         "ok": "#2e7d32", "drop": "#f9fafc", "drop_line": "#9fb7dd", "sheet": "#ffffff", "sheet_line": "#c9cdd3",
+         "hint": "#8a8a8a", "zebra": "#f7f7f7", "shine": "#f5f6f8", "close": "#c42b1c", "close_ink": "#ffffff",
          "scroll": "#c1c6ce", "scroll_hover": "#9aa1ab"}
-DARK = {"bg": "#202020", "card": "#2b2b2b", "base": "#1f1f1f", "line": "#3d3d3d", "ink": "#ececec",
+DARK = {"bg": "#202020", "card": "#2b2b2b", "base": "#1f1f1f", "line": "#383838", "ink": "#ececec",
         "muted": "#a0a0a0", "acc": "#7099f5", "acc_hover": "#85a9f7", "acc_press": "#5b86ea", "acc_ink": "#111111",
-        "sel": "#2f3d5c", "hover": "#353535", "press": "#3d3d3d", "warn": "#ff6b6b", "ok": "#7bc47f",
-        "drop": "#262a33", "drop_line": "#4a5a7a", "sheet": "#1a1a1a", "sheet_line": "#3d3d3d", "hint": "#7a7a7a",
-        "zebra": "#313131", "shine": "#555555", "edge": "#4a4a4a", "close": "#c42b1c", "close_ink": "#ffffff",
-        "scroll": "#555555", "scroll_hover": "#757575"}
+        "sel": "#2f3d5c", "hover": "#3a3a3a", "press": "#292929", "warn": "#ff6b6b", "ok": "#7bc47f",
+        "drop": "#262830", "drop_line": "#4a5a7a", "sheet": "#1a1a1a", "sheet_line": "#3d3d3d", "hint": "#7a7a7a",
+        "zebra": "#313131", "shine": "#555555", "edge": "#454545", "edge_low": "#363636", "field_low": "#8f8f8f",
+        "ctrl": "#323232", "close": "#c42b1c", "close_ink": "#ffffff", "scroll": "#555555", "scroll_hover": "#757575"}
 
 # Estado de cada párrafo en «Traducir»: el punto y el texto de su columna
 STATES = {False: {"Pendiente": "#6b6b6b", "Traducido": "#2e7d32", "Dudoso": "#b84300", "A mano": "#1f6fd1",
@@ -82,21 +84,23 @@ MARK_COLORS = {"title": "#1f6fd1", "image": "#7e57c2", "current": "#f08c00", "ed
 QSS = """
 QWidget {{ font-family: "Segoe UI"; font-size: {size}pt; color: {ink}; }}
 QMainWindow, QDialog {{ background: {bg}; }}
-QToolTip {{ background: {card}; color: {ink}; border: 1px solid {line}; border-radius: 6px; padding: 5px 8px; }}
-QPushButton, QToolButton {{ border: 1px solid {edge}; border-radius: 6px; padding: 4px 12px; background: {card}; }}
+QToolTip {{ background: {card}; color: {ink}; border: 1px solid {line}; border-radius: 4px; padding: 5px 8px; }}
+QPushButton, QToolButton {{ border: 1px solid {edge}; border-bottom-color: {edge_low}; border-radius: 4px;
+    padding: 5px 12px; background: {ctrl}; }}
 QPushButton:hover, QToolButton:hover {{ background: {hover}; }}
 QPushButton:pressed, QToolButton:pressed {{ background: {press}; }}
 QPushButton:focus[keyfocus="true"], QToolButton:focus[keyfocus="true"] {{ border-color: {acc}; }}
 QPushButton:open, QToolButton:open {{ background: {card}; border-bottom-color: {card}; border-bottom-left-radius: 0;
     border-bottom-right-radius: 0; }}
-QPushButton[up="true"]:open, QToolButton[up="true"]:open {{ border-bottom-color: {edge}; border-bottom-left-radius: 6px;
-    border-bottom-right-radius: 6px; border-top-color: {card}; border-top-left-radius: 0; border-top-right-radius: 0; }}
-QPushButton:disabled, QToolButton:disabled {{ color: {hint}; }}
+QPushButton[up="true"]:open, QToolButton[up="true"]:open {{ border-bottom-color: {edge}; border-bottom-left-radius: 4px;
+    border-bottom-right-radius: 4px; border-top-color: {card}; border-top-left-radius: 0; border-top-right-radius: 0; }}
+QPushButton:disabled, QToolButton:disabled {{ color: {hint}; border-color: {line}; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
 QToolButton#menu {{ padding: 4px 28px 4px 12px; }}
 QToolButton#menu::menu-indicator {{ image: url("{chevron}"); subcontrol-origin: padding; subcontrol-position: center right;
     width: 12px; height: 12px; right: 9px; }}
-QPushButton#primary {{ background: {acc}; border-color: {acc}; color: {acc_ink}; font-weight: 600; padding: 5px 16px; }}
+QPushButton#primary {{ background: {acc}; border-color: {acc}; color: {acc_ink}; font-weight: 600; padding: 5px 16px;
+    border-bottom-color: {acc_press}; }}
 QPushButton#primary:hover {{ background: {acc_hover}; border-color: {acc_hover}; }}
 QPushButton#primary:pressed {{ background: {acc_press}; border-color: {acc_press}; }}
 QPushButton#primary:disabled {{ background: {line}; border-color: {line}; color: {hint}; }}
@@ -116,7 +120,8 @@ QPushButton#chip:checked:hover {{ background: {hover}; }}
 QPushButton#link {{ border: 0; background: transparent; color: {acc}; text-decoration: underline; padding: 2px 4px; }}
 QPushButton#link:hover {{ color: {acc_hover}; }}
 QCheckBox:focus[keyfocus="true"], QRadioButton:focus[keyfocus="true"] {{ color: {acc}; }}
-QLineEdit, QComboBox, QPlainTextEdit, QSpinBox, QListWidget {{ border: 1px solid {edge}; border-radius: 5px;
+QLineEdit, QComboBox, QPlainTextEdit, QSpinBox, QListWidget {{ border: 1px solid {edge}; border-bottom-color: {field_low};
+    border-radius: 4px;
     background: {base}; selection-background-color: {acc}; selection-color: {acc_ink}; }}
 QLineEdit, QComboBox, QSpinBox {{ padding: 3px 6px; }}
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabled {{ background: {bg}; border-color: {line};
@@ -124,22 +129,26 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QPlainTextEdit:disabl
 QAbstractSpinBox {{ padding: 3px 24px 3px 8px; min-width: 40px; }}
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ subcontrol-origin: border; width: 22px; border: 0;
     background: transparent; }}
-QAbstractSpinBox::up-button {{ subcontrol-position: top right; border-top-right-radius: 5px; }}
-QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: 5px; }}
+QAbstractSpinBox::up-button {{ subcontrol-position: top right; border-top-right-radius: 4px; }}
+QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: 4px; }}
 QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: {hover}; }}
 QAbstractSpinBox::up-arrow {{ image: url("{chevron_up}"); width: 10px; height: 10px; }}
 QAbstractSpinBox::down-arrow {{ image: url("{chevron}"); width: 10px; height: 10px; }}
 QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off,
 QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {{ image: none; }}
-QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QSpinBox:focus {{ border: 1px solid {acc}; }}
+QListWidget {{ border-bottom-color: {edge}; }}
+QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus {{ border: 1px solid {edge}; border-bottom: 2px solid {acc};
+    padding-bottom: 2px; }}  /* raya de acento como Windows 11; 1 px menos de relleno para no cambiar de alto */
+QComboBox:focus {{ border: 1px solid {acc}; }}
 QTextEdit#code, QTextEdit#code:focus {{ border: 0; border-radius: 0; background: {base}; selection-background-color: {acc};
     selection-color: {acc_ink}; font-family: "Cascadia Mono", "Consolas", monospace; }}
+QComboBox {{ background: {ctrl}; }}
 QComboBox:hover {{ background: {hover}; }}
 QComboBox:on {{ background: {base}; border-bottom-color: {base}; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }}
 QComboBox {{ combobox-popup: 0; }}
 QComboBox::drop-down {{ border: 0; background: transparent; width: 22px; }}
 QComboBoxPrivateContainer {{ border: 0; padding: 0; margin: 0; background: {base}; }}
-QComboBox[up="true"]:on {{ border-bottom-color: {edge}; border-bottom-left-radius: 5px; border-bottom-right-radius: 5px;
+QComboBox[up="true"]:on {{ border-bottom-color: {edge}; border-bottom-left-radius: 4px; border-bottom-right-radius: 4px;
     border-top-color: {base}; border-top-left-radius: 0; border-top-right-radius: 0; }}
 QComboBox[up="true"] QAbstractItemView {{ border-top: 1px solid {edge}; border-bottom: 0; }}
 QComboBox::down-arrow {{ image: url("{chevron}"); width: 12px; height: 12px; }}
@@ -150,7 +159,7 @@ QFrame#card {{ background: {card}; border: 1px solid {line}; border-radius: 8px;
 QCalendarWidget #qt_calendar_navigationbar {{ background: {card}; }}
 QCalendarWidget QToolButton {{ border: 1px solid transparent; background: transparent; padding: 4px 8px; }}
 QCalendarWidget QToolButton:hover, QCalendarWidget QToolButton:open {{ background: {hover}; border-color: {line};
-    border-radius: 6px; }}
+    border-radius: 4px; }}
 QCalendarWidget QAbstractItemView:disabled {{ color: {hint}; }}
 QCalendarWidget #qt_calendar_prevmonth {{ qproperty-icon: url("{chevron_left}"); }}
 QCalendarWidget #qt_calendar_nextmonth {{ qproperty-icon: url("{chevron_right}"); }}
@@ -158,10 +167,10 @@ QFrame#bar {{ background: {card}; border: 0; }}
 QFrame#topBar {{ background: {card}; border: 0; border-bottom: 1px solid {line}; }}
 QFrame#bottomBar {{ background: {card}; border: 0; border-top: 1px solid {line}; }}
 QFrame#drop {{ background: {drop}; border: 2px dashed {drop_line}; border-radius: 12px; }}
-QWidget#hit {{ background: {sel}; border-radius: 6px; }}
+QWidget#hit {{ background: {sel}; border-radius: 4px; }}
 QTreeWidget {{ background: {card}; border: 1px solid {line}; border-radius: 8px; alternate-background-color: {card};
     selection-background-color: {sel}; selection-color: {ink}; outline: 0; }}
-QTreeWidget::item {{ padding: 2px 0; }}
+QTreeWidget::item {{ padding: 4px 0; }}
 QTreeWidget::item:selected {{ background: {sel}; color: {ink}; }}
 QTableWidget {{ background: {card}; border: 1px solid {line}; border-radius: 8px; alternate-background-color: {zebra};
     gridline-color: {card}; selection-background-color: {sel}; selection-color: {ink}; outline: 0; }}
@@ -183,7 +192,7 @@ QMenu#drop {{ border-top-left-radius: 0; border-top-right-radius: 0; }}
 QMenu#drop[up="true"] {{ border-top: 1px solid {edge}; border-bottom: 0; border-top-left-radius: 8px;
     border-top-right-radius: 8px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }}
 QFrame#seam {{ background: {edge}; }}
-QMenu::item {{ padding: 5px 24px 5px 22px; min-height: 16px; border-radius: 4px; }}
+QMenu::item {{ padding: 6px 24px 6px 22px; min-height: 16px; border-radius: 4px; }}
 QMenu::item:selected {{ background: {sel}; color: {ink}; }}
 QMenu::separator {{ height: 1px; background: {line}; margin: 4px 8px; }}
 QProgressBar {{ border: 0; background: {line}; border-radius: 3px; max-height: 6px; min-height: 6px; }}
@@ -223,7 +232,7 @@ QPushButton#captionButton:pressed {{ background: {press}; }}
 QPushButton#captionClose:hover, QPushButton#captionClose:pressed {{ background: {close}; color: {close_ink}; }}
 QTextEdit#sheet {{ background: {sheet}; border: 1px solid {sheet_line}; selection-background-color: {acc};
     selection-color: {acc_ink}; }}
-QTextEdit#sourceText {{ background: {card}; border: 1px solid {line}; border-radius: 6px; padding: 8px;
+QTextEdit#sourceText {{ background: {card}; border: 1px solid {line}; border-radius: 4px; padding: 8px;
     selection-background-color: {acc}; selection-color: {acc_ink}; }}
 QFrame#ribbon {{ background: {card}; border-bottom: 1px solid {line}; }}
 QToolButton#tool {{ border: 1px solid transparent; background: transparent; padding: 4px 8px; }}
@@ -557,7 +566,7 @@ def apply(app, choice, accent=None, size=None):
                                  chevron_up=chevron(colors(dark)["muted"], up=True),
                                  chevron_left=chevron(colors(dark)["ink"], turn=90),
                                  chevron_right=chevron(colors(dark)["ink"], turn=-90), size=_size,
-                                 title_size=_size + 2, big_size=_size + 4, key_sign_size=_size + 4))
+                                 title_size=_size + 2, big_size=_size + 5, key_sign_size=_size + 4))
     for effect in (Qt.UIEffect.UI_AnimateCombo, Qt.UIEffect.UI_AnimateMenu, Qt.UIEffect.UI_FadeMenu):
         QApplication.setEffectEnabled(effect, False)  # las listas y menús se abren de golpe, sin deslizarse
     for window in app.topLevelWidgets():

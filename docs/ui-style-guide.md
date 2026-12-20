@@ -6,7 +6,8 @@ cada uno. `test_style_guide_tokens_icons_and_no_loose_colors` falla si entra un 
 
 ## 1. Principios
 
-- **Fusion + Fluent**, claro y oscuro. Fusion dibuja todos los controles: la ventana se ve igual en
+- **Fusion + Fluent**, claro y oscuro, con el aspecto de Windows 11: grises neutros, radio 4 en controles y 8 en
+  tarjetas y menús, controles con relieve. Fusion dibuja todos los controles: la ventana se ve igual en
   Windows 10 y 11. Nada de estilo nativo.
 - **Todo cambia con el tema.** Un color nuevo se define en `LIGHT` y en `DARK` a la vez, y se lee con
   `theme.colors(dark)`. Nunca un hex en `app.py`, `editor.py` ni `qtk.py`.
@@ -21,18 +22,21 @@ Se leen por rol, no por valor. Claro / oscuro:
 
 | Rol | Claro | Oscuro | Cuándo |
 |---|---|---|---|
-| `bg` | `#eef0f3` | `#202020` | Fondo de ventana y diálogo |
+| `bg` | `#f3f3f3` | `#202020` | Fondo de ventana y diálogo |
 | `card` | `#ffffff` | `#2b2b2b` | Tarjetas, barras, listas y tablas |
 | `base` | `#ffffff` | `#1f1f1f` | Fondo de campos de texto y casillas |
-| `line` | `#d9dce1` | `#3d3d3d` | Bordes de tarjetas y separadores |
-| `edge` | `#9ea4ac` | `#4a4a4a` | Bordes de botones, campos y casillas |
+| `line` | `#e5e5e5` | `#383838` | Bordes de tarjetas y separadores |
+| `edge` | `#adadad` | `#454545` | Bordes de botones, campos y casillas (en claro, al menos 2,2:1 sobre blanco: más suave se perdían) |
+| `edge_low` | `#8f8f8f` | `#363636` | Borde inferior de los botones: el relieve de Windows 11 |
+| `field_low` | `#767676` | `#8f8f8f` | Raya inferior de los campos de texto y listas desplegables |
+| `ctrl` | `#fdfdfd` | `#323232` | Relleno de botones y listas desplegables (en oscuro se separa de la barra) |
 | `ink` | `#16181b` | `#ececec` | Texto normal |
-| `muted` | `#545a63` | `#a0a0a0` | Texto de apoyo: subtítulos, estado, cabeceras |
-| `hint` | `#80868f` | `#7a7a7a` | Solo lo desactivado y el texto de ejemplo |
+| `muted` | `#5c5c5c` | `#a0a0a0` | Texto de apoyo: subtítulos, estado, cabeceras |
+| `hint` | `#8a8a8a` | `#7a7a7a` | Solo lo desactivado y el texto de ejemplo |
 | `acc` / `acc_hover` / `acc_press` | `#0f5fc2` / `#0c4fa3` / `#093f84` | `#7099f5` / `#85a9f7` / `#5b86ea` | Acción principal, enlaces, foco, pestaña activa (acento configurable en `ACCENTS`) |
 | `acc_ink` | `#ffffff` | `#111111` | Texto sobre `acc` |
 | `sel` | `#d6e6fb` | `#2f3d5c` | Fila o botón elegido |
-| `hover` / `press` | `#eef3fa` / `#dde7f5` | `#353535` / `#3d3d3d` | Botón con el ratón encima / pulsado |
+| `hover` / `press` | `#f5f5f5` / `#ebebeb` | `#3a3a3a` / `#292929` | Botón con el ratón encima / pulsado |
 | `warn` | `#c62828` | `#ff6b6b` | Error o algo grave |
 | `ok` | `#2e7d32` | `#7bc47f` | Hecho o correcto |
 | `scroll` / `scroll_hover` | `#c1c6ce` / `#9aa1ab` | `#555555` / `#757575` | Tirador de barras de desplazamiento Fluent |
@@ -59,7 +63,7 @@ Una sola familia, **Segoe UI**; los tomos del lector usan Literata o Bitter, sol
 |---|---|---|---|
 | `FONT["body"]` | 9 pt | Todo el texto de la ventana | `QWidget` |
 | `FONT["title"]` | 11 pt, seminegrita | Título de un bloque o tarjeta | `QLabel#title` |
-| `FONT["big"]` | 13 pt, seminegrita | Un solo encabezado por pantalla | `QLabel#big` |
+| `FONT["big"]` | 14 pt, seminegrita | Un solo encabezado por pantalla | `QLabel#big` |
 
 - Énfasis con seminegrita (600), no con mayúsculas ni subrayado. Subrayado solo en `link`.
 - Texto de apoyo: `muted`, nunca un gris propio.
@@ -87,7 +91,7 @@ Se eligen por nombre de objeto (`_button(texto, acción, nombre)`, `_label(texto
 
 | Nombre | Qué es | Cuándo |
 |---|---|---|
-| (sin nombre) | Botón secundario: borde, radio 6 | Cualquier acción que no sea la principal |
+| (sin nombre) | Botón secundario: relleno `ctrl`, borde `edge` con base `edge_low`, radio 4 | Cualquier acción que no sea la principal |
 | `primary` | Relleno `acc`, seminegrita | La acción que cierra la tarea: «Generar EPUB…», «Aceptar». **Uno por ventana**, abajo a la derecha |
 | `accent` | Relleno `sel`, borde `acc`, seminegrita | Acción destacada dentro de una barra contextual (sin competir con el `primary` de la ventana) |
 | `warn` | Texto rojo en botón o etiqueta | Algo grave o destructivo; lleva siempre su texto |
@@ -104,7 +108,8 @@ Se eligen por nombre de objeto (`_button(texto, acción, nombre)`, `_label(texto
 | `muted` / `title` / `big` / `key` | Etiquetas | Ver colores y tipografía; `key` dibuja una tecla en «Atajos de teclado» |
 | `section` | Etiqueta en seminegrita, color del texto | Nombre de un apartado dentro de un panel: «Problema», «Solución» |
 
-- Los campos (`QLineEdit`, `QComboBox`, `QSpinBox`) ya traen borde, radio 5 y foco azul: no se retocan.
+- Los campos (`QLineEdit`, `QComboBox`, `QSpinBox`) ya traen borde, radio 4 y raya inferior `field_low`; al
+  enfocarse, la raya pasa a 2 px de acento (la lista desplegable enfocada lleva todo el borde de acento): no se retocan.
 - **Foco con teclado:** botones y casillas solo se marcan en azul al llegar con Tab (`theme._Shown` pone la propiedad `keyfocus`). Al abrir una ventana o tras un clic no se marcan: parecía que algo estaba elegido.
 - **Alineación** (izquierda, centro, derecha, justificado): cuatro rayas dibujadas (`app.ALIGN_LINES`), como Word.
 - Estado de error en un campo: texto `warn` con `setStyleSheet` leyendo `theme.level_colors`, no un rojo propio.
