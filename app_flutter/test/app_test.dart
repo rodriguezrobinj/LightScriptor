@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lightscriptor_flutter/main.dart';
 import 'package:lightscriptor_flutter/puente.dart';
@@ -76,6 +78,28 @@ void main() {
     expect(fake.sent.last['args'], {'salida': r'C:\libros\El Archivista de Lunaria 1.epub'});
     expect(find.text('EPUB listo'), findsOneWidget);
     expect(find.text('Falta una imagen.'), findsOneWidget);
+  });
+
+  testWidgets('un EPUB que ya existe pide confirmación antes de reemplazarlo', (tester) async {
+    final existing = await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('lnepub-flutter-');
+      addTearDown(() => dir.delete(recursive: true));
+      return (await File('${dir.path}${Platform.pathSeparator}ya.epub').writeAsString('x')).path;
+    });
+    final fake = await startApp(tester, extra: {
+      'generar': (args) => {'ruta': args['salida'], 'problemas': <String>[], 'avisos': <String>[]},
+    });
+    await tester.tap(find.text('Lunaria 1.pdf'));
+    await idle(tester);
+    await tester.tap(find.text('Generar EPUB…'));
+    await idle(tester);
+    await tester.enterText(find.byType(TextField).last, existing!);
+    await tester.tap(find.widgetWithText(FilledButton, 'Generar'));
+    await idle(tester);
+    expect(find.textContaining('¿Reemplazarlo?'), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await idle(tester);
+    expect(fake.sent.where((r) => r['cmd'] == 'generar'), isEmpty);
   });
 
   testWidgets('el panel «Datos del libro» se pliega y se despliega', (tester) async {

@@ -46,7 +46,8 @@ class _ChapterListState extends State<ChapterList> {
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
+    // escribiendo un título, las letras y Ctrl+Z son del campo, no atajos de la lista
+    if (_editing != null || (event is! KeyDownEvent && event is! KeyRepeatEvent)) return KeyEventResult.ignored;
     final keyboard = HardwareKeyboard.instance;
     if (keyboard.isControlPressed && event.logicalKey == LogicalKeyboardKey.keyZ) {
       _run(book.undo());

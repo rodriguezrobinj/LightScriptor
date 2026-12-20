@@ -89,4 +89,14 @@ void main() {
     expect(dev.dir, r'C:\repo con espacio');
     expect(Puente.command(r'C:\otro\x.exe', (_) => false), isNull);
   });
+
+  test('una respuesta escrita justo antes de salir no se pierde', () async {
+    final fake = FakeProcess();
+    final puente = Puente(fake);
+    final reply = puente.ask('guardar');
+    await settle();
+    fake.exitOnly();
+    fake.reply({'id': fake.sent.single['id'], 'ok': true, 'result': {'guardado': true}});
+    expect((await reply)['guardado'], isTrue);
+  });
 }
