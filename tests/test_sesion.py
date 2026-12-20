@@ -182,3 +182,153 @@ def test_build_state_has_the_window_keys_in_order():
     root.destroy()
     state = build_state(dict(FIELD_DEFAULTS), {}, book, len(book.blocks), (), {})
     assert list(state) == expected
+
+
+def _session(pdf, settings=None):
+    from lnc.motor import convert
+    from lnc.sesion.session import Session
+
+    return Session(pdf, convert.analyze(pdf), settings or {})
+
+
+def test_session_opens_changes_saves_and_reopens():
+    from lnc.sesion.review import _review_path
+    from lnc.sesion.rows import OFF
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    first = _session(pdf)
+    head = next(r["item"] for r in first.row_list() if first.book.blocks[int(r["item"])].kind == "heading")
+    assert first.set_kind(head, OFF) == [head] and first.rows[head][0] == OFF
+    assert first.rename(head, "  Prólogo  ") == [head] and first.rows[head][1] == "Prólogo"
+    assert first.rename(head, "   ") == [] and first.rename(head, "Prólogo") == []
+    assert first.set_fields({"title": "Mi libro", "style": "Inventado"}) == []
+    first.save()
+    assert _review_path(pdf).is_file()
+    again = _session(pdf)
+    assert again.restored.state and again.rows[head] == [OFF, "Prólogo", ""]
+    assert again.fields["title"] == "Mi libro" and again.fields["style"] == "Clásico"
+
+
+def test_session_undo_goes_back_one_change_at_a_time():
+    from lnc.sesion.rows import CUT, OFF
+    from tests.helpers import make_novel
+
+    session = _session(_fresh(make_novel()))
+    head = next(r["item"] for r in session.row_list() if session.book.blocks[int(r["item"])].kind == "heading")
+    before = list(session.rows[head])
+    session.set_kind(head, OFF)
+    session.set_kind(head, CUT)
+    session.rename(head, "Otro")
+    assert session.undo() == [head] and session.rows[head][:2] == [CUT, before[1]]
+    session.undo()
+    session.undo()
+    assert session.rows[head] == before and session.undo() == []
+
+
+def test_session_generates_epub_with_its_rows():
+    from lnc.sesion.rows import CUT
+    from tests.helpers import make_novel
+
+    session = _session(_fresh(make_novel()))
+    heads = [r["item"] for r in session.row_list() if session.book.blocks[int(r["item"])].kind == "heading"]
+    session.set_kind(heads[0], CUT)
+    chapters, removed, options = session.output()
+    assert int(heads[0]) in removed and all(k != int(heads[0]) for k, _ in chapters)
+    out = TMP / "sesion.epub"
+    problems = session.generate(str(out))
+    assert out.is_file() and isinstance(problems, list)
+
+
+def test_session_rejects_kind_the_row_does_not_take():
+    from lnc.sesion.rows import ON, SPLIT
+    from tests.helpers import make_novel
+
+    session = _session(_fresh(make_novel()))
+    image = next(r["item"] for r in session.row_list() if session.book.blocks[int(r["item"])].kind == "image")
+    before = list(session.rows[image])
+    for kind in (ON, SPLIT if image not in session.wide else "Inventado"):
+        try:
+            session.set_kind(image, kind)
+        except ValueError as e:
+            assert "no admite" in str(e)
+        else:
+            raise AssertionError(f"{kind} entró en una ilustración")
+    assert session.rows[image] == before and session.undo() == []
+
+
+def test_session_survives_handwritten_review():
+    import json
+
+    from lnc.motor import convert
+    from lnc.sesion.review import _fingerprint, _review_path
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    blocks = len(convert.analyze(pdf).blocks)
+    _review_path(pdf).write_text(json.dumps({
+        "pdf": _fingerprint(pdf), "blocks": blocks, "edits": [["x"]], "shrink_size": "mucho", "style": "Inventado",
+        "typography": "sí", "rows": {"0": "roto", "9999": ["Capítulo", "x"]}, "marks": [{"text": 3}]}),
+        encoding="utf-8")
+    session = _session(pdf)
+    assert session.fields["style"] == "Clásico" and session.fields["typography"] is True
+    assert session.data["marks"] == [] and session.edits == []
+    session.save()
+
+
+def test_session_keeps_what_only_the_classic_app_edits():
+    import json
+
+    from lnc.sesion.review import _review_path
+    from lnc.sesion.rows import OFF
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    first = _session(pdf)
+    first.data.update(comments=[{"note": "revisar", "text": "Primera"}], work={"2026-12-20": {"minutes": 5}},
+                      marks=[{"k": 3, "text": "Primera", "page": 3, "note": ""}], editor_history={"3": []})
+    first.book.css_overrides = {"p": "margin: 0"}  # como en la ventana: el CSS vive en el libro
+    first.save()
+    second = _session(pdf)
+    head = next(r["item"] for r in second.row_list() if second.book.blocks[int(r["item"])].kind == "heading")
+    second.set_kind(head, OFF)
+    second.save()
+    saved = json.loads(_review_path(pdf).read_text(encoding="utf-8"))
+    assert saved["comments"] == [{"note": "revisar", "text": "Primera"}]
+    assert saved["work"] == {"2026-12-20": {"minutes": 5}} and saved["marks"][0]["k"] == 3
+    assert saved["editor_history"] == {"3": []} and saved["css_overrides"] == {"p": "margin: 0"}
+
+
+def test_session_keeps_book_data_from_stale_review():
+    import json
+
+    from lnc.motor import convert
+    from lnc.sesion.review import _fingerprint, _review_path
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    blocks = len(convert.analyze(pdf).blocks)
+    _review_path(pdf).write_text(json.dumps({"pdf": _fingerprint(pdf), "blocks": blocks + 3, "rows": {},
+                                             "edits": [], "title": "De antes", "description": "Sinopsis"}),
+                                 encoding="utf-8")
+    session = _session(pdf)
+    assert session.restored.stale and session.restored.backup.is_file()
+    assert session.fields["title"] == "De antes" and session.data["description"] == "Sinopsis"
+
+
+def test_session_save_failure_raises_and_leaves_no_temp():
+    from lnc.sesion.review import _review_path
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    session = _session(pdf)
+    _review_path(pdf).mkdir()  # en su sitio, una carpeta: el reemplazo falla
+    try:
+        session.save()
+    except OSError:
+        pass
+    else:
+        raise AssertionError("guardó encima de una carpeta")
+    finally:
+        _review_path(pdf).rmdir()
+    assert not list(TMP.glob("*.json*.tmp"))
