@@ -7,6 +7,7 @@ from lnc.editor.texteditor import EDITOR_DEFAULTS, EDITOR_SIDES, UNDO_SCOPES
 from lnc.motor import convert
 from lnc.qt import theme
 from lnc.qt.qtk import filedialog, messagebox
+from lnc.sesion.fields import book_options
 from lnc.util import sidefiles
 from lnc.ventana import options, template_designer, toc_config
 from lnc.ventana.pages import DEVICES
@@ -209,10 +210,7 @@ class SettingsMixin:
 
     def new_book_options(self):
         """Opciones con las que abre un libro sin revisión ni serie: «Libros nuevos» sobre los valores de fábrica."""
-        options = {**self.factory, **self.settings.get("defaults", {})}
-        options["separator"] = convert.separator_choice(options.get("separator", ""))  # «Original del PDF» de antes
-        options["separator_color"] = convert.separator_color_value(options.get("separator_color", ""))
-        return options
+        return book_options(self.factory, self.settings.get("defaults", {}))
 
     def save_settings(self):
         self.settings["theme"] = self.theme_var.get()
