@@ -117,7 +117,10 @@ def align(source, targets):
     """Copia el diseño (DESIGN) de la revisión de source a las de targets, guardando antes cada una en .bak.
     Devuelve los tomos cambiados; uno sin revisión se salta (al abrirlo ya hereda de la serie)."""
     try:
-        design = {k: v for k, v in json.loads(_review_path(source).read_text(encoding="utf-8")).items() if k in DESIGN}
+        state = json.loads(_review_path(source).read_text(encoding="utf-8"))
+        # una clave que falta en la fuente es su valor por defecto: también se quita en el destino
+        design = {k: state[k] for k in DESIGN if k in state}
+        missing = set(DESIGN) - set(design)
     except (OSError, ValueError, AttributeError):
         return []
     changed = []
@@ -125,10 +128,11 @@ def align(source, targets):
         path = _review_path(pdf)
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(state, dict) or all(state.get(k) == v for k, v in design.items()):
+            if not isinstance(state, dict) or (
+                    all(state.get(k) == v for k, v in design.items()) and not missing & set(state)):
                 continue
             sidefiles.backup(path).write_bytes(path.read_bytes())
-            sidefiles.write_json(path, {**state, **design})
+            sidefiles.write_json(path, {k: v for k, v in {**state, **design}.items() if k not in missing})
         except (OSError, ValueError):
             continue
         changed.append(Path(pdf))

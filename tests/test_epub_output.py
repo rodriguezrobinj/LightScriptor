@@ -1515,6 +1515,10 @@ def test_design_template_css_goes_after_style_and_changes_only_what_it_sets():
     convert.write_epub(book, [(0, "Capítulo 1")], junk, template={"align": "Arriba", "color": "rojo", "x": 1})
     css = epub_file(styled, "OEBPS/style.css")
     assert "h1 { text-align: left; font-size: 1.6em; color: #aa3300;" in css, css
-    assert css.index("border: 1px solid #888888; background-color: transparent") < css.index("background-color: #aa330022")
+    assert css.index("border: 1px solid #888888; background-color: transparent") < css.index("background-color: rgba(170, 51, 0, 0.13)")
     assert 'content: "❖"' in css and "h1 + p::first-letter" in css and "#fbf6e9" in css
     assert epub_file(junk, "OEBPS/style.css") == epub_file(plain, "OEBPS/style.css")
+    # la línea bajo el título sigue la alineación del título; sin alineación, centrada
+    assert "margin: 0.55em 0 0;" in convert.template_css({"ornament": "Línea", "align": "Izquierda"})
+    assert "margin: 0.55em 0 0 auto;" in convert.template_css({"ornament": "Línea", "align": "Derecha"})
+    assert "margin: 0.55em auto 0;" in convert.template_css({"ornament": "Línea"})
