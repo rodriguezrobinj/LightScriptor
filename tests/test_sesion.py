@@ -66,3 +66,17 @@ def test_book_options_normalizes_old_separator_names():
                            {"separator": "Original del PDF", "style": "Moderno"})
     assert options["style"] == "Moderno"
     assert options["separator"] == convert.separator_choice("Original del PDF")
+
+
+def test_clean_fields_fixes_what_was_written_by_hand():
+    from lnc.sesion.fields import FIELD_DEFAULTS, clean_fields
+
+    fields = {**FIELD_DEFAULTS, "profile": "Celular", "style": "Inventado", "title_style": "?", "toc_style": "?",
+              "toc_title": "  ", "font": "Fuente Perdida", "font_file": "\\\\servidor\\fuente.ttf"}
+    clean, notes = clean_fields(fields)
+    assert clean["profile"] == "Móvil" and clean["style"] == "Clásico"
+    assert clean["title_style"] == "Según el estilo" and clean["toc_style"] == "Clásico"
+    assert clean["toc_title"] == "Contenido" and clean["font_file"] == "" and clean["font"] == "Del lector"
+    assert notes == ["No se encontró la fuente Fuente Perdida: se usa la del lector."]
+    assert fields["style"] == "Inventado"  # no toca el que recibe
+    assert clean_fields(dict(FIELD_DEFAULTS)) == (FIELD_DEFAULTS, [])

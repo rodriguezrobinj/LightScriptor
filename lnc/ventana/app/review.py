@@ -15,6 +15,7 @@ from lnc.qt.qtk import messagebox
 from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 from lnc.ventana import versions
+from lnc.sesion.fields import clean_fields
 from lnc.sesion.migrate import anchors_match, build_anchors, migrate_by_anchors
 from lnc.sesion.review import (_fingerprint, _fit_review, _grammar_path, _inherited, _match_review,
                                _migrate_dropped, _migrate_review, _read_review, _remember_series, _replay,
@@ -24,7 +25,7 @@ from lnc.sesion.rows import ON
 from pathlib import Path
 from .chapters import _new_row_kinds
 from .constants import BLOCK_TOOLS, FONT_CHOICES, INHERITED, KIND_TAG, MORE_FIELDS
-from .paths import _font_file, _stored_image
+from .paths import _stored_image
 from .profiles import _learn
 
 
@@ -185,37 +186,15 @@ class ReviewMixin:
                     var.set(state[name])
                 except (ValueError, TypeError):
                     pass  # valor mal escrito a mano en el .json
-        if self.profile_var.get() == "Celular":  # nombre anterior unificado en «Móvil»
-            self.profile_var.set("Móvil")
-        if self.style_var.get() not in convert.STYLES and self.style_var.get() != convert.ORIGINAL:  # .json a mano
-            self.style_var.set("Clásico")
-        if self.title_style_var.get() not in convert.TITLE_STYLES:
-            self.title_style_var.set("Según el estilo")
-        if self.toc_style_var.get() not in convert.TOC_STYLES:
-            self.toc_style_var.set("Clásico")
-        if self.toc_nav_subtitles_var.get() not in convert.TOC_NAV_CHOICES:
-            self.toc_nav_subtitles_var.set("Igual que la página")
-        if self.toc_heading_align_var.get() not in convert.TOC_ALIGN_CHOICES:
-            self.toc_heading_align_var.set("Según el diseño")
-        if self.toc_sub_layout_var.get() not in convert.TOC_SUB_LAYOUT_CHOICES:
-            self.toc_sub_layout_var.set("Según el diseño")
-        if self.toc_sub_style_var.get() not in convert.TOC_SUB_STYLE_CHOICES:
-            self.toc_sub_style_var.set("Según el diseño")
-        if self.toc_reading_format_var.get() not in convert.TOC_READING_FORMATS:
-            self.toc_reading_format_var.set("Junto al título")
-        if not str(self.toc_title_var.get() or "").strip():
-            self.toc_title_var.set("Contenido")
-        self.separator_var.set(convert.separator_choice(self.separator_var.get()))  # «Original del PDF» de antes
-        self.separator_color_var.set(convert.separator_color_value(self.separator_color_var.get()))
-        if not _font_file(self.font_file_var.get()):  # ruta de red o que no es una fuente: ni se mira
-            self.font_file_var.set("")
-        font, path = self.font_var.get(), Path(self.font_file_var.get())
-        if font not in FONT_CHOICES or font == "Otra…":
-            if self.font_file_var.get() and path.name == font and path.is_file():
-                self.show_font(font)
-            else:
-                self.font_var.set("Del lector")
-                self.status.setText(f"No se encontró la fuente {font}: se usa la del lector.")
+        fields = {name: var.get() for name, var in self.fields().items()}
+        clean, notes = clean_fields(fields)
+        for name, value in clean.items():
+            self.fields()[name].set(value)  # Var.set no avisa si el valor no cambia
+        font, path = clean["font"], Path(clean["font_file"])
+        if (font not in FONT_CHOICES or font == "Otra…") and clean["font_file"] and path.name == font:
+            self.show_font(font)  # la fuente propia que sí está: su nombre en la lista
+        if notes:
+            self.status.setText(notes[-1])
         self.font_last = self.font_var.get()
         if "template" in state:
             self.template = convert.clean_template(state["template"])
