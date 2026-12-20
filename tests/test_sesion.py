@@ -332,3 +332,54 @@ def test_session_save_failure_raises_and_leaves_no_temp():
     finally:
         _review_path(pdf).rmdir()
     assert not list(TMP.glob("*.json*.tmp"))
+
+
+def test_session_generates_even_if_review_cannot_be_saved():
+    from lnc.sesion.review import _review_path
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    session = _session(pdf)
+    _review_path(pdf).mkdir()
+    try:
+        out = TMP / "sin-revision.epub"
+        session.generate(str(out))
+    finally:
+        _review_path(pdf).rmdir()
+    assert out.is_file() and any("No se pudo guardar la revisión" in n for n in session.notes)
+
+
+def test_session_generate_records_problems_in_review():
+    import json
+
+    from lnc.sesion.review import _review_path
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    session = _session(pdf)
+    problems = session.generate(str(TMP / "problemas.epub"))
+    assert json.loads(_review_path(pdf).read_text(encoding="utf-8"))["problems"] == problems
+
+
+def test_sessions_do_not_share_default_data():
+    from lnc.sesion.review import DATA_KEYS
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    first, second = _session(pdf), _session(pdf)
+    first.data["comments"].append({"note": "x"})
+    assert second.data["comments"] == [] and dict(DATA_KEYS)["comments"] == []
+
+
+def test_session_refuses_to_overwrite_its_source():
+    from tests.helpers import make_novel
+
+    session = _session(_fresh(make_novel()))
+    before = session.pdf.read_bytes()
+    try:
+        session.generate(str(session.pdf))
+    except ValueError as e:
+        assert "EPUB original" in str(e)
+    else:
+        raise AssertionError("escribió sobre el original")
+    assert session.pdf.read_bytes() == before

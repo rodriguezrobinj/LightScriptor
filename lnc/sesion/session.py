@@ -2,6 +2,7 @@
 (las mismas funciones de lnc.sesion), así las dos apps guardan la misma revisión."""
 
 import contextlib
+import copy
 from pathlib import Path
 
 from lnc.motor import convert
@@ -22,7 +23,7 @@ class Session:
         self.pdf, self.book = Path(pdf).resolve(), book
         self.pristine, self.analyzed, self.cache = list(book.blocks), len(book.blocks), {}
         self.fields, self.notes, self.history, self.edits = dict(FIELD_DEFAULTS), [], [], []
-        self.data = {key: value for key, value in DATA_KEYS if key not in ("rows", "edits")}
+        self.data = {key: copy.deepcopy(value) for key, value in DATA_KEYS if key not in ("rows", "edits")}
         self.wide = wide_items(book)
         self.apply(book_options(FIELD_DEFAULTS, (settings or {}).get("defaults", {})))
         if book.origin:
@@ -121,6 +122,13 @@ class Session:
         sidefiles.write_json(_review_path(self.pdf), state)
         _remember_series(state)
 
+    def try_save(self):
+        """Como la ventana: si no se guarda, se avisa en notes y el trabajo sigue."""
+        try:
+            self.save()
+        except OSError as e:
+            self.notes.append(f"No se pudo guardar la revisión: {e.strerror or e}")
+
     def output(self):
         """Los datos al libro y la revisión guardada antes de escribir: (capítulos, quitados, opciones)."""
         for name in BOOK_FIELDS:
@@ -134,12 +142,17 @@ class Session:
                 doc = convert.open_pdf(self.pdf)
                 with contextlib.closing(doc) if doc is not None else contextlib.nullcontext():
                     self.book.cover = _cover_image(doc, cover, self.book)
-        self.save()
+        self.try_save()
         chapters, removed, breaks = plan(self.book, self.rows)
         options = _write_options({**self.fields, "replacements": self.data["replacements"],
                                   "alts": self.data["alts"], "template": self.data["template"]}, breaks)
         return chapters, removed, options
 
     def generate(self, out, progress=None):
+        if Path(out).resolve() == self.pdf:
+            raise ValueError("Ese es el EPUB original: elige otro nombre.")
         chapters, removed, options = self.output()
-        return _write_checked(self.book, chapters, out, removed, options, progress)
+        problems = _write_checked(self.book, chapters, out, removed, options, progress)
+        self.data["problems"] = list(problems)
+        self.try_save()
+        return problems
