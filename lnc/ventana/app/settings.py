@@ -8,7 +8,7 @@ from lnc.motor import convert
 from lnc.qt import theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.util import sidefiles
-from lnc.ventana import options, toc_config
+from lnc.ventana import options, template_designer, toc_config
 from lnc.ventana.pages import DEVICES
 from pathlib import Path
 from .constants import APP_DEFAULTS, FONT_CHOICES, HEADING_OWN, LANGUAGES, OUT_NAMES, PROFILES
@@ -105,6 +105,13 @@ class SettingsMixin:
             return None
         self.toc_window = toc_config.show(self)
         return self.toc_window
+
+    def design_template(self):
+        """«Diseñar plantilla…»: cabecera de capítulo, capitular, recuadros, notas y letras con vista previa."""
+        if not self.book:
+            return None
+        self.template_window = template_designer.show(self)
+        return self.template_window
 
     def app_values(self):
         """Lo de «La aplicación» en Opciones, copiado: se edita sin tocar nada hasta Aceptar."""

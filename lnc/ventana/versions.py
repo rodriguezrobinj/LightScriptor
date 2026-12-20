@@ -68,6 +68,7 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "endnotes": "Notas al final del libro", "note_style": "Llamada de nota", "title_style": "Estilo de los títulos",
                 "heading_font": "Letra de los títulos",
                 "heading_font_file": "Archivo de fuente de títulos", "box_style": "Estilo de recuadros", "logo": "Logo",
+                "template": "Plantilla de diseño",
                 "title_image": "Ilustración de la página de título"}
 
 
@@ -154,7 +155,7 @@ def _data_changes(old, new):
         a, b = old.get(key), new.get(key)
         if a == b or (not a and not b):  # sin valor y vacío son lo mismo para quien lo lee
             continue
-        if key in ("description", "separator_icon"):  # un texto largo o un SVG: no se lee entero
+        if key in ("description", "separator_icon", "template"):  # texto largo, SVG o plantilla: no se leen enteros
             lines.append([(f"{label}: {'quitado' if not b else 'puesto' if not a else 'cambiado'}"
                            if key == "separator_icon" else f"{label}: cambiada", None)])
         else:

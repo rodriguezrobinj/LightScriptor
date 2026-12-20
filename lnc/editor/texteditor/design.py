@@ -69,9 +69,14 @@ class DesignMixin:
         self.design_heading_font_box.activated.connect(
             lambda _: self.set_design_heading_font(self.design_heading_font_box.currentText()))
 
+        self.design_template_btn = tool(
+            "Plantilla…", "Diseñar plantilla: cabecera de capítulo (número, adorno, banda, capitular), recuadros, "
+            "notas y letras, sin CSS y con vista previa. Se guarda con nombre para otros libros",
+            lambda: self.app.design_template(), glyph="style", level=1)
+
         group("Títulos",
               [_label("Estilo:"), self.design_title_style_box],
-              [_label("Letra:"), self.design_heading_font_box])
+              [_label("Letra:"), self.design_heading_font_box, self.design_template_btn])
 
         # Grupo «Separadores»: única sección de separadores en la cinta (estilo del libro + color + insertar e iconos)
         self.design_separator_box = compact_combo(10)

@@ -189,6 +189,7 @@ class App(
         self.spare_editor = None               # ventana de edición oculta, lista para otro capítulo
         self.result_window = None              # diálogo del último EPUB generado
         self.toc_window = None                 # diálogo «Configurar índice…»
+        self.template_window = None            # diálogo «Diseñar plantilla…»
         self.matches = []                      # resultados de la búsqueda: (bloque, página, texto)
         self.dark = False                      # tema oscuro activo
         self.proc = None
@@ -197,6 +198,7 @@ class App(
         self.closed = False                    # ventana cerrada: lo diferido (miniaturas, repintar) ya no se hace
         self._description = ""                 # sinopsis (propiedad description)
         self.replacements = []                 # [[buscar, reemplazo]]; se editan en su propio cuadro
+        self.template = {}                     # plantilla de «Diseñar plantilla…» (convert.template_css)
         self.words = []                        # diccionario de la serie: palabras que la ortografía da por buenas
         self.glossary = []                     # glosario de la serie: los nombres como deben ir
         self.tr_glossary = []                  # glosario de traducción de la serie: [[original, traducción]]
@@ -309,6 +311,7 @@ class App(
             ("Reemplazos…", self.edit_replacements), ("Glosario…", self.edit_glossary),
             ("Página de personajes…", self.character_page), ("Ilustraciones…", self.images_dialog),
             ("Configurar índice…", self.configure_toc),
+            ("Diseñar plantilla…", self.design_template),
             ("Traducir…", self.translate_book),
             ("Versiones…", self.versions))]
         export_menu = tools.addMenu("Exportar como")

@@ -138,6 +138,7 @@ def _write_options(state, breaks=()):
             "title_style": ts if (ts := str(state.get("title_style", "Según el estilo"))) in convert.TITLE_STYLES else "Según el estilo",
             "box_style": box if (box := str(state.get("box_style", "Sencillo"))) in convert.BOX_STYLES else "Sencillo",
             "heading_font": _heading_font(state), "logo": _image_file(state.get("logo")),
+            "template": convert.clean_template(state.get("template")),
             "title_image": str(state.get("title_image") or ""),
             "alts": {str(k): str(v) for k, v in state["alts"].items()} if isinstance(state.get("alts"), dict) else {}}
 
