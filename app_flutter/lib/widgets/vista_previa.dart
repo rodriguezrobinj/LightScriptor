@@ -28,10 +28,16 @@ class PagePreview extends StatelessWidget {
           Expanded(
             child: png == null
                 ? const Center(child: Text('Sin página que mostrar'))
-                : SingleChildScrollView(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Padding(padding: const EdgeInsets.all(16), child: Image.memory(png, gaplessPlayback: true)),
+                // al 100 % la página ocupa el ancho del panel; el zoom la agranda desde ahí
+                : LayoutBuilder(
+                    builder: (context, space) => SingleChildScrollView(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Image.memory(png, gaplessPlayback: true, width: (space.maxWidth - 32) * book.zoom),
+                        ),
+                      ),
                     ),
                   ),
           ),
