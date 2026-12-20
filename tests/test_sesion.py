@@ -185,10 +185,30 @@ def test_build_state_has_the_window_keys_in_order():
 
 
 def _session(pdf, settings=None):
-    from lnc.motor import convert
+    """Analiza como la ventana (umbral de la revisión, _fit_review): Session escribe en disco al abrir."""
+    from lnc.sesion.conversion import _analyze
     from lnc.sesion.session import Session
 
-    return Session(pdf, convert.analyze(pdf), settings or {})
+    return Session(pdf, _analyze(pdf)[0], settings or {})
+
+
+def test_session_reopens_review_saved_with_another_threshold():
+    """Una revisión guardada con otro umbral de párrafos vuelve a abrirse sin apartarla a .bak ni perder filas."""
+    from lnc.motor import convert
+    from lnc.sesion.review import _review_path
+    from lnc.sesion.session import Session
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    book = convert.analyze(pdf, threshold=6)
+    assert len(book.blocks) != len(convert.analyze(pdf).blocks)  # con el umbral de siempre el libro es otro
+    first = Session(pdf, book, {})
+    head = next(r["item"] for r in first.row_list() if first.book.blocks[int(r["item"])].kind == "heading")
+    first.rename(head, "Prólogo")
+    first.save()
+    again = _session(pdf)
+    assert again.restored.state and not again.restored.backup and not list(pdf.parent.glob("*.bak*"))
+    assert _review_path(pdf).is_file() and again.rows[head][1] == "Prólogo"
 
 
 def test_session_opens_changes_saves_and_reopens():
