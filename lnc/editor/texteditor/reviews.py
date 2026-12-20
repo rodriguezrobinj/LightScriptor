@@ -54,7 +54,7 @@ def _ask_note(parent, note):
                         "sale en el EPUB). Vacía, quita el comentario:", note)
 
 
-WORK_KEYS = ("minutes", "paragraphs", "reviewed")
+from lnc.sesion.fields import WORK_KEYS  # la revisión los guarda: viven con sus campos
 
 
 def _log_work(work, day, **amounts):
