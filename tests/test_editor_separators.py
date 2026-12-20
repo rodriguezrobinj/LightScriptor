@@ -543,14 +543,24 @@ def test_separator_color_in_epub_svg_line_and_faithful():
     # Sin color (automático): sin reglas extra y el SVG conserva currentColor
     auto_out = TMP / "sep_color_auto.epub"
     convert.write_epub(book, chapters, auto_out, separator="Icono propio", separator_icon=svg, separator_color="")
-    assert "p.brk { color:" not in epub_file(auto_out, "OEBPS/style.css")
+    assert "p.brk, p.brk *" not in epub_file(auto_out, "OEBPS/style.css")
     assert 'fill="currentColor"' in epub_file(auto_out, "OEBPS/sec001.xhtml")
 
     # Con color en símbolo, línea e icono SVG propio
     sym_out = TMP / "sep_color_sym.epub"
     convert.write_epub(book, chapters, sym_out, separator="❖", separator_color="#8B2635")
     css = epub_file(sym_out, "OEBPS/style.css")
-    assert "p.brk { color: #8b2635; }" in css and "hr.brk { border-top-color: #8b2635; }" in css, css
+    assert "p.brk, p.brk * { color: #8b2635 !important; }" in css and "hr.brk { border-top-color: #8b2635; }" in css, css
+
+    # «※» del PDF con su propio color (Kuro no Senki 2: <span style="color: #2e74b5">): el elegido gana igual
+    tinted = convert.Book("Novela", "Autor", b"", [
+        B("heading", 1, "Capítulo 1"), B("p", 1, "Antes."),
+        B("break", 1, '<span style="color: #2e74b5"><b>※</b></span>'), B("p", 1, "Después."),
+    ], [0])
+    tinted_out = TMP / "sep_color_tinted.epub"
+    convert.write_epub(tinted, chapters, tinted_out, separator="Imagen del original", separator_color="#c00000")
+    assert "p.brk, p.brk * { color: #c00000 !important; }" in epub_file(tinted_out, "OEBPS/style.css")
+    assert "#2e74b5" in epub_file(tinted_out, "OEBPS/sec001.xhtml")  # el texto no se toca: lo tiñe el CSS
 
     line_out = TMP / "sep_color_line.epub"
     convert.write_epub(book, chapters, line_out, separator="Línea", separator_color="#1a3e8c")

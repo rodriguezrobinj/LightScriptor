@@ -227,7 +227,7 @@ class WebMixin:
             css += websheet.GAME_BOX_CSS
         if sep_color := convert.separator_color_value(self.app.separator_color_var.get()):
             css += (convert.separator_color_css(sep_color)
-                    + f"#lnc-sheet p.brk, #lnc-sheet p.brk *, #lnc-sheet p.lnc-break, #lnc-sheet p.lnc-break * {{ color: {sep_color}; }}\n"
+                    + f"#lnc-sheet p.brk, #lnc-sheet p.brk *, #lnc-sheet p.lnc-break, #lnc-sheet p.lnc-break * {{ color: {sep_color} !important; }}\n"
                     + f"#lnc-sheet hr.brk, #lnc-sheet hr.separador {{ border-top-color: {sep_color}; border-color: {sep_color}; }}\n")
         text = websheet.page(lines, objects, head, body, path, css)
         self.note_scripts(files.get(path))  # el archivo original del capítulo: su head ya va sin <script>

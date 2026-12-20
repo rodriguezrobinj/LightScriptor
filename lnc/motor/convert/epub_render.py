@@ -538,7 +538,8 @@ def separator_color_css(color):
     value = separator_color_value(color)
     if not value:
         return ""
-    return f"p.brk {{ color: {value}; }}\nhr.brk {{ border-top-color: {value}; }}\n"
+    # !important y los hijos: el «※» del PDF trae su <span style="color: …"> (Kuro no Senki 2), que ganaba al elegido
+    return f"p.brk, p.brk * {{ color: {value} !important; }}\nhr.brk {{ border-top-color: {value}; }}\n"
 
 
 def _separator(block, index, style, choice, images, icon="", color=""):
