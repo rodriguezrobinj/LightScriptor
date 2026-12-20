@@ -26,7 +26,7 @@ def test_moved_modules_keep_their_old_names():
     from lnc.sesion import conversion, review, rows, work
     from lnc.ventana import app
 
-    assert old_rows is rows and old_conversion is conversion
+    assert old_rows is rows and old_conversion is conversion and conversion.analyze is conversion._analyze
     assert app._review_path is review._review_path and app._replay is review._replay
     assert app._worker is work._worker and app._disk_error.__module__ == "lnc.sesion.paths"
     assert app.chapters._new_row_kinds is rows._new_row_kinds
@@ -115,17 +115,21 @@ def test_list_rows_match_the_window_list():
 
 def test_saved_rows_drop_what_no_longer_fits():
     from lnc.motor import convert
-    from lnc.sesion.rows import CUT, IMG, ON, list_rows, saved_rows, wide_items
+    from lnc.sesion.rows import CUT, IMG, OFF, ON, SEP_SUB, list_rows, saved_rows, wide_items
     from tests.helpers import make_novel
 
     book = convert.analyze(make_novel())
     rows = list_rows(book, {})
     head = next(r["item"] for r in rows if book.blocks[int(r["item"])].kind == "heading")
     image = next(r["item"] for r in rows if book.blocks[int(r["item"])].kind == "image")
-    saved = {head: [CUT, "Otro", "✓"], image: [ON, "x"], "9999": [ON, "x"], "abc": "roto",
-             str(int(head) + 1): [ON], image + "x": [IMG, "y"]}
+    brk = next(r["item"] for r in rows if book.blocks[int(r["item"])].kind == "break")
+    saved = {head: [CUT, "Otro", "✓"], image: [ON, "x"], brk: [OFF, "Segunda escena", 42], "9999": [ON, "x"],
+             "abc": "roto", str(int(head) + 1): [ON], image + "x": [IMG, "y"]}
     kept = saved_rows(book, saved, wide_items(book))
-    assert kept == {head: [CUT, "Otro", "✓"]}, kept
+    assert kept == {head: [CUT, "Otro", "✓"], brk: [SEP_SUB, "Segunda escena", ""]}, kept
+    # Filas con tipos inválidos de un .json editado a mano: no fallan ni entran
+    broken = {head: [CUT, 123], image: [["no-hashable"], "x"], brk: [SEP_SUB, None]}
+    assert saved_rows(book, broken, wide_items(book)) == {}
 
 
 def test_restore_finds_matching_review_and_series_data():
@@ -186,10 +190,10 @@ def test_build_state_has_the_window_keys_in_order():
 
 def _session(pdf, settings=None):
     """Analiza como la ventana (umbral de la revisión, _fit_review): Session escribe en disco al abrir."""
-    from lnc.sesion.conversion import _analyze
+    from lnc.sesion.conversion import analyze
     from lnc.sesion.session import Session
 
-    return Session(pdf, _analyze(pdf)[0], settings or {})
+    return Session(pdf, analyze(pdf)[0], settings or {})
 
 
 def test_session_reopens_review_saved_with_another_threshold():
@@ -477,3 +481,65 @@ def test_session_and_window_agree_after_reopening():
         results.append(state)
     assert results[1] == results[0], {k: (results[1].get(k), v) for k, v in results[0].items()
                                       if results[1].get(k) != v}
+
+
+def test_session_recomputes_wide_items_after_replay():
+    """Si replay_saved desplaza los bloques, una ilustración doble sigue siendo doble en su nuevo índice."""
+    import json
+    import pymupdf
+
+    from lnc.motor import convert
+    from lnc.sesion.review import _fingerprint, _review_path
+    from lnc.sesion.rows import ROTATED, SPLIT
+    from lnc.sesion.session import Session
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 100), False)
+    pix.clear_with(120)
+    wide_png = pix.tobytes("png")
+    make_book = lambda: convert.Book("Libro", "Autor", b"", [
+        convert.Block("heading", 1, "Capítulo 1"),
+        convert.Block("p", 1, "Párrafo uno."),
+        convert.Block("image", 2, "", image=wide_png, keep=True),
+    ], [0])
+    # Editar el primer párrafo añade un bloque nuevo: la lámina doble pasa del índice 2 al 3
+    state = {"pdf": _fingerprint(pdf), "blocks": 3, "edits": [[1, 2, "Párrafo uno.\n\nPárrafo añadido."]],
+             "rows": {"3": [SPLIT, "Ilustración doble · página 2", ""]}}
+    _review_path(pdf).write_text(json.dumps(state), encoding="utf-8")
+    session = Session(pdf, make_book(), {})
+    assert "3" in session.wide and session.rows["3"][0] == SPLIT
+    assert session.set_kind("3", ROTATED) == ["3"] and session.rows["3"][0] == ROTATED
+
+
+def test_session_rename_rejects_images_and_plain_breaks():
+    """Igual que la ventana: no se renombran ilustraciones ni separadores simples, sí «Sep. + Subtítulo»."""
+    from lnc.sesion.rows import SEP, SEP_SUB
+    from tests.helpers import make_novel
+
+    session = _session(_fresh(make_novel()))
+    image = next(r["item"] for r in session.row_list() if session.book.blocks[int(r["item"])].kind == "image")
+    brk = next(r["item"] for r in session.row_list() if session.book.blocks[int(r["item"])].kind == "break")
+    img_title, brk_title = session.rows[image][1], session.rows[brk][1]
+    assert session.rename(image, "Lámina") == [] and session.rows[image][1] == img_title
+    assert session.rename(brk, "Escena") == [] and session.rows[brk][1] == brk_title
+    assert session.undo() == []
+    assert session.set_kind(brk, SEP_SUB) == [brk]
+    assert session.rename(brk, "Segunda escena") == [brk] and session.rows[brk][1] == "Segunda escena"
+    assert session.set_kind(brk, SEP) == [brk] and session.rows[brk][1] == brk_title
+
+
+def test_session_survives_malformed_settings_and_pops_notes():
+    """Un ajustes.json dañado en defaults no impide abrir y pop_notes vacía los avisos ya entregados."""
+    from lnc.sesion.conversion import analyze
+    from lnc.sesion.session import Session
+    from tests.helpers import make_novel
+
+    pdf = _fresh(make_novel())
+    for bad in ("roto", {"defaults": "roto"}, {"defaults": None}):
+        session = Session(pdf, analyze(pdf)[0], bad)
+        assert session.fields["style"] == "Clásico"
+    session.set_fields({"font": "Fuente Inexistente"})
+    first = session.pop_notes()
+    assert len(first) == 1 and "Fuente Inexistente" in first[0]
+    assert session.pop_notes() == [] and session.notes == []

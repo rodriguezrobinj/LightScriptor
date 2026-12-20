@@ -11,7 +11,7 @@ from lnc.qt.qtk import messagebox
 from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 from lnc.ventana import versions
-from lnc.sesion.fields import clean_fields
+from lnc.sesion.fields import FIELD_DEFAULTS, clean_fields
 from lnc.sesion.review import (_fingerprint, _fit_review, _grammar_path, _inherited, _match_review,
                                _migrate_dropped, _migrate_review, _read_review, _remember_series, _replay,
                                _review_for, _review_path, _same_pdf, _series_path, _series_store, _set_aside,
@@ -20,7 +20,7 @@ from lnc.sesion.review import SERIES_DATA, book_data as _review_book_data, build
 from lnc.sesion.rows import ON, saved_rows
 from pathlib import Path
 from .chapters import _new_row_kinds
-from .constants import BLOCK_TOOLS, FONT_CHOICES, INHERITED, KIND_TAG, MORE_FIELDS
+from .constants import BLOCK_TOOLS, FONT_CHOICES, KIND_TAG
 from .paths import _stored_image
 
 
@@ -109,30 +109,7 @@ class ReviewMixin:
 
     def fields(self):
         """Campos de la ventana que se guardan en la revisión."""
-        return {"title": self.title_var, "author": self.author_var, "series": self.series_var,
-                "volume": self.volume_var, "publisher": self.publisher_var, "translator": self.translator_var,
-                "illustrator": self.illustrator_var, "proofreader": self.proofreader_var, "editor": self.editor_var,
-                "original_title": self.original_title_var, "subjects": self.subjects_var, "date": self.date_var,
-                "lang": self.lang_var, "style": self.style_var, "separator": self.separator_var,
-                "separator_icon": self.separator_icon_var, "separator_color": self.separator_color_var,
-                "typography": self.typography_var, "shrink": self.shrink_var, "shrink_size": self.shrink_size_var,
-                "credits": self.credits_var, "gray": self.gray_var, "trim": self.trim_var, "font": self.font_var,
-                "font_file": self.font_file_var, "epub2": self.epub2_var, "reading": self.reading_var, "profile": self.profile_var,
-                "horizontal": self.horizontal_var,
-                "contents": self.contents_var, "toc_style": self.toc_style_var, "toc_subtitles": self.toc_subtitles_var,
-                "toc_title": self.toc_title_var, "toc_nav_subtitles": self.toc_nav_subtitles_var,
-                "toc_heading_align": self.toc_heading_align_var, "toc_sub_layout": self.toc_sub_layout_var,
-                "toc_sub_style": self.toc_sub_style_var, "toc_reading_format": self.toc_reading_format_var,
-                "toc_reading_total": self.toc_reading_total_var, "toc_inc_synopsis": self.toc_inc_synopsis_var,
-                "toc_inc_credits": self.toc_inc_credits_var, "toc_inc_front_imgs": self.toc_inc_front_imgs_var,
-                "toc_inc_notes": self.toc_inc_notes_var,
-                "full_page": self.full_page_var,
-                "autocase": self.autocase_var, "kepub": self.kepub_var,
-                "hyphenate": self.hyphenate_var, "indent_all": self.indent_all_var, "whole_words": self.whole_words_var, "pdf_size": self.pdf_size_var,
-                **{name: getattr(self, f"{name}_var") for name, _ in MORE_FIELDS},
-                "title_image": self.title_image_var, "synopsis": self.synopsis_var, "endnotes": self.endnotes_var,
-                "note_style": self.note_style_var, "title_style": self.title_style_var, "heading_font": self.heading_font_var,
-                "heading_font_file": self.heading_font_file_var, "box_style": self.box_style_var, "logo": self.logo_var}
+        return {name: getattr(self, f"{name}_var") for name in FIELD_DEFAULTS}
 
     def rows(self):
         return {item: [self.tree.set(item, "inc"), self.tree.set(item, "title"), self.tree.set(item, "ok")]

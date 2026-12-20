@@ -136,7 +136,17 @@ from .conversion import (
     _write_options,
     _write_pdf,
 )
-from .core import App, Window, _check_chromium, _log_start, _skeleton_page, _skeleton_rows, _skeleton_strip, main
+from .core import (
+    App,
+    Window,
+    _check_chromium,
+    _dropped_pdf,
+    _log_start,
+    _skeleton_page,
+    _skeleton_rows,
+    _skeleton_strip,
+    main,
+)
 from .delivery import (
     KINDLE_MAIL,
     SEND_MINUTES,
@@ -187,7 +197,6 @@ from .metadata import (
 from .paths import (
     MAX_PATH,
     _disk_error,
-    _dropped_pdf,
     _epub_name,
     _font_file,
     _has_epub,
