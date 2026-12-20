@@ -154,6 +154,8 @@ class App(
         self.partial = None                    # archivos a medio escribir del trabajo en curso (ver run)
         self.args_file = ""                    # datos del trabajo en curso, para el proceso (ver run)
         self.reports = {}                      # informes de calidad ya calculados (ver quality_report)
+        self.quality_due = False               # el botón de calidad se pondrá al día enseguida (update_quality, show_book)
+        self.quality_busy = False              # un hilo calcula el informe del botón (refresh_quality)
         self.editor_save = None                # guarda y cierra el cuadro de edición abierto
         self.view = None                       # última posición del scroll de la lista
         self.pdf_doc = None                    # PDF abierto para la vista previa

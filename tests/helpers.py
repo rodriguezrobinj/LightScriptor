@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import zipfile
 import pymupdf
 from lnc.motor import convert
@@ -199,6 +200,7 @@ def visible_window(settings=None):
     search.PREVIEW = False  # sin la vista previa modal de «Reemplazar todo» (su prueba la pone)
     app.files._start_thumbs = lambda jobs: None  # ni el de las miniaturas de recientes (su prueba llama a _render_thumbs)
     app.workers.STANDBY = False  # ni el de trabajo preparado (su prueba lo enciende)
+    sys.modules["lnc.ventana.app.quality"].QUALITY_THREAD = False  # el botón de calidad, al momento (su prueba lo enciende)
     window = app.App(app.Window())
     window.theme_var.set("Claro")
     window.apply_theme()

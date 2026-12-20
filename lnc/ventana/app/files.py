@@ -5,10 +5,12 @@ import hashlib
 import html
 import multiprocessing
 import re
+import threading
 from PySide6.QtCore import QLockFile, QSize, Qt
 from PySide6.QtGui import QFont, QImage, QPixmap
 from PySide6.QtWidgets import QLabel, QListWidgetItem, QMenu, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 from datetime import datetime
+from lnc.editor.texteditor.navigator import warm_pictures
 from lnc.motor import convert
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import StatusLabel, filedialog, messagebox, row as _row
@@ -189,11 +191,6 @@ class FilesMixin:
         self.glossary, self.tr_glossary, self.snippets, self.comments, self.alts = [], [], [], [], {}
         self.tr_notes, self.editor_at, self.work, self.marks = "", None, {}, []
         self.editor_history = {}
-        # el del proceso es core+language: solo vale con estilo apagado, lengua encendida, en español y sin extras
-        if (report is not None and not self.echoes_var.get() and self.quality_language_var.get()
-                and self.spanish() and not self.settings.get("spell_personal")
-                and not any("lnc:cap:" in b.html for b in book.blocks)):
-            self.reports[self.report_key()] = report
         if memos:
             convert.seed_report_memos(memos)
         if self.pdf_doc:
@@ -226,7 +223,19 @@ class FilesMixin:
         if self.pdf_doc is None and self.tabs.currentIndex() in (0, 2):
             self.tabs.setCurrentIndex(1)  # la vista previa del Word falló: abrir directamente en la del EPUB
         self.edits, self.analyzed = [], len(book.blocks)
-        self.fill_tree({})
+        self.quality_due = True  # el botón de calidad, con la lista llena y el informe del proceso ya guardado
+        try:
+            self.fill_tree({})
+        finally:
+            self.quality_due = False
+        # el del proceso es core+language con los capítulos detectados: solo vale con estilo apagado, lengua
+        # encendida, en español y sin extras. Con la lista ya llena: antes, la clave nunca coincidía
+        key = self.report_key()
+        if (report is not None and not self.echoes_var.get() and self.quality_language_var.get()
+                and self.spanish() and not self._known_words() and key[2] == tuple(book.candidates)
+                and not any("lnc:cap:" in b.html for b in book.blocks)):
+            self.reports.setdefault(key, report)
+        self.update_quality()
         cut = convert.link_sections(book)  # publicidad del grupo: se propone quitarla
         for k in cut:
             self.set_kind(str(k), CUT)
@@ -242,6 +251,9 @@ class FilesMixin:
         self.blank(self.pdf_view, self.idle_text)
         self.blank(self.epub_view, self.idle_text)
         self.start_thumbs()
+        threading.Thread(target=warm_pictures, daemon=True, name="láminas", args=(
+            self.__dict__.setdefault("picture_memo", {}),
+            [b.image for b in book.blocks if b.kind == "image" and b.image])).start()
         self.gen_btn.setEnabled(True)
         self.pdf_btn.setEnabled(True)
         self.progress.setValue(0)
