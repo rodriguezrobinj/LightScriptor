@@ -383,3 +383,77 @@ def test_session_refuses_to_overwrite_its_source():
     else:
         raise AssertionError("escribió sobre el original")
     assert session.pdf.read_bytes() == before
+
+
+def test_session_and_window_write_the_same_review():
+    """Las mismas acciones en la ventana y en Session dan la misma revisión: Flutter y la app clásica pueden
+    turnarse con el mismo libro. score es del informe de calidad, que Session aún no calcula."""
+    import json
+
+    from lnc.motor import convert
+    from lnc.sesion.review import _review_path
+    from lnc.sesion.rows import OFF
+    from tests.helpers import make_novel, visible_window
+
+    pdf = _fresh(make_novel())
+    root, window = visible_window()
+    window.pdf = pdf
+    window.show_book(convert.analyze(pdf))
+    heads = [i for i in window.tree.get_children() if window.is_title(i)]
+    window.set_kind(heads[0], OFF)
+    window.remember([window.row_state(heads[1])])
+    window.tree.set(heads[1], "title", "Renombrado")
+    window.title_var.set("Mi libro")
+    assert window.save_review()
+    from_window = json.loads(_review_path(pdf).read_text(encoding="utf-8"))
+    window.close()
+    _fresh(pdf)
+    session = _session(pdf)
+    session.set_kind(heads[0], OFF)
+    session.rename(heads[1], "Renombrado")
+    session.set_fields({"title": "Mi libro"})
+    session.save()
+    from_session = json.loads(_review_path(pdf).read_text(encoding="utf-8"))
+    for state in (from_window, from_session):
+        state.pop("score", None)
+    assert list(from_session) == list(from_window)
+    assert from_session == from_window, {k: (from_session.get(k), v) for k, v in from_window.items()
+                                         if from_session.get(k) != v}
+
+
+def test_session_and_window_agree_after_reopening():
+    import json
+
+    from lnc.motor import convert
+    from lnc.sesion.review import _review_path
+    from lnc.sesion.rows import CUT, OFF
+    from tests.helpers import make_novel, visible_window
+
+    pdf = _fresh(make_novel())
+    root, window = visible_window()
+    window.pdf = pdf
+    window.show_book(convert.analyze(pdf))
+    heads = [i for i in window.tree.get_children() if window.is_title(i)]
+    window.set_kind(heads[-1], OFF)
+    assert window.save_review()
+    base = _review_path(pdf).read_bytes()
+    window.close()
+    results = []
+    for run in ("window", "session"):
+        _review_path(pdf).write_bytes(base)
+        if run == "window":
+            root, window = visible_window()
+            window.pdf = pdf
+            window.show_book(convert.analyze(pdf))
+            window.set_kind(heads[0], CUT)
+            assert window.save_review()
+            window.close()
+        else:
+            session = _session(pdf)
+            session.set_kind(heads[0], CUT)
+            session.save()
+        state = json.loads(_review_path(pdf).read_text(encoding="utf-8"))
+        state.pop("score", None)
+        results.append(state)
+    assert results[1] == results[0], {k: (results[1].get(k), v) for k, v in results[0].items()
+                                      if results[1].get(k) != v}
