@@ -97,6 +97,19 @@ def _out(source):
     return source.with_name(source.stem + " (LNC)") if source.suffix.lower() == ".epub" else source.with_suffix("")
 
 
+OUT_NAMES = ["Como el PDF", "Título del libro", "Serie - Volumen N"]  # Opciones → Salida → Nombre del EPUB
+RECENT = 8  # libros recientes que se recuerdan
+
+
+def out_name(pdf, fields, how):
+    """Nombre que propone «Generar EPUB» (Opciones → Salida): el del libro, el título o «Serie - Volumen N»."""
+    title, series, volume = (str(fields.get(k, "")).strip() for k in ("title", "series", "volume"))
+    name = (title if how == OUT_NAMES[1] else f"{series} - Volumen {volume}" if how == OUT_NAMES[2] and series
+            and volume else "")
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip(" .")  # lo que Windows no deja en un nombre
+    return name or _out(pdf).name
+
+
 def _has_epub(source):
     """El original ya tiene su EPUB de salida (normal o KEPUB)."""
     return any(Path(_epub_name(_out(source), kepub)).exists() for kepub in (False, True))
