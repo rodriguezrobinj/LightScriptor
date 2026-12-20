@@ -770,3 +770,62 @@ def test_ranobedb_parse_and_translate_synopsis():
     assert out == ("[es] Line one.\n\n[es] Line two.", online_metadata.GOOGLE), out
     assert fallback == ("[es] Hola.", online_metadata.GOOGLE), fallback
 
+
+
+def test_start_screen_library_groups_series_and_acts_on_it():
+    """Pantalla de inicio: los recientes de una serie van juntos bajo su tarjeta, con los tomos de su carpeta que
+    tienen revisión, en orden de tomo; cada uno con ✓ revisados/capítulos, nota y si su diseño es otro. «Igualar
+    diseño» copia el de un tomo a los demás (con .bak) y «Regenerar desfasados» convierte solo los EPUB viejos."""
+    from unittest.mock import patch
+    from lnc.ventana import app
+    from lnc.ventana.app import files, library
+    from lnc.ventana.rows import ON
+    from tests.test_window_options import card_text
+
+    folder = TMP / "biblioteca"
+    folder.mkdir(exist_ok=True)
+    vols = [folder / f"Mi Serie Vol {n}.pdf" for n in (1, 2, 3)]
+    loose = folder.parent / "suelto-biblioteca.pdf"
+    for pdf in [*vols, loose]:
+        pdf.write_bytes(make_novel().read_bytes())
+    now = time_ns() / 1e9
+    for n, (pdf, style) in enumerate(zip(vols, ("Clásico", "Moderno", "Clásico"))):
+        review = app._review_path(pdf)
+        review.write_text(json.dumps({
+            "pdf": app.review._fingerprint(pdf), "blocks": 0, "series": "Mi Serie", "volume": str(n + 1),
+            "rows": {"0": [ON, "Uno", "✓"], "1": [ON, "Dos", ""]}, "style": style, "score": 80 + n}), encoding="utf-8")
+        os.utime(review, (now - 100 + n, now - 100 + n))  # el tomo 3, el último revisado: su diseño manda
+    old_epub = app.metadata._volume_epub(vols[0])
+    old_epub.write_bytes(b"epub viejo")
+    os.utime(old_epub, (now - 1000, now - 1000))
+
+    root, window = visible_window()
+    try:
+        window.settings["recent"] = [str(vols[1]), str(loose), str(vols[0])]
+        window.fill_recent()
+        texts = [card_text(window, n) for n in range(window.recent_list.count())]
+        paths = [window.recent_list.item(n).data(app.Qt.ItemDataRole.UserRole)
+                 for n in range(window.recent_list.count())]
+        assert paths == [None, *map(str, vols), str(loose)], paths
+        assert "Mi Serie" in texts[0] and "3 tomos" in texts[0] and "3/6" in texts[0], texts[0]
+        assert "1 EPUB desfasado" in texts[0] and "1 tomo con otro diseño" in texts[0], texts[0]
+        assert "✓ 1/2" in texts[1] and "nota 80" in texts[1] and "anterior a la revisión" in texts[1], texts[1]
+        assert "Otro diseño que la serie: estilo" in texts[2] and "Otro diseño" not in texts[3], texts[2:4]
+        assert window.recent_list.item(0).flags() == app.Qt.ItemFlag.ItemIsEnabled  # la serie no se elige
+
+        ran = []
+        with patch.object(window, "run", lambda work, args, done, **kw: ran.append((work, args[0]))):
+            window.regenerate_stale("Mi Serie", [vols[0]])
+        assert ran == [(app.conversion._batch, [str(vols[0])])], ran
+
+        shelf, _ = library.shelves(window.settings["recent"], window.library_memo)
+        with patch.object(files.messagebox, "askyesno", return_value=True), \
+                patch.object(files.messagebox, "showinfo") as told:
+            window.align_series("Mi Serie", vols[2], shelf[0][1])
+        styles = [json.loads(app._review_path(p).read_text(encoding="utf-8"))["style"] for p in vols]
+        assert styles == ["Clásico"] * 3, styles
+        assert app._review_path(vols[1]).with_name(app._review_path(vols[1]).name + ".bak").is_file()
+        assert "1 tomo con el diseño" in told.call_args[0][1], told.call_args
+        assert "otro diseño" not in card_text(window, 0)
+    finally:
+        window.close()

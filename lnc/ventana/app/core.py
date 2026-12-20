@@ -182,6 +182,8 @@ class App(
         self.epub_anchor = None                # (bloque, página, fila) al que volvió el último cambio de lector
         self.settings = {}                     # preferencias guardadas (SETTINGS)
         self.last_problems = None              # avisos del último EPUB generado (para el panel de serie)
+        self.book_score = None                 # nota del informe de calidad, para la tarjeta de la biblioteca
+        self.library_memo = {}                 # lo leído de cada revisión para la biblioteca (library.volume)
         self.drag_source = None                # fila que se arrastra para moverla
         self.text_editor = None                # editor de texto abierto (TextEditor), si lo hay
         self.spare_editor = None               # ventana de edición oculta, lista para otro capítulo
