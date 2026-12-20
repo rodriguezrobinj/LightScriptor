@@ -118,16 +118,6 @@ def _sources(folder):
     return [path for path in found if path.is_file()]
 
 
-def _dropped_pdf(mime):
-    """El primer libro compatible (.pdf, .epub, .docx/.doc, .md, .html) de lo que se suelta sobre la ventana."""
-    exts = (".pdf", ".epub", ".docx", ".doc", ".md", ".markdown", ".html", ".htm")
-    for url in mime.urls() if mime.hasUrls() else []:
-        path = url.toLocalFile()
-        if path.lower().endswith(exts) and Path(path).is_file():
-            return path
-    return None
-
-
 def _in_cloud(path):
     """El archivo es un marcador de OneDrive (u otro proveedor) cuyos datos aún no están en el equipo."""
     try:

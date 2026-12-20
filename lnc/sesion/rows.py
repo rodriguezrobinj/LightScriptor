@@ -148,6 +148,11 @@ def saved_rows(book, saved, wide):
         if not isinstance(row, list) or len(row) < 2 or item not in items:
             continue
         kind, title, *done = row
+        if not isinstance(kind, str) or not isinstance(title, str):
+            continue
+        if book.blocks[int(item)].kind == "break" and kind == OFF:  # revisiones anteriores usaban «Subtítulo»
+            kind = SEP_SUB
         if kind in row_cycle(book, item, wide):
-            out[item] = [kind, title, done[0] if done else ""]
+            mark = done[0] if done and isinstance(done[0], str) else ""
+            out[item] = [kind, title, mark]
     return out

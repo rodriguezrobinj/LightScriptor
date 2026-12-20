@@ -63,13 +63,23 @@ from .grammar_tools import GrammarMixin
 from .help import DONATE, HelpMixin, SHORTCUTS
 from .images import ImageMixin
 from .metadata import MetadataMixin, _combo, _fold_icon
-from .paths import _dropped_pdf, _sweep_temp
+from .paths import _sweep_temp
 from .preview import PreviewMixin
 from .quality import QualityMixin
 from .review import ReviewMixin
 from .search import SearchMixin, _FindHits
 from .settings import SettingsMixin
 from .workers import WorkerMixin
+
+
+def _dropped_pdf(mime):
+    """El primer libro compatible (.pdf, .epub, .docx/.doc, .md, .html) de lo que se suelta sobre la ventana."""
+    exts = (".pdf", ".epub", ".docx", ".doc", ".md", ".markdown", ".html", ".htm")
+    for url in mime.urls() if mime.hasUrls() else []:
+        path = url.toLocalFile()
+        if path.lower().endswith(exts) and Path(path).is_file():
+            return path
+    return None
 
 
 class Window(QMainWindow):

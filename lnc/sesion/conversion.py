@@ -107,6 +107,9 @@ def _analyze(pdf, style=False, progress=None):
     return book, convert.duplicate_images(book), report, convert.report_memos(), shown
 
 
+analyze = _analyze  # nombre público para el puente (el proceso de trabajo registra _analyze)
+
+
 def _write_options(state, breaks=()):
     """Opciones de write_epub a partir de una revisión, de los campos de la ventana o de lo heredado."""
     lang, style = str(state.get("lang", "es")).strip(), state.get("style")

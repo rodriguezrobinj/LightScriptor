@@ -12,11 +12,11 @@ from .conversion import _all_caps, _cover_image, _write_checked, _write_options
 from .fields import BOOK_FIELDS, EPUB_DEFAULTS, FIELD_DEFAULTS, SERIES_VOCAB, book_options, clean_fields, field_value
 from .review import (DATA_KEYS, SERIES_DATA, _fingerprint, _remember_series, _review_path, book_data, build_state,
                      replay_saved, restore, series_data)
-from .rows import SEP, _new_row_kinds, break_label, list_rows, plan, row_cycle, saved_rows, wide_items
+from .rows import OFF, SEP, SEP_SUB, _new_row_kinds, break_label, list_rows, plan, row_cycle, saved_rows, wide_items
 
 
 class Session:
-    """pdf: el libro; book: el primer valor de conversion._analyze(pdf), como lo abre la ventana (el puente lo hace
+    """pdf: el libro; book: el primer valor de conversion.analyze(pdf), como lo abre la ventana (el puente lo hace
     en el proceso de trabajo): con convert.analyze a secas se ignora el umbral de la revisión guardada y el
     constructor, que escribe en disco, la apartaría a .bak. settings: los ajustes de la app («Libros nuevos» en
     settings["defaults"])."""
@@ -27,7 +27,8 @@ class Session:
         self.fields, self.notes, self.history, self.edits = dict(FIELD_DEFAULTS), [], [], []
         self.data = {key: copy.deepcopy(value) for key, value in DATA_KEYS if key not in ("rows", "edits")}
         self.wide = wide_items(book)
-        self.apply(book_options(FIELD_DEFAULTS, (settings or {}).get("defaults", {})))
+        defaults = settings.get("defaults") if isinstance(settings, dict) else None
+        self.apply(book_options(FIELD_DEFAULTS, defaults if isinstance(defaults, dict) else {}))
         if book.origin:
             self.apply(EPUB_DEFAULTS)
         self.apply({name: getattr(book, name) for name in BOOK_FIELDS if name in FIELD_DEFAULTS})
@@ -50,6 +51,7 @@ class Session:
         if found.state:
             state = found.state
             self.edits = replay_saved(self.pdf, self.book, state, found.moved)
+            self.wide = wide_items(self.book)  # replay_saved mueve bloques o cambia imágenes
             self.rows = self._fresh_rows(_new_row_kinds(self.book, state["rows"]))
             self.rows.update(saved_rows(self.book, state["rows"], self.wide))
             self.apply(state)
@@ -97,12 +99,20 @@ class Session:
         title = title.strip()
         if item not in self.rows or not title or title == self.rows[item][1]:
             return []
+        block = self.book.blocks[int(item)]
+        if block.kind == "image" or (block.kind == "break" and self.rows[item][0] not in (SEP_SUB, OFF)):
+            return []
         self.history.append([(item, *self.rows[item][:2])])
         self.rows[item][1] = title
         return [item]
 
     def set_fields(self, values):
         return self.apply({k: v for k, v in values.items() if k in FIELD_DEFAULTS})
+
+    def pop_notes(self):
+        """Avisos acumulados (fuente perdida, revisión sin guardar) y los vacía para no repetirlos."""
+        notes, self.notes = self.notes, []
+        return notes
 
     def undo(self):
         if not self.history:
