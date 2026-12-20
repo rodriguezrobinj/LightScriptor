@@ -1,0 +1,145 @@
+"""Session: el libro abierto sin interfaz, para el puente de Flutter. Hace con el libro lo mismo que la ventana Qt
+(las mismas funciones de lnc.sesion), así las dos apps guardan la misma revisión."""
+
+import contextlib
+from pathlib import Path
+
+from lnc.motor import convert
+from lnc.util import sidefiles
+
+from .conversion import _all_caps, _cover_image, _write_checked, _write_options
+from .fields import BOOK_FIELDS, EPUB_DEFAULTS, FIELD_DEFAULTS, SERIES_VOCAB, book_options, clean_fields, field_value
+from .review import (DATA_KEYS, SERIES_DATA, _fingerprint, _remember_series, _review_path, book_data, build_state,
+                     replay_saved, restore, series_data)
+from .rows import SEP, _new_row_kinds, break_label, list_rows, plan, row_cycle, saved_rows, wide_items
+
+
+class Session:
+    """pdf: el libro; book: convert.analyze ya hecho (el puente lo hace en el proceso de trabajo); settings: los
+    ajustes de la app («Libros nuevos» en settings["defaults"])."""
+
+    def __init__(self, pdf, book, settings=None):
+        self.pdf, self.book = Path(pdf).resolve(), book
+        self.pristine, self.analyzed, self.cache = list(book.blocks), len(book.blocks), {}
+        self.fields, self.notes, self.history, self.edits = dict(FIELD_DEFAULTS), [], [], []
+        self.data = {key: value for key, value in DATA_KEYS if key not in ("rows", "edits")}
+        self.wide = wide_items(book)
+        self.apply(book_options(FIELD_DEFAULTS, (settings or {}).get("defaults", {})))
+        if book.origin:
+            self.apply(EPUB_DEFAULTS)
+        self.apply({name: getattr(book, name) for name in BOOK_FIELDS if name in FIELD_DEFAULTS})
+        self.data["description"] = book.description
+        self.rows = self._fresh_rows(_new_row_kinds(book, {}))
+        heads = [item for item in self.rows if book.blocks[int(item)].kind == "heading"]
+        if self.fields["autocase"] and _all_caps([self.rows[i][1] for i in heads]):
+            words = convert.body_words(book)
+            for item in heads:
+                self.rows[item][1] = convert.spanish_case(self.rows[item][1], words)
+        self.restored = restore(self.pdf, book)
+        self._load(self.restored)
+        self.history = []  # lo recuperado no se deshace
+
+    def _fresh_rows(self, defaults):
+        return {r["item"]: [r["kind"], r["title"], r["done"]] for r in list_rows(self.book, {}, defaults)}
+
+    def _load(self, found):
+        """Lo mismo que show_book y load_review en la ventana, sin pintar nada."""
+        if found.state:
+            state = found.state
+            self.edits = replay_saved(self.pdf, self.book, state, found.moved)
+            self.rows = self._fresh_rows(_new_row_kinds(self.book, state["rows"]))
+            self.rows.update(saved_rows(self.book, state["rows"], self.wide))
+            self.apply(state)
+            data = book_data(state)
+            if data["css_overrides"] is not None:
+                self.book.css_overrides = data["css_overrides"]
+            self.data.update({k: v for k, v in data.items() if k != "css_overrides"},
+                             cover=state.get("cover"), score=state.get("score"))
+            self.apply({k: v for k, v in found.inherited.items() if not self.data.get(k)})
+        elif found.stale and self.book.origin and not found.stale.get("faithful"):
+            self.apply({k: v for k, v in found.stale.items() if k in SERIES_VOCAB + ("replacements",)})
+        elif found.stale:
+            self.apply(found.stale)
+            self.data.update(description=found.stale.get("description", ""), cover=found.stale.get("cover"))
+        else:
+            self.apply(found.inherited)
+
+    def apply(self, values):
+        """Campos y datos de la serie de una revisión, de lo heredado o de Flutter; lo mal escrito no entra."""
+        for name, value in values.items():
+            if name in FIELD_DEFAULTS:
+                with contextlib.suppress(TypeError, ValueError):
+                    self.fields[name] = field_value(FIELD_DEFAULTS[name], value)
+        self.fields, notes = clean_fields(self.fields)
+        self.notes += notes
+        self.data.update(series_data(values, {name: self.data[name] for name in SERIES_DATA}))
+        return notes
+
+    def row_list(self):
+        return list_rows(self.book, self.rows)
+
+    def set_kind(self, item, kind):
+        if item not in self.rows or kind not in row_cycle(self.book, item, self.wide):
+            raise ValueError(f"La fila {item} no admite el tipo «{kind}».")
+        if self.rows[item][0] == kind:
+            return []
+        self.history.append([(item, *self.rows[item][:2])])
+        self.rows[item][0] = kind
+        block = self.book.blocks[int(item)]
+        if block.kind == "break" and kind == SEP:
+            self.rows[item][1] = break_label(block)
+        return [item]
+
+    def rename(self, item, title):
+        title = title.strip()
+        if item not in self.rows or not title or title == self.rows[item][1]:
+            return []
+        self.history.append([(item, *self.rows[item][:2])])
+        self.rows[item][1] = title
+        return [item]
+
+    def set_fields(self, values):
+        return self.apply({k: v for k, v in values.items() if k in FIELD_DEFAULTS})
+
+    def undo(self):
+        if not self.history:
+            return []
+        change = self.history.pop()
+        for item, kind, title in change:
+            self.rows[item][:2] = [kind, title]
+        return [item for item, *_ in change]
+
+    def state(self):
+        data = {**self.data, "rows": {item: list(row) for item, row in self.rows.items()}, "edits": self.edits,
+                "css_overrides": dict(getattr(self.book, "css_overrides", None) or {})}
+        return build_state(self.fields, data, self.book, self.analyzed, self.pristine, self.cache)
+
+    def save(self):
+        """Guarda la revisión junto al libro. OSError si no se pudo: quien llama lo dice, el trabajo sigue."""
+        state = self.state()
+        state["pdf"] = _fingerprint(self.pdf)
+        sidefiles.write_json(_review_path(self.pdf), state)
+        _remember_series(state)
+
+    def output(self):
+        """Los datos al libro y la revisión guardada antes de escribir: (capítulos, quitados, opciones)."""
+        for name in BOOK_FIELDS:
+            if name in self.fields:
+                setattr(self.book, name, str(self.fields[name]).strip())
+        self.book.title = self.book.title or self.pdf.stem
+        self.book.description = self.data["description"]
+        cover = self.data.get("cover")
+        if cover:
+            with contextlib.suppress(Exception):  # la imagen de portada ya no existe: se queda la del original
+                doc = convert.open_pdf(self.pdf)
+                with contextlib.closing(doc) if doc is not None else contextlib.nullcontext():
+                    self.book.cover = _cover_image(doc, cover, self.book)
+        self.save()
+        chapters, removed, breaks = plan(self.book, self.rows)
+        options = _write_options({**self.fields, "replacements": self.data["replacements"],
+                                  "alts": self.data["alts"], "template": self.data["template"]}, breaks)
+        return chapters, removed, options
+
+    def generate(self, out, progress=None):
+        chapters, removed, options = self.output()
+        return _write_checked(self.book, chapters, out, removed, options, progress)
