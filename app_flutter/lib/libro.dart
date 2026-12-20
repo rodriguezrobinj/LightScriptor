@@ -52,9 +52,20 @@ class BookModel extends ChangeNotifier {
   bool engineDown = false;
   Map<String, String> keys = {}, _tags = {}, _light = {}, _dark = {};
   int _pageAsk = 0;
+  bool _opening = false, _disposed = false;
 
   bool get isOpen => path != null;
   bool get busy => jobId != null;
+
+  /// Ya no se notifica tras dispose: una respuesta tardía del motor llega cuando la ventana ya se cerró.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  void _oneJob() {
+    if (busy) throw EngineError(waitJob);
+  }
 
   Future<void> loadOptions() async {
     final options = await puente.ask('opciones');
@@ -75,7 +86,9 @@ class BookModel extends ChangeNotifier {
       [for (final book in (await puente.ask('recientes'))['libros'] as List) (book as Map).cast<String, dynamic>()];
 
   Future<void> openBook(String file) async {
+    _oneJob();
     final request = puente.request('abrir', {'ruta': file});
+    _opening = true; // mientras, el motor puede tener ya el libro nuevo: las filas del anterior no se tocan
     _startJob(request.id, 'Abriendo ${file.split(RegExp(r'[\\/]')).last}…');
     try {
       _load(await request.reply);
@@ -84,7 +97,8 @@ class BookModel extends ChangeNotifier {
       if (isOpen && !await _stillOpen()) _clear(); // el motor suelta el libro anterior al tomar el nuevo
       rethrow;
     } finally {
-      _endJob();
+      _opening = false;
+      _endJob(request.id);
     }
     await showPage(1);
   }
@@ -93,8 +107,8 @@ class BookModel extends ChangeNotifier {
     try {
       await puente.ask('guardar');
       return true;
-    } on EngineError {
-      return false;
+    } on EngineError catch (error) {
+      return error.message != noBook; // un guardado que falla no significa que el libro se cerrara
     }
   }
 
@@ -132,7 +146,8 @@ class BookModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _endJob() {
+  void _endJob(int id) {
+    if (jobId != id) return; // otro trabajo ya ocupa su sitio
     jobId = null;
     progress = null;
     notifyListeners();
@@ -179,6 +194,7 @@ class BookModel extends ChangeNotifier {
   }
 
   Future<void> select(String item) async {
+    if (_opening) return;
     selected = item;
     notifyListeners();
     for (final row in rows) {
@@ -190,7 +206,10 @@ class BookModel extends ChangeNotifier {
   }
 
   Future<void> _change(String cmd, [Map<String, Object?> args = const {}]) async {
+    if (_opening) return;
+    final book = path;
     final reply = await puente.ask(cmd, args);
+    if (path != book) return;
     final changed = {
       for (final row in reply['filas'] as List)
         (row as Map)['item'] as String: BookRow.fromJson(row.cast<String, dynamic>()),
@@ -207,6 +226,7 @@ class BookModel extends ChangeNotifier {
   Future<void> undo() => _change('deshacer');
 
   Future<void> saveFields(Map<String, String> changed, {List<Object>? cover}) async {
+    if (_opening) return;
     final reply = await puente.ask('datos', {'campos': changed, 'portada': ?cover});
     fields = (reply['datos'] as Map).cast<String, dynamic>();
     this.cover = reply['portada'];
@@ -216,6 +236,7 @@ class BookModel extends ChangeNotifier {
   }
 
   Future<({String path, List<String> problems})> generate(String out) async {
+    _oneJob();
     final request = puente.request('generar', {'salida': out});
     _startJob(request.id, 'Generando el EPUB…');
     try {
@@ -226,7 +247,7 @@ class BookModel extends ChangeNotifier {
       status = '';
       rethrow;
     } finally {
-      _endJob();
+      _endJob(request.id);
     }
   }
 
@@ -235,11 +256,16 @@ class BookModel extends ChangeNotifier {
     final file = path!;
     final command = ((await puente.ask('clasica'))['comando'] as List).cast<String>();
     _clear();
-    await _launch(command.first, [...command.skip(1), file]);
+    try {
+      await _launch(command.first, [...command.skip(1), file]);
+    } on ProcessException catch (error) {
+      throw EngineError('El libro está guardado, pero no se pudo abrir LightScriptor clásico: ${error.message}');
+    }
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _events.cancel();
     super.dispose();
   }

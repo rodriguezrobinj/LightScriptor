@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' show Color;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -177,5 +178,37 @@ void main() {
     expect(book.colorFor('Quitar', true), const Color(0xFF96969E));
     expect(book.colorFor('Capítulo', false), isNull);
     expect(book.colorFor('Desconocido', false), isNull);
+  });
+
+  test('abrir que falla con el libro sin poder guardarse conserva el libro abierto', () async {
+    final (fake, book) = await openSample();
+    fake.handlers['abrir'] = (_) => throw FakeError('No se encuentra el archivo:\nC:\\x.pdf');
+    fake.handlers['guardar'] = (_) => throw FakeError('No se pudo guardar: acceso denegado.');
+    await expectLater(book.openBook(r'C:\x.pdf'), throwsA(isA<EngineError>()));
+    expect(book.isOpen, isTrue);
+  });
+
+  test('generar mientras se abre otro libro se rechaza y no pierde el trabajo en curso', () async {
+    final fake = FakeProcess({...bookHandlers()}..remove('abrir'));
+    final book = BookModel(Puente(fake));
+    final opening = book.openBook(r'C:\libros\Lunaria 1.pdf');
+    await settle();
+    final id = book.jobId;
+    await expectLater(book.generate(r'C:\libros\x.epub'), throwsA(isA<EngineError>()));
+    expect(fake.sent.where((r) => r['cmd'] == 'generar'), isEmpty);
+    expect(book.jobId, id);
+    fake.reply({'id': id, 'ok': true, 'result': sampleBook(r'C:\libros\Lunaria 1.pdf')});
+    await opening;
+  });
+
+  test('si la app clásica no arranca, se avisa', () async {
+    final fake = FakeProcess({
+      ...bookHandlers(),
+      'clasica': (_) => {'comando': [r'C:\no\existe.exe']},
+    });
+    final book = BookModel(Puente(fake), launch: (exe, args) async => throw const ProcessException('x', [], 'no está'));
+    await book.openBook(r'C:\libros\Lunaria 1.pdf');
+    await expectLater(book.classic(),
+        throwsA(isA<EngineError>().having((e) => e.message, 'message', contains('no se pudo abrir LightScriptor clásico'))));
   });
 }

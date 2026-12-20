@@ -53,7 +53,11 @@ class _LightScriptorAppState extends State<LightScriptorApp> {
     try {
       final book = BookModel(await widget.startEngine());
       await book.loadOptions();
-      if (!mounted) return;
+      if (!mounted) {
+        book.puente.close(); // la ventana se cerró mientras arrancaba: el motor no se queda huérfano
+        book.dispose();
+        return;
+      }
       setState(() => _book = book);
       if (open != null) await _open(open);
     } on Exception catch (error) {

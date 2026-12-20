@@ -110,6 +110,21 @@ void main() {
     expect(find.text('Interludio'), findsOneWidget);
   });
 
+  testWidgets('escribiendo un título, ni las letras ni Ctrl+Z son de la lista', (tester) async {
+    final (fake, _) = await showList(tester, []);
+    final title = find.byKey(const ValueKey('titulo-9'));
+    await tester.tap(title);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(title);
+    await idle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await idle(tester);
+    expect(fake.sent.where((r) => r['cmd'] == 'fila' || r['cmd'] == 'deshacer'), isEmpty);
+  });
+
   testWidgets('Ctrl+Z deshace', (tester) async {
     final (fake, _) = await showList(tester, []);
     await tester.tap(find.byKey(const ValueKey('titulo-0')));

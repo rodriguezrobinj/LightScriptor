@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,6 +37,8 @@ class _BookScreenState extends State<BookScreen> {
   }
 
   Future<void> _generate() async {
+    final source = book.path;
+    // sin dispose: el campo sigue montado durante la animación de cierre del diálogo
     final target = TextEditingController(text: book.output);
     final out = await showDialog<String>(
       context: context,
@@ -50,7 +54,7 @@ class _BookScreenState extends State<BookScreen> {
               final at = target.text.lastIndexOf(r'\');
               final folder = await FilePicker.pickDirectory(
                   dialogTitle: 'Carpeta del EPUB', initialDirectory: at > 0 ? target.text.substring(0, at) : null);
-              if (folder != null) target.text = '${folder.toFilePath(windows: true)}\\${target.text.substring(at + 1)}';
+              if (folder != null && context.mounted) target.text = '${folder.toFilePath(windows: true)}\\${target.text.substring(at + 1)}';
             },
             child: const Text('Carpeta…'),
           ),
@@ -59,8 +63,11 @@ class _BookScreenState extends State<BookScreen> {
         ],
       ),
     );
-    target.dispose();
-    if (out == null || out.isEmpty) return;
+    // mientras el diálogo estaba abierto pudo abrirse otro libro (arrastrado a la ventana)
+    if (out == null || out.isEmpty || !mounted || book.path != source) return;
+    final kepub = book.fields['kepub'] == true;
+    final name = out.replaceFirst(RegExp(r'(\.kepub)?\.epub$', caseSensitive: false), '') + (kepub ? '.kepub.epub' : '.epub');
+    if (File(name).existsSync() && !await _confirm('Ya existe «${name.split(r'\').last}». ¿Reemplazarlo?')) return;
     await _run(() async {
       final result = await book.generate(out);
       if (!mounted) return;
@@ -81,6 +88,19 @@ class _BookScreenState extends State<BookScreen> {
       );
     });
   }
+
+  Future<bool> _confirm(String question) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          content: Text(question),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Reemplazar')),
+          ],
+        ),
+      ) ??
+      false;
 
   @override
   Widget build(BuildContext context) {

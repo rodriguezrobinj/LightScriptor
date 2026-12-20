@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 const engineClosed = 'El motor se cerró.';
+const noBook = 'No hay ningún libro abierto.'; // los mismos textos que lnc/puente/server.py
+const waitJob = 'Espera a que termine el trabajo en curso.';
 
 /// Error que devuelve el motor, ya en español.
 class EngineError implements Exception {
@@ -17,8 +19,18 @@ class EngineError implements Exception {
 class Puente {
   Puente(this._process) {
     _process.stderr.drain<void>().ignore(); // sin vaciarla, la tubería se llena y Python se bloquea
-    _process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(_receive, onDone: _died);
-    _process.exitCode.then((_) => _died());
+    final drained = Completer<void>();
+    _process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen(_receive,
+        onDone: () {
+          drained.complete();
+          _died();
+        },
+        onError: (Object _) {}); // una línea rota no tumba la app; el fin de stdout sí cuenta
+    // exitCode puede llegar antes de leer la última respuesta: se espera a stdout, salvo que un proceso de
+    // trabajo huérfano lo mantenga abierto
+    _process.exitCode
+        .then((_) => drained.future.timeout(const Duration(seconds: 2), onTimeout: () {}))
+        .then((_) => _died());
     _process.stdin.done.catchError((Object _) {}); // escribir a un motor muerto no debe tumbar la app
   }
 

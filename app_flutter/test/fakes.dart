@@ -58,6 +58,11 @@ class FakeProcess implements Process {
 
   void event(Map<String, Object?> message) => reply(message);
 
+  /// El proceso termina pero stdout aún no se ha vaciado (Dart puede dar exitCode antes que la última línea).
+  void exitOnly() {
+    if (!_exit.isCompleted) _exit.complete(0);
+  }
+
   /// El motor se cae: se cierran sus tuberías y termina.
   void die() {
     if (_exit.isCompleted) return;
