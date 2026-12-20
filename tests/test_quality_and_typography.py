@@ -2455,3 +2455,37 @@ def test_window_quality_button_computes_report_in_a_thread():
         quality.QUALITY_THREAD, app.convert.quality_report = False, original
         window.close()
     assert calls == [False, False] and fixed == again != "Calidad", (calls, fixed, again)
+
+
+def test_window_quality_thread_survives_closing_and_edits():
+    """El hilo del informe recibe el libro con sus listas copiadas (una edición a mitad no le mezcla bloques), y
+    cerrar la ventana mientras calcula no da error al acabar: el botón ya no existe."""
+    import sys
+    import threading
+
+    import shiboken6
+    from lnc.ventana import app
+    from tests.helpers import wait_for
+
+    quality = sys.modules["lnc.ventana.app.quality"]
+    root, window = visible_window()
+    errors, gate, original, hook = [], threading.Event(), app.convert.quality_report, sys.excepthook
+    sys.excepthook = lambda *exc: errors.append(exc[1])
+    try:
+        window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capítulo 1"),
+                                                         convert.Block("p", 1, "Que haces?")], [0]))
+        (book, *_), _ = window.report_args(window.report_key())
+        copied = book is not window.book and book.blocks == window.book.blocks and book.blocks is not window.book.blocks
+        quality.QUALITY_THREAD = True
+        app.convert.quality_report = lambda book, *a, **kw: (gate.wait(10), original(book, *a, **kw))[1]
+        window.reports.clear()
+        window.update_quality()
+        assert wait_for(lambda: window.quality_busy, 10)
+        window.close()
+        gate.set()
+        wait_for(lambda: not window.quality_busy, 10)
+        wait_for(lambda: False, 0.3)
+        closed = not shiboken6.isValid(window.quality_btn)
+    finally:
+        quality.QUALITY_THREAD, app.convert.quality_report, sys.excepthook = False, original, hook
+    assert copied and closed and not window.quality_busy and not errors, (copied, closed, errors)

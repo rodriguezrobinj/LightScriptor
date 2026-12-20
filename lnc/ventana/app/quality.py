@@ -180,8 +180,10 @@ class QualityMixin:
 
     def report_args(self, key):
         """(args, kwargs) de convert.quality_report para key (report_key), leídos en el hilo de la ventana: el
-        hilo del botón de calidad no toca la lista ni las casillas."""
-        return ((self.book, self.echoes_var.get(), tuple(self.glossary), self.lang_var.get().strip() or "es",
+        hilo del botón de calidad no toca la lista ni las casillas. El libro va con sus listas copiadas: una
+        edición a mitad del cálculo no le mezcla bloques de antes con capítulos de después."""
+        book = dataclasses.replace(self.book, blocks=list(self.book.blocks), candidates=list(self.book.candidates))
+        return ((book, self.echoes_var.get(), tuple(self.glossary), self.lang_var.get().strip() or "es",
                  key[-1]), {"chapters": key[2] if self.tree.get_children() else None,
                             "layers": self.quality_layers(), "known": self._known_words()})
 
@@ -368,6 +370,8 @@ class QualityMixin:
         """El informe del estado de ahora: el guardado, o uno nuevo en un hilo. Al acabar solo se guarda si el libro
         sigue igual (si no, se pide otro); uno a la vez."""
         self.quality_due = False
+        if not shiboken6.isValid(self.quality_btn):  # la ventana se cerró antes de este turno
+            return
         key = self.book and self.report_key()
         if not self.book or key in self.reports:
             self.show_quality()
@@ -375,7 +379,7 @@ class QualityMixin:
         if self.quality_busy:  # el hilo va con un estado anterior: al acabar pide el de entonces
             return
         args, kwargs = self.report_args(key)
-        found, book = queue.Queue(), self.book
+        found, current = queue.Queue(), self.book
 
         def work():
             try:
@@ -390,9 +394,11 @@ class QualityMixin:
                 qtk.after(100, wait)
                 return
             self.quality_busy = False
+            if not shiboken6.isValid(self.quality_btn):  # la ventana se cerró mientras calculaba
+                return
             if isinstance(result, Exception):
                 self.show_quality()
-            elif self.book is book and self.report_key() == key:
+            elif self.book is current and self.report_key() == key:
                 self.keep_report(key, result)
                 self.show_quality()
             else:
