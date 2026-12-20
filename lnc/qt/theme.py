@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPalett
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QLineEdit, QProxyStyle,
                                QStyle, QWidget)
 
-from lnc.util.row_colors import KINDS  # también los lee el puente de Flutter, que no carga Qt
+from lnc.util.row_colors import KINDS  # colores de fila fuera del tema, sin importar Qt
 
 CHOICES = ("Sistema", "Claro", "Oscuro")
 

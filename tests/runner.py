@@ -17,7 +17,6 @@ from tests import REPO_ROOT
 MODULES = [
     "test_architecture",
     "test_sesion",
-    "test_puente",
     "test_pdf_structure",
     "test_pdf_structure_engine",
     "test_pdf_title_art",
@@ -79,15 +78,14 @@ AREAS = [
     ("lnc/editor/webview", "test_web_*"),
     ("lnc/editor/", "test_editor_*,test_web_*"),
     ("lnc/ventana/translation/", "test_translation"),
-    ("lnc/sesion/", "test_sesion,test_puente,test_window_*,test_export_and_delivery,test_logging_and_workers,test_architecture"),
-    ("lnc/puente/", "test_puente,test_architecture"),
+    ("lnc/sesion/", "test_sesion,test_window_*,test_export_and_delivery,test_logging_and_workers,test_architecture"),
     ("lnc/ventana/", "test_window_*,test_export_and_delivery,test_logging_and_workers"),
     ("lnc/util/registro", "test_logging_and_workers"),
     ("fonts/", "test_epub_output"),
     ("dict/", "test_editor_spelling_and_marks"),
 ]
 # Rutas que ninguna prueba lee.
-QUIET = ("docs/", ".github/", ".claude/", ".gitignore", "LICENSE", "LightScriptor.spec", "app_flutter/")
+QUIET = ("docs/", ".github/", ".claude/", ".gitignore", "LICENSE", "LightScriptor.spec")
 
 
 def _git(*args, env=None):

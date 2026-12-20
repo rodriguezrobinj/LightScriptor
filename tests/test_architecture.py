@@ -15,8 +15,7 @@ PACKAGE = Path(lnc.__file__).parent
 ALLOWED = {
     "util": set(),
     "motor": {"util"},  # sin interfaz: corre en el proceso de trabajo
-    "sesion": {"util", "motor"},  # el libro abierto sin interfaz: lo usa también el puente de Flutter
-    "puente": {"util", "motor", "sesion"},  # el motor para Flutter: sin Qt, como la sesión
+    "sesion": {"util", "motor"},  # el libro abierto sin interfaz: nunca importa Qt
     "qt": {"util"},
     "editor": {"util", "qt", "motor", "ventana", "sesion"},
     "ventana": {"util", "qt", "motor", "editor", "sesion"},
@@ -63,7 +62,7 @@ def test_each_area_imports_only_the_areas_below_it():
         for target in _imports(name, path, modules):
             if (name, target) in EXCEPTIONS:
                 continue
-            if area in ("util", "motor", "sesion", "puente") and target.split(".")[0] in ("PySide6", "shiboken6"):
+            if area in ("util", "motor", "sesion") and target.split(".")[0] in ("PySide6", "shiboken6"):
                 wrong.append(f"{name} importa {target}: {area} no tiene interfaz")
             if not target.startswith("lnc.") or not area:
                 continue

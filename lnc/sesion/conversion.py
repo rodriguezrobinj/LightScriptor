@@ -107,7 +107,7 @@ def _analyze(pdf, style=False, progress=None):
     return book, convert.duplicate_images(book), report, convert.report_memos(), shown
 
 
-analyze = _analyze  # nombre público para el puente (el proceso de trabajo registra _analyze)
+analyze = _analyze  # nombre público (el proceso de trabajo registra _analyze)
 
 
 def _write_options(state, breaks=()):

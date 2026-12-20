@@ -60,21 +60,6 @@ jobs:
           $out = Get-Content $r -Encoding utf8 -ErrorAction SilentlyContinue
           "codigo=$($p.ExitCode) $out"
           if ($p.ExitCode -ne 0 -or -not ("$out" -match '^ok')) { exit 1 }
-      # La app Flutter va en dist/LightScriptor/flutter/ y usa LightScriptor.exe --puente como motor
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          channel: stable
-          cache: true
-      - name: Compilar la app Flutter
-        working-directory: app_flutter
-        run: flutter build windows --release
-      - name: Copiar la app Flutter junto al .exe
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist\LightScriptor\flutter | Out-Null
-          Copy-Item app_flutter\build\windows\x64\runner\Release\* dist\LightScriptor\flutter -Recurse
-          if (-not (Test-Path "dist\LightScriptor\flutter\LightScriptor Flutter.exe")) { throw "Falta LightScriptor Flutter.exe" }
       - name: Armar el zip portable
         shell: pwsh
         run: |

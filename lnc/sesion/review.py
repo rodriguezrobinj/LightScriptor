@@ -1,5 +1,5 @@
 """La revisión guardada junto al libro: leerla, trasladarla a un análisis nuevo, heredar la serie y repetir sus
-cambios. Sin interfaz: la usan la ventana y el puente."""
+cambios. Sin interfaz."""
 
 import contextlib
 import dataclasses
@@ -19,8 +19,6 @@ from .fields import INHERITED, SERIES_VOCAB, WORK_KEYS
 from .migrate import anchors_match, build_anchors, migrate_by_anchors
 from .paths import _stored_image
 from .profiles import _learn
-
-AUTOSAVE_MS = 2000  # la revisión se guarda sola este tiempo después del último cambio
 
 
 def _swap_image(book, k, data):

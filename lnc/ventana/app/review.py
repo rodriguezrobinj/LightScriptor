@@ -12,7 +12,7 @@ from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 from lnc.ventana import versions
 from lnc.sesion.fields import FIELD_DEFAULTS, clean_fields
-from lnc.sesion.review import (AUTOSAVE_MS, _fingerprint, _fit_review, _grammar_path, _inherited, _match_review,
+from lnc.sesion.review import (_fingerprint, _fit_review, _grammar_path, _inherited, _match_review,
                                _migrate_dropped, _migrate_review, _read_review, _remember_series, _replay,
                                _review_for, _review_path, _same_pdf, _series_path, _series_store, _set_aside,
                                _swap_image, _valid_snippets)
@@ -22,6 +22,9 @@ from pathlib import Path
 from .chapters import _new_row_kinds
 from .constants import BLOCK_TOOLS, FONT_CHOICES, KIND_TAG
 from .paths import _stored_image
+
+
+AUTOSAVE_MS = 2000  # la revisión se guarda sola este tiempo después del último cambio
 
 
 class ReviewMixin:
