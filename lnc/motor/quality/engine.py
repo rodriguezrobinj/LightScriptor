@@ -19,7 +19,8 @@ from .lemma import _verb_root
 from .links import broken_links
 from .model import KIND_LAYER
 from .names import _name_variants, check_glossary, check_honorific
-from .ocr import _ocr_spanish_scan, _ocr_unicode_scan, check_ocr
+from .lexicon import words
+from .ocr import _foreign, _ocr_spanish_scan, _ocr_unicode_scan, check_ocr
 from .spelling import _spell_tokens, check_spelling
 from .structure import (
     build_context,
@@ -62,7 +63,9 @@ REPORT_MEMOS = (
     _unhtml, _letters, _honorific_key, _honorific_forms, _facts, _typos, _unpaired, _echo, _find_echo,
     _englishy, _spell_tokens, _ocr_unicode_scan, _ocr_spanish_scan, _draft_scan,
     _usage_scan, _english_left_scan, _crutch_scan, _mente_scan, _long_sentence_scan, _verb_root,
+    _foreign,
 )
+_MEMO_LEXICON = None  # diccionario con el que se llenaron las cachés de REPORT_MEMOS
 
 
 def report_memos():
@@ -75,6 +78,17 @@ def seed_report_memos(memos):
     """Añade a la ventana lo que el proceso de trabajo recordó (report_memos)."""
     for f in REPORT_MEMOS:
         f.cache.update(memos.get(f.__name__, {}))
+
+
+def _fresh_memos():
+    """Vacía las cachés si cambió el diccionario (Opciones o su archivo): recuerdan avisos que dependen de él."""
+    global _MEMO_LEXICON
+    lex = words()
+    if lex is not _MEMO_LEXICON and lex != _MEMO_LEXICON:
+        if _MEMO_LEXICON is not None:
+            for f in REPORT_MEMOS:
+                f.cache.clear()
+        _MEMO_LEXICON = lex
 
 
 def _issue_span(issue, blocks):
@@ -99,7 +113,8 @@ def _issue_span(issue, blocks):
             return m.span()
     if (issue.kind in ("draft", "orphan-note", "paronym-check", "imperative",
                        "english-left", "cjk-mark", "false-friend",
-                       "crutch", "mente", "same-start", "long-sentence", "address", "variant") and issue.text):
+                       "crutch", "mente", "same-start", "long-sentence", "address", "variant",
+                       "ocr", "glued", "split-word", "hyphen-break", "homoglyph", "invisible") and issue.text):
         pos = shown.find(issue.text)
         if pos < 0:
             pos = shown.lower().find(issue.text.lower())
@@ -135,6 +150,7 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
     chapters: índices activos de capítulo en la lista de la ventana (por defecto book.candidates).
     layers: capas activas ("core", "language", "style"); None aplica core+language y style solo con echoes.
     known: palabras adicionales que la ortografía del informe da por buenas (diccionarios de serie y personal)."""
+    _fresh_memos()
     active = ({"core", "language"} | ({"style"} if echoes else set())) if layers is None else set(layers)
     core, language, style = "core" in active, "language" in active, "style" in active
     ctx = build_context(book, glossary, lang, active, known=known)
