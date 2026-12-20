@@ -232,7 +232,8 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         return document, look
 
     def refresh_separator_objects(self, document=None):
-        """Repinta los separadores de texto guardados como objeto ([Separador N]) con el color actual."""
+        """Repinta los separadores guardados como objeto ([Separador N]) con el color actual: los de texto se dibujan
+        aquí; los adornos dibujados vienen ya teñidos en pictures (TextEditor.apply_separator_color los rehace)."""
         document = document or self.document()
         ink = self.separator_color or self.color
         block = document.firstBlock()
@@ -243,8 +244,12 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
                     key = int(arg) if arg.isdigit() else arg
                     raw = self.pictures.get(key)
                     if isinstance(raw, str) and raw:
-                        document.addResource(QTextDocument.ResourceType.ImageResource,
-                                             QUrl(f"bloque:{arg}"), _symbol(raw, ink))
+                        picture = _symbol(raw, ink)
+                    elif isinstance(raw, QImage) and not raw.isNull():
+                        picture = raw
+                    else:
+                        continue
+                    document.addResource(QTextDocument.ResourceType.ImageResource, QUrl(f"bloque:{arg}"), picture)
             block = block.next()
 
     def refresh_indents(self, document=None):
