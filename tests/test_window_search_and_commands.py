@@ -416,6 +416,39 @@ def test_window_chapter_list_tooltip_shows_full_title_or_shortcuts():
     assert tips[1] == app.SHORTCUTS, tips[1]
 
 
+def test_window_chapter_list_tooltip_explains_why_chapter():
+    """La ayuda emergente del título de un capítulo dice qué señales vio el análisis (Block.evidence), sin las que
+    restan; recortado, debajo del título entero. Sin señales, la ayuda de atajos de siempre."""
+    from lnc.ventana import app
+    from PySide6.QtCore import QEvent, QPoint
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QApplication, QToolTip
+
+    B = convert.Block
+    long_title = "Capítulo 1: Hacer Frente Al Servicio Comunitario De La Capital Imperial"
+    blocks = [B("heading", 1, long_title, evidence=(("bookmark", 3), ("chapter_label", 2), ("subpart_style", -2))),
+              B("p", 1, "Texto."), B("heading", 2, "Capítulo 2", evidence=(("printed_toc", 3),)), B("p", 2, "Más."),
+              B("heading", 3, "Epílogo"), B("p", 3, "Fin.")]
+    root, window = visible_window()
+    try:
+        window.show_book(convert.Book("Libro", "", b"", blocks, [0, 2, 4]))
+        window.root.resize(1100, 700)
+        root.update()
+        col_x = window.tree.columnViewportPosition(1) + 12
+        tips = []
+        for iid in ("0", "2", "4"):
+            QToolTip.hideText()
+            pos = QPoint(col_x, window.tree.visualItemRect(window.tree.rows[iid]).center().y())
+            ev = QHelpEvent(QEvent.Type.ToolTip, pos, window.tree.viewport().mapToGlobal(pos))
+            QApplication.sendEvent(window.tree.viewport(), ev)
+            tips.append(QToolTip.text())
+    finally:
+        window.close()
+    assert tips[0] == f"{long_title}\nSeñales de capítulo: marcador del PDF · etiqueta de capítulo", tips[0]
+    assert tips[1] == "Señales de capítulo: índice impreso", tips[1]
+    assert tips[2] == app.SHORTCUTS, tips[2]
+
+
 def test_window_goto_chapter_filters_jumps_and_lists_shortcut():
     """A4(a): Ctrl+G «Ir al capítulo…» filtra los títulos de la lista, selecciona con Intro o doble clic, está en
     Herramientas (solo con libro) y sale en «Atajos de teclado» y en SHORTCUTS."""
