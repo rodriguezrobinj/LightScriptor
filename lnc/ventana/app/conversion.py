@@ -1,12 +1,17 @@
 """Prepara libros y ejecuta conversiones individuales, por lotes y en ómnibus."""
 
 import contextlib
+import hashlib
 import html
+import os
+import pickle
+import sys
 from lnc.motor import convert
+from lnc.util import sidefiles
 from lnc.ventana.rows import plan as _plan
 from pathlib import Path
 from .chapters import _block_title, _new_row_kinds
-from .constants import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, TOC_TITLES
+from .constants import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, LOG, TOC_TITLES
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
 from .profiles import _threshold
 from .review import _fit_review, _inherited, _read_review, _replay, _review_for
@@ -20,13 +25,57 @@ def _toc_page(doc):
     return None
 
 
+ANALYSES_KEPT = 6  # análisis de PDF guardados en disco: los libros en que se trabaja (cada uno pesa como sus láminas)
+
+
+def _engine_stamp():
+    """Lo que cambia con el motor de análisis: el .exe (cada compilación) o, sin compilar, los .py de lnc/motor."""
+    files = [Path(sys.executable)] if getattr(sys, "frozen", False) else \
+        sorted(Path(convert.__file__).parents[1].rglob("*.py"))
+    return [(f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files]
+
+
+def _cached_analysis(pdf, progress, threshold):
+    """convert.analyze de un PDF, guardado en disco: reabrir el libro en que se trabaja lo analizaba de cero cada vez
+    (registro.log: 11 s de media, 89 s el peor). Clave: ruta, tamaño y fecha del PDF, umbral y versión del motor."""
+    path = Path(pdf)
+    if path.suffix.lower() != ".pdf" or not path.is_file():
+        return convert.analyze(pdf, progress, threshold=threshold)
+    info = path.stat()
+    key = repr((str(path.resolve()).lower(), info.st_size, info.st_mtime_ns, threshold, _engine_stamp()))
+    folder = sidefiles.data_dir() / "analisis"
+    saved = folder / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".pickle")
+    try:
+        with saved.open("rb") as f:
+            book = pickle.load(f)
+        os.utime(saved)  # el último abierto es el último en borrarse
+        LOG.info("Análisis de «%s» leído del disco", path.name)
+        return book
+    except FileNotFoundError:
+        pass
+    except Exception:  # a medio escribir o de otra versión de Python: se analiza otra vez
+        LOG.warning("Análisis guardado ilegible de «%s»: se analiza de nuevo", path.name, exc_info=True)
+    book = convert.analyze(pdf, progress, threshold=threshold)
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        part = saved.with_suffix(f".{os.getpid()}.tmp")
+        with part.open("wb") as f:
+            pickle.dump(book, f, pickle.HIGHEST_PROTOCOL)
+        os.replace(part, saved)
+        for old in sorted(folder.glob("*.pickle"), key=lambda p: p.stat().st_mtime, reverse=True)[ANALYSES_KEPT:]:
+            old.unlink(missing_ok=True)
+    except OSError:  # sin sitio o sin permiso: el libro abre igual, sin guardar
+        LOG.warning("No se pudo guardar el análisis de «%s»", path.name, exc_info=True)
+    return book
+
+
 def _analyze(pdf, style=False, progress=None):
     """convert.analyze, las ilustraciones repetidas, el informe de calidad y la página del índice impreso, en el
     proceso de trabajo: en la ventana congelaban al abrir (Kage 5: 2,4 s las repetidas; Nageki 1: 0,9 s el informe;
     Strange Grief 1: 0,8 s leer sus 30 primeras páginas buscando el índice). Con style (avisos de estilo
     encendidos) también calcula los ecos y el estilo para que la ventana los reciba ya hechos: en frío, ~1,3 s
     parada en un libro largo."""
-    book = convert.analyze(pdf, progress, threshold=_threshold(pdf, _read_review(pdf)))
+    book = _cached_analysis(pdf, progress, _threshold(pdf, _read_review(pdf)))
     # Word / texto: su vista previa es un EPUB escrito aquí; en la ventana congelaba al abrir. Antes de la revisión: el original
     needs_epub_preview = (Path(pdf).is_dir()
                           or str(pdf).lower().endswith((".docx", ".txt", ".md", ".markdown", ".html", ".htm")))

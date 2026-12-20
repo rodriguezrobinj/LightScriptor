@@ -41,9 +41,11 @@ def _preview_epub(path):
             return None
         out = io.BytesIO()
         with zipfile.ZipFile(out, "w") as copy:
-            for info in z.infolist():
+            for info in z.infolist():  # en su orden: «mimetype» primero
                 data = pages.get(info.filename)
-                copy.writestr(info, z.read(info) if data is None else data)  # con su compresión: «mimetype» primero
+                data = z.read(info) if data is None else data
+                info.compress_type = zipfile.ZIP_STORED  # solo para MuPDF, en memoria: comprimir otra vez congelaba 3 s
+                copy.writestr(info, data)
         return out.getvalue()
 
 
