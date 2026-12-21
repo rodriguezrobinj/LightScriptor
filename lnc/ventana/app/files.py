@@ -6,6 +6,7 @@ import html
 import multiprocessing
 import re
 import threading
+import zipfile
 from PySide6.QtCore import QLockFile, QSize, Qt
 from PySide6.QtGui import QFont, QImage, QPixmap
 from PySide6.QtWidgets import QLabel, QListWidgetItem, QMenu, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
@@ -26,6 +27,7 @@ from .conversion import (
     _analyze,
     _batch,
     _batch_partials,
+    _batch_sources,
     _omnibus,
     _write_book_epub,
     _write_docx,
@@ -732,7 +734,8 @@ class FilesMixin:
         if not folder:
             return
         self.save_review()  # el PDF abierto también se convierte con lo revisado hasta ahora
-        pdfs = _sources(folder)
+        candidates = _sources(folder, include_outputs=True)
+        pdfs, omitted, generated = _batch_sources(candidates)
         existing = [p for p in pdfs if _has_epub(p)]
         if existing:
             answer = messagebox.askyesnocancel(
@@ -741,23 +744,31 @@ class FilesMixin:
             if answer is None:
                 return
             if not answer:
-                pdfs = [p for p in pdfs if p not in existing]
+                # Una salida que no se vaya a reemplazar puede ser un EPUB de entrada.
+                copies = {Path(_epub_name(_out(p), kepub)) for p in candidates if p.suffix.lower() == ".epub"
+                          for kepub in (False, True)}
+                candidates = [p for p in candidates if p not in copies and not _has_epub(p)
+                              and (p not in generated or zipfile.is_zipfile(p))]
+                pdfs, omitted, _ = _batch_sources(candidates)
         if not pdfs:
             messagebox.showinfo("Convertir carpeta", "No hay libros compatibles que convertir en esa carpeta.")
             return
         options = self.new_book_options()
-        self.run(_batch, ([str(p) for p in pdfs], options), lambda results: self.batch_done(results, folder),
+        self.run(_batch, ([str(p) for p in pdfs], options), lambda results: self.batch_done(results, folder, omitted=omitted),
                  report=True, busy="Convirtiendo…", partial=_batch_partials(pdfs))
 
-    def batch_done(self, results, folder=None, title="Convertir carpeta"):
+    def batch_done(self, results, folder=None, title="Convertir carpeta", *, omitted=()):
         self.progress.setValue(0)
         failed = [f"{name}: {error}" for name, error, _ in results if error]
         warned = [f"{name}: {problems[0]}" + (f" (y {len(problems) - 1} más)" if len(problems) > 1 else "")
                   for name, _, problems in results if problems]
         self.status.setText(f"{len(results) - len(failed)} de {len(results)} EPUB generados")
-        if failed or warned:
+        if failed or warned or omitted:
             parts = (["No se pudieron convertir:\n" + "\n".join(failed)] if failed else []) + \
                     (["Generados con avisos:\n" + "\n".join(warned)] if warned else [])
+            if omitted:
+                parts.append("Omitidos por compartir la salida EPUB:\n"
+                             + "\n".join(f"{source.name} (se eligió {chosen.name})" for source, chosen in omitted))
             messagebox.showwarning(title, "\n\n".join(parts))
         else:
             messagebox.showinfo(title, f"{len(results)} EPUB generados junto a los originales.")

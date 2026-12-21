@@ -41,6 +41,10 @@ def _fb2():
         <cite><p>Una cita.</p></cite>
         <p>Antes <image l:href="#mapa"/> después.</p>
         <poem><stanza><v>Primera línea</v><v>Segunda línea</v></stanza></poem>
+        <table>
+          <tr><th>Capítulo</th><th>Sección</th></tr>
+          <tr><td>La puerta</td><td>Mapa &amp; <strong>linterna</strong></td></tr>
+        </table>
       </section>
     </section>
     <section><title><p>{TITLES[1]}</p></title><p>Nadie respondió.</p></section>
@@ -94,6 +98,29 @@ def test_ebook_input_mobi_azw3_azw():
     _export(azw3, "azw3.epub")
 
 
+def test_ebook_input_mobi_with_unmatched_printed_toc():
+    from lnc.motor.convert.mobi_input import _read_html
+
+    folder = TMP / "mobi7"
+    folder.mkdir()
+    path = folder / "book.html"
+    path.write_text('<p>Prólogo.</p><a id="indice"></a><p>Índice impreso</p>'
+                    '<h1 id="capitulo">Capítulo 1</h1><p>La novela continúa aquí.</p>', encoding="utf-8")
+    (folder / "content.opf").write_text(
+        '<package xmlns="http://www.idpf.org/2007/opf"><metadata/><guide>'
+        '<reference type="toc" href="book.html#indice"/></guide></package>', encoding="utf-8")
+    for anchor in (None, "ausente", "capitulo"):
+        if anchor:
+            (folder / "toc.ncx").write_text(
+                '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap><navPoint>'
+                '<navLabel><text>Capítulo 1</text></navLabel>'
+                f'<content src="book.html#{anchor}"/></navPoint></navMap></ncx>', encoding="utf-8")
+        book = _read_html(path, folder / "libro.mobi")
+        paragraphs = [convert._plain(block) for block in book.blocks if block.kind == "p"]
+        assert paragraphs[0] == "Prólogo." and paragraphs[-1] == "La novela continúa aquí."
+        assert ("Índice impreso" in paragraphs) == (anchor != "capitulo")
+
+
 def test_ebook_input_fb2_and_zip():
     path = TMP / "novela.fb2"
     path.write_text(_fb2(), encoding="utf-8")
@@ -114,7 +141,27 @@ def test_ebook_input_fb2_and_zip():
         assert sum(b.kind == "break" for b in book.blocks) == 1
         assert any(b.html == "Una cita." and 'class="cita"' in b.opening for b in book.blocks)
         assert any(b.html == "Primera línea<br/>Segunda línea" for b in book.blocks)
+        rows = [b.html for b in book.blocks if b.kind == "p" and " · " in b.html]
+        assert rows == ["Capítulo · Sección", "La puerta · Mapa &amp; linterna"]
         _export(book, source.name + ".epub")
+
+
+def test_ebook_input_fb2_size_limit():
+    from lnc.motor.convert import fb2_input
+
+    path = TMP / "límite.fb2"
+    path.write_text(_fb2(), encoding="utf-8")
+    size = path.stat().st_size
+    with patch.object(fb2_input, "MAX_ZIP_ENTRY_BYTES", size):
+        assert convert.analyze(path).title == "El Archivista de Lunaria"
+    with patch.object(fb2_input, "MAX_ZIP_ENTRY_BYTES", size - 1), patch.object(fb2_input.ET, "parse") as parse:
+        try:
+            convert.analyze(path)
+        except convert.BookError as error:
+            assert "supera los 300 MB" in str(error)
+        else:
+            raise AssertionError("Se aceptó un FB2 por encima del límite.")
+        parse.assert_not_called()
 
 
 def test_ebook_input_damaged_and_drm():
@@ -194,5 +241,55 @@ def test_ebook_input_window_and_batch():
             results = work(*args)
         assert len(results) == len(paths) and not any(error or problems for _, error, problems in results), results
         assert sources(folder) == paths
+    finally:
+        root.destroy()
+
+
+def test_ebook_input_batch_collisions_and_existing_epub():
+    from lnc.ventana.app import files
+    from tests import helpers
+
+    folder = TMP / "colisiones"
+    folder.mkdir()
+    mobi, fb2, pdf, epub = (folder / f"Demo{ext}" for ext in (".mobi", ".fb2", ".pdf", ".epub"))
+    shutil.copyfile(DATA / "demo.mobi", mobi)
+    fb2.write_text(_fb2().replace("El Archivista de Lunaria", "El libro del EPUB"), encoding="utf-8")
+    pdf.write_bytes(b"PDF de prueba que debe omitirse")
+
+    root, win = helpers.visible_window()
+    try:
+        with (patch.object(files.filedialog, "askdirectory", return_value=folder),
+              patch.object(win, "run") as run, patch.object(win, "result_dialog"),
+              patch.object(files.messagebox, "showwarning") as warning):
+            win.convert_folder()
+            work, args, done = run.call_args.args
+            assert args[0] == [str(mobi)]
+            results = work(*args)
+            assert results == [(mobi.name, "", [])], results
+            assert convert.analyze(epub).title == "El Archivista de Lunaria"
+            done(results)
+            summary = warning.call_args.args[1]
+            assert "Omitidos por compartir la salida EPUB" in summary
+            assert f"{fb2.name} (se eligió {mobi.name})" in summary
+            assert f"{pdf.name} (se eligió {mobi.name})" in summary
+
+            book = convert.analyze(fb2)
+            convert.write_epub(book, _chapters(book), epub)
+            original = epub.read_bytes()
+            (folder / "Demo (LNC).pdf").write_bytes(b"Debe ganar el EPUB de entrada")
+            with patch.object(files.messagebox, "askyesnocancel", return_value=False):
+                win.convert_folder()
+            work, args, _ = run.call_args.args
+            assert args[0] == [str(epub)]
+            results = work(*args)
+            assert results == [(epub.name, "", [])], results
+            assert epub.read_bytes() == original
+            assert convert.analyze(folder / "Demo (LNC).epub").title == "El libro del EPUB"
+
+            run.reset_mock()
+            with (patch.object(files.messagebox, "askyesnocancel", return_value=False),
+                  patch.object(files.messagebox, "showinfo")):
+                win.convert_folder()
+            run.assert_not_called()
     finally:
         root.destroy()

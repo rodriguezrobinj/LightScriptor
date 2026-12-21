@@ -19,11 +19,15 @@ def ebook_kind(path):
     return ""
 
 
-def sources(folder):
-    """Incluye los nuevos originales y omite los EPUB que genere el lote."""
-    books = [path for path in Path(folder).iterdir() if ebook_kind(path) and path.is_file()]
+def sources(folder, *, include_outputs=False):
+    """Enumera los originales y, para planificar el lote, las posibles salidas existentes."""
+    books = [path for path in Path(folder).iterdir()
+             if (ebook_kind(path) or (include_outputs and path.suffix.lower() == ".epub")) and path.is_file()]
+    originals = _session_sources(folder)
+    if include_outputs:
+        return sorted(set(books + originals))
     generated = {Path(_epub_name(_out(path), False)).name.casefold() for path in books}
-    return sorted(books + [path for path in _session_sources(folder) if path.name.casefold() not in generated])
+    return sorted(books + [path for path in originals if path.name.casefold() not in generated])
 
 
 def ready_books(folder, sizes, skip):
