@@ -15,7 +15,7 @@ from pathlib import Path
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
 from .fields import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, TOC_TITLES
 from .profiles import _threshold
-from .review import _fit_review, _inherited, _read_review, _replay, _review_for
+from .review import _fit_review, _inherited, _read_review, _replay, _review_for, unused_entries
 from .rows import _block_title, _new_row_kinds, plan as _plan
 
 LOG = logging.getLogger("app")  # el mismo nombre que la ventana: registro.log no cambia
@@ -312,7 +312,9 @@ def _prepare(pdf, options):
             rows[str(k)] = [kind, _block_title(book.blocks[k])]
         chapters, removed, breaks = _plan(book, dict(sorted(rows.items(), key=lambda row: int(row[0]))))
     else:
-        state = {**options, **(EPUB_DEFAULTS if book.origin else {}), **_inherited(pdf, book.series)}
+        # como la ventana: el idioma que declara el libro (EPUB, MOBI, FB2) antes que el de las opciones
+        state = {**options, **(EPUB_DEFAULTS if book.origin else {}),
+                 **({"lang": book.language} if book.language else {}), **_inherited(pdf, book.series)}
         state["author"] = book.author or state.get("author", "")
         chapters = [(k, _block_title(book.blocks[k])) for k in book.candidates]
         removed, breaks = convert.link_sections(book), []
@@ -384,8 +386,9 @@ def _batch(pdfs, options, progress=None):
         try:
             book, chapters, removed, state = _prepare(pdf, options)
             written = _write_options(state, state["_breaks"])
-            problems = _write_checked(book, chapters, _epub_name(_out(pdf), written["kepub"]),
-                                      removed, written)
+            # lo quitado con «Archivos sin uso» se vuelve a quitar, como al generar desde la ventana
+            problems, _ = _write_book_epub(book, chapters, _epub_name(_out(pdf), written["kepub"]), removed,
+                                           written, unused_entries(state.get("unused_removed")) or None)
             results.append((Path(pdf).name, "", problems))
         except Exception as e:
             results.append((Path(pdf).name, str(e) or type(e).__name__, []))

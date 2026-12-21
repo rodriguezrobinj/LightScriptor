@@ -271,6 +271,24 @@ def test_ebook_input_window_and_batch():
             results = work(*args)
         assert len(results) == len(paths) and not any(error or problems for _, error, problems in results), results
         assert sources(folder) == paths
+        # el lote toma el idioma del libro, como la ventana (el FB2 dice es-CO; las opciones, es)
+        from lnc.sesion import conversion
+        from lnc.sesion.paths import _epub_name, _out
+        with zipfile.ZipFile(_epub_name(_out(paths[3]), False)) as archive:
+            opf = next(name for name in archive.namelist() if name.endswith(".opf"))
+            assert b"<dc:language>es-CO</dc:language>" in archive.read(opf)
+        # y vuelve a quitar lo quitado con «Archivos sin uso» que guarda la revisión
+        prepare, cleaned = conversion._prepare, []
+
+        def reviewed(pdf, options):
+            book, chapters, removed, state = prepare(pdf, options)
+            return book, chapters, removed, {**state, "unused_removed": [
+                "OEBPS/images/x.png", {"path": "OEBPS/style.css", "css_selector": ".viejo"}, {"path": 3}]}
+        with (patch.object(sidefiles, "data_dir", return_value=TMP / "cache-lote"),
+              patch.object(conversion, "_prepare", reviewed),
+              patch.object(convert, "remove_unused", side_effect=lambda out, f, r: cleaned.append((f, r)) or ([], []))):
+            work([str(paths[3])], args[1])
+        assert cleaned == [(["OEBPS/images/x.png"], [("OEBPS/style.css", ".viejo")])], cleaned
     finally:
         root.destroy()
 

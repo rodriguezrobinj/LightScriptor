@@ -213,6 +213,14 @@ def _set_aside(pdf):
     return backup
 
 
+def unused_entries(removed):
+    """Lo quitado con «Archivos sin uso» que guarda la revisión: archivos (texto) y reglas ({path, css_selector});
+    lo demás (editado a mano, de otra versión) se descarta."""
+    return [entry for entry in removed if isinstance(entry, str) or (
+        isinstance(entry, dict) and all(isinstance(entry.get(key), str) for key in ("path", "css_selector")))
+    ] if isinstance(removed, list) else []
+
+
 def _valid_snippets(raw):
     """Valida una lista de fragmentos [{"name": str, "lines": [str]}]; None si el valor no es una lista."""
     if not isinstance(raw, list):
