@@ -164,6 +164,36 @@ def test_ebook_input_fb2_size_limit():
         parse.assert_not_called()
 
 
+def test_ebook_input_mobi_size_limit():
+    """Un MOBI con más texto del que cabe en un EPUB no se desempaqueta; uno que crece demasiado al hacerlo, no se
+    lee (el temporal se borra igual)."""
+    import tempfile
+    from lnc.motor.convert import mobi_input
+
+    source = DATA / "demo.mobi"
+    with patch.object(sidefiles, "data_dir", return_value=TMP / "límite-mobi"):
+        with patch.object(mobi_input, "MAX_ZIP_ENTRY_BYTES", 100), \
+                patch("mobi.kindleunpack.unpackBook") as unpack:
+            try:
+                convert.analyze(source)
+            except convert.BookError as error:
+                assert "su texto supera los 300 MB" in str(error), error
+            else:
+                raise AssertionError("Se aceptó un MOBI por encima del límite.")
+            unpack.assert_not_called()
+        before = set(Path(tempfile.gettempdir()).glob("lnc-mobi-*"))
+        # la cabecera puede mentir: lo desempaquetado se mide antes de leerlo (su book.html tiene 1034 bytes)
+        with patch.object(mobi_input, "_check_header"), patch.object(mobi_input, "MAX_ZIP_ENTRY_BYTES", 1000):
+            try:
+                convert.analyze(source)
+            except convert.BookError as error:
+                assert "su texto supera los 300 MB" in str(error), error
+            else:
+                raise AssertionError("Se aceptó un MOBI que crece por encima del límite.")
+        assert set(Path(tempfile.gettempdir()).glob("lnc-mobi-*")) == before
+        assert convert.analyze(source).title  # sin los topes de prueba, se abre
+
+
 def test_ebook_input_damaged_and_drm():
     from mobi.kindleunpack import unpackException
 

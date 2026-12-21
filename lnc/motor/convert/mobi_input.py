@@ -6,6 +6,7 @@ import html
 import io
 import os
 import shutil
+import struct
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
@@ -15,6 +16,7 @@ from lnc.util import sidefiles
 
 from .markup import _plain
 from .model import Block, Book, BookError, _series_volume, _source_language
+from .storage import MAX_ZIP_ENTRY_BYTES, MAX_ZIP_TOTAL_BYTES
 from .text_input import _HtmlBookParser, _is_txt_chapter, _try_image
 
 MOBI_EXTS = (".mobi", ".azw3", ".azw")
@@ -161,6 +163,36 @@ def _keep_epub(extracted, cached):
                 raise
 
 
+def _check_header(source):
+    """Antes de desempaquetar: el archivo y el texto que dice traer (cabecera PalmDOC del registro 0) con los
+    mismos topes que un EPUB, para que un MOBI enorme o manipulado no llene el disco ni la memoria."""
+    if source.stat().st_size > MAX_ZIP_TOTAL_BYTES:
+        raise BookError("No se pudo leer el MOBI: el archivo supera 1 GB.")
+    with source.open("rb") as stream:
+        head = stream.read(86)
+        if len(head) < 86 or head[60:68] not in (b"BOOKMOBI", b"TEXtREAd"):
+            return  # que lo diga KindleUnpack con su error
+        stream.seek(struct.unpack(">L", head[78:82])[0])
+        record = stream.read(12)
+    if len(record) == 12:
+        length, count, size = struct.unpack(">LHH", record[4:12])
+        if max(length, count * size) > MAX_ZIP_ENTRY_BYTES:
+            raise BookError("No se pudo leer el MOBI: su texto supera los 300 MB.")
+
+
+def _check_unpacked(folder):
+    """Tras desempaquetar: ningún HTML, OPF o NCX por encima del tope de un archivo y todo junto bajo el total."""
+    total = 0
+    for item in Path(folder).rglob("*"):
+        if item.is_file():
+            size = item.stat().st_size
+            total += size
+            if item.suffix.lower() in (".html", ".xhtml", ".opf", ".ncx") and size > MAX_ZIP_ENTRY_BYTES:
+                raise BookError("No se pudo leer el MOBI: su texto supera los 300 MB.")
+    if total > MAX_ZIP_TOTAL_BYTES:
+        raise BookError("No se pudo leer el MOBI: desempaquetado supera 1 GB.")
+
+
 def read_mobi(path, progress=None):
     """Conserva el EPUB de KF8 para que el escritor fiel pueda volver a abrirlo."""
     from loguru import logger
@@ -177,9 +209,11 @@ def read_mobi(path, progress=None):
             book = _read_kf8(cached, source, progress)
         else:
             # Con el desempaquetador de mobi.extract podemos borrar el temporal incluso si falla.
+            _check_header(source)
             with tempfile.TemporaryDirectory(prefix="lnc-mobi-") as folder:
                 with contextlib.redirect_stdout(io.StringIO()):  # KindleUnpack escribe su avance con print
                     unpackBook(str(source), folder, epubver="A")
+                _check_unpacked(folder)
                 epub = Path(folder) / "mobi8" / (source.stem + ".epub")
                 if epub.is_file():
                     book = _read_kf8(epub, source, progress)
