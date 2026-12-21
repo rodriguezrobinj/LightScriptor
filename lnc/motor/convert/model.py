@@ -115,9 +115,14 @@ class Book:
     origin: str = ""             # EPUB de entrada leído por read_epub: write_epub lo parchea en vez de rehacerlo
     vertical: bool = False       # EPUB japonés escrito en vertical (de derecha a izquierda)
     css_overrides: dict = field(default_factory=dict)  # {ruta_epub: texto_css} editado por el usuario en el editor
+    language: str = ""   # idioma declarado por el libro de entrada
 
 
 VOLUME = re.compile(r"\b(?:vol(?:umen|ume)?\.?|tomo)\s*0*(\d+(?:[.,]\d+)?)", re.I)
+
+
+def _source_language(lang):
+    return lang if re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*", lang) else ""
 
 
 def _series_volume(stem, meta_title):

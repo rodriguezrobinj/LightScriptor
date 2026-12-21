@@ -9,3 +9,4 @@ segno==1.6.6
 spylls==0.1.7
 pyphen==0.18.1
 fonttools==4.69.1
+mobi==0.4.1

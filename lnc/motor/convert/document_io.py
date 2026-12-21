@@ -87,6 +87,22 @@ def open_pdf(path, jpx=None, memory=False, preview=None):
     deja mover ni borrar el archivo mientras la ventana lo enseña."""
     if path and str(path).lower().endswith(".doc"):
         return None
+    if path:
+        from .fb2_input import FB2_EXTS, read_fb2
+        from .mobi_input import MOBI_EXTS, read_mobi
+
+        lower = str(path).lower()
+        if lower.endswith(MOBI_EXTS + FB2_EXTS):
+            try:
+                if preview is None:
+                    book = read_mobi(path) if lower.endswith(MOBI_EXTS) else read_fb2(path)
+                    if book.origin:
+                        return open_pdf(book.origin, jpx, memory)
+                    preview = docx_preview(book)
+                return _open_docx_preview(preview)
+            except Exception:
+                logging.getLogger("convert").exception("Vista previa de «%s»", Path(path).name)
+                return None
     if path and str(path).lower().endswith(".docx"):
         try:
             if preview is None:
