@@ -245,3 +245,36 @@ def test_epub_unused_window_remembers_selection():
             assert RULE.encode() not in z.read(STYLE)
     finally:
         root.destroy()
+
+
+def test_epub_unused_output_follows_a_copied_book_folder():
+    """La revisión guarda el EPUB de salida relativo a la carpeta del libro: en una copia de la carpeta,
+    «Archivos sin uso» abre el EPUB de la copia, no el de la carpeta vieja. Fuera de la carpeta, la ruta entera."""
+    import shutil
+    from pathlib import Path
+    from lnc.ventana.app import _review_path
+
+    root, window = visible_window()
+    try:
+        editor_book(window, chapters=1)
+        old = Path(window.pdf)
+        out = old.parent / "salida copiada.epub"
+        _epub(out)
+        window.epub_output = str(out.resolve())
+        assert window.save_review()
+        assert json.loads(_review_path(old).read_text(encoding="utf-8"))["epub_output"] == out.name
+        copy = TMP / "copia de la carpeta"
+        copy.mkdir()
+        for path in (old, _review_path(old), out):
+            shutil.copy2(path, copy / path.name)
+        window.pdf = copy / old.name
+        window.epub_output = ""
+        window.load_review()
+        assert window.epub_output == str((copy / out.name).resolve()), window.epub_output
+
+        outside = TMP.parent / f"fuera-{TMP.name}.epub"
+        window.epub_output = str(outside)
+        assert window.save_review()
+        assert json.loads(_review_path(window.pdf).read_text(encoding="utf-8"))["epub_output"] == str(outside)
+    finally:
+        root.destroy()

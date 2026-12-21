@@ -17,7 +17,7 @@ from lnc.sesion.review import (_fingerprint, _fit_review, _grammar_path, _inheri
                                _review_for, _review_path, _same_pdf, _series_path, _series_store, _set_aside,
                                _swap_image, _valid_snippets)
 from lnc.sesion.review import (SERIES_DATA, book_data as _review_book_data, build_state, replay_saved, restore,
-                               series_data, unused_entries)
+                               output_entry, output_path, series_data, unused_entries)
 from lnc.sesion.rows import ON, saved_rows
 from pathlib import Path
 from .chapters import _new_row_kinds
@@ -136,7 +136,7 @@ class ReviewMixin:
         state = build_state({name: var.get() for name, var in self.fields().items()}, data, self.book,
                             self.analyzed, pristine, self.anchor_cache)
         if self.epub_output:
-            state["epub_output"] = self.epub_output
+            state["epub_output"] = output_entry(self.pdf, self.epub_output)
         if self.unused_removed:
             state["unused_removed"] = self.unused_removed
         if self.word_goal:
@@ -196,8 +196,7 @@ class ReviewMixin:
         if state is None and self.pdf:
             restored = restored or restore(self.pdf, self.book)
             state, moved = restored.state, restored.moved
-            output = (state or restored.stale or {}).get("epub_output")
-            self.epub_output = output if isinstance(output, str) else ""
+            self.epub_output = output_path(self.pdf, (state or restored.stale or {}).get("epub_output"))
         self.unused_removed = unused_entries((state or {}).get("unused_removed"))
         goal = (state or {}).get("word_goal")
         self.word_goal = goal if type(goal) is int and goal > 0 else 0

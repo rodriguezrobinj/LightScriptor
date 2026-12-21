@@ -213,6 +213,22 @@ def _set_aside(pdf):
     return backup
 
 
+def output_entry(pdf, out):
+    """Cómo guarda la revisión el EPUB de salida: junto al libro (o debajo), relativo a su carpeta, para que al
+    copiar o mover la carpeta apunte al EPUB de la copia y no al de la carpeta vieja; si no, la ruta entera."""
+    with contextlib.suppress(ValueError):
+        return Path(out).resolve().relative_to(Path(pdf).resolve().parent).as_posix()
+    return str(out)
+
+
+def output_path(pdf, stored):
+    """La ruta entera del EPUB de salida que guardó output_entry ("" si no es texto)."""
+    if not isinstance(stored, str) or not stored:
+        return ""
+    path = Path(stored)
+    return str(path if path.is_absolute() else (Path(pdf).resolve().parent / path).resolve())
+
+
 def unused_entries(removed):
     """Lo quitado con «Archivos sin uso» que guarda la revisión: archivos (texto) y reglas ({path, css_selector});
     lo demás (editado a mano, de otra versión) se descarta."""
