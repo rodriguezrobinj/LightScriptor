@@ -126,6 +126,24 @@ def test_epub_unused_report_and_cleanup():
             assert z.read(name) == before[name]
 
 
+def test_epub_unused_removes_items_with_closing_tag():
+    """Un <item …></item> con cierre explícito (Sigil, a mano) se quita entero; el resto del OPF, igual."""
+    path = TMP / "cierre.epub"
+    _epub(path)
+    with zipfile.ZipFile(path) as z:
+        files = {name: z.read(name) for name in z.namelist()}
+    entry = '<item id="unusedImage" href="huérfana.png" media-type="image/png"/>'.encode()
+    closed = '<item id="unusedImage" href="huérfana.png" media-type="image/png">\r\n</item>'.encode()
+    files[BASE + "paquete.opf"] = files[BASE + "paquete.opf"].replace(entry, closed)
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data, compress_type=zipfile.ZIP_STORED if name == "mimetype" else zipfile.ZIP_DEFLATED)
+    assert convert.remove_unused(path, [ORPHAN_IMAGE]) == ([ORPHAN_IMAGE], [])
+    with zipfile.ZipFile(path) as z:
+        assert z.read(BASE + "paquete.opf") == files[BASE + "paquete.opf"].replace(closed, b"")
+    assert ORPHAN_IMAGE not in convert.unused_files(path)["images"]
+
+
 def test_epub_unused_keeps_images_referenced_by_candidates():
     for reference in ("img-srcset", "source-srcset", "image-set", "-webkit-image-set"):
         path = TMP / f"referencia-{reference}.epub"

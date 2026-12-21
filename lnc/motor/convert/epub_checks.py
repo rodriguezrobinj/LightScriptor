@@ -280,15 +280,15 @@ def _prune_manifest(raw, opf, opf_path, files):
             continue
         name = name.rsplit(":", 1)[-1]
         if closing:
-            parents.pop()
+            _, start, remove = parents.pop()
+            if remove:  # <item …></item>: la entrada entera, de la apertura al cierre
+                pieces.append(original[end:start])
+                end = span.end()
             continue
         element = next(elements, None)
         if element is None or (name.isascii() and name != _tag(element)):
             raise ValueError("No se pudieron localizar las etiquetas del paquete EPUB.")
-        if not attrs.endswith("/"):
-            parents.append(name)
-            continue
-        parent = parents[-1] if parents else ""
+        parent = parents[-1][0] if parents else ""
         remove = False
         if parent == "manifest" and name == "item":
             remove = _zip_path(opf_path, element.get("href", "")) in files
@@ -297,7 +297,9 @@ def _prune_manifest(raw, opf, opf_path, files):
             remove = element.get("name", "").lower() == "cover" and element.get("content") in removed_ids
         elif parent == "guide" and name == "reference":
             remove = _local_path(opf_path, element.get("href", "")) in files
-        if remove:
+        if not attrs.endswith("/"):
+            parents.append((name, span.start(), remove))
+        elif remove:
             pieces.append(original[end:span.start()])
             end = span.end()
     if removed_count != len(items) or next(elements, None) is not None:
