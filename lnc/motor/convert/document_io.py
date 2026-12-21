@@ -59,7 +59,23 @@ def docx_preview(book):
     with tempfile.TemporaryDirectory(prefix="lnc-docx-") as tmp:
         out = Path(tmp) / "word.epub"
         firsts = write_epub(book, chapters, out, style="Moderno", contents=False, shrink=False, trim=False) or {}
-        return out.read_bytes(), [k for _, k in sorted(firsts.items())], bool(book.cover)
+        data = out.read_bytes()
+        if not book.cover:  # el EPUB lleva una dibujada; el original no tenía: su vista empieza en el texto
+            data = _without_cover_page(data)
+        return data, [k for _, k in sorted(firsts.items())], bool(book.cover)
+
+
+def _without_cover_page(data):
+    """El mismo EPUB sin la portada en el orden de lectura (MuPDF pagina el spine)."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as z, zipfile.ZipFile(out, "w") as copy:
+        for info in z.infolist():
+            raw = z.read(info)
+            if info.filename.endswith(".opf"):
+                raw = raw.replace(b'<itemref idref="cover"/>', b"", 1)
+            info.compress_type = zipfile.ZIP_STORED
+            copy.writestr(info, raw)
+    return out.getvalue()
 
 
 def _open_docx_preview(preview):

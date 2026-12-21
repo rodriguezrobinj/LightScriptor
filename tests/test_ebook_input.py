@@ -194,6 +194,23 @@ def test_ebook_input_mobi_size_limit():
         assert convert.analyze(source).title  # sin los topes de prueba, se abre
 
 
+def test_ebook_input_mobi_without_cover_view_and_epub():
+    """Un MOBI sin imagen de portada: su vista del original empieza en el texto (no en «[image]») y cada capítulo
+    en su página; el EPUB lleva una portada dibujada, no un cover.jpg vacío."""
+    with patch.object(sidefiles, "data_dir", return_value=TMP / "sin-portada"):
+        book = convert.analyze(DATA / "demo.mobi")
+        doc = convert.open_pdf(DATA / "demo.mobi")
+    assert not book.cover
+    assert "[image]" not in doc[0].get_text() and TITLES[0] in doc[0].get_text()
+    for k, page in doc.docx_pages:
+        assert convert._plain(book.blocks[k]) in doc[page].get_text(), (k, page)
+    out = TMP / "sin-portada.epub"
+    convert.write_epub(book, _chapters(book), out)
+    with zipfile.ZipFile(out) as archive:
+        assert archive.read("OEBPS/cover.jpg")[:3] == b"\xff\xd8\xff"
+    assert not convert.check_epub(out)
+
+
 def test_ebook_input_damaged_and_drm():
     from mobi.kindleunpack import unpackException
 

@@ -48,7 +48,7 @@ from .epub_render import (
     separator_color_css,
 )
 from .fonts import FONTS, FONT_DIR, HEADING_FONTS, HEADING_FONT_CHOICES, _needed_chars, _subset_font
-from .images import SHRINK, _gray, _jpeg, _rgb, _shrink, _spread, _trim, image_key
+from .images import SHRINK, _gray, _jpeg, _rgb, _shrink, _spread, _trim, image_key, text_cover
 from .language import reading_minutes
 from .markup import (
     BAD_XML,
@@ -690,7 +690,10 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             z.writestr("OEBPS/toc.ncx", mine("OEBPS/toc.ncx", BAD_XML.sub("", ncx)))
             z.writestr("OEBPS/style.css", css)
             z.writestr("OEBPS/cover.xhtml", mine("OEBPS/cover.xhtml", cover))
-            cover_data = _shrink(book.cover, limit) if limit and book.cover else book.cover
+            # sin portada (Word, texto, MOBI sin imagen) una dibujada con el título: un cover.jpg vacío salía
+            # como «[image]» o roto en los lectores
+            cover_data = book.cover or text_cover(book)
+            cover_data = _shrink(cover_data, limit) if limit else cover_data
             if cover_data[:4] == b"\x89PNG":  # ilustración con transparencia como portada: cover.jpg es JPEG
                 cover_data = _jpeg(_rgb(pymupdf.Pixmap(cover_data), alpha=False), 90)
             z.writestr("OEBPS/cover.jpg", cover_data)
