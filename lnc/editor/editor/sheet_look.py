@@ -19,7 +19,7 @@ from .document import (
     plain_line,
     removed_text,
 )
-from .formats import BOOK_LOOK, FRAMED, FRAME_BORDER, FRAME_KIND, HEADING, LEVEL, MONO, NOTE, SIZES
+from .formats import BOOK_LOOK, FRAMED, FRAME_BORDER, FRAME_KIND, HEADING, LEVEL, MONO, NAMED_PARA, NAMED_SIZE, NOTE, SIZES
 from .table_doc import GAME_BG, GAME_INK, cell_blocks, row_cells, row_start, table_of, table_options
 
 REPAINT_BATCH = 40  # párrafos subrayados por tanda (Look._repaint)
@@ -246,8 +246,21 @@ class Look(QSyntaxHighlighter):
                         piece.clearProperty(QTextFormat.Property.FontFamilies)
                     if not piece.isEmpty():
                         self.setFormat(frag.position() - block.position(), frag.length(), piece)
+        named = block.blockFormat().property(NAMED_PARA)
+        if named and named.get("named_size"):
+            size = self.document().defaultFont().pointSizeF()
+            it = block.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                it += 1
+                if relative := frag.charFormat().property(NAMED_SIZE):
+                    a = frag.position() - block.position()
+                    f = QTextCharFormat(self.format(a))
+                    f.setFontPointSize(size * relative)
+                    f.setProperty(QTextFormat.Property.FontSizeAdjustment, 0)
+                    self.setFormat(a, frag.length(), f)
         for m in NOTE.finditer(text):
-            f = QTextCharFormat()
+            f = QTextCharFormat(self.format(at(m.start()))) if named else QTextCharFormat()
             f.setForeground(self.color("mark"))
             self.setFormat(at(m.start()), at(m.end()) - at(m.start()), f)
         broken = self.color("broken")  # fuera del bucle: se pinta letra a letra

@@ -363,6 +363,7 @@ SHEET_JS = DIFF_JS + r"""
               underline: document.queryCommandState('underline'), strike: document.queryCommandState('strikeThrough'),
               sup: document.queryCommandState('superscript'), sub: document.queryCommandState('subscript'),
               tag: b ? b.tagName.toLowerCase() : '', align: align === 'start' ? 'left' : align,
+              namedStyles: b ? Array.from(b.classList).filter(c => /^est-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(c)) : [],
               indent: b ? getComputedStyle(b).textIndent : '', i: b ? index(b) : -1, home: b ? lnc.homeOf(b) : -1,
               sc: !!(at && at.closest('small.sc')), frame: !!(b && b.closest('.marco')), table: !!(b && b.classList.contains('tabla')),
               mono: !!(at && at.closest('code, tt, kbd, samp, [style*="lnc-mono"]')),

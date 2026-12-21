@@ -35,6 +35,7 @@ class CodeViewMixin:
                 pass  # sin el EPUB de entrada: solo las de la app
         # solo hojas de estilo: también guarda XHTML editados a mano y su «#base»
         css += "".join(v for k, v in (self.app.book.css_overrides or {}).items() if k.lower().endswith(".css"))
+        css += convert.named_styles_css(self.app.book.named_styles)
         selectors = re.sub(r"\{[^}]*\}", " ", re.sub(r"/\*.*?\*/", "", css, flags=re.S))  # sin valores: «.ttf»
         return sorted(set(re.findall(r"\.([A-Za-z_][\w-]*)", selectors)))
 
@@ -487,6 +488,9 @@ class CodeViewMixin:
     def note_step(self, key):
         """Un paso nuevo en el deshacer del capítulo key: el último del libro. Lo rehecho de antes ya no se rehace,
         como en Word (Qt ya lo quitó de ese capítulo)."""
+        if self.named_style_busy:
+            return
+        self.named_style_redo.clear()
         if self._batch_undo is not None:
             if key not in self._batch_undo:
                 self._batch_undo.append(key)

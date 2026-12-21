@@ -64,6 +64,7 @@ from .help import DONATE, HelpMixin, SHORTCUTS
 from .images import ImageMixin
 from .metadata import MetadataMixin, _combo, _fold_icon
 from .paths import _sweep_temp
+from .input_formats import DROP_EXTS
 from .preview import PreviewMixin
 from .quality import QualityMixin
 from .review import ReviewMixin
@@ -73,11 +74,10 @@ from .workers import WorkerMixin
 
 
 def _dropped_pdf(mime):
-    """El primer libro compatible (.pdf, .epub, .docx/.doc, .md, .html) de lo que se suelta sobre la ventana."""
-    exts = (".pdf", ".epub", ".docx", ".doc", ".md", ".markdown", ".html", ".htm")
+    """El primer libro compatible de lo que se suelta sobre la ventana."""
     for url in mime.urls() if mime.hasUrls() else []:
         path = url.toLocalFile()
-        if path.lower().endswith(exts) and Path(path).is_file():
+        if path.lower().endswith(DROP_EXTS) and Path(path).is_file():
             return path
     return None
 
@@ -199,6 +199,7 @@ class App(
         self.text_editor = None                # editor de texto abierto (TextEditor), si lo hay
         self.spare_editor = None               # ventana de edición oculta, lista para otro capítulo
         self.result_window = None              # diálogo del último EPUB generado
+        self.epub_output, self.unused_removed = "", []
         self.toc_window = None                 # diálogo «Configurar índice…»
         self.template_window = None            # diálogo «Diseñar plantilla…»
         self.matches = []                      # resultados de la búsqueda: (bloque, página, texto)
@@ -210,6 +211,7 @@ class App(
         self._description = ""                 # sinopsis (propiedad description)
         self.replacements = []                 # [[buscar, reemplazo]]; se editan en su propio cuadro
         self.template = {}                     # plantilla de «Diseñar plantilla…» (convert.template_css)
+        self.word_goal = 0                     # meta de palabras de este libro
         self.words = []                        # diccionario de la serie: palabras que la ortografía da por buenas
         self.glossary = []                     # glosario de la serie: los nombres como deben ir
         self.tr_glossary = []                  # glosario de traducción de la serie: [[original, traducción]]
@@ -263,7 +265,7 @@ class App(
         # Barra superior
         top = QFrame(objectName="topBar")
         self.open_btn = _button("Abrir libro…", self.open_pdf)
-        self.open_btn.setToolTip("Abrir un PDF, EPUB, Word (.docx), TXT, Markdown o HTML (Ctrl+O)")
+        self.open_btn.setToolTip("Abrir un PDF, EPUB, Word (.docx), Kindle (.mobi, .azw3), FB2, TXT, Markdown o HTML (Ctrl+O)")
         self.batch_btn = _button("Convertir carpeta…", self.convert_folder)
         self.recent_menu = QMenu(root)
         tools = QMenu(root)
@@ -273,6 +275,7 @@ class App(
             ("Ortografía…", self.spelling),
             ("Reemplazos…", self.edit_replacements), ("Glosario…", self.edit_glossary),
             ("Página de personajes…", self.character_page), ("Ilustraciones…", self.images_dialog),
+            ("Archivos sin uso…", self.unused_dialog),
             ("Configurar índice…", self.configure_toc),
             ("Diseñar plantilla…", self.design_template),
             ("Traducir…", self.translate_book),
@@ -572,7 +575,7 @@ class App(
         link_btn = _button("¿Muchos tomos? Convertir una carpeta entera", self.convert_folder, "link")
         link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         open_btn = _button("Abrir libro…", self.open_pdf, "primary")
-        open_btn.setToolTip("Abrir un PDF, EPUB o Word (.docx) (Ctrl+O)")
+        open_btn.setToolTip("Abrir un PDF, EPUB, Word (.docx), Kindle (.mobi, .azw3), FB2, TXT, Markdown o HTML (Ctrl+O)")
         # Separador con líneas finas a ambos lados de «o» para que no parezca una letra suelta
         or_row = QWidget()
         or_row.setFixedWidth(max(open_btn.sizeHint().width() * 2, 240))

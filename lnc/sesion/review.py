@@ -213,6 +213,30 @@ def _set_aside(pdf):
     return backup
 
 
+def output_entry(pdf, out):
+    """Cómo guarda la revisión el EPUB de salida: junto al libro (o debajo), relativo a su carpeta, para que al
+    copiar o mover la carpeta apunte al EPUB de la copia y no al de la carpeta vieja; si no, la ruta entera."""
+    with contextlib.suppress(ValueError, TypeError):  # TypeError: sin libro (pdf None)
+        return Path(out).resolve().relative_to(Path(pdf).resolve().parent).as_posix()
+    return str(out)
+
+
+def output_path(pdf, stored):
+    """La ruta entera del EPUB de salida que guardó output_entry ("" si no es texto)."""
+    if not isinstance(stored, str) or not stored:
+        return ""
+    path = Path(stored)
+    return str(path if path.is_absolute() else (Path(pdf).resolve().parent / path).resolve())
+
+
+def unused_entries(removed):
+    """Lo quitado con «Archivos sin uso» que guarda la revisión: archivos (texto) y reglas ({path, css_selector});
+    lo demás (editado a mano, de otra versión) se descarta."""
+    return [entry for entry in removed if isinstance(entry, str) or (
+        isinstance(entry, dict) and all(isinstance(entry.get(key), str) for key in ("path", "css_selector")))
+    ] if isinstance(removed, list) else []
+
+
 def _valid_snippets(raw):
     """Valida una lista de fragmentos [{"name": str, "lines": [str]}]; None si el valor no es una lista."""
     if not isinstance(raw, list):
@@ -305,6 +329,8 @@ def _replay(book, state, samples=None):
     cabeceras de capítulo editadas ["head", bloque, archivo, antes, después] y títulos con formato ["title",
     bloque, línea sin «# »]. Devuelve los aplicados. samples: lista a la que añadir lo que cada texto editado enseña
     del motor de párrafos (convert.edit_samples), para el perfil del grupo."""
+    # Las clases de los párrafos editados necesitan las definiciones de esa misma revisión.
+    book.named_styles = convert.clean_named_styles(state.get("named_styles"))
     done = []
     for edit in state.get("edits", []):
         try:
@@ -462,7 +488,8 @@ def replay_saved(pdf, book, state, moved):
 DATA_KEYS = (("edits", []), ("description", ""), ("cover", None), ("replacements", []), ("rows", {}),
              ("problems", None), ("words", []), ("glossary", []), ("tr_glossary", []), ("snippets", []),
              ("ignored", []), ("comments", []), ("marks", []), ("alts", {}), ("tr_notes", ""), ("editor_at", None),
-             ("work", {}), ("editor_history", {}), ("css_overrides", {}), ("score", None), ("template", {}))
+             ("work", {}), ("editor_history", {}), ("css_overrides", {}), ("named_styles", []),
+             ("score", None), ("template", {}))
 
 
 def build_state(fields, data, book, analyzed, pristine, cache):

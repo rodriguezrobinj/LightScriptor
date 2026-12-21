@@ -7,13 +7,15 @@ import logging
 import os
 import pickle
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from lnc.motor import convert
 from lnc.util import sidefiles
 from pathlib import Path
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
 from .fields import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, TOC_TITLES
 from .profiles import _threshold
-from .review import _fit_review, _inherited, _read_review, _replay, _review_for
+from .review import _fit_review, _inherited, _read_review, _replay, _review_for, unused_entries
 from .rows import _block_title, _new_row_kinds, plan as _plan
 
 LOG = logging.getLogger("app")  # el mismo nombre que la ventana: registro.log no cambia
@@ -224,10 +226,53 @@ def _write_text(book, chapters, out, removed, options, markdown=False, progress=
 
 def _write_checked(book, chapters, out, removed, options, progress=None):
     """write_epub y, en el mismo proceso de trabajo, check_epub: devuelve los problemas del EPUB."""
+    problems, _ = _write_book_epub(book, chapters, out, removed, options, None, progress)
+    return problems
+
+
+def _clean_unused(out, selections):
+    """Recupera las selecciones de la revisión en el formato del motor."""
+    files = [entry for entry in selections if isinstance(entry, str)]
+    rules = [(entry["path"], entry["css_selector"]) for entry in selections if isinstance(entry, dict)]
+    return any(convert.remove_unused(out, files, rules))
+
+
+UNUSED_ERRORS = (OSError, zipfile.BadZipFile, ET.ParseError, KeyError, StopIteration, ValueError,
+                 NotImplementedError, RuntimeError)
+
+
+def _unused_listing(out, files=(), rules=()):
+    """«Archivos sin uso», en el proceso de trabajo: quita lo elegido y vuelve a leer el EPUB. Devuelve (quitados,
+    informe, tamaños, error): con error, informe None; lo ya quitado se cuenta igual (el EPUB cambió)."""
+    removed = ([], [])
+    try:
+        if files or rules:
+            removed = convert.remove_unused(out, files, rules)
+        report = convert.unused_files(out)
+        with zipfile.ZipFile(out) as z:
+            sizes = {info.filename: info.file_size for info in z.infolist()}
+    except UNUSED_ERRORS as error:
+        return removed, None, {}, str(error) or type(error).__name__
+    return removed, report, sizes, ""
+
+
+def _write_book_epub(book, chapters, out, removed, options, unused_removed, progress=None):
+    """Valida la salida limpia y calcula el recuento para el diálogo del libro."""
     convert.write_epub(book, chapters, out, removed=removed, progress=progress, **options)
-    rebuilt = ["EPUB 2 no admite el HTML del EPUB original: el libro se rehízo con el aspecto de la app."
-               ] if book.origin and options.get("epub2") else []
-    return rebuilt + convert.check_epub(out)
+    report_errors = UNUSED_ERRORS
+    problems = ["EPUB 2 no admite el HTML del EPUB original: el libro se rehízo con el aspecto de la app."
+                ] if book.origin and options.get("epub2") else []
+    if unused_removed:
+        try:
+            _clean_unused(out, unused_removed)
+        except report_errors:
+            problems.append("No se pudo reaplicar la limpieza de archivos sin uso.")
+    problems.extend(convert.check_epub(out))
+    total = 0
+    if unused_removed is not None:
+        with contextlib.suppress(*report_errors):
+            total = sum(map(len, convert.unused_files(out).values()))
+    return problems, total
 
 
 def _cover_image(doc, choice, book=None):
@@ -267,7 +312,9 @@ def _prepare(pdf, options):
             rows[str(k)] = [kind, _block_title(book.blocks[k])]
         chapters, removed, breaks = _plan(book, dict(sorted(rows.items(), key=lambda row: int(row[0]))))
     else:
-        state = {**options, **(EPUB_DEFAULTS if book.origin else {}), **_inherited(pdf, book.series)}
+        # como la ventana: el idioma que declara el libro (EPUB, MOBI, FB2) antes que el de las opciones
+        state = {**options, **(EPUB_DEFAULTS if book.origin else {}),
+                 **({"lang": book.language} if book.language else {}), **_inherited(pdf, book.series)}
         state["author"] = book.author or state.get("author", "")
         chapters = [(k, _block_title(book.blocks[k])) for k in book.candidates]
         removed, breaks = convert.link_sections(book), []
@@ -301,16 +348,47 @@ def _batch_partials(pdfs):
     return [convert.partial_path(_epub_name(_out(pdf), kepub)) for pdf in pdfs for kepub in (False, True)]
 
 
+def _batch_sources(paths):
+    """Elige un original por destino y reconoce las salidas de los originales elegidos."""
+    formats = (".epub", ".azw3", ".mobi", ".azw", ".fb2", ".fb2.zip", ".docx", ".pdf")
+
+    def key(path):
+        return os.path.normcase(os.path.abspath(path))
+
+    targets = {path: key(_epub_name(_out(path), False)) for path in paths}
+
+    def order(path):
+        priority = next((n for n, ext in enumerate(formats) if str(path).lower().endswith(ext)), len(formats))
+        # Una salida que también sea un EPUB de entrada se genera antes de su versión «(LNC)».
+        return len(targets[path]), priority
+
+    chosen, outputs, omitted, generated = {}, set(), [], set()
+    for path in sorted(targets, key=order):
+        target = targets[path]
+        if key(path) in outputs:
+            generated.add(path)
+        elif target in chosen:
+            omitted.append((path, chosen[target]))
+        else:
+            chosen[target] = path
+            outputs.update((target, _epub_name(target, True)))
+    return [path for path, target in targets.items() if chosen.get(target) == path], omitted, generated
+
+
 def _batch(pdfs, options, progress=None):
     """Convierte varios PDF, cada uno junto a su EPUB (ver _prepare). Devuelve [(nombre del PDF,
     error o "", problemas del EPUB según check_epub)]."""
+    pdfs, omitted, _ = _batch_sources(pdfs)
+    for source, chosen in omitted:
+        LOG.warning("Se omitió «%s» porque comparte la salida EPUB con «%s»", Path(source).name, Path(chosen).name)
     results = []
     for n, pdf in enumerate(pdfs):
         try:
             book, chapters, removed, state = _prepare(pdf, options)
             written = _write_options(state, state["_breaks"])
-            problems = _write_checked(book, chapters, _epub_name(_out(pdf), written["kepub"]),
-                                      removed, written)
+            # lo quitado con «Archivos sin uso» se vuelve a quitar, como al generar desde la ventana
+            problems, _ = _write_book_epub(book, chapters, _epub_name(_out(pdf), written["kepub"]), removed,
+                                           written, unused_entries(state.get("unused_removed")) or None)
             results.append((Path(pdf).name, "", problems))
         except Exception as e:
             results.append((Path(pdf).name, str(e) or type(e).__name__, []))

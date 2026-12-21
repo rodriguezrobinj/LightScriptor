@@ -160,7 +160,7 @@ class EditingMixin:
     def apply_edit(self, edit, item):
         self.apply_edits([edit], item)
 
-    def apply_edits(self, edits, item, titles=None, follow=False, kinds=None, retype=None, heads=()):
+    def apply_edits(self, edits, item, titles=None, follow=False, kinds=None, retype=None, heads=(), named_styles=None):
         """Aplica textos editados: cambia los bloques, renumera la lista conservando los tipos elegidos
         y los apunta para la revisión. Guarda una copia de antes para deshacerlos de una vez con Ctrl+Z.
         Varios cambios van de atrás adelante: así los índices de los siguientes siguen valiendo.
@@ -168,10 +168,14 @@ class EditingMixin:
         la fila de antes de los cambios y se vuelve a elegir donde quede. kinds: por cada edición, el tipo
         (Capítulo/Subtítulo) de sus títulos, en orden. retype: {fila: tipo} de títulos que solo cambian de tipo.
         heads: [(bloque, (archivo, antes, después))] cabeceras editadas en «Código HTML»; van antes que los textos,
-        con los índices de antes, y edit_section las deja con su capítulo."""
+        con los índices de antes, y edit_section las deja con su capítulo. named_styles: los estilos de antes, si
+        cambiaron, para que Ctrl+Z los devuelva junto con los párrafos."""
         rows = self.rows()
-        self.remember({"blocks": self.book.blocks, "candidates": self.book.candidates, "rows": rows,
-                             "edits": len(self.edits), "item": item})  # edit_section crea listas nuevas
+        change = {"blocks": self.book.blocks, "candidates": self.book.candidates, "rows": rows,
+                  "edits": len(self.edits), "item": item}  # edit_section crea listas nuevas
+        if named_styles is not None:
+            change["named_styles"] = named_styles
+        self.remember(change)
         rows = {k: [v[0], titles[k], *v[2:]] if titles and k in titles else v for k, v in rows.items()}
         rows = {k: [retype[k], *v[1:]] if retype and k in retype else v for k, v in rows.items()}
         for k, shell in heads:

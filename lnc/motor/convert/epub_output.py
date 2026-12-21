@@ -73,6 +73,7 @@ from .markup import (
     table_parts,
 )
 from .model import Block
+from .named_styles import named_style_fonts, named_styles_css
 from .pdf_ocr import title_picture
 from .sections import BACK_MATTER, CARD_TITLE, skipped
 from .storage import partial_path
@@ -94,7 +95,7 @@ OUTPUT_PROFILES = {
 
 
 @registro.timed
-def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False, style="Clásico", contents=True,
+def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False, style="Clásico", contents=True,
                separator="Según el estilo", shrink=False, replacements=(), credits=False, gray=False,
                breaks=(), trim=False, font="", epub2=False, reading=False, kepub=False, hyphenate=False, alts=None,
                progress=None, fit=None, whole_words=False, css_extra="", synopsis=False, title_image=None, logo="",
@@ -146,6 +147,8 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     Devuelve {archivo de sección: su primer bloque} (None con un EPUB de entrada: ahí lo dice Block.src).
     Un libro leído de un EPUB (book.origin) se escribe parcheando el original (faithful.write_faithful), salvo en
     EPUB 2, que no puede llevar su HTML de EPUB 3 y se rehace."""
+    if lang is None:
+        lang = book.language or "es"
     if book.origin and Path(book.origin).is_file():
         from lnc.motor import faithful
         if not epub2:
@@ -468,6 +471,10 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     # El CSS propio del editor, detrás: gana sobre el de la app y Estilo, Letra y Perfil siguen cambiándolo; una hoja
     # completa (con las reglas de la app tocadas o quitadas) la sustituye entera
     css = own_css(css, (book.css_overrides or {}).get("OEBPS/style.css", ""))
+    style_fonts, style_faces = named_style_fonts(book.named_styles, fonts)
+    fonts.update(style_fonts)
+    if style_css := named_styles_css(book.named_styles):
+        css += "\n" + style_faces + style_css
     own = book.css_overrides or {}
 
     def mine(name, text):

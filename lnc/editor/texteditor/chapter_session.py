@@ -68,8 +68,10 @@ class ChapterSessionMixin:
         web = getattr(self, "web_state", {}) if getattr(self, "web_on", False) else {}
         book = self.book_wide() and not self.code.isVisible() and hasattr(self, "book_undo")
         self.undo_btn.setEnabled(bool(web.get("canUndo")) or doc.isUndoAvailable() or bool(self.sep_color_undo)
+                                 or bool(self.named_style_undo)
                                  or book and self.book_pending(self.book_undo, False) is not None)
         self.redo_btn.setEnabled(bool(web.get("canRedo")) or doc.isRedoAvailable() or bool(self.sep_color_redo)
+                                 or bool(self.named_style_redo)
                                  or book and self.book_pending(self.book_redo, True) is not None)
 
     def outline(self):
@@ -128,6 +130,7 @@ class ChapterSessionMixin:
             if start >= 0:
                 self.replay_history(doc, lines, look, levels)
             page["mark"] = (doc.availableUndoSteps(), doc.availableRedoSteps())  # sin tocar: keep_history lo salta
+            self.mark_writing_base(page)
             # Tras el historial de otras veces: ese queda en su capítulo, por detrás de lo de hoy en los demás
             doc.undoCommandAdded.connect(lambda key=(start, end): self.note_step(key))
             if self.show_changes_action.isChecked():
@@ -294,10 +297,13 @@ class ChapterSessionMixin:
                               "levels": {str(k): v for k, v in self.levels_of(page["doc"]).items()}})
         # las cabeceras editadas en «Código HTML»
         shells = [[start, end, *shell] for (start, end), shell in self.shells.items()]
+        styles = self.named_styles()
+        state = {"saved": datetime.now().isoformat(timespec="minutes"), "pages": pages, "shells": shells}
+        if styles != self.opened_named_styles:
+            state["named_styles"] = styles
         try:
-            if pages or shells:
-                sidefiles.write_json(path, {"saved": datetime.now().isoformat(timespec="minutes"), "pages": pages,
-                                   "shells": shells})
+            if pages or shells or "named_styles" in state:
+                sidefiles.write_json(path, state)
             else:
                 path.unlink(missing_ok=True)
         except OSError as e:  # carpeta de solo lectura, OneDrive bloqueándolo
@@ -334,15 +340,18 @@ class ChapterSessionMixin:
             return found if isinstance(found, list) else []
         pages = [p for p in listed("pages") if isinstance(p, dict)]
         shells = [x for x in listed("shells") if isinstance(x, list) and len(x) == 5]
+        has_styles = isinstance(draft, dict) and isinstance(draft.get("named_styles"), list)
         try:
             when = datetime.fromisoformat(str(draft.get("saved"))).strftime("del %d/%m a las %H:%M")
         except (AttributeError, ValueError):
             when = "de una sesión anterior"
-        if not (pages or shells) or not messagebox.askyesno(
+        if not (pages or shells or has_styles) or not messagebox.askyesno(
                 "Recuperar cambios", f"Hay cambios sin guardar {when}: la aplicación se cerró antes de aceptarlos."
                 "\n\n¿Recuperarlos?", parent=self.win):
             self.drop_draft()
             return
+        if has_styles:
+            self.set_named_styles(listed("named_styles"))
         lost, blocks = 0, len(self.app.book.blocks)
         for p in pages:
             try:
@@ -361,6 +370,7 @@ class ChapterSessionMixin:
             wanted = {**levels, **{int(k): v for k, v in saved.items() if str(k).lstrip("-").isdigit() and v in (ON, OFF)}}
             doc, look = self.sheet.set_draft(lines, text, self.pictures(start, end), self.colors["muted"], wanted)
             self.pages[(start, end)] = {"doc": doc, "look": look, "lines": lines, "levels": levels}
+            self.mark_writing_base(self.pages[(start, end)])
             # como open_section: con «Deshacer de todo el libro» lo hecho aquí también cuenta
             doc.undoCommandAdded.connect(lambda key=(start, end): self.note_step(key))
         bounds = {tuple(s[1:3]) for s in self.sections}
@@ -520,6 +530,9 @@ class ChapterSessionMixin:
             if self.code.isVisible():  # con un error: avisado, sigue abierto para arreglarlo
                 return
         self.keep_history()
+        previous_styles = self.opened_named_styles
+        styles_changed = self.named_styles() != previous_styles
+        self.opened_named_styles = self.named_styles()
         self.dirty_toc = False
         if self.dirty():
             self.saved_paragraphs += self.changed_count()  # con stay se guarda más de una vez
@@ -527,7 +540,15 @@ class ChapterSessionMixin:
             LOG.info("Editor: guarda %d cambios", len(edits))
             self.dirty_toc = self.toc_ignored
             self.app.apply_edits(edits, self.item, titles, follow=True, kinds=kinds, retype=retype,
-                                 heads=[(start, shell) for (start, _), shell in self.shells.items()])
+                                 heads=[(start, shell) for (start, _), shell in self.shells.items()],
+                                 named_styles=previous_styles if styles_changed else None)
+        elif styles_changed:  # sin texto cambiado: un paso de Ctrl+Z en la ventana principal igualmente
+            self.app.apply_edits([], self.item, follow=True, named_styles=previous_styles)
+        if styles_changed and not self.app.save_review():
+            # OneDrive bloqueándola: el libro ya tiene los estilos; el borrador se queda hasta que se guarde
+            self.unsaved_styles = True
+            messagebox.showwarning("Estilos", "No se pudo guardar la revisión. Los estilos siguen en el libro y en "
+                                   "el borrador hasta que se pueda guardar.", parent=self.win)
         if not stay:
             self.win.done(0)
         if self.dirty_toc:  # se veía como quitado o añadido y se descartaba sin decir nada; tras cerrar el editor: con
@@ -578,14 +599,17 @@ class ChapterSessionMixin:
         self.drop_draft()  # el borrador es de los bloques de antes y ya está guardado
         self.pages, self.renamed, self.shells = {}, {}, {}
         self.book_undo, self.book_redo = [], []
+        self.named_style_undo, self.named_style_redo = [], []
         self.page_cache, self.file_starts = {}, None
         self.web_section, self.source_drawn, self.source_fast_key = None, None, None  # la web y el original, de nuevo
         self.load_issues()
         self.item, self.current = item, None
         self.sections = self.outline()
+        self.writing_book_words = self.saved_word_counts()
         self.navigation_before_quiet = None
         self.sync_navigation_history()
         self.open_section(*self.app.section_bounds(int(item)), int(item))
+        self.update_writing_status()
 
     def keep_history(self):
         """Al aceptar: el deshacer y el rehacer de cada capítulo tocado van a la revisión (replay_history)."""
@@ -642,7 +666,7 @@ class ChapterSessionMixin:
             return
         if not self.confirm_close_css():
             return
-        if self.dirty() and not messagebox.askyesno(
-                "Descartar cambios", "El texto tiene cambios sin guardar. ¿Descartarlos?", parent=self.win):
+        if (self.dirty() or self.named_styles() != self.opened_named_styles) and not messagebox.askyesno(
+                "Descartar cambios", "Hay cambios sin guardar. ¿Descartarlos?", parent=self.win):
             return
         self.win.done(0)
