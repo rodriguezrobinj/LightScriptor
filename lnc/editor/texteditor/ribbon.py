@@ -604,7 +604,9 @@ class RibbonMixin:
         group("Asistente", [self.assistant_btn])
         group("Estadísticas", [tool("Estadísticas…", "Palabras, párrafos, minutos de lectura y diálogo del capítulo y "
                                   "del libro", lambda: self.flush_web(self.show_stats) if self.web_on else self.show_stats(),
-                                  icon="stats")])
+                                  icon="stats"),
+                               tool("Metas y\nestadísticas…", "Metas de escritura y palabras escritas por día",
+                                    self.show_writing_goals, icon="stats")])
         self.read_btn = tool("Leer", "Leer en voz alta desde el párrafo del cursor, para corregir de oído "
                              "(Esc, un clic o el mismo botón para parar)", self.toggle_reading, True, icon="read")
         self.rate_box = QComboBox()

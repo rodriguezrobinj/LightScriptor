@@ -583,9 +583,11 @@ class ChapterSessionMixin:
         self.load_issues()
         self.item, self.current = item, None
         self.sections = self.outline()
+        self.writing_book_words = self.saved_word_counts()
         self.navigation_before_quiet = None
         self.sync_navigation_history()
         self.open_section(*self.app.section_bounds(int(item)), int(item))
+        self.update_writing_status()
 
     def keep_history(self):
         """Al aceptar: el deshacer y el rehacer de cada capítulo tocado van a la revisión (replay_history)."""

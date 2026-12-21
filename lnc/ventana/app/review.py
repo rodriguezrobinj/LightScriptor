@@ -134,6 +134,8 @@ class ReviewMixin:
             state["epub_output"] = self.epub_output
         if self.unused_removed:
             state["unused_removed"] = self.unused_removed
+        if self.word_goal:
+            state["word_goal"] = self.word_goal
         return state
 
     def remember_unused(self, files, rules):
@@ -186,9 +188,7 @@ class ReviewMixin:
         (state). False si no hay o si el PDF cambió desde entonces; "moved" si se trasladó desde otro análisis
         (sus cambios pueden haber caído en otro sitio: la ventana lo dice)."""
         moved, from_disk = False, state is None
-        if state is None:
-            if not self.pdf:
-                return False
+        if state is None and self.pdf:
             restored = restored or restore(self.pdf, self.book)
             state, moved = restored.state, restored.moved
             output = (state or restored.stale or {}).get("epub_output")
@@ -198,6 +198,8 @@ class ReviewMixin:
             entry for entry in removed if isinstance(entry, str) or (
                 isinstance(entry, dict) and all(isinstance(entry.get(key), str) for key in ("path", "css_selector")))
         ] if isinstance(removed, list) else []
+        goal = (state or {}).get("word_goal")
+        self.word_goal = goal if type(goal) is int and goal > 0 else 0
         if not state:
             return False
         self.edits = replay_saved(self.pdf, self.book, state, moved) if from_disk else _replay(self.book, state)

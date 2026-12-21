@@ -54,7 +54,7 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "words": "Diccionario de la serie", "glossary": "Glosario", "tr_glossary": "Glosario de traducción",
                 "tr_notes": "Personajes y estilo de traducción", "snippets": "Fragmentos",
                 "ignored": "Avisos ignorados", "comments": "Comentarios", "marks": "Marcadores",
-                "alts": "Descripciones de ilustraciones", "css_overrides": "CSS personalizado",
+                "alts": "Descripciones de ilustraciones", "css_overrides": "CSS personalizado", "word_goal": "Meta de palabras",
                 "unused_removed": "Archivos y reglas sin uso retirados",
                 "echoes": "Avisos de estilo", "quality_language": "Avisos de lengua",
                 "whole_words": "No partir palabras en el PDF",
