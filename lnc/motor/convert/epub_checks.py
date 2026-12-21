@@ -91,6 +91,21 @@ def _css_references(text):
                 value = value[1:-1]
             yield _CSS_ESCAPE.sub(unescape, value)
 
+    depth = 0
+    previous = 0
+    for match in _CSS_TOKEN.finditer(text):
+        token = match[0]
+        if token == "(":
+            if depth:
+                depth += 1
+            elif re.search(r"(?<![\w-])(?:-webkit-)?image-set\s*$", text[previous:match.start()], re.I):
+                depth = 1
+        elif token == ")" and depth:
+            depth -= 1
+        elif depth == 1 and token.startswith(("\"", "'")):
+            yield _CSS_ESCAPE.sub(unescape, token[1:-1])
+        previous = match.end()
+
 
 def _style_spans(text):
     """Delimita reglas de primer nivel para dejar intactos comentarios y bloques @."""
@@ -228,6 +243,7 @@ def _markup_references(z, name, classes, ids):
         if value := element.get("id") or element.get("{http://www.w3.org/XML/1998/namespace}id"):
             ids.add(value)
         refs.update(element.get(key, "") for key in ("src", "href", _XLINK, "poster"))
+        refs.update(candidate.split()[0] for candidate in element.get("srcset", "").split(",") if candidate.split())
         if _tag(element) == "object":
             refs.add(element.get("data", ""))
         for value in element.attrib.values():
