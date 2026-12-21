@@ -27,7 +27,7 @@ SAMPLE_TITLE = "Capítulo 1: El archivo que respira"
 SAMPLE = ("La lluvia no había parado en tres días cuando la puerta del archivo se abrió sin que nadie la tocara.",
           "—¿Hay alguien ahí? —preguntó Elian, con la linterna temblando entre los dedos.",
           "Nadie respondió. Solo el olor a papel viejo y, muy al fondo, una luz azul que parpadeaba sobre los estantes.")
-THUMB_SIZE = (176, 156)
+THUMB_SIZE = (176, 176)
 
 
 def design_state(template, font, heading_font):
@@ -54,17 +54,23 @@ def gallery_thumbnail(items):
         title = re.sub(r'<span class="num">.*?</span> ', "", title)
     else:
         title = title.replace("</span> <span", "</span><br/><span", 1)
-    if state["ornament"] not in ("Ninguno", "Línea"):
+    if state["ornament"] == "Línea":  # MuPDF no dibuja un ::after vacío: la línea va en su propio elemento
+        css = css.replace("h1::after", "div.linea")
+        title = title.replace("</h1>", '<div class="linea"></div></h1>')
+    elif state["ornament"] != "Ninguno":
         title = title.replace("</h1>", "<br/></h1>")
     if state["band"] == "Cinta":
         rgb = bytes.fromhex(state["color"][1:])
         paper = "#" + "".join(f"{round(255 * 0.87 + channel * 0.13):02x}" for channel in rgb)
         css = re.sub(r"rgba\([^)]+\)", paper, css)
-    paragraph = SAMPLE[0]
+    paragraph = SAMPLE[0].split(" cuando")[0] + "."
     if "Capitular" in state["opening"]:
         css = css.replace("h1 + p::first-letter", ".capitular").replace("float: left; ", "")
         paragraph = f'<span class="capitular">{paragraph[0]}</span>{paragraph[1:]}'
-    story = pymupdf.Story(f"{title}<p>{paragraph}</p>", user_css=css, archive=pymupdf.Archive(str(convert.FONT_DIR)))
+    # un recuadro y una nota cortos: las tarjetas también enseñan cómo quedan
+    samples = ('<div class="marco"><p>Nivel 12 · HP 340/340</p></div>'
+               '<div class="marco nota"><p>Nota: «ruinas» es iseki.</p></div>')
+    story = pymupdf.Story(f"{title}<p>{paragraph}</p>{samples}", user_css=css, archive=pymupdf.Archive(str(convert.FONT_DIR)))
     rect = pymupdf.Rect(0, 0, *THUMB_SIZE)
     pdf = io.BytesIO()
     with pymupdf.DocumentWriter(pdf) as writer:
