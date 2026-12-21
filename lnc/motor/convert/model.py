@@ -4,6 +4,8 @@ import html
 import re
 from dataclasses import dataclass, field, replace
 
+from .named_styles import change_style_classes, clean_named_styles, named_style_ids, new_style_id
+
 
 class BookError(ValueError):
     """Un libro que no se puede convertir y el porqué, para quien usa la app (sin texto, con contraseña, dañado). No
@@ -154,7 +156,12 @@ def combine(parts, title):
     """Une varios tomos en un recopilatorio. parts: [(book, chapters, removed, breaks)] ya revisados.
     Cada tomo empieza con un capítulo con su título y su portada. Devuelve (book, chapters, removed, breaks)."""
     blocks, chapters, removed, breaks, candidates = [], [], [], [], []
-    for book, part_chapters, part_removed, part_breaks in parts:
+    styles = [clean_named_styles(book.named_styles) for book, *_ in parts]
+    used = {s["id"] for part in styles for s in part}
+    if used:
+        used.update(key for book, *_ in parts for block in book.blocks for key in named_style_ids(block.opening))
+    definitions, variants = [], {}
+    for (book, part_chapters, part_removed, part_breaks), part_styles in zip(parts, styles):
         offset = len(blocks) + 2  # título del tomo y su portada
         chapters.append((len(blocks), book.title))
         candidates.append(len(blocks))
@@ -164,7 +171,22 @@ def combine(parts, title):
                   else Block("p", 1, html.escape(book.author), align="center") if book.author.strip()
                   else Block("image", 1, image=b"", keep=False))
         blocks += [Block("heading", 1, html.escape(book.title)), second]
-        blocks += book.blocks
+        remap = {}
+        for style in part_styles:
+            key = style["id"]
+            known = variants.setdefault(key, [])
+            effective = next((other for original, other in known if original == style), None)
+            if effective is None:
+                effective = new_style_id(key.removeprefix("est-"), used) if known else key
+                used.add(effective)
+                known.append((style, effective))
+                definitions.append(dict(style, id=effective))
+            if effective != key:
+                remap[key] = effective
+        for block in book.blocks:
+            if remap.keys() & set(named_style_ids(block.opening)):
+                block = replace(block, opening=change_style_classes(block.opening, remap))
+            blocks.append(block)
         chapters += [(k + offset, t) for k, t in part_chapters]
         candidates += [k + offset for k in book.candidates]
         removed += [k + offset for k in part_removed]
@@ -172,7 +194,7 @@ def combine(parts, title):
     first = parts[0][0]
     # Los mapas de migración solo describen la revisión del PDF de cada tomo.
     merged = replace(first, title=title, blocks=blocks, candidates=candidates, volume="", skipped=[], toc=[],
-                     credit_pages=[], dropped_titles=[])
+                     credit_pages=[], dropped_titles=[], named_styles=definitions)
     return merged, chapters, removed, breaks
 
 

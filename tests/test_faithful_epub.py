@@ -620,6 +620,11 @@ def test_named_styles_faithful_epub():
     assert path == "OEBPS/Text/capitulo01.xhtml"
     assert rule in head
     assert '<p class="otra est-memoria">Tercero.</p>' in websheet.page(lines, objects, head, body, path)
+    # EPUB 2 rehecho desde el original: el párrafo conserva su estilo, no las clases del original
+    from lnc.motor import faithful
+
+    flat = faithful.flattened(book)
+    assert any(b.opening == '<p class="est-memoria">' for b in flat.blocks)
 
 
 def test_faithful_epub_small_caps_from_the_editor_get_their_css():

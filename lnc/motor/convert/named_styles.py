@@ -1,5 +1,6 @@
 """Estilos de párrafo definidos en la revisión."""
 
+import html
 import re
 import unicodedata
 
@@ -7,6 +8,7 @@ from .fonts import FONT_DIR, FONTS
 
 
 STYLE_ID = re.compile(r"est-[a-z0-9]+(?:-[a-z0-9]+)*")
+_CLASS = re.compile(r"""\s+class\s*=\s*(["'])(.*?)\1""", re.I)
 STYLE_LENGTHS = {
     "font_size": ("font-size", 0.1, 10),
     "indent": ("text-indent", -20, 20),
@@ -18,6 +20,28 @@ STYLE_FLAGS = {
     "italic": ("font-style", "italic"),
     "small_caps": ("font-variant", "small-caps"),
 }
+
+
+def named_style_ids(opening):
+    """Devuelve todos los ID con forma de estilo, incluso si son clases del EPUB de origen."""
+    attrs = _CLASS.search(opening) if opening and "est-" in opening else None
+    return tuple(key for key in html.unescape(attrs[2]).split() if STYLE_ID.fullmatch(key)) if attrs else ()
+
+
+def change_style_classes(opening, changes, add=""):
+    """Remapea las clases indicadas. Un valor vacío elimina la clase."""
+    attrs = _CLASS.search(opening)
+    classes = html.unescape(attrs[2]).split() if attrs else []
+    updated = [changes.get(key, key) for key in classes]
+    if add and add not in updated:
+        updated.append(add)
+    if updated == classes:
+        return opening
+    value = html.escape(" ".join(key for key in updated if key))
+    attr = f' class="{value}"' if value else ""
+    if attrs:
+        return opening[:attrs.start()] + attr + opening[attrs.end():]
+    return opening[:-1] + attr + ">"
 
 
 def clean_named_styles(styles):

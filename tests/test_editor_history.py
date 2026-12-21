@@ -227,6 +227,65 @@ def test_named_styles_update_all_paragraphs_and_export():
         window.close()
 
 
+def test_named_styles_undo_anywhere_keep_imported_classes_and_failed_save():
+    from unittest.mock import patch
+    from lnc.editor import editor
+    from lnc.util import sidefiles
+    from lnc.ventana.app import review as app_review
+
+    root, window = visible_window()
+    editor_book(window)
+    window.tree.selection_set("0")
+    ed = window.edit_text()
+    try:
+        root.update()
+        sheet = ed.sheet
+        sheet.goto_source(1)
+        sheet.set_opening('<p class="est-importado">')  # clase del EPUB de origen, no de la revisión
+        sheet.set_paragraph_css("text-align", "right")
+        with patch("lnc.qt.qtk.ask_line", return_value="Importado"):
+            ed.new_named_style()
+        key = sheet.paragraph_style()
+        assert key.startswith("est-importado-"), key  # no toma el nombre de la clase de origen
+        assert f'class="est-importado {key}"' in editor.dump(sheet.document())
+        ed.step_section(1)
+        sheet.goto_source(4)
+        ed.style.activated.emit(ed.style.findData(key))
+        ed.change_named_style(key, props={"align": "right", "color": "#912345"})
+        # Ctrl+Z desde el otro capítulo deshace el paso entero: la definición y las dos hojas
+        ed.step_section(-1)
+        assert ed.do("undo")
+        assert "color" not in ed.named_styles()[0]["props"]
+        assert ed.do("redo")
+        assert ed.named_styles()[0]["props"]["color"] == "#912345"
+
+        ed.save()
+        window.tree.selection_set("0")
+        ed = window.edit_text()
+        ed.delete_named_style(key)  # el estilo ya estaba en el libro al abrir el editor
+        assert 'class="est-importado"' in editor.dump(ed.pages[(0, 3)]["doc"])
+        ed.save()
+        assert window.book.named_styles == []
+        window.undo()  # Ctrl+Z en la ventana principal: vuelven los párrafos con su clase y la definición
+        assert [s["id"] for s in window.book.named_styles] == [key]
+        assert sum(key in b.opening for b in window.book.blocks) == 2
+
+        window.tree.selection_set("0")
+        ed = window.edit_text()
+        ed.change_named_style(key, props={"bold": True})
+        ed.write_draft()
+        with (patch.object(app_review.ReviewMixin, "save_review", return_value=False),
+              patch("lnc.qt.qtk.messagebox.showwarning") as warned):
+            ed.save()
+        assert warned.called and ed.closed
+        assert window.book.named_styles[0]["props"] == {"bold": True}
+        assert sidefiles.draft_path(window.pdf).exists()  # el borrador se queda hasta que se pueda guardar
+    finally:
+        if ed and not ed.closed:
+            ed.win.done(0)
+        window.close()
+
+
 def test_named_styles_save_and_reopen_review():
     from unittest.mock import patch
     from lnc.editor import editor

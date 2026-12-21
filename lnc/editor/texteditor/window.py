@@ -471,6 +471,7 @@ class TextEditor(
         self.writing_book_words = self.saved_word_counts()
         self.writing_initial_words = self.writing_book_words[-1]
         self.opened_named_styles = self.named_styles()
+        self.unsaved_styles = False  # aceptados sin poder guardar la revisión: el borrador no se borra al cerrar
         self.named_style_undo, self.named_style_redo, self.named_style_busy = [], [], False
         self.fill_named_styles()
         self.renamed = {}  # {bloque: título} renombrado en una hoja: las demás lo toman al abrirse (enter_titles)
@@ -821,7 +822,8 @@ class TextEditor(
                 QApplication.instance().focusChanged.disconnect(self.on_focus)
             except (RuntimeError, TypeError):
                 pass
-        self.drop_draft()  # se aceptó o se descartó: el borrador ya no hace falta
+        if not self.unsaved_styles:
+            self.drop_draft()  # se aceptó o se descartó: el borrador ya no hace falta
         # shortcut: tras aceptar, un párrafo añadido antes desplaza el bloque; se queda cerca, que basta para volver
         _log_work(self.app.work, datetime.now().date().isoformat(), paragraphs=self.saved_paragraphs,
                   minutes=(time.monotonic() - self.opened) / 60)
@@ -829,6 +831,8 @@ class TextEditor(
             self.app.editor_at = self.sheet.current_source()
         if self.app.save_review():
             self.record_saved_writing()
+            if self.unsaved_styles:
+                self.drop_draft()  # la revisión ya tiene los estilos que no se pudieron guardar al aceptar
         if self.spell:  # sigue vivo para la próxima vez (App.spell_process); lo aprendido ya está en App.words
             with contextlib.suppress(OSError, ValueError):
                 self.spell[0].put(("reset",))

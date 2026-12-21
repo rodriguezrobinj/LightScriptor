@@ -1054,7 +1054,8 @@ class RibbonMixin:
                                 (self.caps_btn, "sc"), (self.frame_btn, "frame"), (self.mono_btn, "mono")):
                 button.setChecked(bool(st.get(key)))
             tag = st.get("tag", "p")
-            key = st.get("namedStyle") or next((name for name, t in WEB_TAGS.items() if t == tag), "Normal")
+            key = next((c for c in st.get("namedStyles", []) if self.style.findData(c) >= 0), None)
+            key = key or next((name for name, t in WEB_TAGS.items() if t == tag), "Normal")
             self.style.setCurrentIndex(max(0, self.style.findData(key)))
             align = st.get("align", "")
             self.left_btn.setChecked(align in ("left", "", "start"))

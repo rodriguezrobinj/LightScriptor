@@ -189,8 +189,13 @@ class NamedStylesMixin:
         if self.book_wide():
             if len(self.book_undo) != book_steps:
                 return False
-        elif available and (doc != original_doc or doc.availableUndoSteps() != steps):
-            return False
+        elif available:
+            # el paso global va primero si está arriba en esta hoja: en la que se hizo o en otra que cambió con él
+            here = next(((a, b) for d, a, b in edges if d is doc), None)
+            on_top = ((doc == original_doc and doc.availableUndoSteps() == steps)
+                      or (here is not None and doc.availableUndoSteps() == here[0 if redo else 1]))
+            if not on_top:
+                return False
         if any(d.availableUndoSteps() != (a if redo else b) or not (d.isRedoAvailable() if redo else d.isUndoAvailable())
                for d, a, b in edges):
             return False
@@ -218,8 +223,8 @@ class NamedStylesMixin:
             block = page["doc"].firstBlock()
             while block.isValid():
                 opening = block.blockFormat().property(editor.OPENING) or ""
-                if editor.named_style_id(opening) in changed:
-                    blocks.append((block, opening, editor.block_look(block)[0]))
+                if (key := editor.named_style_id(opening)) in changed:
+                    blocks.append((block, opening, key, editor.block_look(block)[0]))
                 block = block.next()
             if blocks:
                 repaint.append((page, blocks))
@@ -228,9 +233,9 @@ class NamedStylesMixin:
         for page, blocks in repaint:
             cursor = QTextCursor(page["doc"])
             cursor.beginEditBlock()
-            for block, opening, old_look in blocks:
-                key = editor.named_style_id(opening)
-                new_opening = opening if key in new else editor.with_named_style(opening)
+            for block, opening, key, old_look in blocks:
+                # el id se toma antes de cambiar NAMED_LOOK: uno borrado ya no se reconoce como estilo
+                new_opening = opening if key in new else convert.change_style_classes(opening, {key: ""})
                 self.sheet._restyle(block, opening, new_opening, old_look)
             cursor.endEditBlock()
             page["look"].rehighlight()
@@ -247,8 +252,11 @@ class NamedStylesMixin:
 
     def used_style_ids(self):
         """Incluye los ids aún usados al abrir el libro o en las hojas editadas."""
-        return set(self.style_counts()) | {key for block in self.app.book.blocks
-                                          if (key := editor.named_style_id(block.opening))}
+        # también las clases est-* del EPUB de origen: un estilo nuevo no puede tomar su nombre
+        openings = [block.opening for block in self.app.book.blocks]
+        openings += [m[0] for page in self.pages.values() for lines in self.sheet.all_lines(page["doc"])
+                     for line in lines if (m := convert.OPENING.match(line))]
+        return set(self.style_counts()) | {key for opening in openings for key in convert.named_style_ids(opening)}
 
     def style_counts(self):
         counts = Counter()
