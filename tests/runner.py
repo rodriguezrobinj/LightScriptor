@@ -25,6 +25,7 @@ MODULES = [
     "test_pdf_images",
     "test_pdf_styles",
     "test_epub_output",
+    "test_epub_unused",
     "test_faithful_epub",
     "test_docx_input",
     "test_text_and_export",
@@ -63,7 +64,7 @@ MODULES = [
 ]
 
 
-MOTOR = "test_pdf_*,test_epub_output,test_faithful_epub,test_docx_input,test_text_and_export," \
+MOTOR = "test_pdf_*,test_epub_output,test_epub_unused,test_faithful_epub,test_docx_input,test_text_and_export," \
         "test_export_and_delivery,test_quality_and_typography"
 # --cambios: prefijo de ruta → módulos que la prueban; manda el primero que encaja. Una ruta de código sin área
 # (lnc/qt, lnc/util, tests/helpers.py…) la usa todo: pide la suite entera.
@@ -79,6 +80,8 @@ AREAS = [
     ("lnc/editor/", "test_editor_*,test_web_*"),
     ("lnc/ventana/translation/", "test_translation"),
     ("lnc/sesion/", "test_sesion,test_window_*,test_export_and_delivery,test_logging_and_workers,test_architecture"),
+    ("lnc/ventana/unused.py", "test_epub_unused,test_architecture"),
+    ("lnc/ventana/app/epubcheck.py", "test_epub_unused,test_export_and_delivery"),
     ("lnc/ventana/", "test_window_*,test_export_and_delivery,test_logging_and_workers"),
     ("lnc/util/registro", "test_logging_and_workers"),
     ("fonts/", "test_epub_output"),

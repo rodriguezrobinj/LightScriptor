@@ -34,7 +34,7 @@ from .document_io import PREVIEW_CHARS, PREVIEW_TABLE, _preview_epub, _svg_size,
 from .docx_input import docx_cover, read_docx
 from .docx_output import write_docx, write_text
 from .text_input import TEXT_EXTS, create_blank_file, new_blank_book, read_text
-from .epub_checks import IMAGE_MAGIC, XHTML, _zip_path, check_accessibility, check_epub
+from .epub_checks import IMAGE_MAGIC, XHTML, _zip_path, check_accessibility, check_epub, remove_unused, unused_files
 from .epub_output import OUTPUT_PROFILES, write_epub
 from .epub_render import (
     AFTERWORD,

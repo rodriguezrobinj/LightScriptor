@@ -128,8 +128,22 @@ class ReviewMixin:
                 "score": self.book_score, "template": self.template}
         raw_pristine = getattr(self, "pristine", None)
         pristine = raw_pristine[0] if isinstance(raw_pristine, (tuple, list)) and raw_pristine else ()
-        return build_state({name: var.get() for name, var in self.fields().items()}, data, self.book,
-                           self.analyzed, pristine, self.anchor_cache)
+        state = build_state({name: var.get() for name, var in self.fields().items()}, data, self.book,
+                            self.analyzed, pristine, self.anchor_cache)
+        if self.epub_output:
+            state["epub_output"] = self.epub_output
+        if self.unused_removed:
+            state["unused_removed"] = self.unused_removed
+        return state
+
+    def remember_unused(self, files, rules):
+        """Recuerda solo lo que llegó a quitarse del EPUB."""
+        entries = list(files)
+        entries.extend({"path": path, "css_selector": selector} for path, selector in rules)
+        for entry in entries:
+            if entry not in self.unused_removed:
+                self.unused_removed.append(entry)
+        self.save_review()
 
     def save_review(self):
         """Guarda la revisión del libro abierto. False si no se pudo (el motivo queda en la línea de estado)."""
@@ -177,6 +191,13 @@ class ReviewMixin:
                 return False
             restored = restored or restore(self.pdf, self.book)
             state, moved = restored.state, restored.moved
+            output = (state or restored.stale or {}).get("epub_output")
+            self.epub_output = output if isinstance(output, str) else ""
+        removed = (state or {}).get("unused_removed")
+        self.unused_removed = [
+            entry for entry in removed if isinstance(entry, str) or (
+                isinstance(entry, dict) and all(isinstance(entry.get(key), str) for key in ("path", "css_selector")))
+        ] if isinstance(removed, list) else []
         if not state:
             return False
         self.edits = replay_saved(self.pdf, self.book, state, moved) if from_disk else _replay(self.book, state)

@@ -162,7 +162,7 @@ class DeliveryMixin:
         if device and self.device_var.get() != device:
             self.device_var.set(device)
 
-    def result_dialog(self, out, problems=(), of_book=True):
+    def result_dialog(self, out, problems=(), of_book=True, *, unused_total=None):
         """Tras generar: dónde quedó, cuánto pesa, qué avisos dio la revisión y, sin buscarlo, abrirlo, abrir
         su carpeta, copiarlo al lector o enviarlo al Kindle. Un solo diálogo (antes eran dos seguidos).
         of_book=False (recopilatorio, carpeta): no es el libro abierto, así que no lleva su informe de calidad."""
@@ -222,6 +222,8 @@ class DeliveryMixin:
             column.addLayout(_row(_label(f"Accesibilidad: {len(access)} aviso{'s' if len(access) > 1 else ''} "
                                          "para lectores de pantalla", "muted"), 1, show))
             column.addWidget(listing)
+        if is_file and of_book and (note := self.unused_note(out, unused_total)):
+            column.addWidget(_label(note, "muted"))
         left, right = [], []
         if is_file:
             open_lbl = "Abrir PDF" if is_pdf else "Abrir EPUB" if is_epub else "Abrir archivo"
