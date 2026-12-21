@@ -2609,3 +2609,37 @@ def test_window_editor_showing_changes_marks_paragraph_coming_from_previous_page
     editor.win.done(0)
     window.close()
     assert 1 in pages, editor.source_changes
+
+
+def test_deleting_a_style_in_many_chapters_lets_the_window_breathe():
+    """Borrar un estilo usado en muchos capítulos los carga uno a uno: entre ellos la ventana pinta (sin congelarse)
+    y la hoja sigue en el capítulo de antes; al final ningún párrafo lleva la clase."""
+    from unittest.mock import patch
+    from lnc.editor import editor
+    from lnc.editor.texteditor import named_styles
+
+    root, window = visible_window()
+    editor_book(window, chapters=6)
+    key = "est-recuerdo"
+    for block in window.book.blocks:
+        if block.kind == "p":
+            block.opening = f'<p class="{key}">'
+    window.book.named_styles = [{"id": key, "name": "Recuerdo", "props": {"bold": True}}]
+    window.tree.selection_set("0")
+    ed = window.edit_text()
+    try:
+        root.update()
+        shown = []
+        breathe = named_styles.NamedStylesMixin.breathe
+        with patch.object(named_styles.NamedStylesMixin, "breathe",
+                          lambda self: (shown.append(self.sheet.document()), breathe(self))):
+            ed.delete_named_style(key)
+        here = ed.pages[ed.current]["doc"]
+        assert len(shown) >= 5 and all(doc is here for doc in shown), len(shown)
+        assert not ed.named_styles()
+        assert all(key not in editor.dump(p["doc"]) for p in ed.pages.values())
+        assert ed.do("undo") and ed.style_counts()[key] == 12
+    finally:
+        if ed and not ed.closed:
+            ed.win.done(0)
+        window.close()

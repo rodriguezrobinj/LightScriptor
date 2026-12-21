@@ -3,10 +3,10 @@
 from collections import Counter
 from contextlib import contextmanager
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QEventLoop, QSignalBlocker, Qt
 from PySide6.QtGui import QDoubleValidator, QTextCursor
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit, QPushButton,
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit, QPushButton,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout,
 )
 
@@ -237,8 +237,9 @@ class NamedStylesMixin:
                 # el id se toma antes de cambiar NAMED_LOOK: uno borrado ya no se reconoce como estilo
                 new_opening = opening if key in new else convert.change_style_classes(opening, {key: ""})
                 self.sheet._restyle(block, opening, new_opening, old_look)
-            cursor.endEditBlock()
-            page["look"].rehighlight()
+            cursor.endEditBlock()  # el resaltado rehace solo los párrafos tocados: no hace falta todo
+            if len(repaint) > 1:
+                self.breathe()
         self.refresh_named_styles()
 
     def refresh_named_styles(self):
@@ -248,7 +249,8 @@ class NamedStylesMixin:
         self.web_rev = None
         self.epub_lines = None
         if not self.web_on:
-            self._redraw_css_previews()
+            # la regla de sangría del libro no cambia con un estilo: cada hoja ya rehízo la de sus párrafos
+            self._redraw_css_previews(indents=False)
 
     def used_style_ids(self):
         """Incluye los ids aún usados al abrir el libro o en las hojas editadas."""
@@ -272,22 +274,30 @@ class NamedStylesMixin:
             counts.update(key for opening in openings if (key := editor.named_style_id(opening)))
         return counts
 
+    def breathe(self):
+        """Entre capítulo y capítulo de un trabajo largo, la ventana pinta y late (sin congelarse); sin clics ni
+        teclas, que llegarían a medio cambio."""
+        QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+
     def delete_named_style(self, key):
         """Carga las secciones afectadas para quitar la clase en la edición del libro."""
         current, selection = self.current, self.sheet.textCursor()
         web_on, self.web_on = self.web_on, False
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             for _, start, end, _ in self.sections:
                 if start >= 0 and (start, end) not in self.pages and any(
                         editor.named_style_id(b.opening) == key for b in self.app.book.blocks[start:end]):
                     self.open_section(start, end, quiet=True)
-            if self.current != current:
-                self.open_section(*current, quiet=True)
-                self.sheet.setTextCursor(selection)
+                    # de vuelta al de antes antes de pintar: la hoja no enseña los otros capítulos de paso
+                    self.open_section(*current, quiet=True)
+                    self.sheet.setTextCursor(selection)
+                    self.breathe()
+            with self.named_style_edit():
+                self.set_named_styles([s for s in self.named_styles() if s["id"] != key])
         finally:
             self.web_on = web_on
-        with self.named_style_edit():
-            self.set_named_styles([s for s in self.named_styles() if s["id"] != key])
+            QApplication.restoreOverrideCursor()
 
     def manage_named_styles(self):
         if self.named_style_sheet():
