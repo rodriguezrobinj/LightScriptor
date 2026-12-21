@@ -22,7 +22,7 @@ from lnc.motor import translate
 BOOK, APP = "El libro", "La aplicación"
 CATEGORIES = {BOOK: ("Perfil y formato", "Aspecto", "Texto", "Páginas", "Índice", "Ilustraciones", "PDF"),
               APP: ("Apariencia", "Inicio", "Salida", "Vista previa", "Editor", "Ortografía", "Traducción",
-                    "Carpeta vigilada", "Informe de calidad")}
+                    "Internet", "Carpeta vigilada", "Informe de calidad")}
 Option = namedtuple("Option", "category key kind label help")
 SECTION = "section"  # un título dentro de la página, no una opción
 
@@ -177,6 +177,10 @@ OPTIONS = (
            "privado y sin límites; languagetool.org no descarga nada, pero el texto sale del equipo y va más lento."),
     Option("Traducción", "translate", "translate", "Motor, modelo y clave de API",
            "Servicio que traduce e idiomas con los que empieza «Traducir». El modelo y la clave, en «Traducir» → «Motor y claves…»."),
+    Option("Internet", "books_key", "secret", "Clave de Google Books",
+           "Para «Open Library / Google Books…». Sin clave, Google comparte una cuota diaria entre todos y suele "
+           "responder «demasiadas peticiones». La clave es gratis en console.cloud.google.com (API «Books»); se "
+           "guarda cifrada en este equipo."),
     Option("Carpeta vigilada", "watch", "folder", "Carpeta vigilada",
            "Mientras la ventana esté abierta, cada PDF nuevo que llegue a ella se convierte solo."),
     Option("Informe de calidad", "quality_language", "check",
@@ -198,7 +202,7 @@ FILE_TYPES = {"logo": ("Imagen", "*.png *.jpg *.jpeg"), "heading_font_file": ("F
               "spell_dict": ("Diccionario Hunspell", "*.dic")}
 NUMBERS = {"shrink_size": (400, 4000, 100), "editor_zoom": (50, 200, 10), "recent_max": (3, 30, 1)}  # mín, máx, paso
 # Opciones y subfilas con etiqueta a la izquierda: comparten un único ancho para no saltar al cambiar de página
-LABELLED_KINDS = ("choice", "editable_choice", "language", "number", "folder", "file", "grammar", "color")
+LABELLED_KINDS = ("choice", "editable_choice", "language", "number", "folder", "file", "grammar", "color", "secret")
 EXTRA_LABELS = ("Motor:", "Modelo:", "URL:", "Clave:", "Traducir de:", "Servidor:", "Usuario:")
 
 
@@ -454,7 +458,7 @@ class OptionsDialog:
         where = f"«{self.category}»"
         if self.is_book():
             where += " para este libro" if self.scope == "book" else " para libros nuevos"
-        extra = " Tus claves de API se conservarán." if self.category == "Traducción" else ""
+        extra = " Tus claves de API se conservarán." if self.category in ("Traducción", "Internet") else ""
         if not qtk.messagebox.askyesno(
             "Restablecer opciones",
             f"¿Volver las opciones de {where} a sus valores de fábrica?{extra}",
@@ -463,7 +467,7 @@ class OptionsDialog:
             return
         factory = {**self.owner.factory, **self.owner.app_factory()}
         for option in OPTIONS:
-            if option.category == self.category and option.key in factory and option.kind != "translate":
+            if option.category == self.category and option.key in factory and option.kind not in ("translate", "secret"):
                 self.store(option.key, copy.deepcopy(factory[option.key]))
         if self.category == "Traducción":  # motor e idiomas de fábrica; las claves guardadas no se pierden
             data = self.values.setdefault("translate", {})
@@ -546,6 +550,24 @@ class OptionsDialog:
             menu.aboutToShow.connect(fill_color_menu)
             fill_color_menu()
             paint_color(value)
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.addWidget(self.make_label(f"{option.label}:"))
+            line.addWidget(widget)
+            line.addStretch(1)
+        elif option.kind == "secret":  # clave cifrada (translate.protect), como la de LanguageTool
+            widget = QLineEdit(translate.unprotect(str(value or "")))
+            widget.setEchoMode(QLineEdit.EchoMode.Password)
+            widget.setPlaceholderText("Clave API")
+            widget.setMinimumWidth(260)
+
+            def keep(text, key=key):
+                try:
+                    self.put(key, translate.kept_key(self.get(key) or "", text.strip()))
+                except OSError:  # sin cifrar no se guarda
+                    self.put(key, "")
+            widget.textChanged.connect(keep)
             row = QWidget()
             line = QHBoxLayout(row)
             line.setContentsMargins(0, 0, 0, 0)

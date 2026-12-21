@@ -597,8 +597,10 @@ class MetadataMixin:
         author = self.author_var.get().strip()
         query = f"{title} {author}" if author else title
         source = "Open Library / Google Books"
-        if self.run(lookup_books, (query,),
-                    lambda found: self.pick_online(found, title, self.apply_online, source=source),
+        key = translate.unprotect(str(self.settings.get("books_key") or ""))
+        if self.run(lookup_books, (query, key),
+                    lambda got: self.pick_online(got[0], title, self.apply_online, source=source,
+                                                 warning="\n".join(got[1])),
                     busy="Buscando libros…"):
             self.status.setText(f"Buscando «{title}» en Open Library y Google Books…")
 
@@ -626,13 +628,15 @@ class MetadataMixin:
         if self.run(translate_synopsis_text, (text, prefs, dst), apply_translated, busy="Traduciendo sinopsis…"):
             self.status.setText("Traduciendo sinopsis…")
 
-    def pick_online(self, found, series, then=None, purpose="", source="AniList"):
-        """Lista los resultados: doble clic o Aceptar lleva el elegido a then."""
+    def pick_online(self, found, series, then=None, purpose="", source="AniList", warning=""):
+        """Lista los resultados: doble clic o Aceptar lleva el elegido a then. warning: la fuente que no
+        contestó, para que no parezca que no tenía el libro."""
         then = then or self.apply_online
         self.status.setText("")
         if not found:
             tip = ("Prueba a escribir en Serie el nombre en japonés romanizado o en inglés."
                    if source in ("AniList", "RanobeDB") else "Prueba con otro título o sin el autor.")
+            tip += f"\n\nNo contestó:\n{warning}" if warning else ""
             messagebox.showinfo("Buscar en internet", f"{source} no encontró «{series}».\n\n{tip}")
             return
         self.close_tools(["online_window"])  # la búsqueda nueva sustituye a la anterior
@@ -642,6 +646,10 @@ class MetadataMixin:
                      f"a «{series}». Elige el de este libro: de él salen los datos.")
         win, column = self.dialog(title)
         column.addWidget(_label(hint, "muted"))
+        if warning:
+            failed = _label(f"No contestó: {warning}", "warn")
+            failed.setWordWrap(True)
+            column.addWidget(failed)
         # La más parecida primero y elegida (AniList ordena por popularidad; RanobeDB ya prioriza el volumen)
         if source == "AniList":
             found = sorted(found, key=lambda item: -_title_score(series, item))

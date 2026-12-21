@@ -799,7 +799,7 @@ def test_book_catalogs_parse_merge_and_partial_failure():
     saved = online_metadata._get_json
     online_metadata._get_json = lambda url, timeout=15: open_data if "openlibrary" in url else other
     try:
-        assert [b["isbn"] for b in online_metadata.lookup_books("x")] == ["9781234567890", "9780000000009"]
+        assert [b["isbn"] for b in online_metadata.lookup_books("x")[0]] == ["9781234567890", "9780000000009"]
     finally:
         online_metadata._get_json = saved
     assert opened["subjects"] == "Fantasía, Aventura" and opened["source"] == "Open Library"
@@ -811,15 +811,34 @@ def test_book_catalogs_parse_merge_and_partial_failure():
         return open_data if "openlibrary.org" in url else google_data
     online_metadata._get_json = get_json
     try:
-        found = online_metadata.lookup_books("El libro Ana")
-        assert len(found) == 1 and found[0] == googled
+        found, failed = online_metadata.lookup_books("El libro Ana")
+        assert len(found) == 1 and found[0] == googled and failed == []
 
         def partial(url, timeout=15):
             if "openlibrary.org" in url:
                 raise OSError("sin conexión")
             return google_data
         online_metadata._get_json = partial
-        assert online_metadata.lookup_books("El libro") == [googled]
+        assert online_metadata.lookup_books("El libro") == ([googled], ["Open Library: sin conexión."])
+
+        # Google Books sin clave responde 429: se avisa con el remedio; con clave, la clave va en la URL
+        import urllib.error
+        urls = []
+
+        def limited(url, timeout=15):
+            urls.append(url)
+            if "googleapis" in url:
+                raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+            return open_data
+        online_metadata._get_json = limited
+        found, failed = online_metadata.lookup_books("El libro")
+        assert found == [opened] and len(failed) == 1, failed
+        assert "Google Books: demasiadas peticiones" in failed[0] and "Opciones → Internet" in failed[0]
+        assert not any("key=" in url for url in urls)
+        urls.clear()
+        found, failed = online_metadata.lookup_books("El libro", "MI-CLAVE")
+        assert any("googleapis" in url and "key=MI-CLAVE" in url for url in urls), urls
+        assert "Opciones" not in failed[0] and "prueba más tarde" in failed[0], failed
 
         online_metadata._get_json = lambda url, timeout=15: (_ for _ in ()).throw(OSError("sin conexión"))
         try:
@@ -844,10 +863,16 @@ def test_book_catalog_button_searches_title_and_author():
                       if b.text() == "Open Library / Google Books…")
         window.title_var.set("El libro")
         window.author_var.set("Ana")
-        window.run = lambda work, args, done, **kwargs: calls.append((work, args, kwargs)) or True
+        window.run = lambda work, args, done, **kwargs: calls.append((work, args, done)) or True
         button.click()
         assert len(calls) == 1
-        assert calls[0][0] is app.lookup_books and calls[0][1] == ("El libro Ana",)
+        assert calls[0][0] is app.lookup_books and calls[0][1] == ("El libro Ana", "")
+        # la fuente que no contestó se dice en la lista de resultados
+        from PySide6.QtWidgets import QLabel
+        calls[0][2](([{"name": "El libro", "title": "El libro", "author": "Ana"}],
+                     ["Google Books: demasiadas peticiones."]))
+        shown = [w.text() for w in window.online_window[0].findChildren(QLabel)]
+        assert any("No contestó: Google Books: demasiadas peticiones." in t for t in shown), shown
     finally:
         window.close()
 

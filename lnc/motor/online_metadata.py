@@ -188,26 +188,43 @@ def _parse_googlebooks(data):
     return out
 
 
-def lookup_books(query):
-    """Consulta ambas fuentes en paralelo y conserva la sinopsis de Google Books al coincidir ISBN."""
+def _failure(source, error, key=""):
+    """Por qué no contestó una fuente, en palabras del usuario."""
+    code = getattr(error, "code", None)
+    if code == 429:
+        why = ("demasiadas peticiones: sin clave, la cuota que comparte todo el mundo se agota a diario. Pon tu "
+               "clave gratuita de Google Books en Opciones → Internet" if source == "Google Books" and not key
+               else "demasiadas peticiones; prueba más tarde")
+    elif code in (400, 403) and source == "Google Books" and key:
+        why = "rechazó la clave de API de Opciones → Internet"
+    else:
+        why = str(getattr(error, "reason", "") or error)
+    return f"{source}: {why}."
+
+
+def lookup_books(query, google_key=""):
+    """Consulta ambas fuentes en paralelo y conserva la sinopsis de Google Books al coincidir ISBN.
+    Devuelve (resultados, avisos): una fuente caída no impide ver la otra, pero se cuenta."""
+    google = {"q": query, "maxResults": 10, **({"key": google_key} if google_key else {})}
     urls = (
         "https://openlibrary.org/search.json?" + urllib.parse.urlencode({
             "q": query, "limit": 10,
             "fields": "title,author_name,first_publish_year,isbn,subject"}),
-        "https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode({"q": query, "maxResults": 10}),
+        "https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode(google),
     )
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(_get_json, url) for url in urls]
         results = []
         errors = []
-        for future, parser in zip(futures, (_parse_openlibrary, _parse_googlebooks)):
+        for future, parser, source in zip(futures, (_parse_openlibrary, _parse_googlebooks),
+                                          ("Open Library", "Google Books")):
             try:
                 results.append(parser(future.result()))
             except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException) as error:
                 results.append([])
-                errors.append(str(error))
+                errors.append(_failure(source, error, google_key))
     if len(errors) == 2:
-        raise convert.BookError("No se pudo consultar Open Library ni Google Books: " + "; ".join(errors))
+        raise convert.BookError("No se pudo consultar Open Library ni Google Books.\n\n" + "\n".join(errors))
     seen = set()
     out = []
     for item in results[1] + results[0]:  # Google Books primero: trae sinopsis
@@ -217,7 +234,7 @@ def lookup_books(query):
             continue
         seen |= {item["isbn"], work} - {""}
         out.append(item)
-    return out
+    return out, errors
 
 
 GOOGLE = "Google (gratis, sin clave)"
