@@ -157,6 +157,7 @@ def test_epub_unused_revalidates_and_keeps_original_if_replace_fails():
 def test_epub_unused_window_remembers_selection():
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QLabel, QPushButton, QTreeWidget
+    from lnc.sesion import conversion
     from lnc.ventana.app import _review_path
 
     root, window = visible_window()
@@ -184,6 +185,14 @@ def test_epub_unused_window_remembers_selection():
         assert any("4 archivos o reglas sin uso" in label.text()
                    for label in window.result_window.findChildren(QLabel))
         window.result_window.close()
+        works = []
+
+        def sync(work, args, done, **_):  # el proceso de trabajo, aquí mismo: la ventana no lee el EPUB
+            works.append(work)
+            done(work(*args))
+            return True
+
+        window.run = sync
         action.trigger()
         dialog = window.unused_window
         listing = dialog.findChild(QTreeWidget)
@@ -194,11 +203,15 @@ def test_epub_unused_window_remembers_selection():
                    for group in groups.values())
         groups["Fuentes"].child(0).setCheckState(0, Qt.CheckState.Unchecked)
         next(b for b in dialog.findChildren(QPushButton) if b.text() == "Quitar seleccionados").click()
+        assert works == [conversion._unused_listing] * 2
+        assert listing.isEnabled() and [listing.topLevelItem(i).text(0)
+                                        for i in range(listing.topLevelItemCount())] == ["Fuentes"]
         assert convert.unused_files(path)["fonts"] == [ORPHAN_FONT]
         assert not convert.unused_files(path)["rules"]
         state = json.loads(_review_path(window.pdf).read_text(encoding="utf-8"))
         assert state["unused_removed"] == [ORPHAN_CSS, ORPHAN_IMAGE, {"path": STYLE, "css_selector": RULE}]
         dialog.close()
+        del window.run
         window.unused_removed = []
         assert window.load_review()
         rewritten = TMP / "otra salida.epub"

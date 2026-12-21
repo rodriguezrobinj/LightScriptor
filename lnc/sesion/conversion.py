@@ -237,11 +237,29 @@ def _clean_unused(out, selections):
     return any(convert.remove_unused(out, files, rules))
 
 
+UNUSED_ERRORS = (OSError, zipfile.BadZipFile, ET.ParseError, KeyError, StopIteration, ValueError,
+                 NotImplementedError, RuntimeError)
+
+
+def _unused_listing(out, files=(), rules=()):
+    """«Archivos sin uso», en el proceso de trabajo: quita lo elegido y vuelve a leer el EPUB. Devuelve (quitados,
+    informe, tamaños, error): con error, informe None; lo ya quitado se cuenta igual (el EPUB cambió)."""
+    removed = ([], [])
+    try:
+        if files or rules:
+            removed = convert.remove_unused(out, files, rules)
+        report = convert.unused_files(out)
+        with zipfile.ZipFile(out) as z:
+            sizes = {info.filename: info.file_size for info in z.infolist()}
+    except UNUSED_ERRORS as error:
+        return removed, None, {}, str(error) or type(error).__name__
+    return removed, report, sizes, ""
+
+
 def _write_book_epub(book, chapters, out, removed, options, unused_removed, progress=None):
     """Valida la salida limpia y calcula el recuento para el diálogo del libro."""
     convert.write_epub(book, chapters, out, removed=removed, progress=progress, **options)
-    report_errors = (OSError, zipfile.BadZipFile, ET.ParseError, KeyError, StopIteration, ValueError,
-                     NotImplementedError, RuntimeError)
+    report_errors = UNUSED_ERRORS
     problems = ["EPUB 2 no admite el HTML del EPUB original: el libro se rehízo con el aspecto de la app."
                 ] if book.origin and options.get("epub2") else []
     if unused_removed:
