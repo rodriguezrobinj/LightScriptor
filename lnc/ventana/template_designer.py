@@ -3,13 +3,18 @@ elegidas con desplegables, sin CSS, con un capítulo de muestra al lado escrito 
 con nombre se guardan en los ajustes (design_templates) y valen para cualquier libro; la aplicada va a la revisión y
 la heredan los tomos nuevos de la serie (INHERITED)."""
 
+import io
+import re
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
+import pymupdf
 import shiboken6
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QColorDialog, QComboBox, QFormLayout, QLabel, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtWidgets import (QColorDialog, QComboBox, QFormLayout, QGridLayout, QLabel, QScrollArea,
+                               QSizePolicy, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from lnc.motor import convert
 from lnc.qt import qtk
@@ -18,9 +23,60 @@ LABELS = (("align", "Alineación del título"), ("size", "Tamaño del título"),
           ("ornament", "Adorno bajo el título"), ("band", "Banda o marco del título"),
           ("opening", "Inicio del capítulo"), ("box", "Recuadros (estados, mensajes)"), ("note", "Notas"))
 BODY_FONTS = ["Del lector"] + list(convert.FONTS)
+SAMPLE_TITLE = "Capítulo 1: El archivo que respira"
 SAMPLE = ("La lluvia no había parado en tres días cuando la puerta del archivo se abrió sin que nadie la tocara.",
           "—¿Hay alguien ahí? —preguntó Elian, con la linterna temblando entre los dedos.",
           "Nadie respondió. Solo el olor a papel viejo y, muy al fondo, una luz azul que parpadeaba sobre los estantes.")
+THUMB_SIZE = (176, 156)
+
+
+def design_state(template, font, heading_font):
+    return {**convert.TEMPLATE_DEFAULTS, **convert.clean_template(template),
+            "font": font if font in BODY_FONTS else "Del lector",
+            "heading_font": heading_font if heading_font in convert.HEADING_FONT_CHOICES else "La del texto"}
+
+
+@lru_cache(maxsize=len(convert.GALLERY))
+def gallery_thumbnail(items):
+    """Dibuja la misma apertura en todas las tarjetas para poder comparar los diseños."""
+    state = dict(items)
+    css = "body { margin: 0; font: 9pt serif; } h1 { margin: 0 0 0.5em; font-size: 1.4em; } p { margin: 0; }"
+    if font := convert.FONTS.get(state["font"]):
+        css += (f'@font-face {{ font-family: texto; src: url("{font}-400-normal.ttf"); }}'
+                f'@font-face {{ font-family: texto; src: url("{font}-700-normal.ttf"); font-weight: bold; }}'
+                'body { font-family: texto, serif; }')
+    if heading := convert.HEADING_FONTS.get(state["heading_font"]):
+        css += f'@font-face {{ font-family: titulo; src: url("{heading}"); }} h1 {{ font-family: titulo, serif; }}'
+    css += convert.template_css(state).replace("h1 .num", "h1 span.num")
+    # MuPDF necesita el salto explícito y el fondo de la cinta sobre blanco.
+    title = convert._chapter_heading(SAMPLE_TITLE)
+    if state["number"] == "Oculto":
+        title = re.sub(r'<span class="num">.*?</span> ', "", title)
+    else:
+        title = title.replace("</span> <span", "</span><br/><span", 1)
+    if state["ornament"] not in ("Ninguno", "Línea"):
+        title = title.replace("</h1>", "<br/></h1>")
+    if state["band"] == "Cinta":
+        rgb = bytes.fromhex(state["color"][1:])
+        paper = "#" + "".join(f"{round(255 * 0.87 + channel * 0.13):02x}" for channel in rgb)
+        css = re.sub(r"rgba\([^)]+\)", paper, css)
+    paragraph = SAMPLE[0]
+    if "Capitular" in state["opening"]:
+        css = css.replace("h1 + p::first-letter", ".capitular").replace("float: left; ", "")
+        paragraph = f'<span class="capitular">{paragraph[0]}</span>{paragraph[1:]}'
+    story = pymupdf.Story(f"{title}<p>{paragraph}</p>", user_css=css, archive=pymupdf.Archive(str(convert.FONT_DIR)))
+    rect = pymupdf.Rect(0, 0, *THUMB_SIZE)
+    pdf = io.BytesIO()
+    with pymupdf.DocumentWriter(pdf) as writer:
+        story.place(rect + (8, 8, -8, -8))
+        story.draw(writer.begin_page(rect))
+        writer.end_page()
+    with pymupdf.open(stream=pdf.getvalue(), filetype="pdf") as doc:
+        pixels = doc[0].get_pixmap(matrix=pymupdf.Matrix(2, 2))
+    pixmap = QPixmap()
+    pixmap.loadFromData(pixels.tobytes("png"))
+    pixmap.setDevicePixelRatio(2)
+    return pixmap
 
 
 def sample_book(book):
@@ -32,7 +88,7 @@ def sample_book(book):
         blocks = [book.blocks[start]] + [b for b in book.blocks[start + 1:start + 40] if b.kind == "p"
                                          and not b.align.startswith(("frame", "list-"))][:3]
     if len(blocks) < 2:
-        blocks = [convert.Block("heading", 1, "Capítulo 1: El archivo que respira")] + [
+        blocks = [convert.Block("heading", 1, SAMPLE_TITLE)] + [
             convert.Block("p", 1, text) for text in SAMPLE]
     blocks += [convert.Block("p", 1, "【Estado】 Nivel 12 · HP 340/340 · MP 95/120", align="frame-left"),
                convert.Block("p", 1, "Habilidad nueva: «Lectura de ruinas»", align="frame-left"),
@@ -41,15 +97,12 @@ def sample_book(book):
 
 
 class TemplateDesigner:
-    """El diálogo: desplegables a la izquierda, la muestra en Chromium a la derecha (sin Chromium, un aviso)."""
+    """Galería y ajustes a la izquierda, muestra del libro a la derecha."""
 
     def __init__(self, owner):
         self.owner, self.closed = owner, False
         fields = owner.fields()
-        self.state = {**convert.TEMPLATE_DEFAULTS, **convert.clean_template(owner.template),
-                      "font": fields["font"].get() if fields["font"].get() in BODY_FONTS else "Del lector",
-                      "heading_font": (fields["heading_font"].get()
-                                       if fields["heading_font"].get() in convert.HEADING_FONT_CHOICES else "La del texto")}
+        self.state = design_state(owner.template, fields["font"].get(), fields["heading_font"].get())
         self.tmp = tempfile.TemporaryDirectory(prefix="lnc-plantilla-")
         parent = owner.text_editor.win if getattr(owner, "text_editor", None) and not owner.text_editor.closed else None
         win, column = owner.dialog("Diseñar plantilla", modal=True, parent=parent)
@@ -59,6 +112,9 @@ class TemplateDesigner:
         split = QSplitter(Qt.Orientation.Horizontal)
         column.addWidget(split, 1)
 
+        tabs = QTabWidget()
+        self.gallery_cards = {}
+        tabs.addTab(self.build_gallery(), "Galería")
         left = QWidget()
         form = QFormLayout(left)
         self.saved_box = QComboBox()
@@ -89,7 +145,8 @@ class TemplateDesigner:
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         form.addRow(hint)
-        split.addWidget(left)
+        tabs.addTab(left, "Personalizar")
+        split.addWidget(tabs)
 
         from lnc.editor import webview
         self.view = webview.EpubView() if webview.available() else None
@@ -101,9 +158,10 @@ class TemplateDesigner:
         else:
             missing = QLabel("La vista previa necesita Chromium, que no está disponible en este equipo.")
             missing.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            missing.setWordWrap(True)
             pane.addWidget(missing, 1)
         split.addWidget(right)
-        split.setSizes([400, 700])
+        split.setSizes([440, 660])
         column.addLayout(qtk.row(1, qtk.button("Aplicar al libro", self.accept, "primary"),
                                  qtk.button("Cancelar", self.cancel)))
         self.timer = QTimer(win)
@@ -111,8 +169,59 @@ class TemplateDesigner:
         self.timer.setInterval(150)  # varios cambios seguidos, una sola muestra
         self.timer.timeout.connect(self.refresh)
         self.sync()
-        self.refresh()
         win.show()
+        self.timer.start()
+        qtk.after(16, self.fill_thumbnail, iter(self.gallery_cards.values()))
+
+    def build_gallery(self):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        cards = QWidget()
+        grid = QGridLayout(cards)
+        for index, (name, preset) in enumerate(convert.GALLERY.items()):
+            state = design_state(preset["template"], preset["font"], preset["heading_font"])
+            card = QToolButton(objectName="tool")
+            card.setAccessibleName(name)
+            card.setAccessibleDescription(preset["description"])
+            card.setCheckable(True)
+            card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            card.clicked.connect(lambda _, selected=state: self.load_gallery(selected))
+            layout = QVBoxLayout(card)
+            thumb = QLabel()
+            thumb.setFixedSize(*THUMB_SIZE)
+            layout.addWidget(thumb, alignment=Qt.AlignmentFlag.AlignHCenter)
+            title = QLabel(name)
+            font = title.font()
+            font.setBold(True)
+            title.setFont(font)
+            description = QLabel(preset["description"], objectName="muted")
+            description.setWordWrap(True)
+            for label in (thumb, title, description):
+                label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            layout.addWidget(title)
+            layout.addWidget(description)
+            layout.addStretch()
+            card.setMinimumWidth(layout.minimumSize().width())
+            card.setFixedHeight(layout.totalHeightForWidth(card.minimumWidth()) + 4)
+            grid.addWidget(card, index // 2, index % 2)
+            self.gallery_cards[name] = card, thumb, state
+        grid.setRowStretch(grid.rowCount(), 1)
+        scroll.setWidget(cards)
+        scroll.setMinimumWidth(grid.minimumSize().width() + scroll.verticalScrollBar().sizeHint().width())
+        return scroll
+
+    def fill_thumbnail(self, cards):
+        if self.closed or not shiboken6.isValid(self.win):
+            return
+        item = next(cards, None)
+        if item is not None:
+            _, thumb, state = item
+            thumb.setPixmap(gallery_thumbnail(tuple(sorted(state.items()))))
+            qtk.after(16, self.fill_thumbnail, cards)
+
+    def load_gallery(self, state):
+        self.saved_box.setCurrentIndex(0)
+        self.load_state(state)
 
     def template(self):
         """La plantilla tal cual va a write_epub y a la revisión (sin las letras, que son opciones aparte)."""
@@ -122,6 +231,8 @@ class TemplateDesigner:
         for key, box in self.boxes.items():
             with QSignalBlocker(box):
                 box.setCurrentText(self.state[key])
+        for card, _, state in self.gallery_cards.values():
+            card.setChecked(self.state == state)
         color = self.state.get("color") or ""
         self.color_btn.setText(color or "Elegir…")
         ink = "#ffffff" if color and QColor(color).lightness() < 140 else "#000000"  # se lee sobre cualquier color
@@ -170,10 +281,10 @@ class TemplateDesigner:
         raw = self.saved().get(name)
         if not isinstance(raw, dict):
             return
-        self.state = {**convert.TEMPLATE_DEFAULTS, **convert.clean_template(raw),
-                      "font": raw.get("font") if raw.get("font") in BODY_FONTS else "Del lector",
-                      "heading_font": (raw.get("heading_font") if raw.get("heading_font") in convert.HEADING_FONT_CHOICES
-                                       else "La del texto")}
+        self.load_state(design_state(raw, raw.get("font"), raw.get("heading_font")))
+
+    def load_state(self, state):
+        self.state = state.copy()
         self.sync()
         self.timer.start()
 

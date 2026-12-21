@@ -1522,3 +1522,18 @@ def test_design_template_css_goes_after_style_and_changes_only_what_it_sets():
     assert "margin: 0.55em 0 0;" in convert.template_css({"ornament": "Línea", "align": "Izquierda"})
     assert "margin: 0.55em 0 0 auto;" in convert.template_css({"ornament": "Línea", "align": "Derecha"})
     assert "margin: 0.55em auto 0;" in convert.template_css({"ornament": "Línea"})
+
+
+def test_design_gallery_presets_are_valid_and_distinct():
+    assert 8 <= len(convert.GALLERY) <= 10
+    styles = set()
+    for name, preset in convert.GALLERY.items():
+        assert name and preset["description"]
+        template = preset["template"]
+        assert template == convert.clean_template(template), name
+        assert all(template[key] in choices for key, choices in convert.TEMPLATE_CHOICES.items() if key in template)
+        assert preset["font"] in {"Del lector", *convert.FONTS}
+        assert preset["heading_font"] in convert.HEADING_FONT_CHOICES
+        css = convert.template_css(template)
+        assert css and css not in styles, name
+        styles.add(css)

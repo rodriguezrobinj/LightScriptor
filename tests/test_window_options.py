@@ -1294,3 +1294,65 @@ def test_window_design_template_dialog_saves_applies_and_cancels():
         dlg.cancel()
     finally:
         window.close()
+
+
+def test_window_design_gallery_shows_previews_and_applies_a_preset():
+    """La tarjeta cambia la muestra y los controles; Aplicar guarda el diseño y sus letras en la revisión."""
+    from io import BytesIO
+    from unittest.mock import Mock, patch
+    from zipfile import ZipFile
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton, QTabWidget, QWidget
+
+    from lnc.editor import webview
+    from lnc.ventana import app, template_designer
+    from tests.helpers import wait_for
+
+    root, window = visible_window()
+    try:
+        window.pdf = TMP / f"galería-{time_ns()}.pdf"
+        window.pdf.write_bytes(make_novel().read_bytes())
+        window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capítulo 1: Uno"),
+                                                         convert.Block("p", 1, "Primer párrafo.")], [0]))
+        view = QWidget()
+        view.show_file = Mock()
+        with patch.object(webview, "available", return_value=True), patch.object(webview, "EpubView", return_value=view):
+            dlg = window.design_template()
+        tabs = dlg.win.findChild(QTabWidget)
+        assert tabs.tabText(tabs.currentIndex()) == "Galería"
+        assert set(dlg.gallery_cards) == set(convert.GALLERY)
+        assert all(thumb.pixmap().isNull() for _, thumb, _ in dlg.gallery_cards.values())
+        assert wait_for(lambda: all(not thumb.pixmap().isNull() for _, thumb, _ in dlg.gallery_cards.values()))
+        assert all(card.rect().contains(thumb.geometry()) for card, thumb, _ in dlg.gallery_cards.values())
+        assert wait_for(lambda: view.show_file.called)
+        view.show_file.reset_mock()
+
+        preset = convert.GALLERY["Pergamino"]
+        card, _, _ = dlg.gallery_cards["Pergamino"]
+        QTest.mouseClick(card, Qt.MouseButton.LeftButton)
+        assert card.isChecked()
+        assert dlg.template() == preset["template"]
+        assert window.template == {}
+        expected = {**convert.TEMPLATE_DEFAULTS, **preset["template"],
+                    "font": preset["font"], "heading_font": preset["heading_font"]}
+        assert {key: box.currentText() for key, box in dlg.boxes.items()} == {
+            key: expected[key] for key in dlg.boxes}
+        assert wait_for(lambda: view.show_file.called)
+        with ZipFile(BytesIO(view.show_file.call_args.args[0])) as epub:
+            assert convert.template_css(preset["template"]) in epub.read("OEBPS/style.css").decode()
+
+        apply = next(button for button in dlg.win.findChildren(QPushButton) if button.text() == "Aplicar al libro")
+        QTest.mouseClick(apply, Qt.MouseButton.LeftButton)
+        saved = json.loads(app._review_path(window.pdf).read_text(encoding="utf-8"))
+        assert saved["template"] == window.template == preset["template"]
+        assert (saved["font"], saved["heading_font"]) == (preset["font"], preset["heading_font"])
+
+        thumbnails = template_designer.gallery_thumbnail.cache_info().misses
+        dlg = window.design_template()
+        assert wait_for(lambda: all(not thumb.pixmap().isNull() for _, thumb, _ in dlg.gallery_cards.values()))
+        assert template_designer.gallery_thumbnail.cache_info().misses == thumbnails
+        dlg.cancel()
+    finally:
+        window.close()
