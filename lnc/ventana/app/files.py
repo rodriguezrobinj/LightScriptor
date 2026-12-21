@@ -27,7 +27,6 @@ from .conversion import (
     _batch,
     _batch_partials,
     _omnibus,
-    _ready,
     _write_book_epub,
     _write_docx,
     _write_options,
@@ -35,10 +34,11 @@ from .conversion import (
     _write_text,
 )
 from . import library
-from .paths import _epub_name, _has_epub, _out, _sources, _thumb_path
+from .input_formats import EBOOK_EXTS, SOURCE_EXTS, ebook_kind, ready_books, sources as _sources
+from .paths import _epub_name, _has_epub, _out, _thumb_path
 from lnc.sesion.review import Restored, restore
 from .review import _read_review, _review_path
-from .workers import _render_thumbs
+from .workers import _analyze_ebook, _render_thumbs
 
 
 def _start_thumbs(jobs):
@@ -79,8 +79,9 @@ class FilesMixin:
     def open_pdf(self):
         path = filedialog.askopenfilename(
             # .doc también, como al soltarlo: read_docx explica que hay que guardarlo como .docx
-            filetypes=[("Todos los libros compatibles", "*.pdf *.epub *.docx *.doc *.txt *.md *.markdown *.html *.htm"),
+            filetypes=[("Todos los libros compatibles", " ".join("*" + ext for ext in SOURCE_EXTS)),
                        ("PDF", "*.pdf"), ("EPUB", "*.epub"), ("Word", "*.docx *.doc"),
+                       ("Kindle y Mobipocket", "*.mobi *.azw3 *.azw"), ("FictionBook", "*.fb2 *.fb2.zip"),
                        ("Texto y Markdown", "*.txt *.md *.markdown *.html *.htm")],
             initialdir=self.settings.get("folder"),
         )
@@ -111,7 +112,7 @@ class FilesMixin:
         self.open_path(out)
 
     def source_name(self):
-        """Nombre del original en pestañas y leyendas: «PDF», «Word», «Texto» u «Original» si es un EPUB."""
+        """Nombre del original en pestañas y leyendas."""
         if not self.pdf:
             return "PDF"
         if self.pdf.is_dir():
@@ -119,16 +120,17 @@ class FilesMixin:
         suffix = self.pdf.suffix.lower()
         if suffix == ".epub":
             return "Original"
-        if suffix == ".docx":
+        if suffix in (".docx", ".doc"):
             return "Word"
-        return "Texto" if suffix in convert.TEXT_EXTS else "PDF"
+        return ebook_kind(self.pdf) or ("Texto" if suffix in convert.TEXT_EXTS else "PDF")
 
     def source_kind(self):
-        """Formato del original para el usuario: «EPUB», «Word», «Texto» o «PDF»."""
-        return {"Original": "EPUB", "Word": "Word", "Texto": "Texto"}.get(self.source_name(), "PDF")
+        """Formato del original para el usuario."""
+        name = self.source_name()
+        return "EPUB" if name == "Original" else name
 
     def open_path(self, path):
-        """Abre un libro compatible (.pdf, .epub, .docx, .txt, .md, .html o carpeta de capítulos)."""
+        """Abre un libro compatible o una carpeta de capítulos."""
         if self.done:  # hay un trabajo en curso
             self.status.setText("Espera a que termine el trabajo en curso")  # doble clic en el panel de serie
             return
@@ -172,7 +174,8 @@ class FilesMixin:
         self.book_line.setText("")
         self.status.setText("Analizando…")  # el resumen del libro anterior no
         self.stack.setCurrentIndex(1)
-        self.run(_analyze, (path, self.echoes_var.get()), lambda result: self.show_book(*result), report=True)
+        work = _analyze_ebook if ebook_kind(path) else _analyze
+        self.run(work, (path, self.echoes_var.get()), lambda result: self.show_book(*result), report=True)
 
     def show_book(self, book, twins=None, report=None, memos=None, shown=None):
         """Pone en la ventana un libro analizado. twins, report, memos y shown: sus ilustraciones repetidas, su
@@ -184,7 +187,7 @@ class FilesMixin:
         qtk.after(1500, lambda: self.book is book and self.spell_candidates())
         LOG.info("Libro: «%s» · %d bloques · %d títulos · %d ilustraciones · %s", book.title, len(book.blocks),
                  len(book.candidates), sum(b.kind == "image" for b in book.blocks),
-                 "EPUB de entrada" if book.origin else "Word (.docx)" if self.source_name() == "Word" else "PDF")
+                 self.source_kind())
         # El análisis tal cual, para restaurar versiones sin volver a analizar: las ediciones hacen listas nuevas
         self.pristine = (list(book.blocks), list(book.candidates), book.cover)
         self.anchor_cache.clear()  # la copia de trabajo era del libro anterior (y retenía sus ilustraciones)
@@ -197,7 +200,7 @@ class FilesMixin:
         if self.pdf_doc:
             self.pdf_doc.close()
         # vista previa, miniaturas y panel del editor
-        self.pdf_doc = convert.open_pdf(self.pdf, shown["jpx"] if shown else None, memory=True,  # el archivo, libre
+        self.pdf_doc = convert.open_pdf(book.origin or self.pdf, shown["jpx"] if shown else None, memory=True,
                                         preview=shown.get("docx") if shown else None)
         if shown:
             self.toc_memo = (self.pdf_doc, shown["toc"])
@@ -207,6 +210,8 @@ class FilesMixin:
         self.apply_state(self.new_book_options())  # la revisión o la serie, si las hay, mandan después
         if book.origin:
             self.apply_state(EPUB_DEFAULTS)
+        if book.language:
+            self.lang_var.set(book.language)
         self.offer_original(bool(book.origin))
         self.title_var.set(book.title)
         self.author_var.set(book.author)
@@ -646,9 +651,10 @@ class FilesMixin:
         # Maximum + minimumSizeHint ancho 0: pegado al distintivo en títulos cortos y recortado con «…» en los largos
         name.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         suffix = path.suffix.lower()
-        tag = ("CARPETA" if path.is_dir() else "EPUB" if suffix == ".epub" else "WORD" if suffix == ".docx"
-               else "MD" if suffix in (".md", ".markdown") else "TXT" if suffix == ".txt"
-               else "HTML" if suffix in (".html", ".htm") else "PDF")
+        tag = "CARPETA" if path.is_dir() else ebook_kind(path) or (
+            "EPUB" if suffix == ".epub" else "WORD" if suffix in (".docx", ".doc")
+            else "MD" if suffix in (".md", ".markdown") else "TXT" if suffix == ".txt"
+            else "HTML" if suffix in (".html", ".htm") else "PDF")
         kind = QLabel(tag)  # Maryoku 01: el PDF y su EPUB, no repetidos
         kind.setStyleSheet(f"color: {colors['muted']}; border: 1px solid {colors['line']}; border-radius: 3px; "
                            "padding: 0 4px; font-size: 8pt;")
@@ -721,7 +727,7 @@ class FilesMixin:
             pass  # sin miniatura, la tarjeta muestra el icono
 
     def convert_folder(self):
-        """Genera un EPUB por cada PDF de una carpeta, junto al PDF, sin revisarlos uno a uno."""
+        """Genera un EPUB junto a cada libro compatible de la carpeta."""
         folder = filedialog.askdirectory(initialdir=self.settings.get("folder"))
         if not folder:
             return
@@ -730,14 +736,14 @@ class FilesMixin:
         existing = [p for p in pdfs if _has_epub(p)]
         if existing:
             answer = messagebox.askyesnocancel(
-                "Convertir carpeta", f"{len(existing)} de {len(pdfs)} PDF ya tienen su EPUB.\n\n"
+                "Convertir carpeta", f"{len(existing)} de {len(pdfs)} libros ya tienen su EPUB.\n\n"
                 "Sí: reemplazarlos · No: convertir solo los que faltan")
             if answer is None:
                 return
             if not answer:
                 pdfs = [p for p in pdfs if p not in existing]
         if not pdfs:
-            messagebox.showinfo("Convertir carpeta", "No hay PDF que convertir en esa carpeta.")
+            messagebox.showinfo("Convertir carpeta", "No hay libros compatibles que convertir en esa carpeta.")
             return
         options = self.new_book_options()
         self.run(_batch, ([str(p) for p in pdfs], options), lambda results: self.batch_done(results, folder),
@@ -754,7 +760,7 @@ class FilesMixin:
                     (["Generados con avisos:\n" + "\n".join(warned)] if warned else [])
             messagebox.showwarning(title, "\n\n".join(parts))
         else:
-            messagebox.showinfo(title, f"{len(results)} EPUB generados junto a sus PDF.")
+            messagebox.showinfo(title, f"{len(results)} EPUB generados junto a los originales.")
         if folder:
             self.result_dialog(folder)
 
@@ -769,10 +775,9 @@ class FilesMixin:
         if folder:
             self.set_watch(folder)
             self.save_settings()
-            messagebox.showinfo("Carpeta vigilada", f"Mientras esta ventana esté abierta, cada PDF nuevo de\n{folder}\n"
-                                "se convierte solo, junto al PDF, con su revisión, los datos de su serie o las "
-                                "opciones para libros nuevos.\n\nLos PDF que ya están en la carpeta no: para esos, "
-                                "«Convertir carpeta…».")
+            messagebox.showinfo("Carpeta vigilada", f"Mientras esta ventana esté abierta, cada libro nuevo de\n{folder}\n"
+                                "se convierte junto al original, con su revisión o las opciones de su serie.\n\n"
+                                "Para los libros que ya están en la carpeta, usa «Convertir carpeta…».")
 
     def set_watch(self, folder):
         # Lo que ya hay al activarla no se toca: solo lo que llegue después
@@ -785,7 +790,7 @@ class FilesMixin:
         """Convierte los PDF nuevos de la carpeta vigilada, salvo si la ventana está ocupada con otro trabajo."""
         if not self.watch or self.done or not Path(self.watch).is_dir():
             return
-        ready, self.watch_sizes = _ready(self.watch, self.watch_sizes, self.watch_skip)
+        ready, self.watch_sizes = ready_books(self.watch, self.watch_sizes, self.watch_skip)
         if ready:
             self.watch_skip.update(ready)  # un PDF que falla no se reintenta en cada vuelta
             options = self.new_book_options()
@@ -808,7 +813,8 @@ class FilesMixin:
         """Volumen recopilatorio: varios PDF (en orden de nombre) en un solo EPUB (ver _omnibus)."""
         if self.done:  # trabajo en curso: el menú no se desactiva como los botones
             return
-        paths = filedialog.askopenfilenames(filetypes=[("PDF, EPUB o Word", "*.pdf *.epub *.docx")],
+        formats = " ".join("*" + ext for ext in (".pdf", ".epub", ".docx") + EBOOK_EXTS)
+        paths = filedialog.askopenfilenames(filetypes=[("Libros compatibles", formats)],
                                             initialdir=self.settings.get("folder"),
                                             title="Tomos del recopilatorio")
         if len(paths) < 2:

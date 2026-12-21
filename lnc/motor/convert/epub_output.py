@@ -94,7 +94,7 @@ OUTPUT_PROFILES = {
 
 
 @registro.timed
-def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False, style="Clásico", contents=True,
+def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False, style="Clásico", contents=True,
                separator="Según el estilo", shrink=False, replacements=(), credits=False, gray=False,
                breaks=(), trim=False, font="", epub2=False, reading=False, kepub=False, hyphenate=False, alts=None,
                progress=None, fit=None, whole_words=False, css_extra="", synopsis=False, title_image=None, logo="",
@@ -146,6 +146,8 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
     Devuelve {archivo de sección: su primer bloque} (None con un EPUB de entrada: ahí lo dice Block.src).
     Un libro leído de un EPUB (book.origin) se escribe parcheando el original (faithful.write_faithful), salvo en
     EPUB 2, que no puede llevar su HTML de EPUB 3 y se rehace."""
+    if lang is None:
+        lang = book.language or "es"
     if book.origin and Path(book.origin).is_file():
         from lnc.motor import faithful
         if not epub2:

@@ -327,10 +327,8 @@ class _HtmlBookParser(HTMLParser):
             return
         if self._skip:
             return
-        clean = " ".join(data.split())
-        if clean:
-            if self._buf and not self._buf[-1].endswith((" ", ">", "/")):
-                self._buf.append(" ")
+        clean = re.sub(r"\s+", " ", data)
+        if clean.strip() or self._buf:
             self._buf.append(html.escape(clean, quote=False))
 
 

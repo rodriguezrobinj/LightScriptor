@@ -9,7 +9,7 @@ from pathlib import Path
 from lnc.util import sidefiles
 from lnc.ventana.rows import ON
 from .metadata import _volume_status
-from .paths import _sources
+from .input_formats import sources as _sources
 from .review import _review_path
 
 # Lo que da el aspecto al libro: lo que se compara entre tomos y lo que «Igualar el diseño» copia (no los datos del
