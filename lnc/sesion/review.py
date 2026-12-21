@@ -216,7 +216,7 @@ def _set_aside(pdf):
 def output_entry(pdf, out):
     """Cómo guarda la revisión el EPUB de salida: junto al libro (o debajo), relativo a su carpeta, para que al
     copiar o mover la carpeta apunte al EPUB de la copia y no al de la carpeta vieja; si no, la ruta entera."""
-    with contextlib.suppress(ValueError):
+    with contextlib.suppress(ValueError, TypeError):  # TypeError: sin libro (pdf None)
         return Path(out).resolve().relative_to(Path(pdf).resolve().parent).as_posix()
     return str(out)
 
