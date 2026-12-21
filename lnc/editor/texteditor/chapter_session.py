@@ -130,6 +130,7 @@ class ChapterSessionMixin:
             if start >= 0:
                 self.replay_history(doc, lines, look, levels)
             page["mark"] = (doc.availableUndoSteps(), doc.availableRedoSteps())  # sin tocar: keep_history lo salta
+            self.mark_writing_base(page)
             # Tras el historial de otras veces: ese queda en su capítulo, por detrás de lo de hoy en los demás
             doc.undoCommandAdded.connect(lambda key=(start, end): self.note_step(key))
             if self.show_changes_action.isChecked():
@@ -369,6 +370,7 @@ class ChapterSessionMixin:
             wanted = {**levels, **{int(k): v for k, v in saved.items() if str(k).lstrip("-").isdigit() and v in (ON, OFF)}}
             doc, look = self.sheet.set_draft(lines, text, self.pictures(start, end), self.colors["muted"], wanted)
             self.pages[(start, end)] = {"doc": doc, "look": look, "lines": lines, "levels": levels}
+            self.mark_writing_base(self.pages[(start, end)])
             # como open_section: con «Deshacer de todo el libro» lo hecho aquí también cuenta
             doc.undoCommandAdded.connect(lambda key=(start, end): self.note_step(key))
         bounds = {tuple(s[1:3]) for s in self.sections}
