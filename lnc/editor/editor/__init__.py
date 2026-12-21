@@ -176,10 +176,13 @@ from .formats import (
     _with_style,
     link_format,
     look_format,
+    named_style_id,
     paragraph_look,
     parse_inline,
     system_families,
     use_css,
+    use_named_styles,
+    with_named_style,
     visual,
 )
 from .html_code import (

@@ -125,6 +125,8 @@ class ReviewMixin:
                 "editor_history": self.editor_history,
                 "css_overrides": (self.text_editor.saved_css_overrides() if self.text_editor
                                   else dict(getattr(self.book, "css_overrides", None) or {})),
+                "named_styles": convert.clean_named_styles(self.text_editor.opened_named_styles if self.text_editor
+                                                          else getattr(self.book, "named_styles", None)),
                 "score": self.book_score, "template": self.template}
         raw_pristine = getattr(self, "pristine", None)
         pristine = raw_pristine[0] if isinstance(raw_pristine, (tuple, list)) and raw_pristine else ()

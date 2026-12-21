@@ -55,6 +55,7 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "tr_notes": "Personajes y estilo de traducción", "snippets": "Fragmentos",
                 "ignored": "Avisos ignorados", "comments": "Comentarios", "marks": "Marcadores",
                 "alts": "Descripciones de ilustraciones", "css_overrides": "CSS personalizado",
+                "named_styles": "Estilos con nombre",
                 "echoes": "Avisos de estilo", "quality_language": "Avisos de lengua",
                 "whole_words": "No partir palabras en el PDF",
                 "pdf_size": "Tamaño de PDF preferido",

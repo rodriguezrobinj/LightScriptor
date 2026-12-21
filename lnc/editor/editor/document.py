@@ -64,6 +64,8 @@ from .formats import (
     css_number,
     link_format,
     look_format,
+    NAMED_PARA,
+    named_style_id,
     paragraph_look,
     parse_inline,
     visual,
@@ -80,7 +82,10 @@ def is_heading_line(line):
 
 def block_look(block):
     """paragraph_look del párrafo de la hoja (su etiqueta de apertura, si la tiene)."""
-    return paragraph_look(block.blockFormat().property(OPENING) or "")
+    f = block.blockFormat()
+    para, shape = paragraph_look(f.property(OPENING) or "")
+    painted = f.property(NAMED_PARA)
+    return (painted if isinstance(painted, dict) else para), shape
 
 
 def char_format(italic=False, bold=False, href="", sup=False, sc=False):
@@ -311,6 +316,8 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
         if i or special or remember:
             f = QTextBlockFormat()
             f.setBottomMargin(SPACE)
+            if opened and named_style_id(opened[0]):
+                f.setProperty(NAMED_PARA, para)
             if k is not None:
                 f.setProperty(SOURCE, k)
             if token:
@@ -402,19 +409,21 @@ def shape_format(f, shape):
     align = {"center": Qt.AlignmentFlag.AlignHCenter, "right": Qt.AlignmentFlag.AlignRight,
              "justify": Qt.AlignmentFlag.AlignJustify}.get(shape.get("align"), Qt.AlignmentFlag.AlignLeft)
     f.setAlignment(align)
-    f.setTextIndent(indent_px(shape.get("indent", "")))
+    scale = shape.get("size", 1.0)
+    f.setTextIndent(indent_px(shape.get("indent", ""), scale))
     f.setLeftMargin(36 if shape.get("quote") else 0)
     f.setRightMargin(36 if shape.get("quote") else 0)
     if not f.property(FRAMED):  # el recuadro lleva sus propios márgenes
-        f.setTopMargin(_css_px(shape.get("above")) or (SPACE * 2 if f.property(HEADING) else 0))
-        f.setBottomMargin(SPACE + _css_px(shape.get("below")))
+        f.setTopMargin(_css_px(shape.get("above"), scale) or (SPACE * 2 if f.property(HEADING) else 0))
+        f.setBottomMargin(SPACE + _css_px(shape.get("below"), scale))
     return f
 
 
-def indent_px(value):
+def indent_px(value, scale=1.0):
     """Píxeles de la hoja de un text-indent de CSS (1.5em, 12px, 0)."""
-    indent, unit = css_number(value or "", "(em|px|%)?")
-    return indent * {"em": FONT_SIZE * 1.33, "%": 4.2}.get(unit, 1)
+    value = value or ""
+    indent, unit = css_number(value.lstrip("-"), "(em|px|%)?")
+    return indent * {"em": FONT_SIZE * 1.33 * scale, "%": 4.2}.get(unit, 1) * (-1 if value.startswith("-") else 1)
 
 
 def breaks_indent(block):
@@ -453,7 +462,8 @@ def indent_changes(document, base="0", flat_after=False):
     dibuja como saldrá en el EPUB, también la que pone el estilo del libro."""
     changes, after_break, block = [], False, document.firstBlock()
     while block.isValid():
-        px = indent_px(first_line_indent(block, base, flat_after, after_break))
+        named = block.blockFormat().property(NAMED_PARA) or {}
+        px = indent_px(first_line_indent(block, base, flat_after, after_break), named.get("size", 1.0))
         if block.blockFormat().textIndent() != px:
             changes.append((block, px))
         if block.text().strip():
@@ -471,11 +481,11 @@ def set_indents(cursor, changes):
         cursor.setBlockFormat(f)
 
 
-def _css_px(value):
+def _css_px(value, scale=1.0):
     """Píxeles de la hoja de un margen de CSS (1.5em, 12px); lo demás (%, auto), 0. Con tope: un 10em no deja la
     hoja vacía."""
     number, unit = css_number((value or "").strip(), "(em|rem|px)?")
-    return min(120, round(number * (1 if unit == "px" else FONT_SIZE * 1.33)))
+    return min(120, round(number * (1 if unit == "px" else FONT_SIZE * 1.33 * (scale if unit == "em" else 1))))
 
 
 def _canonical(line):
@@ -521,7 +531,7 @@ def _plain_lines(block, bare=False):
     prefix = ("" if bare else convert.break_prefix(scene_title) if scene_title and not opening and not heading
               else convert.BREAK if scene else opening if opening else "# " if heading
               else convert.align_prefix(align))
-    para = paragraph_look(opening)[0] if opening else {}
+    para = block_look(block)[0] if opening else {}
     out, seq = [], []
 
     def flush():
