@@ -240,7 +240,8 @@ def _clean_unused(out, selections):
 def _write_book_epub(book, chapters, out, removed, options, unused_removed, progress=None):
     """Valida la salida limpia y calcula el recuento para el diálogo del libro."""
     convert.write_epub(book, chapters, out, removed=removed, progress=progress, **options)
-    report_errors = (OSError, zipfile.BadZipFile, ET.ParseError, KeyError, StopIteration, ValueError)
+    report_errors = (OSError, zipfile.BadZipFile, ET.ParseError, KeyError, StopIteration, ValueError,
+                     NotImplementedError, RuntimeError)
     problems = ["EPUB 2 no admite el HTML del EPUB original: el libro se rehízo con el aspecto de la app."
                 ] if book.origin and options.get("epub2") else []
     if unused_removed:

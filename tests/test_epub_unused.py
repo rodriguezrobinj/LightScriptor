@@ -25,7 +25,7 @@ CSS = (b'\xef\xbb\xbf/* cabecera */\r\n@import "extra.css";\r\n'
        b'.solo-en-apendice { color: red; }\r\n')
 
 
-def _epub(path, active=False):
+def _epub(path, active=False, reference=None):
     """El OPF y los enlaces cruzan directorios para comprobar sus rutas."""
     entries = [
         ("chapter", "cap.xhtml", "application/xhtml+xml", ""),
@@ -61,6 +61,10 @@ def _epub(path, active=False):
                'Texto<img src="usada.png"/></p><a href="enlazado.xhtml">Ir</a>')
     if active:
         chapter += '<p class="huérfana"><img src="huérfana.png"/></p>'
+    if reference == "img-srcset":
+        chapter += '<img srcset="usada.png 1x, huérfana.png 2x"/>'
+    elif reference == "source-srcset":
+        chapter += '<picture><source srcset="huérfana.png 1x"/></picture>'
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
         z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="Libro/paquete.opf"/>'
@@ -79,7 +83,10 @@ def _epub(path, active=False):
             z.writestr(BASE + file, b"\x89PNG")
         z.writestr(BASE + "libro.woff2", b"fuente")
         z.writestr(ORPHAN_FONT, b"otra fuente")
-        z.writestr(STYLE, CSS)
+        css = CSS
+        if reference in ("image-set", "-webkit-image-set"):
+            css += f'body {{ background-image: {reference}("../usada.png" 1x, "../huérfana.png" 2x); }}'.encode()
+        z.writestr(STYLE, css)
         z.writestr(BASE + "estilos/extra.css", 'body { background: url(../impor\\74 ada.png); }')
         z.writestr(ORPHAN_CSS, 'body { background: url(huérfana.png); }')
 
@@ -117,6 +124,17 @@ def test_epub_unused_report_and_cleanup():
         assert opf == expected
         for name in set(before) - set(files) - {STYLE, BASE + "paquete.opf"}:
             assert z.read(name) == before[name]
+
+
+def test_epub_unused_keeps_images_referenced_by_candidates():
+    for reference in ("img-srcset", "source-srcset", "image-set", "-webkit-image-set"):
+        path = TMP / f"referencia-{reference}.epub"
+        _epub(path, reference=reference)
+        assert ORPHAN_IMAGE not in convert.unused_files(path)["images"]
+        removed, _ = convert.remove_unused(path, [ORPHAN_IMAGE])
+        assert ORPHAN_IMAGE not in removed
+        with zipfile.ZipFile(path) as z:
+            assert ORPHAN_IMAGE in z.namelist()
 
 
 def test_epub_unused_revalidates_and_keeps_original_if_replace_fails():

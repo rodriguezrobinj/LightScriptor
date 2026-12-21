@@ -126,7 +126,7 @@ class EpubCheckMixin:
 
     def unused_note(self, out, total):
         if total and str(out).lower().endswith(".epub"):
-            return f"{total} archivos o reglas sin uso (Herramientas → Archivos sin uso…)"
+            return f"{total} {'archivo o regla' if total == 1 else 'archivos o reglas'} sin uso (Herramientas → Archivos sin uso…)"
         return ""
 
     def validate_epub(self, out):

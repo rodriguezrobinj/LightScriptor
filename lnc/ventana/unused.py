@@ -15,7 +15,8 @@ from lnc.util import sidefiles
 
 GROUPS = (("images", "Imágenes"), ("fonts", "Fuentes"), ("styles", "Hojas de estilo"), ("rules", "Reglas CSS"))
 TITLE = "Archivos sin uso"
-READ_ERRORS = (OSError, zipfile.BadZipFile, ET.ParseError, KeyError, StopIteration, ValueError)
+READ_ERRORS = (OSError, zipfile.BadZipFile, ET.ParseError, KeyError, StopIteration, ValueError,
+               NotImplementedError, RuntimeError)
 
 
 def show(owner):
