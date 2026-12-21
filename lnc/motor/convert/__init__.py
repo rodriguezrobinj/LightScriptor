@@ -493,7 +493,7 @@ from .svg import (
     icon_html,
     trace_svg,
 )
-from .templates import CHOICES as TEMPLATE_CHOICES, TEMPLATE_DEFAULTS, clean_template, template_css
+from .templates import CHOICES as TEMPLATE_CHOICES, GALLERY, TEMPLATE_DEFAULTS, clean_template, template_css
 from .typography import (
     DASHES,
     DASH_CLOSE_NEXT,

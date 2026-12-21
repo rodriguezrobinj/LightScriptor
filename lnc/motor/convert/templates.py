@@ -52,6 +52,62 @@ CHOICES = {"align": ALIGN, "number": NUMBER, "ornament": ORNAMENT, "band": BAND,
 TEMPLATE_DEFAULTS = {key: next(iter(options)) for key, options in CHOICES.items()} | {"color": ""}
 COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 
+# Las letras se guardan junto a la plantilla, fuera del CSS de estas opciones.
+GALLERY = {
+    "Clásica": {
+        "description": "Versalitas, adorno floral y capitular.",
+        "template": {"align": "Centrado", "number": "Versalitas", "ornament": "❧", "band": "Sin adorno",
+                     "size": "Grande", "opening": "Capitular", "box": "Línea simple", "note": "Discretas",
+                     "color": "#743928"},
+        "font": "Literata", "heading_font": "La del texto",
+    },
+    "Moderna": {
+        "description": "Número grande y barra lateral en azul.",
+        "template": {"align": "Izquierda", "number": "Grande", "band": "Barra lateral", "size": "Normal",
+                     "box": "Ventana clara", "note": "Barra gris", "color": "#234b77"},
+        "font": "Bitter", "heading_font": "La del texto",
+    },
+    "Pantalla de juego": {
+        "description": "Cinta violeta y recuadros de estado con brillo.",
+        "template": {"align": "Centrado", "number": "Pequeño", "ornament": "◆ ◆ ◆", "band": "Cinta",
+                     "size": "Grande", "box": "Pantalla de juego", "note": "Recuadro fino", "color": "#4a3688"},
+        "font": "Bitter", "heading_font": "La del texto",
+    },
+    "Pergamino": {
+        "description": "Doble línea, letra caligráfica y recuadros de fantasía.",
+        "template": {"align": "Centrado", "number": "Pequeño", "ornament": "❖", "band": "Doble línea",
+                     "size": "Normal", "opening": "Capitular y versalitas", "box": "Pergamino", "note": "Discretas",
+                     "color": "#705322"},
+        "font": "Literata", "heading_font": "Eagle Lake",
+    },
+    "Minimalista": {
+        "description": "Título limpio y notas discretas.",
+        "template": {"align": "Izquierda", "number": "Oculto", "band": "Sin adorno", "size": "Normal",
+                     "box": "Línea simple", "note": "Discretas", "color": "#333333"},
+        "font": "Del lector", "heading_font": "La del texto",
+    },
+    "Romántica": {
+        "description": "Cinta rosa, capitular y estrellas.",
+        "template": {"align": "Centrado", "number": "Versalitas", "ornament": "✦", "band": "Cinta",
+                     "size": "Grande", "opening": "Capitular", "box": "Línea simple", "note": "Discretas",
+                     "color": "#973858"},
+        "font": "Liberation Serif", "heading_font": "La del texto",
+    },
+    "Misterio": {
+        "description": "Título a la derecha, con filete y tres puntos.",
+        "template": {"align": "Derecha", "number": "Pequeño", "ornament": "· · ·", "band": "Línea abajo",
+                     "size": "Grande", "opening": "Primera línea en versalitas", "box": "Línea simple",
+                     "note": "Barra gris", "color": "#3d4540"},
+        "font": "Liberation Serif", "heading_font": "La del texto",
+    },
+    "Ciencia ficción": {
+        "description": "Marco turquesa y recuadros de interfaz.",
+        "template": {"align": "Izquierda", "number": "Versalitas", "ornament": "Línea", "band": "Recuadro",
+                     "size": "Grande", "box": "Ventana clara", "note": "Recuadro fino", "color": "#12666c"},
+        "font": "Bitter", "heading_font": "La del texto",
+    },
+}
+
 
 def clean_template(raw):
     """La plantilla guardada (revisión o ajustes) con solo lo que se conoce y cambia algo: lo escrito a mano mal y lo
