@@ -1,6 +1,7 @@
 """Búsqueda de metadatos en línea y traducción rápida de la sinopsis."""
 
 import html
+import http.client
 import json
 import re
 import urllib.parse
@@ -202,7 +203,7 @@ def lookup_books(query):
         for future, parser in zip(futures, (_parse_openlibrary, _parse_googlebooks)):
             try:
                 results.append(parser(future.result()))
-            except (OSError, ValueError, TypeError, AttributeError) as error:
+            except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException) as error:
                 results.append([])
                 errors.append(str(error))
     if len(errors) == 2:
@@ -210,10 +211,11 @@ def lookup_books(query):
     seen = set()
     out = []
     for item in results[1] + results[0]:  # Google Books primero: trae sinopsis
-        keys = {item["isbn"], (item["title"].casefold(), item["author"].casefold())} - {""}
-        if keys & seen:
+        # Con ISBN, solo se repite el mismo ISBN (otra edición no); sin él, el mismo título y autor
+        work = (item["title"].casefold(), item["author"].casefold())
+        if (item["isbn"] or work) in seen:
             continue
-        seen |= keys
+        seen |= {item["isbn"], work} - {""}
         out.append(item)
     return out
 

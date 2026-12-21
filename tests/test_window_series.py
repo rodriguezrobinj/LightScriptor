@@ -793,6 +793,15 @@ def test_book_catalogs_parse_merge_and_partial_failure():
     # una obra con varias ediciones no da ISBN: sería el de una edición cualquiera
     several = {"docs": [{**open_data["docs"][0], "isbn": ["9781234567890", "9780000000002"]}]}
     assert online_metadata._parse_openlibrary(several)[0]["isbn"] == ""
+    # dos ediciones con ISBN distinto no se juntan; sin ISBN, el mismo título y autor sí
+    other = {"items": google_data["items"] + [{"volumeInfo": {**google_data["items"][0]["volumeInfo"],
+             "industryIdentifiers": [{"type": "ISBN_13", "identifier": "9780000000009"}]}}]}
+    saved = online_metadata._get_json
+    online_metadata._get_json = lambda url, timeout=15: open_data if "openlibrary" in url else other
+    try:
+        assert [b["isbn"] for b in online_metadata.lookup_books("x")] == ["9781234567890", "9780000000009"]
+    finally:
+        online_metadata._get_json = saved
     assert opened["subjects"] == "Fantasía, Aventura" and opened["source"] == "Open Library"
     assert googled["isbn"] == "9781234567890" and googled["date"] == "2021-02-03"
     assert googled["description"] == "Hola\nmundo & amigos." and googled["source"] == "Google Books"
