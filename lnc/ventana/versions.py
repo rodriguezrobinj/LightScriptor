@@ -24,7 +24,7 @@ from lnc.qt.qtk import messagebox
 # PDF. Restaurar una no borra las posteriores: así conviven alternativas del mismo tomo.
 # No cuentan para saber si una versión automática repite la última
 NOISE = ("problems", "pdf", "editor_at", "work", "faithful", "editor_history", "anchors", "threshold",
-         "score")
+         "score", "epub_output")
 COMPARE_LIMIT = 300  # párrafos cambiados que se muestran al comparar: más no se leen y la ventana tardaría
 FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volume": "Vol.", "publisher": "Grupo",
                 "translator": "Traductor", "illustrator": "Ilustraciones", "proofreader": "Corrección",
@@ -55,6 +55,7 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "tr_notes": "Personajes y estilo de traducción", "snippets": "Fragmentos",
                 "ignored": "Avisos ignorados", "comments": "Comentarios", "marks": "Marcadores",
                 "alts": "Descripciones de ilustraciones", "css_overrides": "CSS personalizado",
+                "unused_removed": "Archivos y reglas sin uso retirados",
                 "echoes": "Avisos de estilo", "quality_language": "Avisos de lengua",
                 "whole_words": "No partir palabras en el PDF",
                 "pdf_size": "Tamaño de PDF preferido",

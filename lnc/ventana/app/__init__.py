@@ -166,6 +166,7 @@ from .epubcheck import (
     EPUBCHECK_SHA256,
     EPUBCHECK_URL,
     EPUBCHECK_VERSION,
+    EpubCheckMixin,
     _download_epubcheck,
     _epubcheck,
     _epubcheck_digest,

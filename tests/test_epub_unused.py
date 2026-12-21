@@ -1,0 +1,198 @@
+"""Comprueba el informe, la limpieza y su revisión en la ventana."""
+
+import json
+import zipfile
+from unittest.mock import patch
+
+from lnc.motor import convert
+from tests.helpers import editor_book, visible_window
+
+
+TMP = None
+BASE = "Libro/"
+STYLE = BASE + "estilos/libro.css"
+ORPHAN_IMAGE = BASE + "huérfana.png"
+ORPHAN_FONT = BASE + "otra.woff2"
+ORPHAN_CSS = BASE + "huérfana.css"
+RULE = ".huérfana, #ausente"
+CSS = (b'\xef\xbb\xbf/* cabecera */\r\n@import "extra.css";\r\n'
+       b'@font-face { font-family: Libro; src: url("../libro.woff2") format("woff2"); }\r\n'
+       b'.usada { content: "}"; color: red; }\r\n#id { color: green; }\r\n'
+       b'.ausente, p { color: red; }\r\n:not(.ausente) { color: red; }\r\n'
+       b'[aria-label="#ausente"] { color: red; }\r\n'
+       b'@media (min-width: 1em) { @supports (display: grid) { .ausente { color: red; } } }\r\n'
+       b'/* guardar este comentario */  ' + f"{RULE} {{ color: blue; }}".encode() + b'\r\n'
+       b'.solo-en-apendice { color: red; }\r\n')
+
+
+def _epub(path, active=False):
+    """El OPF y los enlaces cruzan directorios para comprobar sus rutas."""
+    entries = [
+        ("chapter", "cap.xhtml", "application/xhtml+xml", ""),
+        ("nav", "nav.xhtml", "application/xhtml+xml", ' properties="nav"'),
+        ("linked", "enlazado.xhtml", "application/xhtml+xml", ""),
+        ("extra", "apendice.xhtml", "application/xhtml+xml", ""),
+        ("cover", "cubierta.png", "image/png", ""),
+        ("cover3", "cubierta3.png", "image/png", ' properties="cover-image"'),
+        ("image", "usada.png", "image/png", ""),
+        ("navImage", "mapa.png", "image/png", ""),
+        ("linkedImage", "imagen%20enlace.png", "image/png", ""),
+        ("inlineImage", "en%20linea.png", "image/png", ""),
+        ("importedImage", "importada.png", "image/png", ""),
+        ("guide", "guia.png", "image/png", ""),
+        ("fallback", "respaldo.png", "image/png", ""),
+        ("unusedImage", "huérfana.png", "image/png", ""),
+        ("font", "libro.woff2", "font/woff2", ""),
+        ("unusedFont", "otra.woff2", "font/woff2", ""),
+        ("style", "estilos/libro.css", "text/css", ' fallback="fallback"'),
+        ("import", "estilos/extra.css", "text/css", ""),
+        ("unusedCss", "huérfana.css", "text/css", ""),
+    ]
+    manifest = "".join(f'<item id="{key}" href="{href}" media-type="{kind}"{attrs}/>'
+                       for key, href, kind, attrs in entries)
+    opf = f"""<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0">
+    <metadata><dc:title>El libro de prueba</dc:title><meta name="cover" content="cover"/></metadata>
+    <!-- <item id='unusedImage' href='huérfana.png' media-type='image/png'/> -->
+    <manifest>{manifest}</manifest><spine><itemref idref="chapter"/></spine>
+    <guide><reference type="other" title='A > B href="huérfana.png"' href="guia.png"/></guide></package>"""
+    chapter = ('<link rel="stylesheet" href="estilos/libro.css"/>'
+               '<p class="usada" id="id" style="background: url(en%20linea.png)">'
+               'Texto<img src="usada.png"/></p><a href="enlazado.xhtml">Ir</a>')
+    if active:
+        chapter += '<p class="huérfana"><img src="huérfana.png"/></p>'
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+        z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="Libro/paquete.opf"/>'
+                                            '</rootfiles></container>')
+        z.writestr(BASE + "paquete.opf", opf.replace("\n", "\r\n").encode("utf-8-sig"))
+        for file, content in (
+            ("cap.xhtml", chapter),
+            ("nav.xhtml", '<nav><a href="cap.xhtml">Inicio</a></nav><img src="mapa.png"/>'),
+            ("enlazado.xhtml", '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+                               '<image xlink:href="imagen%20enlace.png"/></svg>'),
+            ("apendice.xhtml", '<p class="solo-en-apendice">Apéndice</p>'),
+        ):
+            z.writestr(BASE + file, f'<html xmlns="http://www.w3.org/1999/xhtml" lang="es">{content}</html>')
+        for file in ("cubierta.png", "cubierta3.png", "usada.png", "mapa.png", "imagen enlace.png",
+                     "en linea.png", "importada.png", "guia.png", "respaldo.png", "huérfana.png"):
+            z.writestr(BASE + file, b"\x89PNG")
+        z.writestr(BASE + "libro.woff2", b"fuente")
+        z.writestr(ORPHAN_FONT, b"otra fuente")
+        z.writestr(STYLE, CSS)
+        z.writestr(BASE + "estilos/extra.css", 'body { background: url(../impor\\74 ada.png); }')
+        z.writestr(ORPHAN_CSS, 'body { background: url(huérfana.png); }')
+
+
+def test_epub_unused_report_and_cleanup():
+    path = TMP / "informe.epub"
+    _epub(path)
+    report = convert.unused_files(path)
+    assert report == {"images": [ORPHAN_IMAGE], "fonts": [ORPHAN_FONT], "styles": [ORPHAN_CSS],
+                      "rules": [(STYLE, RULE)]}
+    with zipfile.ZipFile(path) as z:
+        before = {name: z.read(name) for name in z.namelist()}
+    removed = convert.remove_unused(
+        path, [ORPHAN_IMAGE, ORPHAN_FONT, ORPHAN_CSS, BASE + "cubierta.png", BASE + "nav.xhtml"],
+        [(STYLE, RULE), (STYLE, ".usada"), (STYLE, "#id")],
+    )
+    files, rules = removed
+    assert set(files) == {ORPHAN_IMAGE, ORPHAN_FONT, ORPHAN_CSS}
+    assert rules == [(STYLE, RULE)]
+    assert not convert.check_epub(path)
+    assert not any(convert.unused_files(path).values())
+    with zipfile.ZipFile(path) as z:
+        assert z.namelist()[0] == "mimetype"
+        assert z.getinfo("mimetype").compress_type == zipfile.ZIP_STORED
+        assert not (set(files) & set(z.namelist()))
+        assert z.read(STYLE) == CSS.replace(f"{RULE} {{ color: blue; }}".encode(), b"")
+        opf = z.read(BASE + "paquete.opf")
+        assert b"<dc:title" in opf and b"ns0:" not in opf
+        assert b'name="cover" content="cover"' in opf
+        expected = before[BASE + "paquete.opf"]
+        for entry in ('<item id="unusedImage" href="huérfana.png" media-type="image/png"/>',
+                      '<item id="unusedFont" href="otra.woff2" media-type="font/woff2"/>',
+                      '<item id="unusedCss" href="huérfana.css" media-type="text/css"/>'):
+            expected = expected.replace(entry.encode(), b"")
+        assert opf == expected
+        for name in set(before) - set(files) - {STYLE, BASE + "paquete.opf"}:
+            assert z.read(name) == before[name]
+
+
+def test_epub_unused_revalidates_and_keeps_original_if_replace_fails():
+    path = TMP / "revalidar.epub"
+    _epub(path, active=True)
+    before = path.read_bytes()
+    assert convert.remove_unused(path, [ORPHAN_IMAGE], [(STYLE, RULE)]) == ([], [])
+    assert path.read_bytes() == before
+    with patch("lnc.motor.convert.epub_checks.os.replace", side_effect=OSError("Sin permiso")):
+        try:
+            convert.remove_unused(path, [ORPHAN_FONT])
+        except OSError:
+            pass
+        else:
+            assert False, "El reemplazo fallido debe informarse"
+    assert path.read_bytes() == before
+    assert not list(path.parent.glob(".lnc-unused-*.tmp"))
+
+
+def test_epub_unused_window_remembers_selection():
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel, QPushButton, QTreeWidget
+    from lnc.ventana.app import _review_path
+
+    root, window = visible_window()
+    try:
+        editor_book(window, chapters=1)
+
+        def generate(path, active=False):
+            def run(work, args, done, **_):
+                with patch.object(convert, "write_epub", side_effect=lambda *_, **__: _epub(path, active)):
+                    result = work(*args)
+                with patch.object(convert, "unused_files", side_effect=AssertionError("Informe en la ventana")):
+                    done(result)
+                return True
+
+            with patch("lnc.ventana.app.files.filedialog.asksaveasfilename", return_value=str(path)), \
+                    patch.object(window, "run", side_effect=run):
+                window.generate()
+
+        action = next(a for a in window.tools_btn.menu().actions() if a.text() == "Archivos sin uso…")
+        with patch("lnc.ventana.unused.messagebox.showinfo") as notice:
+            action.trigger()
+            assert "Primero genera el EPUB" in notice.call_args.args[1]
+        path = TMP / "salida personalizada.epub"
+        generate(path)
+        assert any("4 archivos o reglas sin uso" in label.text()
+                   for label in window.result_window.findChildren(QLabel))
+        window.result_window.close()
+        action.trigger()
+        dialog = window.unused_window
+        listing = dialog.findChild(QTreeWidget)
+        groups = {listing.topLevelItem(i).text(0): listing.topLevelItem(i)
+                  for i in range(listing.topLevelItemCount())}
+        assert set(groups) == {"Imágenes", "Fuentes", "Hojas de estilo", "Reglas CSS"}
+        assert all(group.child(0).checkState(0) == Qt.CheckState.Checked and group.child(0).text(1)
+                   for group in groups.values())
+        groups["Fuentes"].child(0).setCheckState(0, Qt.CheckState.Unchecked)
+        next(b for b in dialog.findChildren(QPushButton) if b.text() == "Quitar seleccionados").click()
+        assert convert.unused_files(path)["fonts"] == [ORPHAN_FONT]
+        assert not convert.unused_files(path)["rules"]
+        state = json.loads(_review_path(window.pdf).read_text(encoding="utf-8"))
+        assert state["unused_removed"] == [ORPHAN_CSS, ORPHAN_IMAGE, {"path": STYLE, "css_selector": RULE}]
+        dialog.close()
+        window.unused_removed = []
+        assert window.load_review()
+        rewritten = TMP / "otra salida.epub"
+        generate(rewritten, active=True)
+        assert convert.unused_files(rewritten) == {"images": [], "fonts": [ORPHAN_FONT], "styles": [], "rules": []}
+        with zipfile.ZipFile(rewritten) as z:
+            assert ORPHAN_IMAGE in z.namelist()
+            assert RULE.encode() in z.read(STYLE)
+        generate(rewritten)
+        assert convert.unused_files(rewritten) == {"images": [], "fonts": [ORPHAN_FONT], "styles": [], "rules": []}
+        with zipfile.ZipFile(rewritten) as z:
+            assert ORPHAN_IMAGE not in z.namelist()
+            assert RULE.encode() not in z.read(STYLE)
+    finally:
+        root.destroy()

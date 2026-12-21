@@ -199,6 +199,7 @@ class App(
         self.text_editor = None                # editor de texto abierto (TextEditor), si lo hay
         self.spare_editor = None               # ventana de edición oculta, lista para otro capítulo
         self.result_window = None              # diálogo del último EPUB generado
+        self.epub_output, self.unused_removed = "", []
         self.toc_window = None                 # diálogo «Configurar índice…»
         self.template_window = None            # diálogo «Diseñar plantilla…»
         self.matches = []                      # resultados de la búsqueda: (bloque, página, texto)
@@ -273,6 +274,7 @@ class App(
             ("Ortografía…", self.spelling),
             ("Reemplazos…", self.edit_replacements), ("Glosario…", self.edit_glossary),
             ("Página de personajes…", self.character_page), ("Ilustraciones…", self.images_dialog),
+            ("Archivos sin uso…", self.unused_dialog),
             ("Configurar índice…", self.configure_toc),
             ("Diseñar plantilla…", self.design_template),
             ("Traducir…", self.translate_book),

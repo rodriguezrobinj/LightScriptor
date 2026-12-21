@@ -7,6 +7,8 @@ import logging
 import os
 import pickle
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from lnc.motor import convert
 from lnc.util import sidefiles
 from pathlib import Path
@@ -224,10 +226,34 @@ def _write_text(book, chapters, out, removed, options, markdown=False, progress=
 
 def _write_checked(book, chapters, out, removed, options, progress=None):
     """write_epub y, en el mismo proceso de trabajo, check_epub: devuelve los problemas del EPUB."""
+    problems, _ = _write_book_epub(book, chapters, out, removed, options, None, progress)
+    return problems
+
+
+def _clean_unused(out, selections):
+    """Recupera las selecciones de la revisión en el formato del motor."""
+    files = [entry for entry in selections if isinstance(entry, str)]
+    rules = [(entry["path"], entry["css_selector"]) for entry in selections if isinstance(entry, dict)]
+    return any(convert.remove_unused(out, files, rules))
+
+
+def _write_book_epub(book, chapters, out, removed, options, unused_removed, progress=None):
+    """Valida la salida limpia y calcula el recuento para el diálogo del libro."""
     convert.write_epub(book, chapters, out, removed=removed, progress=progress, **options)
-    rebuilt = ["EPUB 2 no admite el HTML del EPUB original: el libro se rehízo con el aspecto de la app."
-               ] if book.origin and options.get("epub2") else []
-    return rebuilt + convert.check_epub(out)
+    report_errors = (OSError, zipfile.BadZipFile, ET.ParseError, KeyError, StopIteration, ValueError)
+    problems = ["EPUB 2 no admite el HTML del EPUB original: el libro se rehízo con el aspecto de la app."
+                ] if book.origin and options.get("epub2") else []
+    if unused_removed:
+        try:
+            _clean_unused(out, unused_removed)
+        except report_errors:
+            problems.append("No se pudo reaplicar la limpieza de archivos sin uso.")
+    problems.extend(convert.check_epub(out))
+    total = 0
+    if unused_removed is not None:
+        with contextlib.suppress(*report_errors):
+            total = sum(map(len, convert.unused_files(out).values()))
+    return problems, total
 
 
 def _cover_image(doc, choice, book=None):

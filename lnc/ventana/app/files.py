@@ -28,7 +28,7 @@ from .conversion import (
     _batch_partials,
     _omnibus,
     _ready,
-    _write_checked,
+    _write_book_epub,
     _write_docx,
     _write_options,
     _write_pdf,
@@ -335,8 +335,8 @@ class FilesMixin:
             return
         chapters, removed, breaks = self.prepare_output()
         self.status.setText("Generando EPUB…")
-        self.run(_write_checked, (self.book, chapters, out, removed, self.write_options(breaks)),
-                 lambda problems: self.saved(out, problems), report=True, busy="Generando EPUB…",
+        self.run(_write_book_epub, (self.book, chapters, out, removed, self.write_options(breaks), self.unused_removed),
+                 lambda result: self.saved(out, result[0], unused_total=result[1]), report=True, busy="Generando EPUB…",
                  partial=[convert.partial_path(out)])
 
     def fill_pdf_menu(self):
@@ -484,9 +484,13 @@ class FilesMixin:
         state["replacements"], state["alts"], state["template"] = self.replacements, self.alts, self.template
         return _write_options(state, breaks)
 
-    def saved(self, out, problems=(), of_book=True):
+    def saved(self, out, problems=(), of_book=True, *, unused_total=None):
         """El EPUB o PDF out está escrito. of_book=False (el recopilatorio): no es el libro abierto, y sus avisos y
         su versión automática no van en él."""
+        if of_book and self.book and self.pdf and str(out).lower().endswith(".epub") and Path(out).is_file():
+            self.epub_output = str(Path(out).resolve())
+            if unused_total is None:
+                problems = self.reapply_unused(out, problems)
         self.progress.setValue(0)  # la barra llena se quedaba tras el aviso de guardado
         self.status.setText(f"Guardado: {Path(out).name}" + (" (con avisos)" if problems else ""))
         if not of_book:
@@ -498,7 +502,7 @@ class FilesMixin:
         kind = ("PDF" if low_out.endswith(".pdf") else "Word" if low_out.endswith(".docx")
                 else "Markdown" if low_out.endswith(".md") else "Texto" if low_out.endswith(".txt") else "EPUB")
         self.add_version(f"{kind} generado · {Path(out).name}", auto=True)  # lo publicado, para compararlo luego
-        self.result_dialog(out, problems)
+        self.result_dialog(out, problems, unused_total=unused_total)
 
     def fill_recent(self):
         """Menú «Recientes» y, en la pantalla vacía, la biblioteca: los tomos de una misma serie juntos bajo su
