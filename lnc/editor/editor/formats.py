@@ -494,23 +494,13 @@ def use_named_styles(styles):
 
 
 def named_style_id(opening):
-    if not opening or "est-" not in opening:
-        return ""
-    return next((c for c in _attr(convert.double_quoted(opening), "class").split()
-                 if convert.STYLE_ID.fullmatch(c)), "")
+    return next((key for key in convert.named_style_ids(opening) if key in NAMED_LOOK), "")
 
 
 def with_named_style(opening, style_id=""):
     """Cambia la clase del estilo y conserva las demás clases y atributos."""
-    opening = convert.double_quoted(opening or "<p>")
-    classes = _attr(opening, "class").split()
-    if not style_id and not any(c.startswith("est-") for c in classes):
-        return opening
-    classes = [c for c in classes if not c.startswith("est-")]
-    if style_id:
-        classes.append(style_id)
-    opening = re.sub(r'\sclass\s*=\s*"[^"]*"', "", opening, flags=re.I)
-    return opening[:-1] + f' class="{html.escape(" ".join(classes))}">' if classes else opening
+    changes = {key: "" for key in convert.named_style_ids(opening) if key in NAMED_LOOK and key != style_id}
+    return convert.change_style_classes(convert.double_quoted(opening or "<p>"), changes, add=style_id)
 
 
 def _with_style(opening, key, value):

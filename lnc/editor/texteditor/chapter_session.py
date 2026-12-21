@@ -528,7 +528,8 @@ class ChapterSessionMixin:
             if self.code.isVisible():  # con un error: avisado, sigue abierto para arreglarlo
                 return
         self.keep_history()
-        styles_changed = self.named_styles() != self.opened_named_styles
+        previous_styles = self.opened_named_styles
+        styles_changed = self.named_styles() != previous_styles
         self.opened_named_styles = self.named_styles()
         self.dirty_toc = False
         if self.dirty():
@@ -537,11 +538,15 @@ class ChapterSessionMixin:
             LOG.info("Editor: guarda %d cambios", len(edits))
             self.dirty_toc = self.toc_ignored
             self.app.apply_edits(edits, self.item, titles, follow=True, kinds=kinds, retype=retype,
-                                 heads=[(start, shell) for (start, _), shell in self.shells.items()])
-        elif styles_changed:
-            self.app.update_preview()
-        if styles_changed:
-            self.app.save_review()
+                                 heads=[(start, shell) for (start, _), shell in self.shells.items()],
+                                 named_styles=previous_styles if styles_changed else None)
+        elif styles_changed:  # sin texto cambiado: un paso de Ctrl+Z en la ventana principal igualmente
+            self.app.apply_edits([], self.item, follow=True, named_styles=previous_styles)
+        if styles_changed and not self.app.save_review():
+            # OneDrive bloqueándola: el libro ya tiene los estilos; el borrador se queda hasta que se guarde
+            self.unsaved_styles = True
+            messagebox.showwarning("Estilos", "No se pudo guardar la revisión. Los estilos siguen en el libro y en "
+                                   "el borrador hasta que se pueda guardar.", parent=self.win)
         if not stay:
             self.win.done(0)
         if self.dirty_toc:  # se veía como quitado o añadido y se descartaba sin decir nada; tras cerrar el editor: con

@@ -109,6 +109,20 @@ def test_named_styles_css_and_epub():
     assert not convert.check_epub(out), convert.check_epub(out)
 
 
+def test_named_styles_combine_remaps_clashing_ids():
+    def tome(title, props):
+        styles = [{"id": "est-voz", "name": "Voz", "props": props}]
+        blocks = [convert.Block("heading", 1, "Uno"), convert.Block("p", 1, title, opening='<p class="x est-voz">')]
+        return convert.Book(title, "", b"", blocks, [0], named_styles=styles), [(0, "Uno")], [], []
+
+    same = {"italic": True}
+    merged, *_ = convert.combine([tome("A", same), tome("B", same), tome("C", {"bold": True})], "Todo")
+    ids = [s["id"] for s in merged.named_styles]
+    assert ids[0] == "est-voz" and len(ids) == 2 and ids[1] != "est-voz"  # igual definición: un solo estilo
+    classes = [b.opening for b in merged.blocks if b.opening]
+    assert classes == ['<p class="x est-voz">'] * 2 + [f'<p class="x {ids[1]}">']
+
+
 def test_epub_table_styles_follow_the_first_row():
     """La primera fila elige el estilo y las franjas cuentan solo las filas del cuerpo."""
     for style in convert.TABLE_STYLES:

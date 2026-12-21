@@ -319,8 +319,8 @@ from .markup import (
 from .memo import MEMO_SIZE, _memo
 from .model import Block, Book, BookError, Row, SERIES_PARTICLES, VOLUME, _series_volume, combine
 from .named_styles import (
-    STYLE_FLAGS, STYLE_ID, STYLE_LENGTHS, clean_named_styles, named_style_declarations,
-    named_style_fonts, named_styles_css, new_style_id,
+    STYLE_FLAGS, STYLE_ID, STYLE_LENGTHS, change_style_classes, clean_named_styles, named_style_declarations,
+    named_style_fonts, named_style_ids, named_styles_css, new_style_id,
 )
 from .pdf_annotate import annotate_pdf, page_words, word_edits
 from .pdf_paragraphs import LEARN_RANGE, PARAGRAPH_SCORE, edit_samples, learned_threshold, why_text

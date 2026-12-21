@@ -186,8 +186,14 @@ def flattened(book):
     admite; el furigana pasa a «base (lectura)»."""
     out = copy.copy(book)
     out.origin = ""
-    out.blocks = [replace(b, html=_flat(b.html), opening="") if b.kind in ("p", "heading") else b
-                  for b in book.blocks]
+    styles = {s["id"] for s in convert.clean_named_styles(book.named_styles)}
+    out.blocks = []
+    for block in book.blocks:
+        if block.kind in ("p", "heading"):
+            classes = " ".join(key for key in convert.named_style_ids(block.opening) if key in styles)
+            opening = f'<p class="{classes}">' if classes and block.kind == "p" else ""
+            block = replace(block, html=_flat(block.html), opening=opening)
+        out.blocks.append(block)
     return out
 
 

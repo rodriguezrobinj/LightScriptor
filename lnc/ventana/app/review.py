@@ -92,6 +92,8 @@ class ReviewMixin:
         self.autosave()
         if isinstance(change, dict):
             self.book.blocks, self.book.candidates = change["blocks"], change["candidates"]
+            if "named_styles" in change:
+                self.book.named_styles = change["named_styles"]
             del self.edits[change["edits"]:]
             self.fill_tree(change["rows"])
             # Lista vacía, o la fila elegida era la de una página añadida que ya no está: nada que volver a elegir
