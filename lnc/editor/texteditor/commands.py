@@ -197,6 +197,8 @@ class CommandsMixin:
         if name in ("undo", "redo") and not self.web_on:
             if self.undo_separator_color(name == "redo"):
                 return True
+            if self.undo_named_style(name == "redo"):
+                return True
             if self.book_wide():
                 return self.book_step(name == "redo")
         if not self.web_on:

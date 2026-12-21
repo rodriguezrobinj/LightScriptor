@@ -73,6 +73,7 @@ from .markup import (
     table_parts,
 )
 from .model import Block
+from .named_styles import named_style_fonts, named_styles_css
 from .pdf_ocr import title_picture
 from .sections import BACK_MATTER, CARD_TITLE, skipped
 from .storage import partial_path
@@ -470,6 +471,10 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     # El CSS propio del editor, detrás: gana sobre el de la app y Estilo, Letra y Perfil siguen cambiándolo; una hoja
     # completa (con las reglas de la app tocadas o quitadas) la sustituye entera
     css = own_css(css, (book.css_overrides or {}).get("OEBPS/style.css", ""))
+    style_fonts, style_faces = named_style_fonts(book.named_styles, fonts)
+    fonts.update(style_fonts)
+    if style_css := named_styles_css(book.named_styles):
+        css += "\n" + style_faces + style_css
     own = book.css_overrides or {}
 
     def mine(name, text):

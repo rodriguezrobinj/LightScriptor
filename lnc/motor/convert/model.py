@@ -116,6 +116,7 @@ class Book:
     vertical: bool = False       # EPUB japonés escrito en vertical (de derecha a izquierda)
     css_overrides: dict = field(default_factory=dict)  # {ruta_epub: texto_css} editado por el usuario en el editor
     language: str = ""   # idioma declarado por el libro de entrada
+    named_styles: list = field(default_factory=list)
 
 
 VOLUME = re.compile(r"\b(?:vol(?:umen|ume)?\.?|tomo)\s*0*(\d+(?:[.,]\d+)?)", re.I)

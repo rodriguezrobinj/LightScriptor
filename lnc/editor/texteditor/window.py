@@ -52,6 +52,7 @@ from .epub_device import EPUB_DEVICES, EPUB_FLOWS, EPUB_FREE, EPUB_PAGED, EpubDe
 from .frame_tools import FrameToolsMixin
 from .language_tools import LanguageToolsMixin
 from .navigation_history import NavigationHistoryMixin
+from .named_styles import NamedStylesMixin
 from .navigator import NavigatorMixin
 from .picture_actions import PictureActionsMixin
 from .reviews import ReviewsMixin, _log_work
@@ -71,6 +72,7 @@ DRAFT_MS = 5000  # el editor escribe su borrador este tiempo después del primer
 
 class TextEditor(
     RibbonMixin,
+    NamedStylesMixin,
     DesignMixin,
     FrameToolsMixin,
     ChapterPickerMixin,
@@ -437,6 +439,7 @@ class TextEditor(
         origin = self.app.book.origin
         stamp = self._file_stamp(origin)
         editor.use_css(faithful.book_style(origin, stamp) if stamp else None)
+        editor.use_named_styles(self.app.book.named_styles)
 
     def begin(self, item, start, end):
         """Carga una sesión en la ventana, nueva u oculta desde el cierre anterior."""
@@ -467,6 +470,9 @@ class TextEditor(
         self.pages = {}  # (inicio, fin) -> {"doc", "look", "lines"} de cada sección visitada
         self.writing_book_words = self.saved_word_counts()
         self.writing_initial_words = self.writing_book_words[-1]
+        self.opened_named_styles = self.named_styles()
+        self.named_style_undo, self.named_style_redo, self.named_style_busy = [], [], False
+        self.fill_named_styles()
         self.renamed = {}  # {bloque: título} renombrado en una hoja: las demás lo toman al abrirse (enter_titles)
         self.stepping = False  # deshacer de todo el libro abriendo otro capítulo: no se le añade nada
         # Avisos del informe por bloque, tomados al abrir: la hoja los marca en los párrafos sin cambiar
@@ -800,6 +806,8 @@ class TextEditor(
         self.pending.clear()
         self._stop_css_timers()
         self.revert_css_provisional()
+        if active and self.app.book:
+            self.app.book.named_styles = self.opened_named_styles
         if shiboken6.isValid(self.css_window):  # su ventana, aparte: no se cierra sola con el editor
             self.css_window.hide()
         self.close_assistant()

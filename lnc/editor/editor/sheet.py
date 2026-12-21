@@ -45,6 +45,7 @@ from .document import (
     objects_of,
     set_indents,
 )
+from . import formats
 from .formats import (
     CANON,
     FONT_SIZE,
@@ -330,8 +331,11 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         """Muestra otra hoja ya cargada, con el tamaño de letra de ahora."""
         quiet, self.quiet = self.quiet, False
         self.setDocument(document)
+        font_changed = document.defaultFont() != self.font()
         document.setDefaultFont(self.font())
         self.look = look
+        if font_changed and formats.NAMED_LOOK:
+            look.rehighlight()
         self.apply_marks(document)
         if not quiet:  # de paso por Reemplazar todo, no: se maqueta al volver a verla
             settle(document)  # maquetada entera, como al cargarla
@@ -681,6 +685,8 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         # En la hoja de estilo: la QSS de la ventana (9 pt para todo) pisaría un setFont o la fuente del documento
         self.setStyleSheet(f"QTextEdit#sheet {{ font-size: {FONT_SIZE * percent / 100:.1f}pt; }}")
         self.document().setDefaultFont(self.font())
+        if formats.NAMED_LOOK:
+            self.look.rehighlight()
         self.settle_shown()  # otra letra, otra maquetación: entera
 
     def undo(self):

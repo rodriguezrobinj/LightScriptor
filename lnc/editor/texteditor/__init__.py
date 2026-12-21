@@ -74,6 +74,7 @@ from .history import (
 )
 from .language_tools import Speaker
 from .navigation_history import NavigationHistoryMixin
+from .named_styles import NamedStylesMixin
 from .picture_actions import PictureActionsMixin
 from .reviews import WORK_KEYS, _ask_note, _duration, _log_work, _work_summary
 from .chapter_picker import ChapterPickerMixin

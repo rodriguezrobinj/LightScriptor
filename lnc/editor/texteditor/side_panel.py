@@ -239,7 +239,7 @@ class SidePanelMixin:
         # solo las hojas de estilo propias: un archivo editado a mano es de otra sección (los nombres cambian aquí)
         styles = {k: v for k, v in (book.css_overrides or {}).items() if k.lower().endswith(".css")}
         part = convert.Book(book.title, "", book.cover, draft.blocks[start:stop] + notes, [], origin=book.origin,
-                            vertical=book.vertical, css_overrides=styles)
+                            vertical=book.vertical, css_overrides=styles, named_styles=book.named_styles)
         first = part.blocks[0] if part.blocks else None
         chapters = [(0, self.app.tree.set(str(start), "title") if self.app.tree.exists(str(start))
                      else convert._plain(first))] if first is not None and first.kind == "heading" else []

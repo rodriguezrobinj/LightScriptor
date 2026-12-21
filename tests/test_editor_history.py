@@ -134,6 +134,152 @@ def test_editor_reuses_window_with_a_fresh_session_after_canceling():
     _assert_reopened_editor_parity(accept=False)
 
 
+def test_named_styles_update_all_paragraphs_and_export():
+    from unittest.mock import patch
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QDialog, QPushButton, QTreeWidget
+    from lnc.editor import editor, websheet
+
+    root, window = visible_window()
+    editor_book(window)
+    window.tree.selection_set("0")
+    ed = window.edit_text()
+    out = TMP / "estilos-editor.epub"
+    try:
+        root.update()
+        sheet = ed.sheet
+        sheet.goto_source(1)
+        sheet.set_paragraph_css("text-align", "right")
+        with patch("lnc.qt.qtk.ask_line", return_value="Lectura íntima"):
+            ed.new_named_style()
+        key = "est-lectura-intima"
+        assert sheet.paragraph_style() == key
+        assert ed.named_styles()[0]["props"]["align"] == "right"
+        assert ed.style.currentData() == key
+        ed.step_section(1)
+        sheet.goto_source(4)
+        sheet.set_opening('<p class="otra">')
+        ed.style.activated.emit(ed.style.findData(key))
+        assert sheet.paragraph_style() == key
+        assert ed.style_counts()[key] == 2
+
+        ed.change_named_style(key, name="Lectura", props={"align": "center", "bold": True, "color": "#912345",
+                                                         "font_size": 1.25, "space_before": 1, "indent": 1})
+        assert ed.style.currentText() == "Lectura"
+        for start in (0, 3):
+            page = ed.pages[(start, start + 3)]
+            block = page["doc"].firstBlock().next()
+            assert editor.named_style_id(block.blockFormat().property(editor.OPENING)) == key
+            assert block.blockFormat().alignment() == Qt.AlignmentFlag.AlignHCenter
+            assert block.blockFormat().topMargin() > 0 and block.blockFormat().textIndent() > 0
+            assert block.begin().fragment().charFormat().foreground().color().name() == "#912345"
+            assert any(f.format.fontPointSize() == 1.25 * page["doc"].defaultFont().pointSizeF()
+                       for f in block.layout().formats())
+            assert f'est-lectura-intima">' in editor.dump(page["doc"])
+            assert "<b>" not in editor.dump(page["doc"])
+        assert ed.do("undo")
+        assert ed.style.currentText() == "Lectura íntima"
+        assert ed.sheet.textCursor().blockFormat().alignment() == Qt.AlignmentFlag.AlignRight
+        assert ed.do("redo")
+        assert ed.style.currentText() == "Lectura"
+
+        files, _, _, _, _ = websheet.sources(window.book, *ed.current, sheet.dumped().split("\n\n"), {})
+        assert b"p.est-lectura-intima, .est-lectura-intima" in files["lnc/estilo.css"]
+        ed.save()
+        convert.write_epub(window.book, [], out, contents=False)
+        with zipfile.ZipFile(out) as z:
+            assert "color: #912345" in z.read("OEBPS/style.css").decode()
+            assert sum(z.read(n).count(b'est-lectura-intima"') for n in z.namelist() if n.endswith(".xhtml")) == 2
+        assert not convert.check_epub(out), convert.check_epub(out)
+
+        window.tree.selection_set("3")
+        ed = window.edit_text()
+        assert (0, 3) not in ed.pages
+
+        def manage(dialog):
+            tree = dialog.findChild(QTreeWidget)
+            buttons = {w.text(): w for w in dialog.findChildren(QPushButton)}
+            assert tree.topLevelItem(0).text(1) == "2"
+            buttons["Renombrar…"].click()
+            item = tree.topLevelItem(0)
+            assert item.text(0) == "Lectura nocturna"
+            assert item.data(0, Qt.ItemDataRole.UserRole) == key
+            assert item.text(1) == "2"
+            buttons["Borrar…"].click()
+            assert tree.topLevelItemCount() == 0
+
+        with (patch.object(QDialog, "exec", manage),
+              patch("lnc.qt.qtk.ask_line", return_value="Lectura nocturna"),
+              patch("lnc.qt.qtk.messagebox.askyesno", return_value=True)):
+            ed.manage_named_styles()
+        assert not ed.named_styles()
+        assert all(key not in editor.dump(p["doc"]) for p in ed.pages.values())
+        assert 'class="otra"' in ed.sheet.dumped()
+        assert ed.do("undo")
+        assert ed.style_counts()[key] == 2
+        assert ed.do("redo")
+        assert not ed.named_styles()
+        ed.save()
+        assert all(key not in block.opening for block in window.book.blocks)
+    finally:
+        if ed and not ed.closed:
+            ed.win.done(0)
+        window.close()
+
+
+def test_named_styles_save_and_reopen_review():
+    from unittest.mock import patch
+    from lnc.editor import editor
+    from lnc.util import sidefiles
+
+    source = TMP / "persistencia-estilos.md"
+    source.write_text("# Capítulo de prueba\n\nUn párrafo que conserva su estilo.\n\nEl siguiente queda normal.\n",
+                      encoding="utf-8")
+    key = "est-recuerdo"
+    styles = [{"id": key, "name": "Recuerdo", "props": {"bold": True, "color": "#912345"}}]
+    review = sidefiles.path(source, ".lnepub.json")
+    _, window = visible_window()
+    try:
+        window.pdf = source
+        window.show_book(convert.analyze(source))
+        window.tree.selection_set("0")
+        ed = window.edit_text()
+        ed.sheet.goto_source(1)
+        with patch("lnc.qt.qtk.ask_line", return_value="Recuerdo"):
+            ed.new_named_style()
+        ed.change_named_style(key, props=styles[0]["props"])
+        assert window.save_review()
+        assert json.loads(review.read_text(encoding="utf-8"))["named_styles"] == []
+        ed.save()
+        assert json.loads(review.read_text(encoding="utf-8"))["named_styles"] == styles
+    finally:
+        window.close()
+
+    for extra in (0, 1):
+        _, window = visible_window()
+        try:
+            window.pdf = source
+            book = convert.analyze(source)
+            if extra:
+                book.blocks.insert(0, convert.Block("p", 1, "Un párrafo nuevo del análisis."))
+                book.candidates = [k + extra for k in book.candidates]
+            window.show_book(book)
+            if extra:
+                assert "trasladada" in window.status.text()
+                assert json.loads(review.read_text(encoding="utf-8"))["named_styles"] == styles
+            assert window.book.named_styles == styles
+            assert window.book.blocks[1 + extra].opening == f'<p class="{key}">'
+            window.tree.selection_set(str(extra))
+            ed = window.edit_text()
+            ed.sheet.goto_source(1 + extra)
+            assert ed.style.currentData() == key
+            assert f'<p class="{key}">' in editor.dump(ed.sheet.document())
+            assert ed.sheet.currentCharFormat().foreground().color().name() == "#912345"
+            ed.win.done(0)
+        finally:
+            window.close()
+
+
 def test_editor_discards_spare_when_its_configuration_or_book_changes():
     import shiboken6
     from PySide6.QtCore import QCoreApplication, QEvent

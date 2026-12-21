@@ -1,3 +1,4 @@
+import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
@@ -587,6 +588,38 @@ def test_faithful_epub_read_blocks_titles_and_metadata():
     assert (book.series, book.volume, book.original_title, book.description) == ("Date A Live", "14", "デート・ア・ライブ",
                                                                                  "**¡Hola!**\nMás."), book
     assert book.cover and book.origin.endswith("Sigil - Volumen 14.epub")
+
+
+def test_named_styles_faithful_epub():
+    from lnc.editor import websheet
+
+    src = sigil_epub(TMP / "Sigil con estilos.epub")
+    book = convert.analyze(src)
+    start, end = book.candidates[2:4]
+    text = convert.section_text(book, start, end)
+    lines = [line for line in text.split("\n\n") if line]
+    n = next(n for n, line in enumerate(lines) if "Tercero." in line)
+    opening = convert.OPENING.match(lines[n])
+    lines[n] = '<p class="otra est-memoria">' + (lines[n][opening.end():] if opening else lines[n])
+    convert.edit_section(book, start, end, "\n\n".join(lines))
+    book.named_styles = [{"id": "est-memoria", "name": "Memoria", "props": {"font_family": "Bitter", "italic": True}}]
+    out = TMP / "Sigil con estilos (LNC).epub"
+    convert.write_epub(book, faithful_chapters(book), out, style=convert.ORIGINAL, contents=False)
+    css_path = "OEBPS/lnc/estilo.css"
+    with zipfile.ZipFile(out) as z:
+        css = z.read(css_path).decode()
+        urls = re.findall(r'@font-face\s*\{[^}]*font-family: "Bitter"[^}]*url\("([^"]+)"\)', css)
+        assert len(urls) == 4 and all(posixpath.normpath(posixpath.join(posixpath.dirname(css_path), url))
+                                      in z.namelist() for url in urls)
+        chapter = z.read("OEBPS/Text/capitulo01.xhtml").decode()
+    assert '<p class="otra est-memoria">Tercero.</p>' in chapter and "../lnc/estilo.css" in chapter
+    rule = 'p.est-memoria, .est-memoria { font-family: "Bitter", serif; font-style: italic; }'
+    assert rule in css
+    assert not convert.check_epub(out), convert.check_epub(out)
+    _, objects, path, head, body = websheet.sources(book, start, end, lines, {})
+    assert path == "OEBPS/Text/capitulo01.xhtml"
+    assert rule in head
+    assert '<p class="otra est-memoria">Tercero.</p>' in websheet.page(lines, objects, head, body, path)
 
 
 def test_faithful_epub_small_caps_from_the_editor_get_their_css():

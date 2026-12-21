@@ -24,7 +24,7 @@ from lnc.qt import theme
 from lnc.qt.qtk import attach as _attach, label as _label, row as _row
 
 from . import color_picker
-from .settings import CHAPTER_WIDTHS, GLYPH, SMALL_GLYPH, STYLES, WEB_TAGS
+from .settings import CHAPTER_WIDTHS, GLYPH, SMALL_GLYPH, WEB_TAGS
 from .reviews import ECHO_KINDS, NAME_KINDS
 
 
@@ -433,10 +433,9 @@ class RibbonMixin:
         self.compact.append((self.highlight_btn, "Resaltado", "Fondo", 1))  # si la cinta no cabe
         letter = [self.family_box, self.mono_btn], [grow, shrink, self.color_btn, self.highlight_btn]
         self.style = QComboBox()
-        self.style.addItems(STYLES)
-        self.style.setToolTip("Estilo del párrafo: capítulo, subtítulo, título 3 y 4 o cita (Ctrl+T: capítulo o normal)")
+        self.style.setToolTip("Estilo del párrafo")
         self.style.setMinimumWidth(92)
-        self.style.activated.connect(lambda n: (self.do("set_paragraph_style", STYLES[n]), sheet.setFocus(),
+        self.style.activated.connect(lambda n: (self.do("set_paragraph_style", self.style.itemData(n)), sheet.setFocus(),
                                                 self.update_tools()))
         # Las tres alineaciones, también dentro de un recuadro; sin texto: son tres y la cinta no da para más
         self.left_btn = tool("", "Alinear el párrafo a la izquierda", lambda: self.do("set_align", None), True,
@@ -472,6 +471,12 @@ class RibbonMixin:
 
         page("Formato")
         group("Letra", *letter)
+        styles, _ = menu_tool("Estilos ▾", "Estilos de párrafo del libro", [
+            ("Nuevo estilo desde el párrafo…", self.new_named_style),
+            ("Modificar estilo…", self.modify_named_style),
+            ("Administrar estilos…", self.manage_named_styles),
+        ])
+        group("Estilos", [styles])
         group("Limpiar", [tool("Borrar\nformato", "Quita cursiva, negrita, subrayado, tamaño, color, resaltado y "
                                "monoespaciado de lo elegido; los enlaces y el furigana se quedan",
                                lambda: self.do("clear_format"), icon="clear", short="Borrar"),
@@ -1049,7 +1054,8 @@ class RibbonMixin:
                                 (self.caps_btn, "sc"), (self.frame_btn, "frame"), (self.mono_btn, "mono")):
                 button.setChecked(bool(st.get(key)))
             tag = st.get("tag", "p")
-            self.style.setCurrentText(next((name for name, t in WEB_TAGS.items() if t == tag), "Normal"))
+            key = st.get("namedStyle") or next((name for name, t in WEB_TAGS.items() if t == tag), "Normal")
+            self.style.setCurrentIndex(max(0, self.style.findData(key)))
             align = st.get("align", "")
             self.left_btn.setChecked(align in ("left", "", "start"))
             self.center_btn.setChecked(align == "center")
@@ -1060,7 +1066,7 @@ class RibbonMixin:
         f = self.sheet.currentCharFormat()
         self.bold_btn.setChecked(f.fontWeight() >= QFont.Weight.DemiBold)
         self.italic_btn.setChecked(f.fontItalic())
-        self.style.setCurrentIndex(STYLES.index(self.sheet.paragraph_style()))
+        self.style.setCurrentIndex(max(0, self.style.findData(self.sheet.paragraph_style())))
         self.underline_btn.setChecked(f.fontUnderline() and not f.isAnchor())
         self.strike_btn.setChecked(f.fontStrikeOut())
         self.sub_btn.setChecked(self.sheet.is_sub())
