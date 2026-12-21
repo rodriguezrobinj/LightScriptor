@@ -772,6 +772,77 @@ def test_ranobedb_parse_and_translate_synopsis():
 
 
 
+def test_book_catalogs_parse_merge_and_partial_failure():
+    """Los catálogos normalizan datos y una fuente caída no bloquea la otra."""
+    from lnc.motor import online_metadata
+    from lnc.motor import convert
+
+    open_data = {"docs": [{"title": "El libro", "author_name": ["Ana"],
+                           "first_publish_year": 2020, "isbn": ["1234567890", "9781234567890"],
+                           "subject": ["Fantasía", "Aventura"]}]}
+    google_data = {"items": [{"volumeInfo": {"title": "El libro", "authors": ["Ana"],
+                    "publishedDate": "2021-02-03", "industryIdentifiers": [
+                        {"type": "ISBN_10", "identifier": "1234567890"},
+                        {"type": "ISBN_13", "identifier": "9781234567890"}],
+                    "categories": ["Fantasía"], "description": "Hola<br>mundo &amp; amigos."}}]}
+    expected_keys = set(online_metadata._parse_ranobedb_books({"books": [{"title": "x"}]})[0])
+    opened = online_metadata._parse_openlibrary(open_data)[0]
+    googled = online_metadata._parse_googlebooks(google_data)[0]
+    assert set(opened) == set(googled) == expected_keys
+    assert opened["isbn"] == "9781234567890" and opened["date"] == "2020"
+    # una obra con varias ediciones no da ISBN: sería el de una edición cualquiera
+    several = {"docs": [{**open_data["docs"][0], "isbn": ["9781234567890", "9780000000002"]}]}
+    assert online_metadata._parse_openlibrary(several)[0]["isbn"] == ""
+    assert opened["subjects"] == "Fantasía, Aventura" and opened["source"] == "Open Library"
+    assert googled["isbn"] == "9781234567890" and googled["date"] == "2021-02-03"
+    assert googled["description"] == "Hola\nmundo & amigos." and googled["source"] == "Google Books"
+
+    saved_get = online_metadata._get_json
+    def get_json(url, timeout=15):
+        return open_data if "openlibrary.org" in url else google_data
+    online_metadata._get_json = get_json
+    try:
+        found = online_metadata.lookup_books("El libro Ana")
+        assert len(found) == 1 and found[0] == googled
+
+        def partial(url, timeout=15):
+            if "openlibrary.org" in url:
+                raise OSError("sin conexión")
+            return google_data
+        online_metadata._get_json = partial
+        assert online_metadata.lookup_books("El libro") == [googled]
+
+        online_metadata._get_json = lambda url, timeout=15: (_ for _ in ()).throw(OSError("sin conexión"))
+        try:
+            online_metadata.lookup_books("El libro")
+        except convert.BookError as error:
+            assert "No se pudo consultar Open Library ni Google Books" in str(error)
+        else:
+            assert False, "Ambas fuentes fallaron"
+    finally:
+        online_metadata._get_json = saved_get
+
+
+def test_book_catalog_button_searches_title_and_author():
+    """El botón busca la ficha actual y envía los resultados al selector común."""
+    from PySide6.QtWidgets import QPushButton
+    from lnc.ventana import app
+
+    root, window = visible_window()
+    calls = []
+    try:
+        button = next(b for b in window.data_panel.findChildren(QPushButton)
+                      if b.text() == "Open Library / Google Books…")
+        window.title_var.set("El libro")
+        window.author_var.set("Ana")
+        window.run = lambda work, args, done, **kwargs: calls.append((work, args, kwargs)) or True
+        button.click()
+        assert len(calls) == 1
+        assert calls[0][0] is app.lookup_books and calls[0][1] == ("El libro Ana",)
+    finally:
+        window.close()
+
+
 def test_start_screen_library_groups_series_and_acts_on_it():
     """Pantalla de inicio: los recientes de una serie van juntos bajo su tarjeta, con los tomos de su carpeta que
     tienen revisión, en orden de tomo; cada uno con ✓ revisados/capítulos, nota y si su diseño es otro. «Igualar

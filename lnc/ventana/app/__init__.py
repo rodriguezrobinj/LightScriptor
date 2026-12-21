@@ -176,7 +176,7 @@ from .files import _start_thumbs
 from .grammar_tools import _diff_spans
 from .help import DONATE, SHORTCUTS, SHORTCUT_GROUPS
 from .images import _alive_or_none
-from lnc.motor.online_metadata import lookup_ranobedb, translate_synopsis_text
+from lnc.motor.online_metadata import lookup_books, lookup_ranobedb, translate_synopsis_text
 from .metadata import (
     ANILIST,
     ANILIST_QUERY,

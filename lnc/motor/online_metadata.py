@@ -1,4 +1,4 @@
-"""Búsqueda de metadatos por volumen en RanobeDB y traducción rápida de la sinopsis."""
+"""Búsqueda de metadatos en línea y traducción rápida de la sinopsis."""
 
 import html
 import json
@@ -124,6 +124,98 @@ def lookup_ranobedb(series, volume=""):
             if detail:
                 books[n] = {**books[n], **detail}
     return _parse_ranobedb_books(data, volume=volume)
+
+
+def _isbn(values):
+    """Prefiere el ISBN-13 cuando hay varias ediciones."""
+    numbers = [str(value).replace("-", "").strip() for value in values if value]
+    return next((number for number in numbers if len(number) == 13 and number.isdigit()),
+                numbers[0] if numbers else "")
+
+
+def _book_item(title, author, subjects, date, isbn, description, source):
+    return {
+        "name": title + (f" ({date[:4]})" if date else "") + (f" · {author}" if author else ""),
+        "title": title, "author": author, "illustrator": "", "original_title": "",
+        "romaji_title": "", "author_native": "", "illustrator_native": "",
+        "subjects": subjects, "date": date, "isbn": isbn, "description": description,
+        "characters": [], "source": source,
+    }
+
+
+def _work_isbn(values):
+    """Open Library junta todas las ediciones de la obra: solo hay ISBN fiable si es una sola."""
+    numbers = {str(value).replace("-", "").strip() for value in values if value}
+    isbn13 = {number for number in numbers if len(number) == 13 and number.isdigit()}
+    return isbn13.pop() if len(isbn13) == 1 else ""
+
+
+def _parse_openlibrary(data):
+    """Convierte los resultados de búsqueda de Open Library."""
+    docs = data.get("docs") if isinstance(data, dict) else None
+    if not isinstance(docs, list):
+        return []
+    out = []
+    for book in docs:
+        if not isinstance(book, dict) or not book.get("title"):
+            continue
+        authors = book.get("author_name") or []
+        subjects = book.get("subject") or []
+        out.append(_book_item(str(book["title"]).strip(), ", ".join(authors[:3]),
+                              ", ".join(subjects[:10]), _format_date(book.get("first_publish_year")),
+                              _work_isbn(book.get("isbn") or []), "", "Open Library"))
+    return out
+
+
+def _parse_googlebooks(data):
+    """Convierte los resultados de búsqueda de Google Books."""
+    books = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(books, list):
+        return []
+    out = []
+    for book in books:
+        info = book.get("volumeInfo") if isinstance(book, dict) else None
+        if not isinstance(info, dict) or not info.get("title"):
+            continue
+        identifiers = [entry for entry in info.get("industryIdentifiers") or [] if isinstance(entry, dict)]
+        isbn13 = [entry.get("identifier") for entry in identifiers if entry.get("type") == "ISBN_13"]
+        isbn = _isbn(isbn13 or [entry.get("identifier") for entry in identifiers])
+        out.append(_book_item(str(info["title"]).strip(), ", ".join(info.get("authors") or []),
+                              ", ".join(info.get("categories") or []),
+                              _format_date(info.get("publishedDate")), isbn,
+                              _clean_desc(info.get("description")), "Google Books"))
+    return out
+
+
+def lookup_books(query):
+    """Consulta ambas fuentes en paralelo y conserva la sinopsis de Google Books al coincidir ISBN."""
+    urls = (
+        "https://openlibrary.org/search.json?" + urllib.parse.urlencode({
+            "q": query, "limit": 10,
+            "fields": "title,author_name,first_publish_year,isbn,subject"}),
+        "https://www.googleapis.com/books/v1/volumes?" + urllib.parse.urlencode({"q": query, "maxResults": 10}),
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(_get_json, url) for url in urls]
+        results = []
+        errors = []
+        for future, parser in zip(futures, (_parse_openlibrary, _parse_googlebooks)):
+            try:
+                results.append(parser(future.result()))
+            except (OSError, ValueError, TypeError, AttributeError) as error:
+                results.append([])
+                errors.append(str(error))
+    if len(errors) == 2:
+        raise convert.BookError("No se pudo consultar Open Library ni Google Books: " + "; ".join(errors))
+    seen = set()
+    out = []
+    for item in results[1] + results[0]:  # Google Books primero: trae sinopsis
+        keys = {item["isbn"], (item["title"].casefold(), item["author"].casefold())} - {""}
+        if keys & seen:
+            continue
+        seen |= keys
+        out.append(item)
+    return out
 
 
 GOOGLE = "Google (gratis, sin clave)"
