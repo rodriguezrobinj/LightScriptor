@@ -128,8 +128,11 @@ class ReviewMixin:
                 "score": self.book_score, "template": self.template}
         raw_pristine = getattr(self, "pristine", None)
         pristine = raw_pristine[0] if isinstance(raw_pristine, (tuple, list)) and raw_pristine else ()
-        return build_state({name: var.get() for name, var in self.fields().items()}, data, self.book,
-                           self.analyzed, pristine, self.anchor_cache)
+        state = build_state({name: var.get() for name, var in self.fields().items()}, data, self.book,
+                            self.analyzed, pristine, self.anchor_cache)
+        if self.word_goal:
+            state["word_goal"] = self.word_goal
+        return state
 
     def save_review(self):
         """Guarda la revisión del libro abierto. False si no se pudo (el motivo queda en la línea de estado)."""
@@ -172,11 +175,11 @@ class ReviewMixin:
         (state). False si no hay o si el PDF cambió desde entonces; "moved" si se trasladó desde otro análisis
         (sus cambios pueden haber caído en otro sitio: la ventana lo dice)."""
         moved, from_disk = False, state is None
-        if state is None:
-            if not self.pdf:
-                return False
+        if state is None and self.pdf:
             restored = restored or restore(self.pdf, self.book)
             state, moved = restored.state, restored.moved
+        goal = (state or {}).get("word_goal")
+        self.word_goal = goal if type(goal) is int and goal > 0 else 0
         if not state:
             return False
         self.edits = replay_saved(self.pdf, self.book, state, moved) if from_disk else _replay(self.book, state)

@@ -46,6 +46,7 @@ MODULES = [
     "test_editor_code",
     "test_editor_css_panel",
     "test_editor_history",
+    "test_editor_writing_goals",
     "test_editor_spelling_and_marks",
     "test_editor_review_tools",
     "test_editor_marks",

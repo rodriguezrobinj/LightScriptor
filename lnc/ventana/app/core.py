@@ -210,6 +210,7 @@ class App(
         self._description = ""                 # sinopsis (propiedad description)
         self.replacements = []                 # [[buscar, reemplazo]]; se editan en su propio cuadro
         self.template = {}                     # plantilla de «Diseñar plantilla…» (convert.template_css)
+        self.word_goal = 0                     # meta de palabras de este libro
         self.words = []                        # diccionario de la serie: palabras que la ortografía da por buenas
         self.glossary = []                     # glosario de la serie: los nombres como deben ir
         self.tr_glossary = []                  # glosario de traducción de la serie: [[original, traducción]]

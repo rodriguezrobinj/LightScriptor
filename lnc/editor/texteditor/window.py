@@ -63,6 +63,7 @@ from .side_source import SideSourceMixin
 from .source_text import SourceTextMixin, _SourceTextView
 from .view_toggles import ViewTogglesMixin
 from .web import WebMixin
+from .writing_goals import WritingGoalsMixin
 
 
 DRAFT_MS = 5000  # el editor escribe su borrador este tiempo después del primer cambio sin guardar
@@ -78,6 +79,7 @@ class TextEditor(
     CommandsMixin,
     PictureActionsMixin,
     ReviewsMixin,
+    WritingGoalsMixin,
     BookmarksMixin,
     DictionaryMixin,
     AssistantMixin,
@@ -341,12 +343,13 @@ class TextEditor(
         # Recortadas y con el sitio que sobra: un aviso que aparece o se va no mueve lo de la derecha
         self.status = StatusLabel(objectName="muted")
         self.note = StatusLabel(objectName="muted")  # resultado de la última herramienta («Tipografía corregida…»)
+        self.writing_status = _label("", "muted")
         for label in (self.status, self.note):
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.text_zoom_bar = _zoom_bar("de la hoja", 50, 200, 10, self.option("editor_zoom"), self.set_text_zoom)
         self.text_zoom, self.text_zoom_label = self.text_zoom_bar.slider, self.text_zoom_bar.label
         status_bar = self.status_bar = QFrame(objectName="bottomBar")
-        status_row = self.status_row = _row(self.status, self.note, _label("Hoja:", "muted"),
+        status_row = self.status_row = _row(self.status, self.writing_status, self.note, _label("Hoja:", "muted"),
                           self.text_zoom_bar,
                           # En pantalla completa, Aceptar y Cancelar vuelven al editor: no lo cierran
                           _button("Aceptar", lambda: self.toggle_focus() if self.focused else self.save(), "primary"),
@@ -364,6 +367,7 @@ class TextEditor(
             sheet.textChanged.connect(lambda: not self.web_on and self.web_tab()
                                       and self.later("webview", 40, self.sync_web_live))
         sheet.textChanged.connect(lambda: self.later("status", 300, self.update_status))
+        sheet.textChanged.connect(lambda: self.later("writing", 300, self.update_writing_status))
         # Sin reiniciar la cuenta en cada aviso (la ortografía repinta y avisa sin parar): como mucho 5 s de trabajo perdido
         sheet.textChanged.connect(lambda: "draft" in self.pending or self.later("draft", DRAFT_MS, self.write_draft))
         sheet.cursorPositionChanged.connect(lambda: self.later("source", 150, self.draw_source))
@@ -461,6 +465,8 @@ class TextEditor(
         self.separators_window, self.bookmarks_window, self.dictionary_window = None, None, None
         self.plan_kept, self.toc_ignored = 0, False
         self.pages = {}  # (inicio, fin) -> {"doc", "look", "lines"} de cada sección visitada
+        self.writing_book_words = self.saved_word_counts()
+        self.writing_initial_words = self.writing_book_words[-1]
         self.renamed = {}  # {bloque: título} renombrado en una hoja: las demás lo toman al abrirse (enter_titles)
         self.stepping = False  # deshacer de todo el libro abriendo otro capítulo: no se le añade nada
         # Avisos del informe por bloque, tomados al abrir: la hoja los marca en los párrafos sin cambiar
@@ -539,6 +545,7 @@ class TextEditor(
             self.recover_draft()
             if self.option("editor_resume"):
                 self.offer_resume()
+        self.update_writing_status()
         # Pestaña del panel: la elegida en Opciones o la última usada (la hoja web se recuerda); se escribe en la hoja
         # hasta que se pulsa en la web
         side = self.option("editor_side")
@@ -812,7 +819,8 @@ class TextEditor(
                   minutes=(time.monotonic() - self.opened) / 60)
         if shiboken6.isValid(self.sheet) and self.sheet.current_source() is not None:
             self.app.editor_at = self.sheet.current_source()
-        self.app.save_review()
+        if self.app.save_review():
+            self.record_saved_writing()
         if self.spell:  # sigue vivo para la próxima vez (App.spell_process); lo aprendido ya está en App.words
             with contextlib.suppress(OSError, ValueError):
                 self.spell[0].put(("reset",))
