@@ -114,3 +114,29 @@ def test_editor_writing_goals_show_progress_and_log_saved_words():
         if not ed.closed:
             ed.win.done(0)
         window.close()
+
+
+def test_editor_writing_session_ignores_sheet_markup_and_says_one_word():
+    from PySide6.QtGui import QTextCursor
+
+    from lnc.motor import convert
+    from tests.helpers import make_novel
+
+    _, window = visible_window()
+    window.pdf = make_novel()
+    blocks = [convert.Block("heading", 1, "Capítulo 1"), convert.Block("p", 1, 'uno <a id="marca"></a> dos'),
+              convert.Block("p", 1, "Tres cuatro.")]
+    window.show_book(convert.Book("Libro", "", b"", blocks, [0]))
+    window.tree.selection_set("0")
+    ed = window.edit_text()
+    try:
+        # el ancla no es palabra en el libro pero sí en la hoja: abrir el capítulo no suma nada
+        assert wait_for(lambda: ed.writing_status.text() == "Sesión: +0 palabras", 3)
+        ed.sheet.goto_source(2)
+        ed.sheet.moveCursor(QTextCursor.MoveOperation.EndOfBlock)
+        ed.sheet.insertPlainText(" Cinco.")
+        assert wait_for(lambda: ed.writing_status.text() == "Sesión: +1 palabra", 3)
+    finally:
+        if not ed.closed:
+            ed.win.done(0)
+        window.close()

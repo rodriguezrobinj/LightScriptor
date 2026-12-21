@@ -39,23 +39,30 @@ class WritingGoalsMixin:
         """Suma acumulada para consultar el recuento original de cada sección."""
         return tuple(accumulate(map(_block_words, self.app.book.blocks), initial=0))
 
+    def count_page_words(self, page):
+        """Palabras de la hoja, con caché por revisión del documento."""
+        doc = page["doc"]
+        revision = doc.revision()
+        cached = page.get("writing_words")
+        if cached is None or cached[0] != revision:
+            count, block = 0, doc.firstBlock()
+            while block.isValid():
+                if editor._is_text(block):
+                    count += convert.word_count(block.text())
+                block = block.next()
+            cached = page["writing_words"] = (revision, count)
+        return cached[1]
+
+    def mark_writing_base(self, page):
+        """Al cargar una hoja: su recuento de partida. La hoja y el libro no cuentan igual (anclas, «Nota:»),
+        así que la sesión compara la hoja consigo misma y abrir un capítulo no suma palabras."""
+        page["writing_base"] = self.count_page_words(page)
+
     def current_book_words(self):
-        saved = self.writing_book_words
-        total = saved[-1]
-        for (start, end), page in self.pages.items():
-            if start < 0:
-                continue
-            doc = page["doc"]
-            revision = doc.revision()
-            cached = page.get("writing_words")
-            if cached is None or cached[0] != revision:
-                count, block = 0, doc.firstBlock()
-                while block.isValid():
-                    if editor._is_text(block):
-                        count += convert.word_count(block.text())
-                    block = block.next()
-                cached = page["writing_words"] = (revision, count)
-            total += cached[1] - (saved[end] - saved[start])
+        total = self.writing_book_words[-1]
+        for (start, _), page in self.pages.items():
+            if start >= 0 and "writing_base" in page:
+                total += self.count_page_words(page) - page["writing_base"]
         return total
 
     def update_writing_status(self):
@@ -63,7 +70,8 @@ class WritingGoalsMixin:
         goal = _goal(self.app.settings.get("writing_goal_session"))
         target = f" / {_number(goal)}" if goal else ""
         signed = f"{delta:+,}".replace(",", ".")
-        self.writing_status.setText(f"Sesión: {signed}{target} palabras")
+        unit = "palabra" if abs(delta) == 1 and not goal else "palabras"
+        self.writing_status.setText(f"Sesión: {signed}{target} {unit}")
 
     def record_saved_writing(self):
         total = self.saved_word_counts()[-1]
