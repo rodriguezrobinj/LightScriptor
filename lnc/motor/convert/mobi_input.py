@@ -103,9 +103,16 @@ def _read_html(path, source):
     opf = ET.parse(path.with_name("content.opf")).getroot()
     toc = next((ref.get("href", "").partition("#")[2]
                 for ref in opf.findall(f"{OPF_NS}guide/{OPF_NS}reference") if ref.get("type") == "toc"), "")
-    parser = _MobiHtmlParser(path.parent, _ncx_labels(path.with_name("toc.ncx")), toc)
-    parser.feed(path.read_text(encoding="utf-8"))
+    labels = _ncx_labels(path.with_name("toc.ncx"))
+    markup = path.read_text(encoding="utf-8")
+    parser = _MobiHtmlParser(path.parent, labels, toc)
+    parser.feed(markup)
     parser.close()
+    if parser.in_contents:
+        # Si el NCX no marca el fin del índice, conserva todo el texto.
+        parser = _MobiHtmlParser(path.parent, labels, contents=None)
+        parser.feed(markup)
+        parser.close()
     parser.finalize()
     if not parser.blocks:
         raise BookError("No se pudo leer el MOBI: el libro está vacío.")

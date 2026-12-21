@@ -301,9 +301,39 @@ def _batch_partials(pdfs):
     return [convert.partial_path(_epub_name(_out(pdf), kepub)) for pdf in pdfs for kepub in (False, True)]
 
 
+def _batch_sources(paths):
+    """Elige un original por destino y reconoce las salidas de los originales elegidos."""
+    formats = (".epub", ".azw3", ".mobi", ".azw", ".fb2", ".fb2.zip", ".docx", ".pdf")
+
+    def key(path):
+        return os.path.normcase(os.path.abspath(path))
+
+    targets = {path: key(_epub_name(_out(path), False)) for path in paths}
+
+    def order(path):
+        priority = next((n for n, ext in enumerate(formats) if str(path).lower().endswith(ext)), len(formats))
+        # Una salida que también sea un EPUB de entrada se genera antes de su versión «(LNC)».
+        return len(targets[path]), priority
+
+    chosen, outputs, omitted, generated = {}, set(), [], set()
+    for path in sorted(targets, key=order):
+        target = targets[path]
+        if key(path) in outputs:
+            generated.add(path)
+        elif target in chosen:
+            omitted.append((path, chosen[target]))
+        else:
+            chosen[target] = path
+            outputs.update((target, _epub_name(target, True)))
+    return [path for path, target in targets.items() if chosen.get(target) == path], omitted, generated
+
+
 def _batch(pdfs, options, progress=None):
     """Convierte varios PDF, cada uno junto a su EPUB (ver _prepare). Devuelve [(nombre del PDF,
     error o "", problemas del EPUB según check_epub)]."""
+    pdfs, omitted, _ = _batch_sources(pdfs)
+    for source, chosen in omitted:
+        LOG.warning("Se omitió «%s» porque comparte la salida EPUB con «%s»", Path(source).name, Path(chosen).name)
     results = []
     for n, pdf in enumerate(pdfs):
         try:

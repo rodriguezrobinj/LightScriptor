@@ -33,6 +33,8 @@ def _root(path):
                 with archive.open(entry) as stream:
                     root = ET.parse(stream).getroot()
         else:
+            if path.stat().st_size > MAX_ZIP_ENTRY_BYTES:
+                raise BookError("No se pudo leer el FB2: el archivo supera los 300 MB.")
             root = ET.parse(path).getroot()
     except BookError:
         raise
@@ -144,6 +146,10 @@ def read_fb2(path, progress=None):
                 walk(node, depth, '<p class="cita">')
             elif tag == NS + "stanza":
                 paragraph(_lines(node, "v", "<br/>"), opening)
+            elif tag == NS + "table":
+                for row in node.findall(NS + "tr"):
+                    cells = [html.escape(_text(cell), quote=False) for cell in row if cell.tag in (NS + "td", NS + "th")]
+                    paragraph(" · ".join(cells), opening)
 
     for body in root.findall(NS + "body"):
         walk(body)
