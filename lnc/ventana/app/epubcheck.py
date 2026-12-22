@@ -12,7 +12,9 @@ import zipfile
 from lnc.motor import convert
 from lnc.qt import qtk
 from lnc.qt.qtk import button as _button, label as _label, messagebox, row as _row
+from lnc.sesion.conversion import _clean_unused
 from lnc.util import sidefiles
+from lnc.ventana import unused
 from pathlib import Path
 
 
@@ -105,6 +107,27 @@ def _epubcheck(jar, epub):
 
 class EpubCheckMixin:
     """Ofrece la validación de los EPUB generados."""
+
+    def unused_dialog(self):
+        unused.show(self)
+
+    def reapply_unused(self, out, problems):
+        """Limpia un EPUB guardado fuera del proceso de generación del libro."""
+        if not self.unused_removed or Path(out).resolve() == Path(self.pdf).resolve():
+            return problems
+        try:
+            if _clean_unused(out, self.unused_removed):
+                rebuilt = [problem for problem in problems or ()
+                           if problem.startswith("EPUB 2 no admite el HTML del EPUB original")]
+                return rebuilt + convert.check_epub(out)
+        except unused.READ_ERRORS:
+            return [*(problems or ()), "No se pudo reaplicar la limpieza de archivos sin uso."]
+        return problems
+
+    def unused_note(self, out, total):
+        if total and str(out).lower().endswith(".epub"):
+            return f"{total} {'archivo o regla' if total == 1 else 'archivos o reglas'} sin uso (Herramientas → Archivos sin uso…)"
+        return ""
 
     def validate_epub(self, out):
         """«Validar con EPUBCheck»: necesita Java; el programa se descarga una vez si el usuario quiere."""

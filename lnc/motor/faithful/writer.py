@@ -553,6 +553,9 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    + f"hr.lnc-sep-color {{ border-top-color: {sep_color} !important; border-color: {sep_color} !important; }}\n"
                    if sep_color else "")
         css += convert.BOX_STYLES.get(box_style, "") + convert.template_css(template) + sep_css + css_extra
+        style_fonts, style_faces = convert.named_style_fonts(book.named_styles, fonts)
+        fonts.update(style_fonts)
+        css += style_faces + convert.named_styles_css(book.named_styles)
         turned = {}  # separadores dibujados en vertical (区切り), girados para el texto en horizontal
         if horizontal and book.vertical:
             css += HORIZONTAL_CSS

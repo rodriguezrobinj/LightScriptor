@@ -1557,4 +1557,3 @@ def test_calendar_year_edit_fits_inside_header_and_button_toggles_close():
             window.date_popup[0].close()
         window.close()
         theme.apply(q, "Claro")
-

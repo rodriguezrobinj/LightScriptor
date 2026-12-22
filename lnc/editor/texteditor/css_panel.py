@@ -347,8 +347,9 @@ class CssPanelMixin:
         self.show_css_preview()
         return True
 
-    def _redraw_css_previews(self):
-        """Redibuja la pestaña «EPUB» y recarga la «Hoja web» con el CSS actual del libro."""
+    def _redraw_css_previews(self, indents=True):
+        """Redibuja la pestaña «EPUB» y recarga la «Hoja web» con el CSS actual del libro. indents: también la
+        sangría de las hojas abiertas, por si el CSS cambió la regla del libro."""
         if self.closed:
             return
         if self.side_web is not None and hasattr(self.side_web, "profile_"):
@@ -356,7 +357,8 @@ class CssPanelMixin:
         if self.web_shown():
             self.draw_web()
         self.reload_web_for_css()
-        self.apply_indent_rule()  # «p { text-indent: … }» escrito a mano: la hoja lo dibuja
+        if indents:
+            self.apply_indent_rule()  # «p { text-indent: … }» escrito a mano: la hoja lo dibuja
         self.apply_heading_style()  # títulos en «Hoja» fieles al estilo, letra, plantilla y CSS del EPUB
 
     def save_css_panel(self):

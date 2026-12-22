@@ -33,8 +33,10 @@ from lnc.util import registro
 from .document_io import PREVIEW_CHARS, PREVIEW_TABLE, _preview_epub, _svg_size, docx_preview, open_pdf
 from .docx_input import docx_cover, read_docx
 from .docx_output import write_docx, write_text
+from .fb2_input import FB2_EXTS, read_fb2
+from .mobi_input import MOBI_EXTS, read_mobi
 from .text_input import TEXT_EXTS, create_blank_file, new_blank_book, read_text
-from .epub_checks import IMAGE_MAGIC, XHTML, _zip_path, check_accessibility, check_epub
+from .epub_checks import IMAGE_MAGIC, XHTML, _zip_path, check_accessibility, check_epub, remove_unused, unused_files
 from .epub_output import OUTPUT_PROFILES, write_epub
 from .epub_render import (
     AFTERWORD,
@@ -331,6 +333,10 @@ from .markup import (
 )
 from .memo import MEMO_SIZE, _memo
 from .model import Block, Book, BookError, Row, SERIES_PARTICLES, VOLUME, _series_volume, combine
+from .named_styles import (
+    STYLE_FLAGS, STYLE_ID, STYLE_LENGTHS, change_style_classes, clean_named_styles, named_style_declarations,
+    named_style_fonts, named_style_ids, named_styles_css, new_style_id,
+)
 from .pdf_annotate import annotate_pdf, page_words, word_edits
 from .pdf_paragraphs import LEARN_RANGE, PARAGRAPH_SCORE, edit_samples, learned_threshold, why_text
 from .pdf_credits import CREDIT_LETTERS, _credit_image, _credit_pages_as_images, uncredited
@@ -504,7 +510,7 @@ from .svg import (
     icon_html,
     trace_svg,
 )
-from .templates import CHOICES as TEMPLATE_CHOICES, TEMPLATE_DEFAULTS, clean_template, template_css
+from .templates import CHOICES as TEMPLATE_CHOICES, GALLERY, TEMPLATE_DEFAULTS, clean_template, template_css
 from .typography import (
     DASHES,
     DASH_CLOSE_NEXT,

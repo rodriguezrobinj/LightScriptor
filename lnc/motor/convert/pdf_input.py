@@ -13,8 +13,10 @@ import pymupdf
 from lnc.util import registro
 
 from .document_io import open_pdf
+from .fb2_input import FB2_EXTS, read_fb2
 from .images import _image_uses, _jpeg
 from .markup import BULLETS, SCENE_BREAK, _letters, _plain
+from .mobi_input import MOBI_EXTS, read_mobi
 from .model import Block, Book, BookError, _series_volume
 from .pdf_credits import _credit_pages_as_images
 from .pdf_headings import (
@@ -79,7 +81,7 @@ def _repeats_card(text, title, expected_num=None):
 
 @registro.timed
 def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
-    """Lee el PDF, EPUB o Word (.docx) y lo devuelve como bloques, con los títulos de capítulo candidatos.
+    """Lee un libro compatible y lo devuelve como bloques, con los títulos de capítulo candidatos.
     threshold: puntos para abrir párrafo en un PDF (el perfil del grupo de traducción, aprendido de sus correcciones).
     scanned: pdf_path es la copia con OCR de un escaneado (no se vuelve a leer con OCR)."""
     lower = str(pdf_path).lower()
@@ -89,6 +91,10 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
     if lower.endswith((".docx", ".doc")):
         from . import docx_input
         return docx_input.read_docx(pdf_path, progress)
+    if lower.endswith(MOBI_EXTS):
+        return read_mobi(pdf_path, progress)
+    if lower.endswith(FB2_EXTS):
+        return read_fb2(pdf_path, progress)
     if Path(pdf_path).is_dir() or lower.endswith((".txt", ".md", ".markdown", ".html", ".htm")):
         from . import text_input
         return text_input.read_text(pdf_path, progress)

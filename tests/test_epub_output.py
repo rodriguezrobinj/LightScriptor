@@ -1,5 +1,6 @@
 import html
 import io
+import posixpath
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -70,6 +71,56 @@ def test_epub_groups_table_blocks_and_keeps_row_marks():
         chapter2 = ET.fromstring(epub_file(out, "OEBPS/sec002.xhtml"))
         assert len(chapter2.findall(".//h:table/h:tbody/h:tr", ns)) == 1
         assert not convert.check_epub(out), convert.check_epub(out)
+
+
+def test_named_styles_css_and_epub():
+    styles = [
+        {"id": "est-sueno", "name": "Sueño", "props": {
+            "font_family": "Literata", "font_size": 1.25, "align": "justify", "bold": False, "italic": True,
+            "small_caps": True, "color": "#012ABC", "indent": -0.5, "space_before": 0.75, "space_after": 1,
+        }},
+        {"id": "est-raro", "name": "Raro", "props": {
+            "font_family": 'foo"; }', "font_size": float("nan"), "align": [], "bold": "sí",
+            "italic": 1, "color": "#000; }", "indent": float("inf"), "space_before": -1, "space_after": True,
+        }},
+        {"id": "est-x {} body", "name": "Inválido", "props": {"bold": True}},
+        None,
+    ]
+    css = convert.named_styles_css(styles)
+    assert css == ('p.est-sueno, .est-sueno { font-family: "Literata", serif; text-align: justify; color: #012abc; '
+                   'font-size: 1.25em; text-indent: -0.5em; margin-top: 0.75em; margin-bottom: 1em; '
+                   'font-weight: normal; font-style: italic; font-variant: small-caps; }\n'
+                   'p.est-raro, .est-raro { }\n')
+    assert convert.named_styles_css({"id": "est-suelto"}) == ""
+    book = convert.Book("Estilos", "", b"", [convert.Block("p", 0, "El sueño.", opening='<p class="carta est-sueno">')],
+                        [], css_overrides={"OEBPS/style.css": "p.carta { color: red; }"}, named_styles=styles)
+    out = TMP / "estilos-con-nombre.epub"
+    convert.write_epub(book, [], out, contents=False)
+    page = ET.fromstring(epub_file(out, "OEBPS/sec001.xhtml"))
+    paragraph = page.find('.//{http://www.w3.org/1999/xhtml}p[@class="carta est-sueno"]')
+    assert paragraph is not None and "".join(paragraph.itertext()) == "El sueño."
+    css_path = "OEBPS/style.css"
+    with zipfile.ZipFile(out) as z:
+        sheet = z.read(css_path).decode()
+        assert css in sheet
+        urls = re.findall(r'@font-face\s*\{[^}]*font-family: "Literata"[^}]*url\("([^"]+)"\)', sheet)
+        assert len(urls) == 4 and all(posixpath.normpath(posixpath.join(posixpath.dirname(css_path), url))
+                                      in z.namelist() for url in urls)
+    assert not convert.check_epub(out), convert.check_epub(out)
+
+
+def test_named_styles_combine_remaps_clashing_ids():
+    def tome(title, props):
+        styles = [{"id": "est-voz", "name": "Voz", "props": props}]
+        blocks = [convert.Block("heading", 1, "Uno"), convert.Block("p", 1, title, opening='<p class="x est-voz">')]
+        return convert.Book(title, "", b"", blocks, [0], named_styles=styles), [(0, "Uno")], [], []
+
+    same = {"italic": True}
+    merged, *_ = convert.combine([tome("A", same), tome("B", same), tome("C", {"bold": True})], "Todo")
+    ids = [s["id"] for s in merged.named_styles]
+    assert ids[0] == "est-voz" and len(ids) == 2 and ids[1] != "est-voz"  # igual definición: un solo estilo
+    classes = [b.opening for b in merged.blocks if b.opening]
+    assert classes == ['<p class="x est-voz">'] * 2 + [f'<p class="x {ids[1]}">']
 
 
 def test_epub_table_styles_follow_the_first_row():
@@ -1575,3 +1626,17 @@ def test_inline_selected_fonts_embedded_in_epub():
         assert any('font-family: "Eagle Lake"' in z.read(n).decode("utf-8", "ignore")
                    for n in z.namelist() if n.endswith(".css"))
 
+
+def test_design_gallery_presets_are_valid_and_distinct():
+    assert 8 <= len(convert.GALLERY) <= 10
+    styles = set()
+    for name, preset in convert.GALLERY.items():
+        assert name and preset["description"]
+        template = preset["template"]
+        assert template == convert.clean_template(template), name
+        assert all(template[key] in choices for key, choices in convert.TEMPLATE_CHOICES.items() if key in template)
+        assert preset["font"] in {"Del lector", *convert.FONTS}
+        assert preset["heading_font"] in convert.HEADING_FONT_CHOICES
+        css = convert.template_css(template)
+        assert css and css not in styles, name
+        styles.add(css)

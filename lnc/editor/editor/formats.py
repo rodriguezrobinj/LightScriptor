@@ -83,6 +83,8 @@ VOID_TAGS = convert.VOID_ELEMENTS  # los de MDN: sin cierre
 KEPT_TAGS = set(convert.RAW_TAG_NAMES) | {"i", "b", "sup", "sc", "a"}
 MARK_COLOR = HIGHLIGHTS[0][1]  # el amarillo con que los lectores pintan <mark>
 SIZES = (0.7, 0.8, 1.0, 1.2, 1.5, 2.0, 2.4)  # tamaños relativos de Qt: FontSizeAdjustment de -2 a 4
+NAMED_SIZE = QTextFormat.Property.UserProperty + 120
+NAMED_PARA = QTextFormat.Property.UserProperty + 121
 HEADING_SIZES = {"h1": "1.5em", "h2": "1.3em", "h3": "1.15em", "h4": "1.05em"}
 CSS = None  # hoja del EPUB de entrada (faithful.BookStyle): sus clases y fuentes se ven en la hoja; None con un PDF
 FAMILIES = {}  # familia del CSS del libro abierto -> familia registrada en Qt (sus fuentes incrustadas)
@@ -275,6 +277,8 @@ def look_format(v):
     step = min(range(len(SIZES)), key=lambda n: abs(SIZES[n] - size)) - 2
     if step:
         f.setProperty(QTextFormat.Property.FontSizeAdjustment, step)
+    if v.get("named_size"):
+        f.setProperty(NAMED_SIZE, size)
     if v.get("family"):
         f.setFontFamilies([v["family"]])
     if v.get("mono"):
@@ -452,19 +456,52 @@ def paragraph_look(opening):
     if CSS:
         decls.update({k: v for k, v in CSS.props("body", []).items() if k == "font-family"})
         decls.update(CSS.props(tag, _attr(attrs, "class").split()))
+    style = NAMED_LOOK.get(named_style_id(attrs)) if "est-" in attrs else None
+    if style:
+        decls.update(style)
     decls.update(_style(_attr(attrs, "style")))
     v = {}
     _css(v, decls)
+    if style and "font-size" in style:
+        v["named_size"] = True
     v.pop("background", None)  # el fondo de un párrafo del CSS (p { background: #fff }) pintaba cada letra en la hoja
     return v, {"align": decls.get("text-align", "").lower(), "indent": decls.get("text-indent", "").lower(),
                "quote": tag == "blockquote", "above": decls.get("margin-top", "").lower(),
-               "below": decls.get("margin-bottom", "").lower()}
+               "below": decls.get("margin-bottom", "").lower(),
+               "size": v.get("size", 1.0) if style else 1.0}
 
 
 def _retag(opening, tag):
     """La etiqueta de apertura con otro nombre y los mismos atributos: '<p class="x">' -> '<h3 class="x">'."""
     m = convert.OPENING.match(opening)
     return f"<{tag}{m[2] if m and m[2] else ''}>"
+
+
+NAMED_LOOK = {}
+_NAMED_FONTS = {}
+
+
+def use_named_styles(styles):
+    from PySide6.QtGui import QFontDatabase
+
+    fonts, _ = convert.named_style_fonts(styles)
+    for path in fonts.values():
+        if path not in _NAMED_FONTS:
+            ident = QFontDatabase.addApplicationFont(str(path))
+            _NAMED_FONTS[path] = QFontDatabase.applicationFontFamilies(ident) if ident >= 0 else []
+    NAMED_LOOK.clear()
+    NAMED_LOOK.update({s["id"]: convert.named_style_declarations(s["props"])
+                       for s in convert.clean_named_styles(styles)})
+
+
+def named_style_id(opening):
+    return next((key for key in convert.named_style_ids(opening) if key in NAMED_LOOK), "")
+
+
+def with_named_style(opening, style_id=""):
+    """Cambia la clase del estilo y conserva las demás clases y atributos."""
+    changes = {key: "" for key in convert.named_style_ids(opening) if key in NAMED_LOOK and key != style_id}
+    return convert.change_style_classes(convert.double_quoted(opening or "<p>"), changes, add=style_id)
 
 
 def _with_style(opening, key, value):

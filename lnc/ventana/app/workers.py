@@ -14,6 +14,7 @@ import traceback
 from lnc.motor import convert
 from lnc.qt import qtk
 from lnc.qt.qtk import messagebox
+from lnc.sesion.review import _fit_review
 from lnc.sesion.work import _kill_tree, _worker
 from lnc.util import registro, sidefiles
 from pathlib import Path
@@ -22,6 +23,17 @@ from .paths import _disk_error
 
 
 STANDBY = True  # un proceso de trabajo preparado de antemano (warm_worker); las pruebas lo apagan
+
+
+def _analyze_ebook(path, style=False, progress=None):
+    """Prepara la vista del libro en el proceso de trabajo, como la de Word."""
+    book = convert.analyze(path, progress)
+    _fit_review(path, book)
+    shown = {"toc": None, "jpx": [], "docx": None if book.origin else convert.docx_preview(book)}
+    report = convert.quality_report(book)
+    if style:
+        convert.quality_report(book, echoes=True)
+    return book, convert.duplicate_images(book), report, convert.report_memos(), shown
 
 
 def _render_thumbs(jobs):

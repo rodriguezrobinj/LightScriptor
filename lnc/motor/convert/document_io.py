@@ -59,7 +59,23 @@ def docx_preview(book):
     with tempfile.TemporaryDirectory(prefix="lnc-docx-") as tmp:
         out = Path(tmp) / "word.epub"
         firsts = write_epub(book, chapters, out, style="Moderno", contents=False, shrink=False, trim=False) or {}
-        return out.read_bytes(), [k for _, k in sorted(firsts.items())], bool(book.cover)
+        data = out.read_bytes()
+        if not book.cover:  # el EPUB lleva una dibujada; el original no tenía: su vista empieza en el texto
+            data = _without_cover_page(data)
+        return data, [k for _, k in sorted(firsts.items())], bool(book.cover)
+
+
+def _without_cover_page(data):
+    """El mismo EPUB sin la portada en el orden de lectura (MuPDF pagina el spine)."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as z, zipfile.ZipFile(out, "w") as copy:
+        for info in z.infolist():
+            raw = z.read(info)
+            if info.filename.endswith(".opf"):
+                raw = raw.replace(b'<itemref idref="cover"/>', b"", 1)
+            info.compress_type = zipfile.ZIP_STORED
+            copy.writestr(info, raw)
+    return out.getvalue()
 
 
 def _open_docx_preview(preview):
@@ -87,6 +103,22 @@ def open_pdf(path, jpx=None, memory=False, preview=None):
     deja mover ni borrar el archivo mientras la ventana lo enseña."""
     if path and str(path).lower().endswith(".doc"):
         return None
+    if path:
+        from .fb2_input import FB2_EXTS, read_fb2
+        from .mobi_input import MOBI_EXTS, read_mobi
+
+        lower = str(path).lower()
+        if lower.endswith(MOBI_EXTS + FB2_EXTS):
+            try:
+                if preview is None:
+                    book = read_mobi(path) if lower.endswith(MOBI_EXTS) else read_fb2(path)
+                    if book.origin:
+                        return open_pdf(book.origin, jpx, memory)
+                    preview = docx_preview(book)
+                return _open_docx_preview(preview)
+            except Exception:
+                logging.getLogger("convert").exception("Vista previa de «%s»", Path(path).name)
+                return None
     if path and str(path).lower().endswith(".docx"):
         try:
             if preview is None:

@@ -42,6 +42,8 @@ from .formats import (
     LINE_BREAK,
     MARKED,
     MONO,
+    NAMED_PARA,
+    NAMED_SIZE,
     OBJECT,
     OPENING,
     RIGHTED,
@@ -60,8 +62,10 @@ from .formats import (
     _with_style,
     link_format,
     look_format,
+    named_style_id,
     paragraph_look,
     visual,
+    with_named_style,
 )
 
 
@@ -77,6 +81,24 @@ def _plain_opening(block, old):
 
 
 SPACING = "1.5em"  # «Espaciado»: el hueco de una línea y media, como un cambio suave de escena
+
+
+def _without_captured_format(tags, capture):
+    simple = {"b": "bold", "strong": "bold", "i": "italic", "em": "italic",
+              "sc": "small_caps", "small": "font_size", "big": "font_size"}
+    keys = convert.named_style_declarations(capture)
+    kept = []
+    for tag in tags:
+        name = _name(tag)
+        if tag == f"<{name}>" and simple.get(name) in capture:
+            continue
+        if name == "span":
+            for key in keys.keys() & _style(_attr(tag, "style")).keys():
+                tag = _with_style(tag, key, None)
+            if tag == "<span>":
+                continue
+        kept.append(tag)
+    return tuple(kept)
 
 
 class FormattingMixin:
@@ -205,6 +227,8 @@ class FormattingMixin:
             now = f.property(QTextFormat.Property.FontSizeAdjustment) or 0
             new = max(-2, min(4, int(now) + step))
             f.setProperty(QTextFormat.Property.FontSizeAdjustment, new)
+            if f.property(NAMED_SIZE):
+                f.setProperty(NAMED_SIZE, SIZES[new + 2])
             return self._user_style(f, "font-size", None if new == 0 else f"{SIZES[new + 2]:g}em")
         self._each_piece(change)
 
@@ -464,6 +488,8 @@ class FormattingMixin:
     def paragraph_style(self):
         """«Normal», «Capítulo», «Subtítulo», «Título 3», «Título 4» o «Cita» del párrafo del cursor."""
         f = self.textCursor().blockFormat()
+        if key := named_style_id(f.property(OPENING)):
+            return key
         tag = (convert.OPENING.match(f.property(OPENING) or "") or [None, ""])[1].lower()
         if tag == "blockquote":
             return "Cita"
@@ -472,14 +498,24 @@ class FormattingMixin:
         level = self.heading_level()  # el tipo de su fila: también «Quitar», «Separador» o «Índice», que son títulos
         return "Subtítulo" if level == "Subtítulo" else "Capítulo" if level else "Normal"
 
-    def set_paragraph_style(self, name):
-        """Cambia el estilo del párrafo del cursor: Normal, Capítulo y Subtítulo como siempre (su fila); Título 3 y 4
-        son subtítulos con <h3>/<h4>; Cita, un <blockquote>. Si el párrafo tiene su etiqueta (EPUB), cambia la etiqueta
-        y se conservan sus atributos."""
-        block = self.textCursor().block()
+    def set_paragraph_style(self, name, selection=True):
+        """Cambia el estilo de los párrafos, conservando los demás atributos de sus etiquetas."""
+        if convert.STYLE_ID.fullmatch(name):
+            return self.apply_named_style(name)
+        cursor = self.textCursor()
+        if not selection or not cursor.hasSelection():
+            self._set_fixed_paragraph_style(cursor.block(), name)
+            return
+        block = self.document().findBlock(cursor.selectionStart())
+        cursor.beginEditBlock()
+        while block.isValid() and block.position() < cursor.selectionEnd():
+            self._set_fixed_paragraph_style(block, name)
+            block = block.next()
+        cursor.endEditBlock()
+
+    def _set_fixed_paragraph_style(self, block, name):
         f = block.blockFormat()
-        if objects_of(block) or not block.text().strip():
-            QApplication.beep()
+        if objects_of(block) or not block.text().strip() or table_of(block) is not None:
             return
         opening = f.property(OPENING) or ""
         tag = (convert.OPENING.match(opening) or [None, ""])[1].lower()
@@ -488,7 +524,7 @@ class FormattingMixin:
                    "Capítulo": tag if heading else "h1", "Subtítulo": tag if heading and tag != "h1" else "h2"}[name]
         level = {"Capítulo": "Capítulo", "Subtítulo": "Subtítulo", "Título 3": "Subtítulo", "Título 4": "Subtítulo"}.get(name)
         if opening or name in ("Título 3", "Título 4", "Cita"):
-            new = _retag(opening or "<p>", new_tag)
+            new = _retag(with_named_style(opening), new_tag)
             cur_level = f.property(LEVEL) if f.property(HEADING) else None
             # si ni la etiqueta ni el nivel cambian, no hay edición que registrar
             if new == opening and cur_level == level:
@@ -510,7 +546,74 @@ class FormattingMixin:
             self.look.rehighlightBlock(block)
             self.viewport().update()
         else:
-            self.set_heading(level)
+            self.set_heading(level, block)
+
+    def apply_named_style(self, style_id, current_only=False, capture=()):
+        """Aplica un estilo a los párrafos de texto en un paso de deshacer."""
+        selection = self.textCursor()
+        blocks = [selection.block()] if current_only else self._selected_text_blocks()
+        edit = QTextCursor(self.document())
+        edit.beginEditBlock()
+        for block in blocks:
+            if not current_only and selection.hasSelection() and block.position() == selection.selectionEnd():
+                break
+            f = block.blockFormat()
+            old = f.property(OPENING) or ""
+            if (not _is_text(block) or f.property(FRAMED) or block.textList() or table_of(block) is not None
+                    or (convert.OPENING.match(old) or [None, "p"])[1].lower() not in ("p", "blockquote")):
+                continue
+            new = _retag(with_named_style(old, style_id), "p")
+            for key in ("font-family", "font-size", "font-weight", "font-style", "font-variant",
+                        "color", "text-align", "text-indent", "margin-top", "margin-bottom"):
+                if key in _style(_attr(new, "style")):
+                    new = _with_style(new, key, None)
+            if old != new:
+                f.clearProperty(CENTERED)
+                f.clearProperty(RIGHTED)
+                edit.setPosition(block.position())
+                edit.setBlockFormat(f)
+                self._restyle(block, old, new, capture=capture)
+        edit.endEditBlock()
+
+    def paragraph_style_source(self):
+        """Aspecto de párrafo y formato de letra común a todo su texto."""
+        block = self.textCursor().block()
+        f = block.blockFormat()
+        if (not _is_text(block) or f.property(FRAMED) or block.textList() or table_of(block) is not None
+                or (convert.OPENING.match(f.property(OPENING) or "") or [None, "p"])[1].lower() not in ("p", "blockquote")):
+            return None
+        para, shape = block_look(block)
+        props = {}
+        align = f.alignment()
+        props["align"] = next((name for name, flag in (("center", Qt.AlignmentFlag.AlignHCenter),
+                                                      ("right", Qt.AlignmentFlag.AlignRight),
+                                                      ("justify", Qt.AlignmentFlag.AlignJustify)) if align & flag), "left")
+        for prop, value in (("indent", first_line_indent(block, *self.indent_rule)),
+                            ("space_before", shape.get("above")), ("space_after", shape.get("below"))):
+            if value and re.fullmatch(r"-?\d+(?:\.\d+)?em", value):
+                props[prop] = float(value[:-2])
+            elif value == "0":
+                props[prop] = 0
+        it, looks = block.begin(), []
+        while not it.atEnd():
+            fragment = it.fragment()
+            fmt = fragment.charFormat()
+            if fragment.text().strip() and not fmt.isImageFormat():
+                looks.append(visual(_wanted(fmt, _stack_of(fmt), para), para))
+            it += 1
+        capture = {}
+        for prop, key, default in (("font_family", "family", ""), ("font_size", "size", 1),
+                                   ("bold", "bold", False), ("italic", "italic", False),
+                                   ("small_caps", "smallcaps", False), ("color", "color", "")):
+            value = looks[0].get(key, default) if looks else default
+            if all(look.get(key, default) == value for look in looks):
+                if prop == "color" and value:
+                    color = QColor(value)
+                    value = color.name() if color.isValid() else ""
+                capture[prop] = value
+            elif key in para:
+                props[prop] = para[key]
+        return props | capture, capture
 
     def set_opening(self, opening):
         """Estilo del original (EPUB): la etiqueta de apertura opening («<p class="no-indent">», o "" para un párrafo
@@ -541,31 +644,40 @@ class FormattingMixin:
             self.look.rehighlightBlock(block)
         edit.endEditBlock()
 
-    def _restyle(self, block, old, new):
+    def _restyle(self, block, old, new, old_para=None, capture=()):
         """Pone al párrafo la etiqueta de apertura new (antes old): su aspecto nuevo, también en sus letras, que
         conservan sus etiquetas (las que pedía lo puesto con la cinta pasan a ser suyas)."""
-        old_para, new_para = paragraph_look(old)[0], paragraph_look(new)
-        cursor = QTextCursor(self.document())
+        old_para = block_look(block)[0] if old_para is None else old_para
+        new_para = paragraph_look(new)
+        cursor = QTextCursor(block)
+        pieces = []
         it = block.begin()
         while not it.atEnd():
             fragment = it.fragment()
-            it += 1
             f = fragment.charFormat()
-            if f.isImageFormat():
-                continue
+            if not f.isImageFormat():
+                pieces.append((fragment.position(), fragment.length(), f))
+            it += 1
+        for position, length, f in pieces:
             tags = _wanted(f, _stack_of(f), old_para)
+            if capture:
+                tags = _without_captured_format(tags, capture)
             g = look_format(visual(tags, new_para[0]))
             if tags:
                 g.setProperty(STACK, STACK_SEP.join(tags))
             for prop in (VOID, BREAK_TAG):
                 if f.property(prop):
                     g.setProperty(prop, f.property(prop))
-            cursor.setPosition(fragment.position())
-            cursor.setPosition(fragment.position() + fragment.length(), QTextCursor.MoveMode.KeepAnchor)
+            cursor.setPosition(position)
+            cursor.setPosition(position + length, QTextCursor.MoveMode.KeepAnchor)
             cursor.setCharFormat(g)
         f = block.blockFormat()
         f.setProperty(OPENING, new)
         f.setProperty(BOOK_LOOK, True)
+        if named_style_id(new):
+            f.setProperty(NAMED_PARA, new_para[0])
+        else:
+            f.clearProperty(NAMED_PARA)
         shape_format(f, new_para[1])
         f.setObjectIndex(-1)  # ni en una lista
         cursor.setPosition(block.position())
@@ -714,17 +826,17 @@ class FormattingMixin:
         f = self.textCursor().blockFormat()
         return (f.property(LEVEL) or "Capítulo") if f.property(HEADING) else None
 
-    def set_heading(self, level):
+    def set_heading(self, level, block=None):
         """Párrafo normal (None/False), capítulo ("Capítulo" o True) o subtítulo ("Subtítulo"); no en un
         párrafo vacío ni en una ilustración. Un título no va centrado."""
         level = "Capítulo" if level is True else level or None
-        cursor = self.textCursor()
-        block = cursor.block()
+        block = self.textCursor().block() if block is None else block
+        cursor = QTextCursor(block)
         if objects_of(block) or not block.text().strip():
             QApplication.beep()
             return
         if block.blockFormat().property(OPENING):  # con su etiqueta: <p class="x"> pasa a <h2 class="x"> y al revés,
-            self.set_paragraph_style(level or "Normal")  # con sus atributos (quitarla perdía la clase del párrafo)
+            self._set_fixed_paragraph_style(block, level or "Normal")
             return
         cur_f = block.blockFormat()
         cur_level = cur_f.property(LEVEL) if cur_f.property(HEADING) else None

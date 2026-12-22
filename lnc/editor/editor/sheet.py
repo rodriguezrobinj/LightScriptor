@@ -46,6 +46,7 @@ from .document import (
     objects_of,
     set_indents,
 )
+from . import formats
 from .formats import (
     BOOK_LOOK,
     CANON,
@@ -411,10 +412,13 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         """Muestra otra hoja ya cargada, con el tamaño de letra de ahora."""
         quiet, self.quiet = self.quiet, False
         self.setDocument(document)
+        font_changed = document.defaultFont() != self.font()
         document.setDefaultFont(self.font())
         self.look = look
         look.heading_style = self.heading_style
         self.refresh_headings(document)
+        if font_changed and (self.heading_style or formats.NAMED_LOOK):  # tamaños en puntos: no siguen a la letra
+            look.rehighlight()
         self.apply_marks(document)
         if not quiet:  # de paso por Reemplazar todo, no: se maqueta al volver a verla
             settle(document)  # maquetada entera, como al cargarla
@@ -883,6 +887,7 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         self.document().setDefaultFont(self.font())
         if self.heading_style and not self.document().property("toc_sheet"):
             self.refresh_headings(self.document())
+        if formats.NAMED_LOOK or (self.heading_style and not self.document().property("toc_sheet")):
             self.look.rehighlight()
         self.settle_shown()  # otra letra, otra maquetación: entera
 

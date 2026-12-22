@@ -44,6 +44,8 @@ class WebMixin:
                 self.poll_web()
             elif not ok and self.undo_separator_color(redo):
                 return
+            elif not ok and (self.named_style_redo if redo else self.named_style_undo):
+                self.on_sheet(lambda: self.undo_named_style(redo) or (self.sheet.redo if redo else self.sheet.undo)())
             elif not ok and self.book_wide():  # lo de otro capítulo: se pasa a él y se sigue en la hoja
                 self.flush_web(lambda: (self.web_done(), self.book_step(redo)))
             elif not ok and (doc.isRedoAvailable() if redo else doc.isUndoAvailable()):
