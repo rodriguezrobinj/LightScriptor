@@ -116,6 +116,12 @@ QPushButton#chip {{ border-radius: 12px; padding: 3px 12px; color: {muted}; }}
 QPushButton#chip:checked {{ background: {sel}; border-color: {acc}; color: {ink}; }}
 QPushButton#chip:checked:hover {{ background: {hover}; }}
 QPushButton#chip:disabled {{ color: {hint}; border-color: {line}; background: transparent; }}
+QPushButton#homeCard {{ background: {card}; border: 1px solid {line}; border-radius: 8px; }}
+QPushButton#homeCard:hover {{ background: {hover}; border-color: {edge}; }}
+QPushButton#homeCard:pressed, QPushButton#tile:pressed {{ background: {press}; }}
+QPushButton#tile {{ background: transparent; border: 1px solid transparent; border-radius: 8px; }}
+QPushButton#tile:hover {{ background: {card}; border-color: {line}; }}
+QPushButton#homeCard:focus[keyfocus="true"], QPushButton#tile:focus[keyfocus="true"] {{ border: 1px solid {acc}; }}
 QPushButton#link {{ border: 0; background: transparent; color: {acc}; text-decoration: underline; padding: 2px 4px; }}
 QPushButton#link:hover {{ color: {acc_hover}; }}
 QPushButton#link:disabled {{ color: {hint}; }}

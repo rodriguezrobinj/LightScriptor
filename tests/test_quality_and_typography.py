@@ -1485,29 +1485,6 @@ def test_window_quality_report_bars_and_strip_have_level_tooltips():
     assert bar_handled and strip_handled, (bar_handled, strip_handled)
 
 
-def test_empty_page_or_separator_lines_and_doc_icon():
-    """V9: la pantalla vacía enmarca la «o» entre dos líneas horizontales (sep) y usa theme.ICONS['doc']."""
-    from lnc.qt import theme
-    from PySide6.QtWidgets import QFrame, QLabel
-
-    root, window = visible_window()
-    try:
-        root.update()
-        page = window.stack.widget(0)
-        labels = page.findChildren(QLabel)
-        or_label = next(lbl for lbl in labels if lbl.text() == "o")
-        or_row = or_label.parentWidget()
-        lines = [f for f in or_row.findChildren(QFrame) if f.objectName() == "sep"]
-        icons = [lbl for lbl in labels if "40pt" in lbl.styleSheet()]
-        assert len(lines) == 2, lines
-        assert all(line.frameShape() == QFrame.Shape.HLine for line in lines)
-        left_x, mid_x, right_x = lines[0].geometry().center().x(), or_label.geometry().center().x(), lines[1].geometry().center().x()
-        assert left_x < mid_x < right_x, (left_x, mid_x, right_x)
-        assert icons and icons[0].text() == theme.ICONS["doc"], [i.text() for i in icons]
-    finally:
-        window.close()
-
-
 def test_window_quality_opens_fast_and_drains_large_report():
     """I2: abrir el informe de calidad con miles de avisos no bloquea la ventana (< 250 ms) y termina de poblar
     la tabla por tandas con qtk.after(0, …)."""
