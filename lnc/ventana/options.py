@@ -516,6 +516,7 @@ class OptionsDialog:
             widget.setMinimumWidth(190)
             menu = QMenu(widget)
             widget.setMenu(menu)
+            qtk.attach(widget, menu)
 
             def paint_color(hex_color, btn=widget):
                 clean = convert.separator_color_value(hex_color)

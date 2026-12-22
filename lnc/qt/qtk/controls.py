@@ -4,6 +4,8 @@ import re
 import time
 from contextlib import contextmanager
 
+import shiboken6
+
 from PySide6.QtCore import QEvent, QObject, QPoint, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
@@ -399,34 +401,67 @@ def menu_button(text, menu):
     return w
 
 
+def _set_prop(widget, name, value):
+    """Actualiza una propiedad dinámica que consulta el QSS y repule solo si cambió."""
+    if shiboken6.isValid(widget) and widget.property(name) != value:
+        widget.setProperty(name, value)
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+
 def attach(button, menu):
-    """El menú sale pegado al botón y al menos de su ancho, y el botón se queda marcado (:open en el QSS): se ve
-    como el botón que se despliega, no como otra ventana."""
-    menu.setObjectName("drop")  # sin borde arriba: sigue al botón (QSS)
-    menu.aboutToShow.connect(lambda: menu.setMinimumWidth(button.width()))
-    # Un menú más ancho que su botón lleva su borde de arriba solo donde el botón ya no lo tapa: a la derecha y, si
-    # no cabe en la pantalla y se corre a la izquierda, también a la izquierda del botón
-    seam, left = QFrame(menu, objectName="seam"), QFrame(menu, objectName="seam")
+    """El menú sale estrictamente bajo el botón (o encima si no cabe, nunca tapándolo), al menos de su ancho y con
+    esquinas redondeadas; mientras está abierto el botón queda marcado (menuopen) y volver a pulsarlo lo cierra."""
+    gap = 2
+
+    def bounds():
+        area = button.screen().availableGeometry()
+        top = button.mapToGlobal(QPoint(0, 0)).y()
+        bottom = button.mapToGlobal(button.rect().bottomLeft()).y()
+        return area, top, bottom, max(0, area.bottom() - bottom - gap), max(0, top - area.top() - gap)
+
+    def prepare():
+        menu.setMinimumWidth(button.width())
+        menu.setMaximumHeight(16777215)
+        _, _, _, below, above = bounds()
+        natural_h = menu.sizeHint().height()
+        up = natural_h > below and above > below
+        avail = max(80, above if up else below)
+        if natural_h > avail:
+            menu.setMaximumHeight(avail)
+        _set_prop(menu, "up", up)
+        _set_prop(button, "up", up)
+        _set_prop(button, "menuopen", True)
+
+    menu.aboutToShow.connect(prepare)
 
     def place(event):
         if event.type() in (QEvent.Type.Show, QEvent.Type.Resize):
-            # Sin sitio debajo (barra de abajo en pantalla completa) se abre encima: la unión va arriba (up)
-            up = menu.y() < button.mapToGlobal(QPoint(0, 0)).y()
-            if menu.property("up") != up:
-                for widget in (menu, button):
-                    widget.setProperty("up", up)
-                    widget.style().unpolish(widget)
-                    widget.style().polish(widget)
-            dx, y = button.mapToGlobal(QPoint(0, 0)).x() - menu.x(), menu.height() - 1 if up else 0
-            seam.setGeometry(dx + button.width() - 1, y, max(0, menu.width() - dx - button.width() + 1), 1)
-            left.setGeometry(0, y, max(0, dx), 1)
+            area, top, bottom, below, above = bounds()
+            up = bool(menu.property("up"))
+            avail = max(80, above if up else below)
+            h = min(menu.height(), avail)
+            if menu.height() > avail:
+                menu.setMaximumHeight(avail)
+                menu.resize(menu.width(), avail)
+                h = menu.height()
+            y = max(area.top(), top - gap - h) if up else bottom + gap
+            x = max(area.left(), min(menu.x(), area.right() - menu.width() + 1))
+            if (x, y) != (menu.x(), menu.y()):
+                menu.move(x, y)
         return False
 
     watch(menu, place)
     # El clic en el botón que cierra el menú no lo vuelve a abrir: tras cerrar otra lista con Esc, Qt repetía ese
     # clic sobre el botón, ya en otra vuelta de eventos (de ahí el plazo y no un aviso inmediato)
     closed = [0.0]
-    menu.aboutToHide.connect(lambda: closed.__setitem__(0, time.monotonic()))
+
+    def on_hide():
+        closed[0] = time.monotonic()
+        menu.setMaximumHeight(16777215)
+        _set_prop(button, "menuopen", False)
+
+    menu.aboutToHide.connect(on_hide)
     watch(button, lambda event: event.type() == QEvent.Type.MouseButtonPress
           and time.monotonic() - closed[0] < 0.25)
 

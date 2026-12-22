@@ -733,8 +733,12 @@ class SearchMixin:
         if getattr(self, "matches_popup", None) is not None and shiboken6.isValid(self.matches_popup):
             self.matches_popup.deleteLater()  # la lista anterior (hasta 500 filas) no se queda viva
         pop = QFrame(self.win, Qt.WindowType.Popup)
-        pop.setObjectName("card")
-        column = QVBoxLayout(pop)
+        pop.setObjectName("popup")
+        outer = QVBoxLayout(pop)
+        outer.setContentsMargins(0, 0, 0, 0)
+        card = QFrame(pop, objectName="popupCard")
+        outer.addWidget(card)
+        column = QVBoxLayout(card)
         column.setContentsMargins(8, 8, 8, 8)
         column.addWidget(_label(convert.counted(len(found), "resultado"), "muted"))
         results = QListWidget()

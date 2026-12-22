@@ -1575,6 +1575,58 @@ def test_design_template_css_goes_after_style_and_changes_only_what_it_sets():
     assert "margin: 0.55em auto 0;" in convert.template_css({"ornament": "Línea"})
 
 
+def test_inline_selected_fonts_embedded_in_epub():
+    """Las fuentes elegidas en el editor (<span style="font-family: …">) se incrustan con @font-face en el EPUB
+    (también en copia fiel) para que MuPDF y cualquier lector las muestren, y la limpieza de la hoja web conserva
+    las comillas escapadas en style."""
+    from lnc.editor import websheet
+
+    cleaned = websheet.markup.clean('<span style="font-family: &quot;Comic Sans MS&quot;">Hola</span>')
+    assert cleaned == '<span style="font-family: &quot;Comic Sans MS&quot;">Hola</span>', cleaned
+
+    B = convert.Block
+    book = convert.Book("Fuentes", "Autor", JPEG, [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Párrafo normal."),
+        B("p", 1, '<span style="font-family: &quot;Literata&quot;">Texto en Literata</span>'),
+        B("p", 1, '<span style="font-family: &quot;Eagle Lake&quot;">Título decorativo</span>'),
+    ], [0])
+    out = TMP / "fuentes-en-linea.epub"
+    convert.write_epub(book, [(0, "Capítulo 1")], out, contents=False)
+    css = epub_file(out, "OEBPS/style.css")
+    assert '@font-face' in css and 'font-family: "Literata"' in css and 'font-family: "Eagle Lake"' in css, css
+    with zipfile.ZipFile(out) as z:
+        fonts = [n for n in z.namelist() if n.startswith("OEBPS/fonts/")]
+    assert len(fonts) >= 5, fonts  # 4 caras de Literata + 1 de Eagle Lake
+    assert convert.check_epub(out) == [], convert.check_epub(out)
+    # MuPDF dibuja cada span con su fuente incrustada y no con la de respaldo
+    with pymupdf.open(out) as doc:
+        doc.layout(rect=pymupdf.Rect(0, 0, 300, 500))
+        spans = [(sp["text"], sp["font"]) for pg in doc for bl in pg.get_text("dict")["blocks"]
+                 for ln in bl.get("lines", []) for sp in ln.get("spans", [])]
+    lit_fonts = {f for t, f in spans if "Literata" in t}
+    eagle_fonts = {f for t, f in spans if "decorativo" in t}
+    assert any("Literata" in f for f in lit_fonts), spans
+    assert any("Eagle" in f for f in eagle_fonts), spans
+
+    # En una copia fiel, editar un párrafo añadiendo una fuente también la incrusta en el EPUB
+    plain = TMP / "fuentes-fiel-origen.epub"
+    convert.write_epub(convert.Book("Fiel", "Autor", JPEG, [B("heading", 1, "Capítulo 1"), B("p", 1, "Antes.")], [0]),
+                       [(0, "Capítulo 1")], plain, contents=False)
+    reopened = convert.analyze(plain)
+    p_idx = next(k for k, b in enumerate(reopened.blocks) if b.kind == "p" and "Antes" in b.html)
+    convert.edit_section(reopened, p_idx, p_idx + 1,
+                         '<span style="font-family: &quot;Eagle Lake&quot;">Después.</span>')
+    faithful_out = TMP / "fuentes-fiel-salida.epub"
+    convert.write_epub(reopened, [(c, reopened.blocks[c].title) for c in reopened.candidates], faithful_out,
+                       style=convert.ORIGINAL, contents=False)
+    assert convert.check_epub(faithful_out) == [], convert.check_epub(faithful_out)
+    with zipfile.ZipFile(faithful_out) as z:
+        assert any(n.endswith(".ttf") for n in z.namelist()), z.namelist()
+        assert any('font-family: "Eagle Lake"' in z.read(n).decode("utf-8", "ignore")
+                   for n in z.namelist() if n.endswith(".css"))
+
+
 def test_design_gallery_presets_are_valid_and_distinct():
     assert 8 <= len(convert.GALLERY) <= 10
     styles = set()

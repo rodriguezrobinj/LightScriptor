@@ -25,6 +25,7 @@ from .document import (
 )
 from .objects import _object_size, object_image
 from .table_doc import table_of
+from . import formats as _formats
 from .formats import (
     BOOK_LOOK,
     BREAK_TAG,
@@ -257,6 +258,16 @@ class FormattingMixin:
             else:
                 f.clearProperty(STACK)
 
+    def text_color(self):
+        """Color explícito del texto en el cursor (#rrggbb), o None si usa el automático del libro."""
+        f = self.currentCharFormat()
+        block = self.textCursor().block()
+        own = (_style(f.property(USER_STYLE) or "").get("color")
+               or visual(_stack_of(f), block_look(block)[0]).get("color"))
+        if own and QColor(own).isValid():
+            return QColor(own).name()
+        return None
+
     def set_color(self, color):
         """Color del texto (QColor) o el de siempre (None): sale como color en un <span style>."""
         def change(f, _block):
@@ -310,6 +321,41 @@ class FormattingMixin:
         """Color del resaltado en el cursor, o None."""
         f = self.currentCharFormat()
         return f.background().color().name() if f.background().style() != Qt.BrushStyle.NoBrush else None
+
+    def font_family(self):
+        """Tipo de letra explícito en el cursor (del formato de texto, <code> o CSS del libro), o "" si usa la del libro."""
+        _GENERIC = frozenset(("", "inherit", "initial", "unset", "revert", "serif", "sans-serif", "cursive", "fantasy"))
+
+        def clean_fam(raw):
+            for part in (raw or "").split(","):
+                fam = part.strip().strip("\"'")
+                low = fam.lower()
+                if low == "monospace":
+                    return "Consolas"
+                if low not in _GENERIC:
+                    return _formats.FAMILIES.get(fam, fam)
+            return ""
+
+        f = self.currentCharFormat()
+        own = clean_fam(_style(f.property(USER_STYLE) or "").get("font-family", ""))
+        if own:
+            return own
+        if f.property(MONO):
+            return "Consolas"
+        block = self.textCursor().block()
+        css_fam = clean_fam(visual(_stack_of(f), block_look(block)[0]).get("family", ""))
+        if css_fam:
+            return css_fam
+        families = f.fontFamilies()
+        if families:
+            fam = clean_fam(str(families[0]))
+            if fam:
+                return fam
+        if _formats.CSS:
+            body_fam = clean_fam(_formats.CSS.props("body", []).get("font-family", ""))
+            if body_fam:
+                return body_fam
+        return ""
 
     def set_family(self, family):
         """Tipo de letra (nombre) o la del libro (None): sale como font-family en un <span style>."""
@@ -496,7 +542,9 @@ class FormattingMixin:
             f.setTopMargin(SPACE * 2 if level else 0)
             cursor.setBlockFormat(f)
             cursor.endEditBlock()
+            self.refresh_headings()
             self.look.rehighlightBlock(block)
+            self.viewport().update()
         else:
             self.set_heading(level, block)
 
@@ -807,11 +855,17 @@ class FormattingMixin:
         else:
             f.clearProperty(HEADING)
             f.clearProperty(LEVEL)
+            align_format(f)
+            f.setLeftMargin(0)
+            f.setRightMargin(0)
+            f.setBottomMargin(SPACE)
         f.setTopMargin(SPACE * 2 if level else 0)
         cursor.setBlockFormat(f)
         self.refit_frames([block])
         cursor.endEditBlock()
+        self.refresh_headings()
         self.look.rehighlightBlock(block)
+        self.viewport().update()
 
     def _unopen(self, block):
         """Quita la etiqueta del libro del párrafo (<p class="x">) al ponerlo en una lista o un recuadro: al volcar

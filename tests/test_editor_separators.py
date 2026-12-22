@@ -739,3 +739,27 @@ def test_separator_color_tints_drawn_separator_in_sheet():
         if not ed.closed:
             ed.win.done(0)
         window.close()
+
+
+def test_separator_subtitle_uses_svg_icon_in_contents_toc():
+    """Un separador con icono propio (o adorno SVG) marcado como «Sep. + Subtítulo» sin nombre manual usa el mismo
+    icono SVG en «Contenido» y el símbolo limpio en nav.xhtml / toc.ncx."""
+    B = convert.Block
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><path fill="currentColor" d="M0 0h20v10H0z"/></svg>'
+    sym = convert.separator_subtitle_label(B("break", 1, ""), "Novela ligera", "Icono propio")
+    assert sym == "❖", sym
+    book = convert.Book("Novela", "Autor", b"", [
+        B("heading", 1, "Capítulo 1"),
+        B("p", 1, "Antes."),
+        B("break", 1, "", title=sym),
+        B("p", 1, "Después."),
+    ], [0])
+    out = TMP / "sep_sub_svg.epub"
+    convert.write_epub(book, [(0, "Capítulo 1")], out, style="Novela ligera", separator="Icono propio",
+                       separator_icon=svg, contents=True, toc_subtitles=True)
+    contents_html = epub_file(out, "OEBPS/contents.xhtml")
+    nav_html = epub_file(out, "OEBPS/nav.xhtml")
+    ncx = epub_file(out, "OEBPS/toc.ncx")
+    assert '<svg class="brk-icono"' in contents_html and 'href="sec001.xhtml#t2"' in contents_html, contents_html
+    assert "❖" in nav_html and "<svg" not in nav_html, nav_html
+    assert "<text>❖</text>" in ncx and "<svg" not in ncx, ncx

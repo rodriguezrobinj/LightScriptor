@@ -305,7 +305,8 @@ def clean_table(inner):
     """HTML interior de una <table> preservada desde Chromium -> XHTML limpio en una sola línea."""
     inner = re.sub(r"\s*\r?\n\s*", " ", inner)
     inner = re.sub(r'\sxmlns(?::\w+)?="[^"]*"', "", inner)
-    inner = re.sub(r'\sstyle="([^"]*)"', lambda m: f' style="{style_attr(html.unescape(m[1]))}"', inner)
+    inner = re.sub(r'\sstyle="([^"]*)"',
+                   lambda m: f' style="{html.escape(style_attr(html.unescape(m[1])))}"', inner)
     inner = re.sub(r'\sstyle=""', "", inner)
     inner = re.sub(r"<(/?)strike\b", r"<\1s", inner, flags=re.I)
     inner = re.sub(r"<font\b[^>]*>|</font>", "", inner, flags=re.I)
@@ -320,7 +321,8 @@ def clean(inner):
     if "lnc-cell" in inner or "lnc-bar" in inner or "lnc-covered" in inner:
         inner = _CELL_OPEN.sub("<span>", _CELL_BAR.sub(r"\1", _CELL_COVERED.sub("", inner)))
     inner = re.sub(r"\s*\r?\n\s*", " ", inner)  # un salto literal dentro de un párrafo rompía editor.from_code
-    inner = re.sub(r'\sstyle="([^"]*)"', lambda m: f' style="{style_attr(html.unescape(m[1]))}"', inner)
+    inner = re.sub(r'\sstyle="([^"]*)"',
+                   lambda m: f' style="{html.escape(style_attr(html.unescape(m[1])))}"', inner)
     for pattern, new in INLINE_JUNK:
         inner = pattern.sub(new, inner)
     inner = _unwrap_plain_spans(_mono_spans(inner) if MONO_FONT in inner else inner)

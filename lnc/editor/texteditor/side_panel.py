@@ -330,7 +330,8 @@ class SidePanelMixin:
                 b, live[sec] = page["doc"].firstBlock(), []
                 while b.isValid():
                     if sub_title := b.blockFormat().property(editor.SCENE_TITLE):
-                        live[sec].append(sub_title)
+                        src = b.blockFormat().property(editor.SOURCE)
+                        live[sec].append((src if isinstance(src, int) else None, sub_title))
                     b = b.next()
         part, chapters, options, _ = self.app.contents_preview_data(titles=titles, live=live)
         try:
@@ -473,8 +474,11 @@ class SidePanelMixin:
                     or convert.is_raw_table(new[0]) or convert.is_raw_table((old or [""])[0])):
                 whole = False
                 continue
+            prev_line = (old or [""])[0]
             whole = (whole and "[Nota:" not in new[0]
-                     and convert.split_prefix(new[0])[0] == convert.split_prefix((old or [""])[0])[0])
+                     and convert.split_prefix(new[0])[0] == convert.split_prefix(prev_line)[0]
+                     and ("font-family:" not in new[0].lower() and "font-family:" not in prev_line.lower()
+                          or new[0] == prev_line))
             inline = convert._inline(convert.split_prefix(new[0])[1])
             inline = convert._replace(inline, rules) if rules else inline
             view.patch(k, convert._typography(inline) if typography else inline,

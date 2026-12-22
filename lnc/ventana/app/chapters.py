@@ -1,8 +1,10 @@
 """Mantiene la lista de capítulos y sus operaciones de edición."""
 
+import hashlib
+import pymupdf
 import shiboken6
 from PySide6.QtCore import QEvent, QRect, Qt
-from PySide6.QtGui import QCursor, QKeySequence, QShortcut
+from PySide6.QtGui import QCursor, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QApplication, QLineEdit, QListWidget, QListWidgetItem
 from lnc.motor import convert
 from lnc.qt import qtk, theme
@@ -26,18 +28,124 @@ class ChapterMixin:
     def _break_label(self, block):
         return break_label(block)
 
+    def _break_subtitle(self, block):
+        """Símbolo/icono del separador al marcarlo como «Sep. + Subtítulo» sin obligar a renombrarlo."""
+        return convert.separator_subtitle_label(block, self.style_var.get(), self.separator_var.get())
+
+    def _auto_break_labels(self, block):
+        """Textos que representan el separador automático (sin nombre manual) para este bloque."""
+        labels = {self._break_subtitle(block), "* * *", "— — —", *convert.SEPARATORS.values()}
+        labels.update(c for c in convert.SEPARATOR_CHOICES
+                      if c not in ("Según el estilo", "Icono del original", "Imagen del original",
+                                   "Icono propio", "Línea", "Espacio en blanco"))
+        if block is not None and not block.image:
+            plain = convert._plain(block).strip()
+            if plain:
+                labels.add(plain)
+        return {t.strip() for t in labels if t and t.strip()}
+
+    def _separator_icon_pixmap(self, block):
+        """QPixmap del icono separador real (adorno de la novela o icono propio) para mostrarlo en la columna Título,
+        o None si el separador actual es texto."""
+        choice = convert.separator_choice(self.separator_var.get())
+        sep_ink = (convert.separator_color_value(self.separator_color_var.get())
+                   or theme.kind_colors(self.dark)["subtitle"] or theme.colors(self.dark)["ink"])
+        ratio = max(1.0, self.tree.devicePixelRatioF() or 1.0)
+        target_h = round(18 * ratio)
+        svg, img_bytes, tint = "", b"", sep_ink
+        if choice == "Icono propio":
+            own_svg = str(self.separator_icon_var.get() or "")
+            if own_svg.startswith("<svg"):
+                svg = own_svg
+        elif choice == "Icono del original" and block is not None and block.image:
+            svg = convert.trace_svg(block.image)
+            if not svg:
+                img_bytes = block.image
+        elif choice == "Imagen del original" and block is not None and block.image:
+            img_bytes, tint = block.image, None
+        else:
+            return None
+        if not svg and not img_bytes:
+            return None
+        content_key = (hashlib.sha1(svg.encode("utf-8")).hexdigest()[:16] if svg
+                       else convert.image_key(img_bytes))
+        cache_key = (choice, content_key, tint, target_h)
+        cached = self.sep_icon_memo.get(cache_key)
+        if cached is not None:
+            return cached
+        qimg = None
+        if svg:
+            try:
+                colored = convert.icon_html(svg, color=tint or "")
+                doc = pymupdf.open(stream=colored.encode("utf-8"), filetype="svg")
+                try:
+                    page = doc[0]
+                    scale = target_h / max(page.rect.height, 1.0)
+                    pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=True)
+                finally:
+                    doc.close()
+                qimg = qtk.qimage(pix, tint)
+            except Exception:
+                qimg = None
+        if qimg is None and img_bytes:
+            try:
+                qimg = qtk.qimage(pymupdf.Pixmap(img_bytes), tint)
+            except Exception:
+                return None
+        if qimg is None or qimg.isNull():
+            return None
+        if qimg.height() > target_h * 2:
+            qimg = qimg.scaledToHeight(target_h, Qt.TransformationMode.SmoothTransformation)
+        pixmap = QPixmap.fromImage(qimg)
+        pixmap.setDevicePixelRatio(ratio)
+        if len(self.sep_icon_memo) > 128:
+            self.sep_icon_memo.clear()
+        self.sep_icon_memo[cache_key] = pixmap
+        return pixmap
+
+    def _update_break_row_visual(self, item, sync_label=False):
+        """Muestra el icono separador real en Título si la fila es «Sep. + Subtítulo» sin nombre personalizado."""
+        if not (self.book and self.tree.exists(item) and self.is_break(item)):
+            return
+        block = self.book.blocks[int(item)]
+        kind = self.tree.set(item, "inc")
+        if kind not in (SEP_SUB, OFF):
+            self.tree.set_pixmap(item, "title", None)
+            return
+        title = self.tree.set(item, "title").strip()
+        auto = not title or title == self._break_subtitle(block) or (
+            sync_label and title in self._auto_break_labels(block))
+        if auto:
+            wanted = self._break_subtitle(block)
+            if sync_label and title != wanted:
+                self.tree.set(item, "title", wanted)
+            self.tree.set_pixmap(item, "title", self._separator_icon_pixmap(block))
+        else:
+            self.tree.set_pixmap(item, "title", None)
+
+    def refresh_break_icons(self, sync_labels=False):
+        """Actualiza los iconos (y el símbolo automático si sync_labels) de los «Sep. + Subtítulo» de la lista."""
+        if not self.book:
+            return
+        total = len(self.book.blocks)
+        for item in self.tree.get_children():
+            if item.isdigit() and int(item) < total and self.is_break(item):
+                self._update_break_row_visual(item, sync_label=sync_labels)
+
     def set_kind(self, item, kind, ask=True):
-        """ask: pedir el nombre de un «Sep. + Subtítulo» nuevo; al restaurar la revisión el nombre ya viene."""
+        """Cambia el tipo de una fila. Al pasar un separador a «Sep. + Subtítulo», usa automáticamente el símbolo
+        del separador como subtítulo sin forzar un nombre (se puede renombrar luego con doble clic)."""
         self.remember([self.row_state(item)])
         self.tree.set(item, "inc", kind)
         self.tree.item(item, tags=(KIND_TAG[kind],))
         if self.is_break(item):
-            label = self._break_label(self.book.blocks[int(item)])
+            block = self.book.blocks[int(item)]
+            label = self._break_label(block)
             if kind == SEP:
                 self.tree.set(item, "title", label)
-            elif ask and self.tree.set(item, "title") == label:  # «❖ · página 12» no es un nombre de índice: se pide uno
-                qtk.after(0, lambda: self.tree.exists(item) and self.tree.set(item, "inc") == kind
-                          and self.edit_title(item, naming=True))
+            elif kind == SEP_SUB and (not self.tree.set(item, "title").strip() or self.tree.set(item, "title") == label):
+                self.tree.set(item, "title", self._break_subtitle(block))
+            self._update_break_row_visual(item)
 
     def link_rows(self):
         """Columna Tipo: una flecha baja de cada capítulo a las filas que van dentro de él en el EPUB
@@ -71,6 +179,7 @@ class ChapterMixin:
                              values=(row["kind"], row["title"], row["reading"], row["page"], row["done"]))
             if row["tip"]:
                 self.tree.tip(row["item"], "title", row["tip"])
+        self.refresh_break_icons()
         self.update_reviewed()
         self.update_quality()
 
@@ -201,11 +310,13 @@ class ChapterMixin:
             return
         self.tree.see(item)
         x, y, w, h = self.tree.bbox(item, "title")
-        entry = QLineEdit("" if naming else self.tree.set(item, "title"), self.tree.viewport())
-        if naming:
+        auto_icon = self.is_break(item) and self.tree.pixmap(item, "title") is not None
+        entry = QLineEdit("" if (naming or auto_icon) else self.tree.set(item, "title"), self.tree.viewport())
+        entry.setObjectName("inlineEdit")
+        if naming or auto_icon:
             entry.setPlaceholderText("Nombre del subtítulo en el índice")
         undo_mark = len(self.history)  # el paso de set_kind, si naming
-        entry.setGeometry(x, y, w, max(h, entry.sizeHint().height()))
+        entry.setGeometry(x, y, w, h)
         entry.selectAll()
         entry.show()
         entry.setFocus()
@@ -239,6 +350,7 @@ class ChapterMixin:
             self.tree.set(item, "inc", SEP)
             self.tree.item(item, tags=(KIND_TAG[SEP],))
             self.tree.set(item, "title", self._break_label(book.blocks[int(item)]))
+            self._update_break_row_visual(item)
             self.update_reviewed()
             return True
 
@@ -259,9 +371,17 @@ class ChapterMixin:
                 if not naming:  # al nombrarlo, el paso de set_kind ya vuelve a «Separador» con Ctrl+Z
                     self.remember([self.row_state(item)])
                 self.tree.set(item, "title", text)
+                self._update_break_row_visual(item)
                 self.update_reviewed()
             elif not text:
-                unnamed()
+                if not unnamed() and self.is_break(item) and not auto_icon:
+                    # Borrar un nombre manual devuelve el separador automático (y su icono, si lo tiene)
+                    default_sub = self._break_subtitle(book.blocks[int(item)])
+                    if default_sub != self.tree.set(item, "title"):
+                        self.remember([self.row_state(item)])
+                        self.tree.set(item, "title", default_sub)
+                    self._update_break_row_visual(item)
+                    self.update_reviewed()
             close(focus_tree=focus_tree)
             self.update_preview()
 

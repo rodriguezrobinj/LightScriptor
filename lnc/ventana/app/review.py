@@ -105,6 +105,7 @@ class ReviewMixin:
             self.tree.set(item, "inc", kind)
             self.tree.item(item, tags=(KIND_TAG[kind],))
             self.tree.set(item, "title", title)
+        self.refresh_break_icons()
         self.update_reviewed()
         self.tree.selection_set(change[-1][0])
         self.tree.see(change[-1][0])
@@ -211,6 +212,7 @@ class ReviewMixin:
                 self.tree.set(item, "ok", done)
         self.update_reviewed()
         self.apply_state(state)
+        self.refresh_break_icons()
         if "profile" in state:  # el aparato va en los ajustes de la app, no en la revisión: sin esto quedaba el de antes
             self.sync_device()
         data = _review_book_data(state)

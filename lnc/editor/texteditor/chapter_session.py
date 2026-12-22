@@ -125,7 +125,8 @@ class ChapterSessionMixin:
         self.sheet.quiet = quiet
         if page is None:
             lines, levels = self.section_lines(start, end)
-            doc, look = self.sheet.set_content(lines, self.pictures(start, end), self.colors["muted"], levels)
+            doc, look = self.sheet.set_content(lines, self.pictures(start, end), self.colors["muted"], levels,
+                                               toc_sheet=(start < 0))
             page = self.pages[(start, end)] = {"doc": doc, "look": look, "lines": lines, "levels": levels}
             if start >= 0:
                 self.replay_history(doc, lines, look, levels)

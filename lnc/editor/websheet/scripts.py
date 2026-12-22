@@ -359,6 +359,40 @@ SHEET_JS = DIFF_JS + r"""
       var b = here(), align = b ? (b.classList.contains('img-justify') ? 'justify' : getComputedStyle(b).textAlign) : '', s = getSelection();
       var at = s.rangeCount ? s.getRangeAt(0).startContainer : null;
       at = at && at.nodeType === 3 ? at.parentElement : at;
+      function hex(c) {
+        var m = c && c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+        if (!m || (m[4] !== undefined && parseFloat(m[4]) === 0)) return '';
+        return '#' + [m[1], m[2], m[3]].map(function (v) { return ('0' + (+v).toString(16)).slice(-2); }).join('');
+      }
+      var fam = '', fg = '', bg = '';
+      for (var el = at; el && el !== sheet; el = el.parentElement) {
+        if (!fam) {
+          var rawFam = (el.style && el.style.fontFamily) || (el.tagName === 'FONT' && el.getAttribute('face')) || '';
+          if (rawFam) {
+            var firstFam = rawFam.split(',')[0].replace(/['"]/g, '').trim();
+            if (firstFam === 'lnc-mono') fam = 'Consolas';
+            else if (!/^(inherit|initial|unset)$/i.test(firstFam) && !/^lnc-size-/i.test(firstFam)) fam = firstFam;
+          }
+        }
+        if (!fg && ((el.style && el.style.color && !/^(inherit|initial|unset)$/i.test(el.style.color))
+                    || (el.tagName === 'FONT' && el.getAttribute('color')))) fg = hex(getComputedStyle(el).color);
+        if (!bg && ((el.style && el.style.backgroundColor && !/^(inherit|initial|unset|transparent)$/i.test(el.style.backgroundColor))
+                    || el.tagName === 'MARK')) bg = hex(getComputedStyle(el).backgroundColor);
+        if (el === b) break;
+      }
+      var isMono = !!(at && at.closest('code, tt, kbd, samp, [style*="lnc-mono"]'));
+      if (!fam && isMono) fam = 'Consolas';
+      var computedFam = '';
+      var refEl = at || b;
+      if (refEl) {
+        var parts = (getComputedStyle(refEl).fontFamily || '').split(',');
+        for (var fi = 0; fi < parts.length; fi++) {
+          var cand = parts[fi].replace(/['"]/g, '').trim();
+          if (cand && !/^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-\w+|inherit|initial|unset|lnc-.*)$/i.test(cand)) {
+            computedFam = cand; break;
+          }
+        }
+      }
       return JSON.stringify({bold: document.queryCommandState('bold'), italic: document.queryCommandState('italic'),
               underline: document.queryCommandState('underline'), strike: document.queryCommandState('strikeThrough'),
               sup: document.queryCommandState('superscript'), sub: document.queryCommandState('subscript'),
@@ -366,7 +400,7 @@ SHEET_JS = DIFF_JS + r"""
               namedStyles: b ? Array.from(b.classList).filter(c => /^est-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(c)) : [],
               indent: b ? getComputedStyle(b).textIndent : '', i: b ? index(b) : -1, home: b ? lnc.homeOf(b) : -1,
               sc: !!(at && at.closest('small.sc')), frame: !!(b && b.closest('.marco')), table: !!(b && b.classList.contains('tabla')),
-              mono: !!(at && at.closest('code, tt, kbd, samp, [style*="lnc-mono"]')),
+              mono: isMono, family: fam, computedFamily: computedFam, color: fg, bg: bg,
               // el párrafo del cursor, para la barra de «Mostrar cambios»: su texto, si cambió y si es nuevo
               text: b ? b.textContent : '', edited: !!(b && lnc.orig && lnc.edited(b)),
               fresh: !!(b && lnc.orig && !lnc.orig.has(b)), obj: !!(b && b.classList.contains('lnc-obj')),

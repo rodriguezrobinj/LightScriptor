@@ -2366,15 +2366,19 @@ def test_editor_heading_looks_like_title_not_link():
                 block = ed.sheet.document().firstBlock()
                 before_dump = editor.dump(ed.sheet.document())
                 ranges = block.layout().formats()
-                # Primer tramo («Parte Uno: »): sin subrayado, peso >= 600, color ink (no acento)
-                title_fmt = next(r.format for r in ranges if r.start == 0)
+                # Prefijo («Parte Uno») y nombre («Shadow»): sin subrayado, tinta del tema (no acento), nombre en negrita
+                num_fmt = next(r.format for r in ranges if r.start == 0)
+                shadow_pos = block.text().index("Shadow")
+                title_fmt = next(r.format for r in ranges if r.start <= shadow_pos < r.start + r.length)
                 spell_fmt = next(r.format for r in ranges
                                  if r.start <= block.text().index("Stifled") < r.start + r.length)
                 colors = theme.colors(dark)
                 fg = title_fmt.foreground().color().name()
-                assert not title_fmt.fontUnderline(), (choice, title_fmt.underlineStyle())
+                num_fg = num_fmt.foreground().color().name()
+                assert not num_fmt.fontUnderline() and not title_fmt.fontUnderline(), (choice, title_fmt.underlineStyle())
                 assert title_fmt.fontWeight() >= 600, (choice, title_fmt.fontWeight())
                 assert fg == colors["ink"] and fg != colors["acc"], (choice, fg, colors["ink"], colors["acc"])
+                assert num_fg == colors["ink"] and num_fg != colors["acc"], (choice, num_fg, colors["ink"], colors["acc"])
                 assert spell_fmt.underlineStyle() == QTextCharFormat.UnderlineStyle.SpellCheckUnderline, choice
                 assert before_dump == "# Parte Uno: Stifled Shadow\n\nTexto del capítulo.", before_dump
             finally:
@@ -2890,6 +2894,42 @@ def test_editor_keyboard_deletes_a_whole_table():
     assert sheet.content() == "Uno.\n\n<tabla cabecera> | \n\n<tabla>C | D\n\nDos.", sheet.content()
 
 
+def test_editor_empty_line_next_to_an_object_keeps_it():
+    """Retroceso en una línea vacía tras una ilustración (o Supr en una antes de ella) quita solo la línea vacía:
+    antes se iba también la ilustración."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtTest import QTest
+
+    from lnc.editor.editor.document import objects_of
+
+    def run(key, at):
+        sheet = visual_sheet([(0, "Uno."), (1, "[Ilustración 1]"), (2, "Dos.")])
+        doc = sheet.document()
+        cursor = QTextCursor(doc.findBlockByNumber(at))
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+        cursor.insertBlock()  # la línea vacía, justo tras el bloque at
+        empty = doc.findBlockByNumber(at + 1)
+        assert not empty.text() and doc.blockCount() == 4, [b.text() for b in _blocks(doc)]
+        sheet.setTextCursor(QTextCursor(empty))
+        QTest.keyClick(sheet, key)
+        return sheet, doc
+
+    sheet, doc = run(Qt.Key.Key_Backspace, 1)
+    texts = [b.text() for b in _blocks(doc)]
+    assert len(texts) == 3 and objects_of(doc.findBlockByNumber(1)) and texts[2] == "Dos.", texts
+    sheet, doc = run(Qt.Key.Key_Delete, 0)
+    texts = [b.text() for b in _blocks(doc)]
+    assert len(texts) == 3 and objects_of(doc.findBlockByNumber(1)) and texts[2] == "Dos.", texts
+
+
+def _blocks(doc):
+    block = doc.firstBlock()
+    while block.isValid():
+        yield block
+        block = block.next()
+
+
 def test_editor_row_below_a_tall_cell_goes_under_it():
     """«Fila abajo» e Intro en una celda unida a lo alto (2 filas): la fila nueva va debajo de la celda, no dentro
     de ella (la alargaba a 3 filas)."""
@@ -3143,6 +3183,80 @@ def test_ribbon_color_palettes_and_system_fonts_preview():
         assert listed == editor.system_families(), (len(listed), len(editor.system_families()))
         assert all(not f.startswith("@") for f in listed)
         assert len(listed) >= min(5, len(sys_fonts)), len(listed)
+    finally:
+        ed.win.done(0)
+        window.close()
+
+
+def test_hoja_titles_match_epub_style_font_color_alignment_and_decorations():
+    """Los títulos en «Hoja» siguen fielmente el estilo del EPUB (alineación, letra, tamaño, versalitas, negrita,
+    colores, bordes/adornos de plantilla y CSS propio) sin alterar dump() ni marcar el título como editado."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QFont, QTextCursor
+
+    B = convert.Block
+    blocks = [
+        B("heading", 1, "Prólogo: Un Sueño Efímero"),
+        B("p", 1, "Primer párrafo del capítulo."),
+        B("heading", 1, "Subtítulo"),
+        B("p", 1, "Segundo párrafo."),
+    ]
+    root, window, ed = editor_on(blocks, [0])
+    try:
+        window.tree.set("2", "inc", "Subtítulo")
+        window.style_var.set("Novela ligera")
+        window.title_style_var.set("Según el estilo")
+        ed.apply_heading_style(force=True)
+        root.update()
+
+        h1_blk = ed.sheet.document().firstBlock()
+        assert h1_blk.blockFormat().alignment() == Qt.AlignmentFlag.AlignHCenter
+        ranges = h1_blk.layout().formats()
+        num_fmt = next(r.format for r in ranges if r.start == 0)
+        name_pos = h1_blk.text().index("Sueño")
+        name_fmt = next(r.format for r in ranges if r.start <= name_pos < r.start + r.length)
+        assert num_fmt.fontCapitalization() == QFont.Capitalization.SmallCaps
+        assert num_fmt.fontWeight() < QFont.Weight.DemiBold
+        assert name_fmt.fontWeight() >= QFont.Weight.Bold
+        assert name_fmt.fontPointSize() > num_fmt.fontPointSize()
+        assert ed.sheet.heading_style["h1"]["borders"]["bottom"] is not None
+        assert ed.sheet.content().startswith("# Prólogo: Un Sueño Efímero\n\n")
+        assert not ed.sheet.changed_blocks()
+
+        # Cambiar a Novela web: alineado a la izquierda con barra lateral y prefijo en mayúsculas
+        ed.set_design_style("Novela web")
+        root.update()
+        assert h1_blk.blockFormat().alignment() == Qt.AlignmentFlag.AlignLeft
+        assert h1_blk.blockFormat().leftMargin() > 0
+        assert ed.sheet.heading_style["h1"]["borders"]["left"] is not None
+        r_web = h1_blk.layout().formats()
+        num_web = next(r.format for r in r_web if r.start == 0)
+        assert num_web.fontCapitalization() == QFont.Capitalization.AllUppercase
+
+        # Cambiar a Derecha + Eagle Lake + plantilla con color y adorno
+        ed.set_design_title_style("Derecha")
+        ed.set_design_heading_font("Eagle Lake")
+        window.template = {"color": "#c55a11", "ornament": "✦"}
+        ed.apply_heading_style(force=True)
+        root.update()
+        assert h1_blk.blockFormat().alignment() == Qt.AlignmentFlag.AlignRight
+        r_after = h1_blk.layout().formats()
+        name_after = next(r.format for r in r_after if r.start <= name_pos < r.start + r.length)
+        assert name_after.foreground().color().name() == "#c55a11"
+        assert any("eagle lake" in fam.lower() for fam in name_after.fontFamilies()), name_after.fontFamilies()
+        assert ed.sheet.heading_style["after"]["kind"] == "text" and ed.sheet.heading_style["after"]["text"] == "✦"
+        # Subtítulo también hereda la letra de títulos (h1, h1 span, h2)
+        sub_blk = ed.sheet.document().findBlockByNumber(2)
+        sub_ranges = sub_blk.layout().formats()
+        sub_fmt = sub_ranges[0].format
+        assert any("eagle lake" in fam.lower() for fam in sub_fmt.fontFamilies()), sub_fmt.fontFamilies()
+
+        # Quitar estilo de título devuelve alineación y márgenes de párrafo normal
+        ed.sheet.setTextCursor(QTextCursor(h1_blk))
+        ed.sheet.set_heading(None)
+        root.update()
+        assert h1_blk.blockFormat().alignment() == Qt.AlignmentFlag.AlignLeft
+        assert h1_blk.blockFormat().leftMargin() == 0
     finally:
         ed.win.done(0)
         window.close()

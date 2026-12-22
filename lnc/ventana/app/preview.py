@@ -186,7 +186,10 @@ class PreviewMixin:
                 rows.append((k, OFF, self.tree.set(i, "title"), self.book.blocks[k].page, True))
         for (start, _end), subs in live.items():  # tras el título que abre la sección (sort estable)
             if 0 <= start < len(self.book.blocks):
-                rows += [(start, OFF, sub, self.book.blocks[start].page, True) for sub in subs]
+                for entry in subs:
+                    src_k, sub = entry if isinstance(entry, tuple) else (None, entry)
+                    at = src_k if isinstance(src_k, int) and 0 <= src_k < len(self.book.blocks) else start
+                    rows.append((at, OFF, sub, self.book.blocks[at].page, True))
         rows.sort(key=lambda row: row[0])
         options = self.write_options([])
         if overrides:
@@ -201,7 +204,10 @@ class PreviewMixin:
         note_added = False
         for k, kind, title, page, is_brk in rows:
             if is_brk:
-                blocks.append(convert.Block("break", page, "* * *", title=title))
+                orig = (self.book.blocks[k] if 0 <= k < len(self.book.blocks)
+                        and self.book.blocks[k].kind == "break" else None)
+                blocks.append(replace(orig, title=title) if orig is not None
+                              else convert.Block("break", page, "* * *", title=title))
                 continue
             if kind == ON:
                 chapters.append((len(blocks), title))

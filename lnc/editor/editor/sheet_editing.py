@@ -842,6 +842,13 @@ class EditingMixin:
 
         def lone(b):  # solo el objeto, sin texto
             return bool(objects_of(b)) and not b.text().replace("\ufffc", "").strip()
+        if not block.text() and lone(other):  # l\u00ednea vac\u00eda junto al objeto: se quita ella, no la ilustraci\u00f3n
+            if back:
+                return False  # Retroceso normal: la l\u00ednea vac\u00eda se une al objeto de antes y desaparece
+            gone = QTextCursor(block)  # Supr: solo la l\u00ednea vac\u00eda, el objeto conserva su p\u00e1rrafo
+            gone.movePosition(QTextCursor.MoveOperation.NextBlock, QTextCursor.MoveMode.KeepAnchor)
+            gone.removeSelectedText()
+            return True
         if lone(other) and not objects_of(block):
             self.drop_object(other, back)
             return True

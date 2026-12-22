@@ -578,8 +578,21 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                         new = sep.sub(as_sep, text)
                         if new != text:
                             texts[name] = new
-        for src, path in fonts.items():
-            add(f"{lnc}/{src}", convert.Path(path).read_bytes(), "font/ttf" if src.endswith(".ttf") else "font/otf")
+        # Fuentes seleccionadas en el texto editado (<span style="font-family: …">): incrustarlas si el EPUB no las trae
+        orig_css = "\n".join(z.read(n).decode("utf-8", "ignore") for n in names if n.lower().endswith(".css"))
+        inline_css, inline_fonts = convert.inline_font_faces(texts.values(), orig_css + "\n" + css)
+        if inline_css:
+            css = inline_css + css
+            fonts.update(inline_fonts)
+        inline_chars = convert._needed_chars(texts.values()) if (inline_fonts and not preview) else None
+        reduced = {}
+        for src, target in fonts.items():
+            path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
+            subset_chars = inline_chars if src in inline_fonts else None
+            key = (path, ttc_idx, subset_chars is not None)
+            if key not in reduced:
+                reduced[key] = convert.font_data(path, ttc_idx, subset_chars)
+            add(f"{lnc}/{src}", reduced[key], "font/ttf" if src.endswith(".ttf") else "font/otf")
         if css:
             sheet = add(f"{lnc}/estilo.css", css.encode(), "text/css")
             for name in spine:

@@ -1129,24 +1129,14 @@ def test_window_separator_subtitle_naming_and_contents_preview():
         label = window.tree.set("3", "title")
         steps = len(window.history)
 
-        # Esc sin nombre: vuelve a «Separador» con su etiqueta y sin paso de Ctrl+Z
+        # Pasar a «Sep. + Subtítulo» usa automáticamente el símbolo del separador sin obligar a renombrar
         window.set_kind("3", SEP_SUB)
         root.update()
-        assert window.title_entry is not None and window.title_entry.text() == ""
-        qtk_key(window.title_entry, "Escape")
-        root.update()
-        assert window.tree.set("3", "inc") == SEP and window.tree.set("3", "title") == label
-        assert len(window.history) == steps
-
-        # Con nombre: un solo paso de deshacer, que vuelve a «Separador»
-        window.set_kind("3", SEP_SUB)
-        root.update()
-        window.title_entry.setText("Segunda escena")
-        qtk_key(window.title_entry, "Return")
-        root.update()
-        assert window.tree.set("3", "inc") == SEP_SUB and window.tree.set("3", "title") == "Segunda escena"
+        assert getattr(window, "title_entry", None) is None
+        assert window.tree.set("3", "inc") == SEP_SUB and window.tree.set("3", "title") == "* * *"
         assert len(window.history) == steps + 1
 
+        # En «Contenido» entra ya el propio separador como subtítulo sin haber escrito nombre
         window.gray_var.set(True)
         window.reading_var.set(True)
         window.tree.selection_set(app.CONTENTS)
@@ -1155,18 +1145,38 @@ def test_window_separator_subtitle_naming_and_contents_preview():
         assert window.epub_pages != -1
         with zipfile.ZipFile(window.preview_path) as z:
             toc_html = z.read("OEBPS/contents.xhtml").decode("utf-8")
-        assert "Segunda escena" in toc_html and "Ilustraciones" in toc_html, toc_html
+        assert "* * *" in toc_html and "Ilustraciones" in toc_html, toc_html
         assert "4 min" in toc_html, toc_html  # 920 palabras del capítulo 1, no solo las de antes del separador
 
+        # Renombrar manualmente sigue disponible y la caja ocupa exactamente el alto de su fila
+        window.edit_title("3")
+        root.update()
+        _, _, _, row_h = window.tree.bbox("3", "title")
+        assert window.title_entry is not None and window.title_entry.height() == row_h, (
+            window.title_entry.height(), row_h)
+        window.title_entry.setText("Segunda escena")
+        qtk_key(window.title_entry, "Return")
+        root.update()
+        assert window.tree.set("3", "inc") == SEP_SUB and window.tree.set("3", "title") == "Segunda escena"
+
+        window.show_contents()
+        root.update()
+        with zipfile.ZipFile(window.preview_path) as z:
+            toc_html = z.read("OEBPS/contents.xhtml").decode("utf-8")
+        assert "Segunda escena" in toc_html and "Ilustraciones" in toc_html, toc_html
+
+        # Dos pasos de deshacer: volver al símbolo automático y luego a «Separador»
+        window.undo()
+        assert window.tree.set("3", "inc") == SEP_SUB and window.tree.set("3", "title") == "* * *"
         window.undo()
         assert window.tree.set("3", "inc") == SEP and window.tree.set("3", "title") == label
 
-        # Reabrir la revisión no vuelve a pedir el nombre (antes: cuadro vacío e IndexError en bucle)
+        # Reabrir la revisión conserva el subtítulo sin abrir cuadro alguno
         state = window.review_state()
         state["rows"]["3"][:2] = [SEP_SUB, "Segunda escena"]
         window.load_review(state)
         root.update()
-        assert window.title_entry is None
+        assert getattr(window, "title_entry", None) is None
         assert window.tree.set("3", "inc") == SEP_SUB and window.tree.set("3", "title") == "Segunda escena"
     finally:
         window.close()
@@ -1292,6 +1302,91 @@ def test_window_design_template_dialog_saves_applies_and_cancels():
         dlg.load_saved("Mi serie")
         assert dlg.template() == saved["template"] and dlg.state["font"] == "Bitter"
         dlg.cancel()
+    finally:
+        window.close()
+
+
+def test_separator_subtitle_shows_novel_separator_icon_in_tree():
+    """Al marcar un separador dibujado de la novela como «Sep. + Subtítulo» con «Icono del original» o «Imagen del
+    original», la columna Título muestra el icono separador real (pixmap) en vez del glifo genérico, lo limpia al
+    renombrar a mano o volver a Separador, lo restaura con Ctrl+Z y escribe el icono SVG en Contenido."""
+    import zipfile
+    from lnc.ventana import app
+    from lnc.ventana.rows import SEP, SEP_SUB
+
+    # Adorno dibujado sintético (rombo negro sobre fondo blanco) para que trace_svg genere un icono SVG real
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 48, 24), False)
+    pix.clear_with(255)
+    for y in range(4, 20):
+        half = 12 - abs(y - 12)
+        for x in range(24 - half, 24 + half):
+            pix.set_pixel(x, y, (20, 20, 20))
+    ornament = pix.tobytes("png")
+    assert convert.trace_svg(ornament).startswith("<svg")
+
+    root, window = visible_window()
+    try:
+        window.pdf = TMP / f"sep-icono-{time_ns()}.pdf"
+        doc = pymupdf.open()
+        add_page(doc, 1, [(72, 100, "Capitulo 1", 20, "helv")])
+        doc.save(window.pdf)
+        window.show_book(convert.Book("Novela", "Autor", JPEG, [
+            convert.Block("heading", 1, "Capítulo 1"),
+            convert.Block("p", 1, "Antes del adorno."),
+            convert.Block("break", 1, "", image=ornament),
+            convert.Block("p", 1, "Después del adorno."),
+        ], [0]))
+        window.style_var.set("Novela ligera")
+        window.separator_var.set("Icono del original")
+        root.update()
+
+        # En Separador normal no lleva pixmap en Título
+        assert window.tree.pixmap("2", "title") is None
+
+        # Al pasar a «Sep. + Subtítulo», Título muestra el icono separador real de la novela
+        window.set_kind("2", SEP_SUB)
+        root.update()
+        icon_pix = window.tree.pixmap("2", "title")
+        assert icon_pix is not None and not icon_pix.isNull()
+
+        # En «Contenido» del EPUB va el icono SVG de la novela y el manifiesto declara properties="svg"
+        window.tree.selection_set(app.CONTENTS)
+        window.show_contents()
+        root.update()
+        with zipfile.ZipFile(window.preview_path) as z:
+            toc_html = z.read("OEBPS/contents.xhtml").decode("utf-8")
+            opf = z.read("OEBPS/content.opf").decode("utf-8")
+        assert '<svg class="brk-icono"' in toc_html, toc_html
+        assert 'href="contents.xhtml" media-type="application/xhtml+xml" properties="svg"' in opf, opf
+
+        # Cambiar a separador de texto quita el pixmap y actualiza el símbolo
+        window.separator_var.set("* * *")
+        root.update()
+        assert window.tree.pixmap("2", "title") is None and window.tree.set("2", "title") == "* * *"
+
+        # Volver a «Icono del original» recupera el icono separador de la novela
+        window.separator_var.set("Icono del original")
+        root.update()
+        assert window.tree.pixmap("2", "title") is not None
+
+        # Renombrar a mano quita el icono y muestra el texto personalizado; vaciarlo devuelve el icono
+        window.edit_title("2")
+        root.update()
+        assert window.title_entry.text() == ""
+        window.title_entry.setText("Escena del gremio")
+        qtk_key(window.title_entry, "Return")
+        root.update()
+        assert window.tree.set("2", "title") == "Escena del gremio" and window.tree.pixmap("2", "title") is None
+
+        # Deshacer devuelve el icono separador
+        window.undo()
+        root.update()
+        assert window.tree.pixmap("2", "title") is not None
+
+        # Volver a Separador quita el icono
+        window.set_kind("2", SEP)
+        root.update()
+        assert window.tree.pixmap("2", "title") is None
     finally:
         window.close()
 
