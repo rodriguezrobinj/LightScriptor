@@ -61,6 +61,7 @@ from .epubcheck import EpubCheckMixin
 from .files import FilesMixin
 from .grammar_tools import GrammarMixin
 from .help import DONATE, HelpMixin, SHORTCUTS
+from .home import HomeMixin, OPEN_TIP
 from .images import ImageMixin
 from .metadata import MetadataMixin, _combo, _fold_icon
 from .paths import _sweep_temp
@@ -155,7 +156,7 @@ def _skeleton_strip(width, height):
 class App(
     ReviewMixin, PreviewMixin, ChapterMixin, FilesMixin, WorkerMixin, QualityMixin,
     GrammarMixin, ImageMixin, MetadataMixin, EditingMixin, SearchMixin, DeliveryMixin,
-    EpubCheckMixin, SettingsMixin, HelpMixin,
+    EpubCheckMixin, SettingsMixin, HelpMixin, HomeMixin,
 ):
     def __init__(self, root):
         self.root, self.book, self.pdf = root, None, None
@@ -272,7 +273,7 @@ class App(
         # Barra superior
         top = QFrame(objectName="topBar")
         self.open_btn = _button("Abrir libro…", self.open_pdf)
-        self.open_btn.setToolTip("Abrir un PDF, EPUB, Word (.docx), Kindle (.mobi, .azw3), FB2, TXT, Markdown o HTML (Ctrl+O)")
+        self.open_btn.setToolTip(OPEN_TIP)
         self.batch_btn = _button("Convertir carpeta…", self.convert_folder)
         self.recent_menu = QMenu(root)
         tools = QMenu(root)
@@ -314,7 +315,9 @@ class App(
         self.tools_btn = _menu_button("Herramientas", tools)
         self.find_btn = _button("Buscar", self.find)
         self.find_btn.setToolTip("Buscar y reemplazar en el libro (Ctrl+F)")
-        top.setLayout(_row(self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn,
+        self.home_btn = _button("Inicio", lambda: self.show_library(False))  # solo en la biblioteca (show_home_btn)
+        self.home_btn.setToolTip("Volver al inicio (Esc)")
+        top.setLayout(_row(self.home_btn, self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn,
                            1, self.find_btn, margins=(10, 8, 10, 8)))  # «Opciones…», solo en Herramientas
         outer.addWidget(top)
         QShortcut(QKeySequence("Ctrl+O"), root, self.open_pdf)
@@ -570,71 +573,6 @@ class App(
         self.watcher.timeout.connect(self.poll_watch)
         self.watcher.start(WATCH_MS)
 
-    def empty_page(self):
-        """Sin PDF abierto: dónde soltarlo, el botón para abrirlo y los recientes con su estado."""
-        page = QWidget()
-        drop = QFrame(objectName="drop")
-        inner = QVBoxLayout(drop)
-        inner.setSpacing(theme.SPACE["pad"])
-        inner.addStretch(1)
-        icon = _label(theme.ICONS["doc"])
-        icon.setStyleSheet("font-size: 40pt;")
-        link_btn = _button("¿Muchos tomos? Convertir una carpeta entera", self.convert_folder, "link")
-        link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        open_btn = _button("Abrir libro…", self.open_pdf, "primary")
-        open_btn.setToolTip("Abrir un PDF, EPUB, Word (.docx), Kindle (.mobi, .azw3), FB2, TXT, Markdown o HTML (Ctrl+O)")
-        # Separador con líneas finas a ambos lados de «o» para que no parezca una letra suelta
-        or_row = QWidget()
-        or_row.setFixedWidth(max(open_btn.sizeHint().width() * 2, 240))
-        or_lines = []
-        for _ in range(2):
-            line = QFrame(objectName="sep")
-            line.setFrameShape(QFrame.Shape.HLine)
-            line.setFrameShadow(QFrame.Shadow.Plain)
-            line.setFixedHeight(1)
-            or_lines.append(line)
-        or_layout = _row(or_lines[0], _label("o", "muted"), or_lines[1], spacing=theme.SPACE["pad"])
-        or_layout.setStretch(0, 1)
-        or_layout.setStretch(2, 1)
-        or_row.setLayout(or_layout)
-        inner.addWidget(icon, 0, Qt.AlignmentFlag.AlignHCenter)
-        inner.addSpacing(theme.SPACE["tight"])
-        inner.addWidget(_label("Suelta aquí un PDF, EPUB o Word de novela ligera", "big"), 0, Qt.AlignmentFlag.AlignHCenter)
-        inner.addWidget(or_row, 0, Qt.AlignmentFlag.AlignHCenter)
-        inner.addWidget(open_btn, 0, Qt.AlignmentFlag.AlignHCenter)
-        inner.addSpacing(theme.SPACE["pad"])
-        inner.addWidget(link_btn, 0, Qt.AlignmentFlag.AlignHCenter)
-        inner.addStretch(1)
-        recent = QFrame(objectName="card")
-        column = QVBoxLayout(recent)
-        column.setContentsMargins(theme.SPACE["section"], theme.SPACE["section"],
-                                  theme.SPACE["section"], theme.SPACE["section"])
-        column.setSpacing(theme.SPACE["pad"])
-        column.addWidget(_label("Recientes", "title"))
-        self.recent_list = QListWidget()
-        self.recent_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)  # tarjetas altas
-        self.recent_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.recent_list.itemClicked.connect(lambda item: item.data(Qt.ItemDataRole.UserRole)
-                                             and self.open_path(item.data(Qt.ItemDataRole.UserRole)))
-        self.recent_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.recent_list.customContextMenuRequested.connect(self.recent_context)
-        column.addWidget(self.recent_list, 1)
-        # Sin recientes, un aviso en el medio del panel: una línea gris arriba de la lista vacía apenas se veía
-        self.recent_empty = QWidget()
-        hint = _label("Los PDF y EPUB que abras saldrán aquí con su portada, para volver a ellos con un clic.", "muted")
-        hint.setWordWrap(True)
-        hint.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        empty_column = QVBoxLayout(self.recent_empty)
-        empty_column.addStretch(1)
-        empty_column.addWidget(_label("Aún no hay libros recientes", "title"), 0, Qt.AlignmentFlag.AlignHCenter)
-        empty_column.addWidget(hint)
-        empty_column.addStretch(1)
-        column.addWidget(self.recent_empty, 1)
-        page.setLayout(_row(drop, recent, margins=(16, 16, 16, 16), spacing=16))
-        page.layout().setStretch(0, 3)
-        page.layout().setStretch(1, 2)
-        return page
-
     def apply_theme(self):
         """Pone el tema elegido y vuelve a pintar lo que tiene colores propios (lista, vistas previas y diálogos)."""
         self.dark = theme.apply(qtk.app(), self.theme_var.get(), self.settings.get("accent", "Azul"),
@@ -663,7 +601,7 @@ class App(
         # Igualar el alto de los botones vecinos usando el mayor (nunca encoger un QToolButton#menu bajo su texto)
         bar_h = max(btn.sizeHint().height() for btn in (self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn))
         if bar_h > 0:
-            for btn in (self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn, self.titles_btn):
+            for btn in (self.home_btn, self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn, self.titles_btn):
                 btn.setFixedHeight(bar_h)
         gen_h = max(self.gen_btn.sizeHint().height(), self.pdf_btn.sizeHint().height())
         if gen_h > 0:

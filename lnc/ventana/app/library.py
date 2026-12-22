@@ -56,6 +56,7 @@ def volume(pdf, memo):
                    "volume": str(state.get("volume") or "").strip(),
                    "done": sum(len(r) > 2 and bool(r[2]) for r in chapters), "total": len(chapters),
                    "score": score if isinstance(score, int) and not isinstance(score, bool) else None,
+                   "cover": bool(state.get("cover")),  # portada elegida a mano
                    "design": {k: state[k] for k in DESIGN if k in state}}
         memo[_key(pdf)] = summary
     return {**summary, "path": pdf, "status": _volume_status(pdf) if pdf.exists() else "No se encuentra"}

@@ -878,8 +878,8 @@ def test_book_catalog_button_searches_title_and_author():
 
 
 def test_start_screen_library_groups_series_and_acts_on_it():
-    """Pantalla de inicio: los recientes de una serie van juntos bajo su tarjeta, con los tomos de su carpeta que
-    tienen revisión, en orden de tomo; cada uno con ✓ revisados/capítulos, nota y si su diseño es otro. «Igualar
+    """Biblioteca: una serie es un solo elemento de la lista; al elegirla salen los tomos de su carpeta que tienen
+    revisión, en orden de tomo, cada uno con su nota, su estado y si su diseño es otro; pulsarlo lo abre. «Igualar
     diseño» copia el de un tomo a los demás (con .bak) y «Regenerar desfasados» convierte solo los EPUB viejos."""
     from unittest.mock import patch
     from lnc.ventana import app
@@ -911,12 +911,32 @@ def test_start_screen_library_groups_series_and_acts_on_it():
         texts = [card_text(window, n) for n in range(window.recent_list.count())]
         paths = [window.recent_list.item(n).data(app.Qt.ItemDataRole.UserRole)
                  for n in range(window.recent_list.count())]
-        assert paths == [None, *map(str, vols), str(loose)], paths
-        assert "Mi Serie" in texts[0] and "3 tomos" in texts[0] and "3/6" in texts[0], texts[0]
+        assert paths == [None, str(loose)], paths
+        assert "Mi Serie" in texts[0] and "3 tomos" in texts[0] and "3 de 6 capítulos" in texts[0], texts[0]
         assert "1 EPUB desfasado" in texts[0] and "1 tomo con otro diseño" in texts[0], texts[0]
-        assert "✓ 1/2" in texts[1] and "nota 80" in texts[1] and "anterior a la revisión" in texts[1], texts[1]
-        assert "Otro diseño que la serie: estilo" in texts[2] and "Otro diseño" not in texts[3], texts[2:4]
-        assert window.recent_list.item(0).flags() == app.Qt.ItemFlag.ItemIsEnabled  # la serie no se elige
+        assert "1 tomo" in texts[1] and not window.library_info.itemAt(0).widget().findChildren(app.QPushButton), texts[1]
+        window.recent_list.setCurrentRow(0)
+        window.fill_recent()  # sigue elegida la serie
+        tiles = window.library_shelf.tiles
+        tomes = [" ".join(label.text() for label in t.findChildren(app.QLabel)) for t in tiles]
+        assert [t.toolTip() for t in tiles] == [str(p) for p in vols], tomes
+        assert "Volumen 1" in tomes[0] and "nota 80" in tomes[0] and "EPUB desfasado" in tomes[0], tomes[0]
+        assert "Otro diseño: estilo" in tomes[1] and "✓ Diseño de la serie" in tomes[2], tomes
+        window.show_library(True)
+        root.update()
+        places = [[(c.y(), c.height()) for c in t.findChildren(app.QWidget)] for t in tiles]
+        assert places[0] == places[1] == places[2], places  # mismas líneas a la misma altura
+        tall = window.library_head.height()
+        window.recent_list.setCurrentRow(1)  # un libro suelto: el resumen no cambia de alto
+        root.update()
+        assert window.library_head.height() == tall, (window.library_head.height(), tall)
+        assert window.home_btn.isVisible()
+        window.home_btn.click()
+        assert not window.home_btn.isVisible() and window.home_stack.currentIndex() == 0
+        opened = []
+        with patch.object(window, "open_path", opened.append):
+            tiles[1].click()
+        assert opened == [str(vols[1])], opened
 
         ran = []
         with patch.object(window, "run", lambda work, args, done, **kw: ran.append((work, args[0]))):

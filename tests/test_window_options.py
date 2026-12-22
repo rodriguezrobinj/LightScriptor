@@ -700,14 +700,14 @@ def test_window_refuses_a_book_open_in_another_window():
 
 
 def card_text(window, n):
-    """Texto de la tarjeta n de recientes en la pantalla de inicio."""
+    """Texto del elemento n de la biblioteca: el de la lista, su resumen y sus tomos."""
     from PySide6.QtWidgets import QLabel
 
-    item = window.recent_list.item(n)
-    card = window.recent_list.itemWidget(item)
-    if card is None:
-        return item.text()
-    return " ".join(label.text() for label in card.findChildren(QLabel))
+    window.recent_list.setCurrentRow(n)
+    window.show_group(n)
+    parts = [window.recent_list.itemWidget(window.recent_list.item(n)), window.library_info.itemAt(0).widget(),
+             *window.library_shelf.tiles]
+    return " ".join(label.text() for part in parts for label in part.findChildren(QLabel))
 
 
 def test_window_start_screen_shows_only_what_needs_no_book():
@@ -735,7 +735,7 @@ def test_window_start_screen_shows_only_what_needs_no_book():
     tools_on = [a.isVisible() for a in window.book_actions]
     top_options += [b for b in window.root.findChildren(app.QPushButton) if b.text() == "Opciones…" and b.isVisible()]
     thumb = app._thumb_path(pdf).is_file()
-    card = window.recent_card(str(pdf))
+    card = window.recent_tile(str(pdf), None)
     with_cover = any(not label.pixmap().isNull() for label in card.findChildren(app.QLabel))
     window.forget_recent(str(gone))
     left = window.settings["recent"], window.recent_list.count()
@@ -766,7 +766,7 @@ def test_window_start_screen_shows_only_what_needs_no_book():
     assert "perdido" in cards[1] and "EPUB" in cards[1] and "No se encuentra" in cards[1], cards[1]
     assert thumb and with_cover, (thumb, with_cover)
     assert left == ([str(pdf)], 1), left
-    assert first_page.height() == 124 and not app._thumb_path(broken).exists(), first_page.size()
+    assert first_page.height() == app.workers.THUMB_H and not app._thumb_path(broken).exists(), first_page.size()
 
 
 def test_window_empty_screen_and_dropped_pdf():
@@ -809,6 +809,107 @@ def test_window_empty_screen_and_dropped_pdf():
     assert book_page == 1
 
 
+def test_window_start_screen_continues_the_last_book_and_lists_the_rest():
+    """Inicio: el último libro que sigue en su sitio, en grande, con sus capítulos revisados y el botón para seguir;
+    debajo, las acciones para empezar otro y los demás recientes con su portada, solo los que caben. «Ver todos» lleva
+    a la biblioteca y Esc vuelve. Rehacer la pantalla no deja tarjetas sueltas en su propia ventana."""
+    import json
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QLabel, QPushButton
+
+    from lnc.ventana import app
+    from lnc.ventana.rows import ON
+
+    def texts(widget):
+        return [label.text() for label in widget.findChildren(QLabel)]
+
+    folder = TMP / f"inicio-{time_ns()}"
+    folder.mkdir()
+    books = [folder / f"Tomo {n}.pdf" for n in range(1, 9)]
+    for pdf in books:
+        pdf.write_bytes(make_novel().read_bytes())
+    app._review_path(books[0]).write_text(json.dumps({
+        "pdf": app.review._fingerprint(books[0]), "blocks": 0, "series": "Lunaria & cía.", "volume": "3", "score": 91,
+        "rows": {"0": [ON, "Uno", "✓"], "1": [ON, "Dos", ""], "2": [ON, "Tres", ""]}}), encoding="utf-8")
+    gone = folder / "Perdido.epub"
+    root, window = visible_window()
+    try:
+        opened = []
+        window.open_path = lambda path=None: opened.append(path)
+        window.settings["recent"] = [str(gone), *map(str, books)]
+        window.root.resize(1000, 700)
+        tops = set(QApplication.topLevelWidgets())
+        for _ in range(3):  # sin dejar pasar los avisos de Qt entre una y otra
+            window.fill_recent()
+        root.update()
+        orphans = [w for w in QApplication.topLevelWidgets() if w not in tops and w.isVisible()]
+        hero, tiles = texts(window.home_hero), window.home_shelf.tiles
+        go = next(b for b in window.home_hero.findChildren(QPushButton) if b.text() == "Seguir revisando")
+        go.click()
+        names, missing = [t.text() for t in tiles], texts(tiles[0])
+        wide = [t.isVisible() for t in tiles]
+        small = tiles[0].cover.height(), window.home_cover.height()
+        inside = all(t.geometry().right() < window.home_shelf.width() for t in tiles if t.isVisible())
+        tiles[1].setFocus()
+        QTest.keyClick(tiles[1], Qt.Key.Key_Space)
+        QTest.mouseClick(tiles[0].findChildren(QLabel)[0], Qt.MouseButton.LeftButton)  # sobre la portada
+        QTest.mouseClick(tiles[0], Qt.MouseButton.LeftButton)
+        window.root.resize(780, 700)
+        root.update()
+        narrow = sum(t.isVisible() for t in tiles)
+        actions = [b.text() for b in window.home_stack.findChildren(QPushButton) if b.objectName() == "homeCard"]
+        window.root.resize(1366, 1000)  # más ventana: portadas y letra más grandes, sin barra
+        root.update()
+        grown = (tiles[0].cover.height(), window.home_cover.height(), window.home_zoom[0],
+                 window.home_scroll.verticalScrollBar().maximum())
+        window.home_all.click()
+        library = window.home_stack.currentIndex(), window.recent_list.isVisible(), window.recent_list.count()
+        QTest.keyClick(window.recent_list, Qt.Key.Key_Escape)
+        back = window.home_stack.currentIndex()
+        window.settings["recent"] = [str(gone)]  # ninguno en su sitio: la bienvenida, con la fila de recientes
+        window.fill_recent()
+        lost = window.home_hero.isVisible(), window.recent_empty.isVisible(), window.home_recent.isVisible()
+        window.show_library(True)
+        window.forget_recent(str(gone))
+        emptied = window.home_stack.currentIndex(), window.recent_empty.isVisible(), window.home_recent.isVisible()
+    finally:
+        window.close()
+    assert not orphans, orphans
+    assert "Lunaria & cía." in hero and "Sigue donde lo dejaste" in hero and "1 de 3 capítulos revisados" in hero, hero
+    assert any(t.startswith("Volumen 3 · PDF · revisado el") and t.endswith("nota 91") for t in hero), hero
+    assert names == ["Perdido", *(b.stem for b in books[1:])] and "No se encuentra" in missing, (names, missing)
+    assert wide == [True] * sum(wide) + [False] * (8 - sum(wide)) and inside and 3 < narrow <= sum(wide) < 8, (wide, narrow)
+    assert opened[0] == str(books[0]) and opened[1] == str(books[1]) and str(gone) in opened[2:], opened
+    assert actions == ["Abrir libro…", "Convertir carpeta…", "Nuevo libro desde cero…", "Carpeta de capítulos…"], actions
+    assert small[0] < grown[0] and small[1] < grown[1] and grown[2] > 1 and grown[3] == 0, (small, grown)
+    assert library == (1, True, 9) and back == 0, (library, back)
+    assert lost == (False, True, True) and emptied == (0, True, False), (lost, emptied)
+
+
+def test_window_renews_small_saved_covers_but_not_chosen_ones():
+    """Las portadas guardadas antes (124 px) salen borrosas en el inicio: se renuevan, salvo la elegida a mano."""
+    from PySide6.QtGui import QImage
+
+    from lnc.ventana import app
+
+    path = str(TMP / f"portada-{time_ns()}.pdf")
+    saved = app._thumb_path(path)
+    root, window = visible_window()
+    try:
+        found = [window.needs_thumb(path, {"cover": False})]
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        for height, chosen in ((124, False), (124, True), (340, False)):
+            image = QImage(80, height, QImage.Format.Format_RGB32)
+            image.fill(0)
+            assert image.save(str(saved), "JPG")
+            found.append(window.needs_thumb(path, {"cover": chosen}))
+    finally:
+        window.close()
+    assert found == [True, True, False, False], found
+
+
 def test_window_recent_long_title_keeps_format_badge_inside():
     """En Recientes, un título muy largo se recorta con «…» para que PDF/EPUB nunca cruce el borde ni saque scroll
     horizontal."""
@@ -821,14 +922,18 @@ def test_window_recent_long_title_keeps_format_badge_inside():
     try:
         window.settings["recent"] = [str(short_pdf), str(long_epub)]
         window.fill_recent()
+        window.home_all.click()
         app.qtk.app().processEvents()
         assert window.recent_list.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         viewport_w = window.recent_list.viewport().width()
         for idx, expected in ((0, "PDF"), (1, "EPUB")):
             card = window.recent_list.itemWidget(window.recent_list.item(idx))
-            badge = next(lbl for lbl in card.findChildren(app.QLabel) if lbl.text() == expected)
             assert card.width() <= viewport_w, (idx, card.width(), viewport_w)
-            assert badge.geometry().right() < card.width(), (idx, badge.geometry(), card.width())
+            window.recent_list.setCurrentRow(idx)
+            app.qtk.app().processEvents()
+            tile = window.library_shelf.tiles[0]
+            badge = next(lbl for lbl in tile.findChildren(app.QLabel) if lbl.text() == expected)
+            assert badge.geometry().right() < tile.width() <= window.library_shelf.width(), (idx, tile.width())
         assert long_epub.stem in card_text(window, 1)
     finally:
         window.close()
@@ -937,11 +1042,11 @@ def test_window_recent_card_without_cover_uses_doc_icon_token():
     app._thumb_path(missing_thumb).unlink(missing_ok=True)
     root, window = visible_window()
     try:
-        card = window.recent_card(str(missing_thumb))
+        card = window.recent_tile(str(missing_thumb), None)
         icons = [lbl.text() for lbl in card.findChildren(QLabel) if lbl.text() == theme.ICONS["doc"]]
     finally:
         window.close()
-    src = Path(inspect.getsourcefile(app.App.recent_card)).read_text(encoding="utf-8")
+    src = Path(inspect.getsourcefile(app.App.paint_cover)).read_text(encoding="utf-8")
     assert icons == [theme.ICONS["doc"]], icons
     assert '"\U0001f5ce"' not in src and "'\U0001f5ce'" not in src
 

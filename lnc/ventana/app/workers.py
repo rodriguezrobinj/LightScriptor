@@ -36,6 +36,9 @@ def _analyze_ebook(path, style=False, progress=None):
     return book, convert.duplicate_images(book), report, convert.report_memos(), shown
 
 
+THUMB_H = 480  # px de alto de las portadas guardadas: nítida en el inicio (hasta 340) con zoom de Windows
+
+
 def _render_thumbs(jobs):
     """Proceso aparte: miniatura de la primera página de cada tomo [(archivo, destino)], que en las novelas es su
     portada. En la ventana, PyMuPDF congelaba el arranque."""
@@ -46,14 +49,14 @@ def _render_thumbs(jobs):
                 if not cover:
                     continue
                 pix = pymupdf.Pixmap(cover)
-                zoom = 124 / max(pix.height, 1)
+                zoom = THUMB_H / max(pix.height, 1)
                 if zoom < 1:
                     pix = pymupdf.Pixmap(pix, max(1, round(pix.width * zoom)), max(1, round(pix.height * zoom)), None)
                 data = pix.tobytes("jpg", jpg_quality=85)
             else:
                 with convert.open_pdf(src) as doc:
                     page = doc[0]
-                    zoom = 124 / max(page.rect.height, 1)
+                    zoom = THUMB_H / max(page.rect.height, 1)
                     data = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)).tobytes("jpg", jpg_quality=85)
             Path(dest).parent.mkdir(parents=True, exist_ok=True)
             Path(dest).write_bytes(data)

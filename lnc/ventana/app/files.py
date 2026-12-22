@@ -7,8 +7,8 @@ import multiprocessing
 import re
 import threading
 import zipfile
-from PySide6.QtCore import QLockFile, QSize, Qt
-from PySide6.QtGui import QFont, QImage, QPixmap
+from PySide6.QtCore import QLockFile, Qt
+from PySide6.QtGui import QImage, QImageReader, QPixmap
 from PySide6.QtWidgets import QLabel, QListWidgetItem, QMenu, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 from datetime import datetime
 from lnc.editor.texteditor.navigator import warm_pictures
@@ -40,7 +40,9 @@ from .input_formats import EBOOK_EXTS, SOURCE_EXTS, ebook_kind, ready_books, sou
 from .paths import _epub_name, _has_epub, _out, _thumb_path
 from lnc.sesion.review import Restored, restore
 from .review import _read_review, _review_path
-from .workers import _analyze_ebook, _render_thumbs
+from .workers import THUMB_H, _analyze_ebook, _render_thumbs
+
+OLD_THUMB = 124  # px de alto de las portadas que se guardaban antes
 
 
 def _start_thumbs(jobs):
@@ -512,94 +514,40 @@ class FilesMixin:
         self.result_dialog(out, problems, unused_total=unused_total)
 
     def fill_recent(self):
-        """Menú «Recientes» y, en la pantalla vacía, la biblioteca: los tomos de una misma serie juntos bajo su
-        tarjeta de serie (library.shelves) y los demás sueltos; cada tomo con portada, nombre, PDF o EPUB, estado,
-        capítulos revisados, nota de calidad y fecha de la última revisión."""
+        """Menú «Recientes», la pantalla de inicio (fill_home) y su biblioteca (fill_library): las series, con los tomos
+        de su carpeta que tienen revisión (library.shelves), y los demás libros sueltos."""
         self.recent_menu.clear()
-        self.recent_list.clear()
         recent = [p for p in self.settings.get("recent", []) if isinstance(p, str)]
         for path in recent:
             self.recent_menu.addAction(Path(path).name, lambda p=path: self.open_path(p))
         shelf, loose = library.shelves(recent, self.library_memo)
-        shown = []
+        groups, infos = [], {}  # infos: cada tomo leído una vez, también para el inicio
         for series, volumes in shelf:
-            odd = library.differences(volumes)
-            self.add_recent_item(None, self.series_card(series, volumes, odd))
-            for vol in volumes:
-                shown.append(str(vol["path"]))
-                self.add_recent_item(shown[-1], self.recent_card(vol["path"], vol, odd.get(vol["path"]), inner=True))
+            infos.update((library._key(v["path"]), v) for v in volumes)
+            groups.append((series.lower(), series, [(v["path"], v) for v in volumes], library.differences(volumes)))
         for path in loose:
-            shown.append(path)
-            self.add_recent_item(path, self.recent_card(path))
-        missing = [(p, str(_thumb_path(p))) for p in shown if p not in self.thumbs_tried and Path(p).is_file()
-                   and not _thumb_path(p).is_file()]
+            info = library.volume(path, self.library_memo) if Path(path).is_file() else None
+            if info:
+                infos[library._key(path)] = info
+            groups.append((path, info and info["series"] or Path(path).stem, [(path, info)], {}))
+        self.fill_library(groups)
+        self.fill_home(recent, {p: infos[library._key(p)] for p in recent if library._key(p) in infos})
+        shown = [(str(path), info) for _, _, volumes, _ in groups for path, info in volumes]
+        missing = [(p, str(_thumb_path(p))) for p, info in shown if p not in self.thumbs_tried and info
+                   and self.needs_thumb(p, info)]
         if missing and self.recent_thumbs is None:
             self.thumbs_tried.update(p for p, _ in missing)  # un archivo que no da miniatura no se reintenta
             self.recent_thumbs = _start_thumbs(missing)
             if self.recent_thumbs:
                 qtk.after(300, self.wait_thumbs)
-        self.recent_list.setVisible(bool(recent))
-        self.recent_empty.setVisible(not recent)
         if not recent:
             self.recent_menu.addAction("(ninguno)").setEnabled(False)
 
-    def add_recent_item(self, path, card):
-        """Una fila de la biblioteca; path None: la tarjeta de una serie, que no abre nada al pulsarla."""
-        item = QListWidgetItem()
-        item.setData(Qt.ItemDataRole.UserRole, path)
-        if path:
-            item.setToolTip(path)
-        else:
-            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-        # Ancho 0: Qt encaja la tarjeta al viewport y el título largo se recorta antes del distintivo PDF/EPUB
-        item.setSizeHint(QSize(0, card.sizeHint().height()))
-        self.recent_list.addItem(item)
-        self.recent_list.setItemWidget(item, card)
-
-    def series_card(self, series, volumes, odd):
-        """Cabecera de una serie en la biblioteca: cuántos tomos, capítulos revisados, EPUB desfasados y tomos con
-        otro diseño, con «Regenerar desfasados» e «Igualar diseño»."""
-        colors = theme.colors(self.dark)
-        stale = [v["path"] for v in volumes if v["status"] == library.STALE]
-        done, total = sum(v["done"] for v in volumes), sum(v["total"] for v in volumes)
-        parts = [convert.counted(len(volumes), "tomo")] + ([f"✓ {done}/{total} capítulos"] if total else [])
-        if stale:
-            parts.append(f'<span style="color:{colors["warn"]}">'
-                         f'{convert.counted(len(stale), "EPUB desfasado", "EPUB desfasados")}</span>')
-        if odd:
-            parts.append(f'<span style="color:{colors["warn"]}">'
-                         f'{convert.counted(len(odd), "tomo con otro diseño", "tomos con otro diseño")}</span>')
-        name = StatusLabel(series)
-        bold = QFont(name.font())
-        bold.setWeight(QFont.Weight.Bold)
-        name.setFont(bold)
-        name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        line = QLabel(" · ".join(parts))
-        line.setObjectName("muted")
-        line.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        redo = qtk.button(f"Regenerar desfasados ({len(stale)})" if stale else "EPUB al día",
-                          lambda: self.regenerate_stale(series, stale))
-        redo.setEnabled(bool(stale))
-        redo.setToolTip("Vuelve a escribir los EPUB más viejos que su revisión, cada uno con lo revisado")
-        menu = QMenu()
-        for vol in volumes:
-            if vol["stamp"] is not None:
-                menu.addAction(f"Copiar el diseño de «{vol['path'].stem}» a los demás",
-                               lambda v=vol: self.align_series(series, v["path"], volumes))
-        same = qtk.menu_button("Igualar diseño", menu)
-        same.setEnabled(len([v for v in volumes if v["stamp"] is not None]) > 1)
-        same.setToolTip("Estilo, separador, letras, títulos, recuadros, notas, índice y CSS iguales en toda la serie"
-                        + ("\n" + "\n".join(f"{p.stem}: {', '.join(n)}" for p, n in odd.items()) if odd else ""))
-        layout = QVBoxLayout()  # los botones debajo: al lado cortaban el nombre de la serie en el panel estrecho
-        layout.setContentsMargins(6, 10, 6, 4)
-        layout.setSpacing(4)
-        layout.addWidget(name)
-        layout.addWidget(line)
-        layout.addLayout(_row(redo, same, 1, spacing=8))
-        card = QWidget()
-        card.setLayout(layout)
-        card.menu = menu  # vive con la tarjeta
-        return card
+    def needs_thumb(self, path, info):
+        """Sin portada guardada, o con una de antes (124 px), borrosa en el inicio. La que se eligió a mano no es la
+        primera página: esa se renueva al abrir el libro (save_thumb)."""
+        saved = _thumb_path(path)
+        return not saved.is_file() or not info["cover"] and 0 < QImageReader(str(saved)).size().height() <= OLD_THUMB
 
     def regenerate_stale(self, series, pdfs):
         """Reescribe en lote los EPUB de la serie más viejos que su revisión (_batch: cada uno con su revisión)."""
@@ -625,67 +573,6 @@ class FilesMixin:
             f"{convert.counted(len(changed), 'tomo')} con el diseño de «{source.stem}». Sus EPUB quedan desfasados: "
             "«Regenerar desfasados» los vuelve a escribir.") if changed else "Todos los tomos ya tenían ese diseño.")
 
-    def recent_card(self, path, info=None, odd=None, inner=False):
-        """Tarjeta de un tomo de la biblioteca. La portada es la miniatura guardada al abrirlo (save_thumb): abrir
-        cada PDF al arrancar para sacarla sería lento. info: el tomo (library.volume); odd: en qué difiere su diseño
-        del de la serie; inner: va bajo la tarjeta de su serie (sangrada)."""
-        path, colors = Path(path), theme.colors(self.dark)
-        found = path.is_file()
-        info = info or (library.volume(path, self.library_memo) if found else None)
-        status = info["status"] if info else "No se encuentra"
-        color = {"EPUB generado": colors["ok"], "Sin empezar": colors["muted"], "No se encuentra": colors["warn"]}.get(
-            status, theme.level_colors(self.dark)["Revisar"])
-        card = QWidget()
-        thumb = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
-        thumb.setFixedSize(44, 62)
-        pixmap = QPixmap(str(_thumb_path(path))) if _thumb_path(path).is_file() else QPixmap()
-        if pixmap.isNull():
-            thumb.setText(theme.ICONS["doc"])
-            thumb.setStyleSheet(f"font-size: 20pt; background: {colors['base']}; border: 1px solid {colors['line']};")
-        else:
-            thumb.setPixmap(pixmap.scaled(44, 62, Qt.AspectRatioMode.KeepAspectRatio,
-                                          Qt.TransformationMode.SmoothTransformation))
-        name = StatusLabel(path.stem)
-        name.setToolTip(str(path))
-        bold = QFont(name.font())
-        bold.setWeight(QFont.Weight.DemiBold)
-        name.setFont(bold)
-        # Maximum + minimumSizeHint ancho 0: pegado al distintivo en títulos cortos y recortado con «…» en los largos
-        name.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        suffix = path.suffix.lower()
-        tag = "CARPETA" if path.is_dir() else ebook_kind(path) or (
-            "EPUB" if suffix == ".epub" else "WORD" if suffix in (".docx", ".doc")
-            else "MD" if suffix in (".md", ".markdown") else "TXT" if suffix == ".txt"
-            else "HTML" if suffix in (".html", ".htm") else "PDF")
-        kind = QLabel(tag)  # Maryoku 01: el PDF y su EPUB, no repetidos
-        kind.setStyleSheet(f"color: {colors['muted']}; border: 1px solid {colors['line']}; border-radius: 3px; "
-                           "padding: 0 4px; font-size: 8pt;")
-        kind.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-        when = ""
-        if found and _review_path(path).is_file():
-            when = f" · revisado el {datetime.fromtimestamp(_review_path(path).stat().st_mtime):%d/%m/%Y}"
-        if info and info["total"]:
-            when = f" · ✓ {info['done']}/{info['total']}" + when
-        if info and info["score"] is not None:
-            when = f" · nota {info['score']}" + when
-        state = QLabel(f'<span style="color:{color}">●</span> {html.escape(status)}{when}')
-        state.setObjectName("muted")
-        state.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        texts = QVBoxLayout()
-        texts.setSpacing(2)
-        texts.addLayout(_row(name, kind, 1, spacing=6))
-        texts.addWidget(state)
-        if odd:
-            other = QLabel(f'<span style="color:{colors["warn"]}">{theme.ICONS["warn"]} Otro diseño que la serie: '
-                           f'{html.escape(", ".join(odd))}</span>')
-            other.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            texts.addWidget(other)
-        texts.addStretch(1)
-        layout = _row(thumb, texts, margins=(26 if inner else 6, 6, 10, 6), spacing=10)
-        layout.setStretch(1, 1)
-        card.setLayout(layout)
-        return card
-
     def wait_thumbs(self):
         """Al acabar las miniaturas, las tarjetas las muestran (si sigue la pantalla de inicio)."""
         if self.closed or self.recent_thumbs is None:
@@ -703,10 +590,14 @@ class FilesMixin:
         path = item.data(Qt.ItemDataRole.UserRole) if item else None
         if not path:
             return
-        menu = QMenu(self.recent_list)
+        self.recent_actions(path, self.recent_list, self.recent_list.viewport().mapToGlobal(pos))
+
+    def recent_actions(self, path, parent, pos):
+        """El menú de un reciente en pos (de la pantalla)."""
+        menu = QMenu(parent)
         menu.addAction("Abrir carpeta", lambda: self.open_external(path, folder=True)).setEnabled(Path(path).exists())
         menu.addAction("Quitar de recientes", lambda: self.forget_recent(path))
-        menu.popup(self.recent_list.viewport().mapToGlobal(pos))
+        menu.popup(pos)
         self.recent_popup = menu
 
     def forget_recent(self, path):
@@ -724,7 +615,7 @@ class FilesMixin:
         target = _thumb_path(self.pdf)
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            image.scaledToHeight(124, Qt.TransformationMode.SmoothTransformation).save(str(target), "JPG", 85)
+            image.scaledToHeight(THUMB_H, Qt.TransformationMode.SmoothTransformation).save(str(target), "JPG", 85)
         except OSError:
             pass  # sin miniatura, la tarjeta muestra el icono
 
