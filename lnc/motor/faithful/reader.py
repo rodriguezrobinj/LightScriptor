@@ -363,15 +363,31 @@ def read_epub(path, progress=None):
         if not book.series:
             book.series, book.volume = convert._series_volume(convert.Path(path).stem, book.title)
         book.title = book.title or convert.Path(path).stem
-        cover = next((p for p, kind, props in items.values() if "cover-image" in props.split()), None)
-        meta_cover = next((m.get("content") for m in opf.iter(OPF_NS + "meta") if m.get("name") == "cover"), None)
-        cover = cover or (items[meta_cover][0] if meta_cover in items else None)
+        cover = _cover_path(opf, items)
         # Sin portada (un libro sin ella sale con cover.jpg vacío) o con la portada dañada, el libro se abre igual:
         # con la primera ilustración que se pueda leer
         pictures = [_member(z, cover)] if cover and cover in names else []
         book.cover = next((data for data in map(_readable, pictures + [b.image for b in blocks if b.kind == "image"])
                            if data), b"")
         return book
+
+
+def _cover_path(opf, items):
+    """Ruta de la imagen de portada: la de EPUB 3 (properties) o la de EPUB 2 (<meta name="cover">), o None."""
+    cover = next((p for p, kind, props in items.values() if "cover-image" in props.split()), None)
+    meta_cover = next((m.get("content") for m in opf.iter(OPF_NS + "meta") if m.get("name") == "cover"), None)
+    return cover or (items[meta_cover][0] if meta_cover in items else None)
+
+
+def cover_data(path):
+    """Los bytes de la portada del EPUB path, o b"" si no tiene o no se puede leer."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            _, opf, items, _, _ = package(z)
+            cover = _cover_path(opf, items)
+            return _member(z, cover) if cover in z.namelist() else b""
+    except (zipfile.BadZipFile, OSError, ET.ParseError, KeyError, StopIteration, ValueError):
+        return b""
 
 
 def _member(z, name):

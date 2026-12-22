@@ -199,8 +199,8 @@ class TextEditor(
         # Solo lectura: un clic lleva la hoja al párrafo; Ctrl+C y el clic derecho copian su texto o una imagen
         self.canvas.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         qtk.watch(self.canvas, self.on_canvas_event)
-        # Título que en el PDF es un dibujo: un botón junto a ◀ ▶ del panel, que no tapa la página (ni sale en
-        # pantalla completa, sin panel); al pulsarlo, lo explica
+        # Título que en el PDF es un dibujo: un botón junto a las pestañas del panel, que no tapa la página (ni sale
+        # en pantalla completa, sin panel); al pulsarlo, lo explica
         self.source_note = _button("Título en imagen", lambda: self.note.setText(
             "El EPUB usa este dibujo con el texto del título"),
             "warn")
@@ -231,7 +231,12 @@ class TextEditor(
         self.side_tabs.setDrawBase(False)
         self.side_tabs.currentChanged.connect(self.show_side)
         self.web_path = os.path.join(tempfile.gettempdir(), f"lnepub-vista-editor-{os.getpid()}.epub")
-        side_column.addWidget(self.side_tabs, 0, Qt.AlignmentFlag.AlignLeft)
+        # A la derecha de las pestañas, lo propio de cada una (el aviso, el lector): en la fila de ◀ ▶ el panel pedía
+        # 611 px y, con «Navegación» y «Archivos», el editor salía más ancho que una pantalla de 1366
+        side_head = _row(self.side_tabs, 1, self.source_note)
+        side_head.setAlignment(self.side_tabs, Qt.AlignmentFlag.AlignTop)  # a la altura de «Hoja | Código HTML»
+        side_head.addStrut(self.source_note.sizeHint().height())  # la vista no salta al cambiar de pestaña
+        side_column.addLayout(side_head)
         side_column.addWidget(self.scroll, 1)
         if has_web:
             self.side_tabs.addTab("EPUB")
@@ -266,7 +271,7 @@ class TextEditor(
         self.side_zoom_bar = _zoom_bar("del panel", 50, 300, 25, 100, self.set_side_zoom,
                                        width=100, min_width=56)
         self.side_zoom, self.zoom_label = self.side_zoom_bar.slider, self.side_zoom_bar.label
-        controls = [prev_btn, self.prev_page, self.page_label, self.next_page, next_btn, self.source_note]
+        controls = [prev_btn, self.prev_page, self.page_label, self.next_page, next_btn]
         if self.side_web is not None:
             saved_dev = app.settings.get("editor_device")
             valid_devs = set(DEVICES) | {EPUB_FREE}
@@ -299,10 +304,8 @@ class TextEditor(
             self.overflow_btn.setToolTip("Ir al primer elemento que se sale del ancho del lector")
             self.overflow_btn.hide()
             side_column.addWidget(self.overflow_btn, 0, Qt.AlignmentFlag.AlignLeft)
-            controls.append(self.device_box)
-        controls_row = _row(*controls, 0, self.side_zoom_bar)
-        controls_row.setStretchFactor(self.source_note, 1)  # «Título en imagen» llena el hueco hasta el zoom
-        side_column.addLayout(controls_row)
+            side_head.addWidget(self.device_box)
+        side_column.addLayout(_row(*controls, 1, self.side_zoom_bar))
         # Sobre la hoja, como «Original | EPUB» del panel: una sola vista a la vez, la hoja o su código HTML
         self.view_tabs = QTabBar()
         self.view_tabs.addTab("Hoja")
@@ -667,7 +670,7 @@ class TextEditor(
     def center(self):
         """Barra divisoria al medio y el párrafo del cursor a la vista."""
         if shiboken6.isValid(self.split):
-            self.split.setSizes([240, 240, 10 ** 4, 10 ** 4])  # navegación, archivos, hoja y panel lateral
+            self.split.setSizes([260, 260, 10 ** 4, 10 ** 4])  # navegación, archivos, hoja y panel lateral
             self.sheet.ensureCursorVisible()
 
     def side_key(self, event):

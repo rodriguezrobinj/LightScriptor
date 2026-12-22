@@ -26,7 +26,7 @@ class ViewTogglesMixin:
         self.show_chapter(next((n for n, s in enumerate(self.sections) if s[1:3] == self.current), None))
         self.place_chapter_buttons()
         if self.focused:
-            self.before_focus = [w for w in (self.ribbon_bar, self.side, self.nav_box, self.files,
+            self.before_focus = [w for w in (self.ribbon_bar, self.side, self.nav_box, self.files_box,
                                              self.view_tabs, self.find_frame,
                                              self.link_frame, self.split_frame, self.issue_frame, self.resume_frame)
                                  if not w.isHidden()]
@@ -93,7 +93,7 @@ class ViewTogglesMixin:
         self.files.clear()
         self.nav_box.setVisible(bool(self.app.settings.get("editor_nav")))
         self.sync_nav_tab()
-        self.files.setVisible(bool(self.app.settings.get("editor_files")))
+        self.show_files(bool(self.app.settings.get("editor_files")))
         self.source_note.hide()
         with QSignalBlocker(self.text_zoom):
             self.text_zoom.setValue(self.option("editor_zoom"))

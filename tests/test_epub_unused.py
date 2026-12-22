@@ -202,7 +202,6 @@ def test_epub_unused_window_remembers_selection():
         generate(path)
         assert any("4 archivos o reglas sin uso" in label.text()
                    for label in window.result_window.findChildren(QLabel))
-        window.result_window.close()
         works = []
 
         def sync(work, args, done, **_):  # el proceso de trabajo, aquí mismo: la ventana no lee el EPUB
@@ -211,6 +210,12 @@ def test_epub_unused_window_remembers_selection():
             return True
 
         window.run = sync
+        next(b for b in window.result_window.findChildren(QPushButton) if b.text() == "Ver archivos").click()
+        opened = window.unused_window
+        assert opened.isVisible() and works, works
+        opened.close()
+        window.result_window.close()
+        works.clear()
         action.trigger()
         dialog = window.unused_window
         listing = dialog.findChild(QTreeWidget)

@@ -15,6 +15,7 @@ from .formats import css_color, css_number, system_families
 _BOOK_FONTS = {}  # str(Path) -> familia registrada en Qt (no contamina system_families)
 _CSS_RULE_RE = re.compile(r"([^{}@]+)\{([^{}]*)\}")
 _BORDER_STYLE_RE = re.compile(r"\b(solid|double|dashed|dotted|none|hidden)\b", re.I)
+_IMPORTANT_RE = re.compile(r"\s*!\s*important\s*$", re.I)
 _BORDER_WIDTH_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(px|pt|em|rem)\b", re.I)
 
 _GENERIC_MAP = {
@@ -174,7 +175,7 @@ def _match_selector(sel):
 
 
 def _collect_decls(css):
-    """Extrae las declaraciones ganadoras por target respetando especificidad y orden CSS."""
+    """Extrae las declaraciones ganadoras por target respetando !important, especificidad y orden CSS."""
     clean = re.sub(r"/\*.*?\*/", "", css or "", flags=re.S)
     clean = re.sub(r"@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", clean, flags=re.I)
     clean = re.sub(r"@font-face\s*\{[^{}]*\}", "", clean, flags=re.I)
@@ -185,7 +186,8 @@ def _collect_decls(css):
         for item in body.split(";"):
             k, sep, v = item.partition(":")
             if sep and k.strip() and v.strip():
-                decls.append((k.strip().lower(), v.strip()))
+                clean_val, important = _IMPORTANT_RE.subn("", v.strip())
+                decls.append((k.strip().lower(), clean_val, bool(important)))
         if not decls:
             continue
         for sel in selectors.split(","):
@@ -199,9 +201,8 @@ def _collect_decls(css):
         borders = {"top": None, "right": None, "bottom": None, "left": None}
         padding = [0.0, 0.0, 0.0, 0.0]
         margin = [None, None, None, None]
-        for _, _, decls in entries:
-            for key, val in decls:
-                clean_val = val.removesuffix("!important").strip()
+        for wanted in (False, True):  # las !important, detrás de todas: ganan aunque su selector sea menos específico
+            for key, clean_val in [(k, v) for _, _, decls in entries for k, v, important in decls if important == wanted]:
                 if key == "border":
                     parsed = _parse_border(clean_val)
                     for side in borders:
@@ -244,15 +245,20 @@ def _collect_decls(css):
 
 def _char_spec(props, font_map, *, parent_families, default_size, default_weight,
                parent_italic=False, parent_sc=False, parent_transform="none",
-               parent_spacing=0.0, parent_color=""):
-    """Construye los atributos tipográficos resueltos para un nivel de título o tramo (.num/.name)."""
+               parent_spacing=0.0, parent_color="", rem_base=1.0):
+    """Construye los atributos tipográficos resueltos para un nivel de título o tramo (.num/.name).
+    rem_base: tamaño por el que la hoja multiplicará size_em (el del h1 en sus tramos); un rem no depende de él.
+    letter_spacing va en em del propio tramo: lo absoluto (rem, px, pt) y lo heredado, que en CSS es una longitud ya
+    calculada, se pasan a su tamaño."""
     fams = _parse_families(props.get("font-family", ""), font_map) or list(parent_families)
     size_em = default_size
     if "font-size" in props:
         raw_sz = props["font-size"].strip().lower()
         n, unit = css_number(raw_sz, "(em|rem|%)?")
-        if unit in ("em", "rem") and n > 0:
+        if unit == "em" and n > 0:
             size_em = n
+        elif unit == "rem" and n > 0:
+            size_em = n / rem_base
         elif unit == "%" and n > 0:
             size_em = n / 100.0
     weight = _weight_value(props["font-weight"], default_weight) if "font-weight" in props else default_weight
@@ -261,7 +267,13 @@ def _char_spec(props, font_map, *, parent_families, default_size, default_weight
     transform = props["text-transform"].lower() if "text-transform" in props else parent_transform
     if transform not in ("uppercase", "lowercase", "none"):
         transform = "none"
-    spacing = _em_value(props["letter-spacing"], 0.0) if "letter-spacing" in props else parent_spacing
+    if "letter-spacing" in props:
+        raw_spacing = props["letter-spacing"].strip().lower()
+        spacing = _em_value(raw_spacing, 0.0)
+        if raw_spacing.endswith(("rem", "px", "pt")):
+            spacing /= size_em * rem_base
+    else:
+        spacing = parent_spacing / size_em
     raw_color = props.get("color", "").strip()
     if not raw_color or raw_color.lower() in ("inherit", "currentcolor", "initial", "unset"):
         color = parent_color
@@ -308,12 +320,14 @@ def parse_heading_css(css, font_map=None):
     num_raw = raw["h1_num"]
     num = _char_spec(
         num_raw, font_map, parent_families=h1["families"], default_size=0.75, default_weight=h1["weight"],
+        rem_base=h1["size_em"],
         parent_italic=h1["italic"], parent_sc=h1["small_caps"], parent_transform=h1["transform"],
         parent_spacing=h1["letter_spacing"], parent_color=h1["color"],
     )
     name_raw = raw["h1_name"]
     name = _char_spec(
         name_raw, font_map, parent_families=h1["families"], default_size=1.0, default_weight=h1["weight"],
+        rem_base=h1["size_em"],
         parent_italic=h1["italic"], parent_sc=h1["small_caps"], parent_transform=h1["transform"],
         parent_spacing=h1["letter_spacing"], parent_color=h1["color"],
     )
@@ -321,9 +335,10 @@ def parse_heading_css(css, font_map=None):
     name_long = _char_spec(
         long_raw, font_map, parent_families=name["families"], default_size=name["size_em"],
         default_weight=name["weight"], parent_italic=name["italic"], parent_sc=name["small_caps"],
-        parent_transform=name["transform"], parent_spacing=name["letter_spacing"], parent_color=name["color"],
+        parent_transform=name["transform"], parent_spacing=name["letter_spacing"] * name["size_em"],
+        parent_color=name["color"], rem_base=h1["size_em"],
     )
-    name["size_long_em"] = name_long["size_em"]
+    name["size_long_em"], name["letter_spacing_long"] = name_long["size_em"], name_long["letter_spacing"]
 
     # Pseudo-elemento h1::after (línea corta o adorno como ❖, ✦, ❧, ◆ ◆ ◆, · · ·)
     after_raw = raw["h1_after"]
@@ -353,7 +368,8 @@ def parse_heading_css(css, font_map=None):
             after["kind"] = "text"
             after["text"] = unquoted
             after_char = _char_spec(after_raw, font_map, parent_families=h1["families"], default_size=0.7,
-                                    default_weight=QFont.Weight.Normal, parent_color=h1["color"])
+                                    default_weight=QFont.Weight.Normal, parent_color=h1["color"],
+                                    rem_base=h1["size_em"])
             after["size_em"] = after_char["size_em"]
             after["letter_spacing"] = after_char["letter_spacing"]
             after["color"] = after_char["color"]
@@ -410,6 +426,8 @@ def book_heading_style(style="Clásico", title_style="Según el estilo", font="D
         if h_fam := register_book_font(h_path):
             font_map["Titulos"] = h_fam
             css += 'h1, h1 span, h2 { font-family: "Titulos", serif; font-weight: normal; }\n'
+            if origin:  # un EPUB de entrada la lleva también en h3 (faithful.write_faithful)
+                css += 'h3 { font-family: "Titulos", serif; }\n'
 
     css += convert.template_css(template or {})
     css = convert.own_css(css, css_override or "")

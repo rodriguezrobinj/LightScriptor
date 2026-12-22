@@ -34,7 +34,7 @@ _FONT_FAMILY_DECL_RE = re.compile(r"(?:^|;)\s*font-family\s*:\s*([^;\}]+)", re.I
 _FONT_FACE_BLOCK_RE = re.compile(r"@font-face\s*\{([^}]*)\}", re.I | re.S)
 
 _SYSTEM_INDEX = None  # {familia_minúsculas: [(Path, ttc_idx, weight, italic)]}
-_TTC_EXTRACT_CACHE = {}  # (Path, ttc_idx) -> bytes .ttf suelto
+_TTC_EXTRACT_CACHE = {}  # (Path, ttc_idx) -> bytes .ttf suelto (de una colección o de una instancia variable)
 
 
 def _needed_chars(texts):
@@ -54,6 +54,40 @@ def _extract_ttc_font(data, font_number=0):
     out = io.BytesIO()
     font.save(out)
     return out.getvalue()
+
+
+def _named_instance(path, idx, style):
+    """Número de cara (como FreeType: instancia << 16 | idx) de la instancia style («condensed») de la fuente
+    variable path; idx tal cual si no es variable o no la tiene."""
+    try:
+        from fontTools.ttLib import TTFont
+
+        with TTFont(path, fontNumber=idx, lazy=True) as font:
+            for n, instance in enumerate(font["fvar"].instances if "fvar" in font else [], 1):
+                if (font["name"].getDebugName(instance.subfamilyNameID) or "").casefold() == style:
+                    return n << 16 | idx
+    except Exception as e:  # fuente rara del equipo: entera, como antes
+        logger.info("Fuente variable sin leer (%s): %s", path.name, e)
+    return idx
+
+
+def _static_font(data, face):
+    """(bytes, ttc_idx) de la cara: si face lleva una instancia de fuente variable (_named_instance), la fija en una
+    fuente normal; muchos lectores ignoran los ejes y la dibujaban con el ancho y peso por defecto."""
+    number, idx = face >> 16, face & 0xffff
+    if not number:
+        return data, idx
+    try:
+        from fontTools.ttLib import TTFont
+        from fontTools.varLib import instancer
+
+        font = TTFont(io.BytesIO(data), fontNumber=idx)
+        out = io.BytesIO()
+        instancer.instantiateVariableFont(font, font["fvar"].instances[number - 1].coordinates).save(out)
+        return out.getvalue(), 0
+    except Exception as e:  # mejor la variable entera que sin EPUB
+        logger.info("Fuente variable sin fijar: %s", e)
+        return data, idx
 
 
 def _subset_font(data, chars, font_number=0):
@@ -98,12 +132,15 @@ def font_data(path, ttc_index=0, chars=None):
     """Bytes listos para empaquetar en el EPUB de un archivo .ttf/.otf/.ttc (reducidos si se pasa chars)."""
     path = Path(path)
     if chars is not None:
-        return _subset_font(path.read_bytes(), chars, font_number=ttc_index)
-    if path.suffix.lower() == ".ttc":
+        data, index = _static_font(path.read_bytes(), ttc_index)
+        return _subset_font(data, chars, font_number=index)
+    if path.suffix.lower() == ".ttc" or ttc_index >> 16:
         key = (path, ttc_index)
         cached = _TTC_EXTRACT_CACHE.get(key)
         if cached is None:
-            cached = _extract_ttc_font(path.read_bytes(), ttc_index)
+            cached, index = _static_font(path.read_bytes(), ttc_index)
+            if cached[:4] == b"ttcf":
+                cached = _extract_ttc_font(cached, index)
             _TTC_EXTRACT_CACHE[key] = cached
         return cached
     return path.read_bytes()
@@ -314,7 +351,10 @@ def find_system_font(family):
         # Instancias de fuentes variables («Bahnschrift Condensed» -> «Bahnschrift»)
         parents = [k for k in index if key.startswith(k + " ")]
         if parents:
-            entries = index[max(parents, key=len)]
+            parent = max(parents, key=len)
+            style = key[len(parent) + 1:]
+            return [(weight, slant, path, _named_instance(path, idx, style))
+                    for weight, slant, path, idx in _pick_faces(index[parent])]
     return _pick_faces(entries) if entries else []
 
 

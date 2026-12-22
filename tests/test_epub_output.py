@@ -580,6 +580,53 @@ def test_subset_font_keeps_rendered_pixels():
         assert render(reduced) == render(original), name
 
 
+def test_variable_font_instance_is_embedded_static():
+    """Una instancia de una fuente variable («Prueba Condensed») va en el EPUB ya fijada: un lector que no entiende
+    fuentes variables la dibujaba con el ancho por defecto."""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.tables.TupleVariation import TupleVariation
+
+    pen = TTGlyphPen(None)
+    for step, point in enumerate(((0, 0), (0, 700), (500, 700), (500, 0))):
+        (pen.lineTo if step else pen.moveTo)(point)
+    pen.closePath()
+    glyph = pen.glyph()
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder([".notdef", "a"])
+    fb.setupCharacterMap({ord("a"): "a"})
+    fb.setupGlyf({".notdef": glyph, "a": glyph})
+    fb.setupHorizontalMetrics({".notdef": (600, 0), "a": (600, 0)})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "Prueba", "styleName": "Regular"})
+    fb.setupOS2()
+    fb.setupPost()
+    fb.setupFvar([("wdth", 75, 100, 100, "Width")], [{"location": {"wdth": 100}, "stylename": "Regular"},
+                                                      {"location": {"wdth": 75}, "stylename": "Condensed"}])
+    # A 75 de ancho: el lado derecho y el avance (cuatro puntos fantasma) entran 200
+    narrow = [(0, 0), (0, 0), (-200, 0), (-200, 0), (0, 0), (-200, 0), (0, 0), (0, 0)]
+    fb.setupGvar({"a": [TupleVariation({"wdth": (-1.0, -1.0, 0.0)}, narrow)], ".notdef": []})
+    path = TMP / "prueba-variable.ttf"
+    fb.save(path)
+
+    fonts = sys.modules[convert.find_system_font.__module__]
+    before, fonts._SYSTEM_INDEX = fonts._SYSTEM_INDEX, {"prueba": [(path, 0, 400, False)]}
+    try:
+        faces = {name: convert.find_system_font(name) for name in ("Prueba", "Prueba Condensed", "Prueba Rara")}
+    finally:
+        fonts._SYSTEM_INDEX = before
+
+    def width(name, chars):
+        _, _, file, index = faces[name][0]
+        font = TTFont(io.BytesIO(convert.font_data(file, index, chars)))
+        return "fvar" in font, font["hmtx"]["a"][0]
+
+    for chars in (None, {"a"}):  # vista previa (entera) y EPUB (reducida)
+        assert width("Prueba Condensed", chars) == (False, 400), width("Prueba Condensed", chars)
+        assert width("Prueba", chars) == width("Prueba Rara", chars) == (True, 600)
+
+
 def test_broken_subset_keeps_original_font():
     """Una fuente propia que fontTools no sabe reducir (rota) se escribe entera y se registra por qué: el EPUB se
     abre igual, solo ocupa un poco más."""

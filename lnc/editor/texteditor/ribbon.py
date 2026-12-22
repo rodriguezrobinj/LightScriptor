@@ -1197,7 +1197,8 @@ class RibbonMixin:
 
     def _book_font(self, style_name):
         """Nombre de la fuente configurada para el libro (o para sus títulos), o '' si usa la del lector."""
-        if style_name in ("Capítulo", "Subtítulo", "Título 3", "Título 4"):
+        # La fuente de títulos solo llega a h1 y h2; en un EPUB de entrada, también a h3 (write_faithful)
+        if style_name in ("Capítulo", "Subtítulo") or (style_name == "Título 3" and self.app.book.origin):
             hf = self.app.heading_font_var.get()
             if hf == "Archivo propio":
                 path = self.app.heading_font_file_var.get()

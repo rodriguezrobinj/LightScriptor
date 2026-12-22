@@ -16,13 +16,13 @@ import urllib.parse
 import urllib.request
 import webbrowser
 import zipfile
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QLabel, QMenu, QPlainTextEdit
+from PySide6.QtWidgets import QFrame, QLabel, QMenu, QPlainTextEdit, QSizePolicy, QVBoxLayout
 from datetime import datetime
-from lnc.motor import convert
+from lnc.motor import convert, faithful
 from lnc.qt import qtk, theme
-from lnc.qt.qtk import button as _button, label as _label, menu_button as _menu_button, messagebox, row as _row
+from lnc.qt.qtk import StatusLabel, button as _button, label as _label, menu_button as _menu_button, messagebox, row as _row
 from lnc.util import sidefiles
 from lnc.util.sidefiles import size_text as _size_text
 from lnc.ventana.report import issue_key as _issue_key
@@ -32,6 +32,7 @@ from .paths import MAX_PATH
 from .quality import _quality_summary
 
 
+COVER_W, COVER_H = 120, 180  # px de la portada en «EPUB listo»
 KINDLE_MAIL = 50_000_000  # límite de Send to Kindle por correo; la web admite hasta 200 MB
 
 
@@ -177,53 +178,87 @@ class DeliveryMixin:
                      else "EPUB guardado con avisos" if problems else "EPUB listo")
         win, column = self.dialog(win_title)
         win.setMinimumWidth(theme.DIALOG["s"][0])
+        column.setSpacing(theme.SPACE["section"])
+        details = QVBoxLayout()
+        details.setSpacing(theme.SPACE["tight"])
+        head = _row(spacing=theme.SPACE["section"] + theme.SPACE["tight"])
+        picture = QPixmap()
+        if is_file and is_epub and picture.loadFromData(faithful.cover_data(path)):
+            ratio = win.devicePixelRatioF()
+            picture = picture.scaled(round(COVER_W * ratio), round(COVER_H * ratio), Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+            picture.setDevicePixelRatio(ratio)
+            cover = QLabel(objectName="cover")
+            cover.setPixmap(picture)
+            cover.setAccessibleName("Portada")
+            head.addWidget(cover, 0, Qt.AlignmentFlag.AlignTop)
+        head.addLayout(details, 1)
+        column.addLayout(head)
         # check_epub solo dice si el EPUB abre bien: «Revisado: sin problemas» se leía como «el libro está bien»
-        heading = _label("PDF maquetado." if is_pdf else "Archivo exportado." if not is_epub
-                         else "La revisión encontró avisos" if problems
-                         else "EPUB válido: los lectores lo abrirán." if is_file else "Conversión terminada.",
-                         "warn" if problems else "title")
-        column.addWidget(heading)
-        name = path.name or full
-        folder = str(path.parent) if path.name and path.parent != path else ""
-        tail = []
+        details.addWidget(_label("PDF maquetado." if is_pdf else "Archivo exportado." if not is_epub
+                                 else "La revisión encontró avisos" if problems
+                                 else "EPUB válido: los lectores lo abrirán." if is_file else "Conversión terminada.",
+                                 "warn" if problems else "title"))
+        name = _label(path.name or full, "section")
+        name.setTextFormat(Qt.TextFormat.PlainText)
+        name.setWordWrap(True)
+        name.setToolTip(full)
+        name.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        details.addWidget(name)
+        if path.name and path.parent != path:
+            folder = StatusLabel(objectName="muted")  # recortada por el medio: la ruta larga no estira la ventana
+            folder.elide = Qt.TextElideMode.ElideMiddle
+            folder.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            folder.setText(str(path.parent))
+            details.addWidget(folder)
         if is_file:
             size = path.stat().st_size
-            tail.append(_size_text(size))
+            details.addWidget(_label(_size_text(size), "muted"))
             if kindle and size > KINDLE_MAIL:
-                tail.append("Pasa de 50 MB: por correo no llega al Kindle; usa la web de Send to Kindle (hasta 200 MB).")
-        # Nombre arriba y carpeta recortada al ancho del diálogo debajo: la ruta larga no estira la ventana
-        info = _label("\n".join([name] + tail), "muted")
-        info.setToolTip(full)
-        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        column.addWidget(info)
+                heavy = _label("Pasa de 50 MB: por correo no llega al Kindle; usa la web de Send to Kindle "
+                               "(hasta 200 MB).", "muted")
+                heavy.setWordWrap(True)
+                details.addWidget(heavy)
+        # Lo que queda por mirar, en una tarjeta: una fila por asunto, con su botón a la derecha
+        checks = QFrame(objectName="card")
+        rows = QVBoxLayout(checks)
+        rows.setContentsMargins(theme.SPACE["section"], theme.SPACE["pad"], theme.SPACE["pad"], theme.SPACE["pad"])
+        rows.setSpacing(theme.SPACE["gap"])
         if is_file and is_epub and not problems and of_book and self.book:
             # Lo pendiente del libro, con el texto de la barra de abajo y una vía directa al informe
             quality = _quality_summary([i for i in self.quality_report() if _issue_key(i) not in self.ignored])
             if quality:
-                column.addLayout(_row(_label(f"Informe de calidad: {quality}", "muted"), 1,
-                                      _button("Ver informe", self.quality)))
-        if problems:
-            found = QPlainTextEdit("\n".join(problems[:15]) + ("\n…" if len(problems) > 15 else ""))
-            found.setReadOnly(True)
-            found.setMinimumSize(560, 120)
-            column.addWidget(found)
+                rows.addLayout(_row(_label(f"Informe de calidad: {quality}"), 1, _button("Ver informe", self.quality)))
+        if is_file and of_book and (note := self.unused_note(out, unused_total)):
+            rows.addLayout(_row(_label(note), 1, _button("Ver archivos", self.unused_dialog)))
         # Accesibilidad aparte: el libro abre igual, son avisos para lectores de pantalla (alt, lang, role)
         try:
             access = convert.check_accessibility(out) if is_file and is_epub else []
         except (zipfile.BadZipFile, OSError):
             access = []  # lo que no es un zip ya lo dice check_epub en «problems»
+        listing = None
         if access:
             listing = QPlainTextEdit("\n".join(access))
             listing.setReadOnly(True)
-            listing.setMinimumSize(560, 100)
+            listing.setMinimumHeight(100)
             listing.hide()
             show = _button("Ver", lambda: (listing.setVisible(listing.isHidden()),
                                            show.setText("Ocultar" if listing.isVisible() else "Ver")))
-            column.addLayout(_row(_label(f"Accesibilidad: {len(access)} aviso{'s' if len(access) > 1 else ''} "
-                                         "para lectores de pantalla", "muted"), 1, show))
+            rows.addLayout(_row(_label(f"Accesibilidad: {len(access)} aviso{'s' if len(access) > 1 else ''} "
+                                       "para lectores de pantalla"), 1, show))
+        details.addStretch(1)
+        if rows.count():
+            details.addSpacing(theme.SPACE["pad"])
+            details.addWidget(checks)
+        else:
+            checks.deleteLater()
+        if problems:
+            found = QPlainTextEdit("\n".join(problems[:15]) + ("\n…" if len(problems) > 15 else ""))
+            found.setReadOnly(True)
+            found.setMinimumHeight(120)
+            column.addWidget(found)
+        if listing:
             column.addWidget(listing)
-        if is_file and of_book and (note := self.unused_note(out, unused_total)):
-            column.addWidget(_label(note, "muted"))
         left, right = [], []
         if is_file:
             open_lbl = "Abrir PDF" if is_pdf else "Abrir EPUB" if is_epub else "Abrir archivo"
@@ -253,19 +288,7 @@ class DeliveryMixin:
         right.append(_button("Cerrar", win.close))
         column.addLayout(_row(*left, 1, *right))
 
-        def fit_info():
-            metrics = (info if win.isVisible() else self.root).fontMetrics()
-            base_w = win.width() if win.isVisible() else max(theme.DIALOG["s"][0], win.sizeHint().width())
-            room = max(200, base_w - 2 * theme.SPACE["section"])
-            elided = metrics.elidedText(folder, Qt.TextElideMode.ElideMiddle, room) if folder else ""
-            text = "\n".join([name] + ([elided] if elided else []) + tail)
-            if info.text() != text:
-                info.setText(text)
-
-        fit_info()
-        qtk.watch(win, lambda e: e.type() in (QEvent.Type.Show, QEvent.Type.Resize) and (fit_info() or False))
         win.show()
-        fit_info()
         self.result_window = win
 
     def copy_to(self, out, root, win):

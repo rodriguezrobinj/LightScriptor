@@ -195,6 +195,7 @@ QHeaderView::section {{ background: {card}; border: 0; border-bottom: 1px solid 
     color: {muted}; }}
 QTabBar::tab {{ padding: 4px 12px; border: 0; border-bottom: 2px solid transparent; color: {muted};
     background: transparent; }}
+QTabBar#narrowTabs::tab {{ padding: 4px 8px; }}
 QTabBar::tab:hover {{ color: {ink}; }}
 QTabBar::tab:selected {{ color: {acc}; border-bottom-color: {acc}; font-weight: 600; }}
 QTabBar::tab:disabled {{ color: {hint}; border-bottom-color: transparent; }}
@@ -221,12 +222,12 @@ QSplitter::handle {{ background: transparent; }}
 QSplitter::handle:horizontal {{ width: 6px; }}
 QSplitter::handle:vertical {{ height: 6px; }}
 QSplitter::handle:hover {{ background: {line}; border-radius: 3px; }}
-QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px 1px; }}
+QScrollBar:vertical {{ background: transparent; width: 12px; margin: 6px 3px 6px 1px; }}
 QScrollBar::handle:vertical {{ background: {scroll}; border-radius: 4px; min-height: 28px; }}
 QScrollBar::handle:vertical:hover {{ background: {scroll_hover}; }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; height: 0; border: 0; }}
-QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 1px 2px; }}
+QScrollBar:horizontal {{ background: transparent; height: 12px; margin: 1px 6px 3px 6px; }}
 QScrollBar::handle:horizontal {{ background: {scroll}; border-radius: 4px; min-width: 28px; }}
 QScrollBar::handle:horizontal:hover {{ background: {scroll_hover}; }}
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
