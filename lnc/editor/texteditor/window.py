@@ -522,7 +522,7 @@ class TextEditor(
             self.apply_source_zoom()
             self.fill_snippets_menu()
             self.fill_saved_searches()
-        self.file_sections, self.separator_images, self.files_written = {}, {}, False
+        self.file_sections, self.separator_images, self.file_system_fonts, self.files_written = {}, {}, {}, False
         self.reset_glossary_cache()
         if not self.files.isHidden():
             self.fill_files()

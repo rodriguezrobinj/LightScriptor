@@ -1674,6 +1674,119 @@ def test_inline_selected_fonts_embedded_in_epub():
                    for n in z.namelist() if n.endswith(".css"))
 
 
+def test_named_styles_local_generic_and_variable_fonts_in_epub():
+    """Los estilos con nombre admiten genéricas (monospace…), fuentes OFL de títulos y cualquier fuente del equipo
+    (incluso instancias variables), las incrustan reducidas sin duplicar las de inline y embedded_system_fonts solo
+    informa de las fuentes del equipo con su peso tras reducirlas."""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.tables.TupleVariation import TupleVariation
+
+    # Fuente variable sintética con instancia «Condensed»
+    pen = TTGlyphPen(None)
+    for step, point in enumerate(((0, 0), (0, 700), (500, 700), (500, 0))):
+        (pen.lineTo if step else pen.moveTo)(point)
+    pen.closePath()
+    glyph = pen.glyph()
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder([".notdef", "a"])
+    fb.setupCharacterMap({ord("a"): "a"})
+    fb.setupGlyf({".notdef": glyph, "a": glyph})
+    fb.setupHorizontalMetrics({".notdef": (600, 0), "a": (600, 0)})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "VarPrueba", "styleName": "Regular"})
+    fb.setupOS2()
+    fb.setupPost()
+    fb.setupFvar([("wdth", 75, 100, 100, "Width")], [{"location": {"wdth": 100}, "stylename": "Regular"},
+                                                      {"location": {"wdth": 75}, "stylename": "Condensed"}])
+    narrow = [(0, 0), (0, 0), (-200, 0), (-200, 0), (0, 0), (-200, 0), (0, 0), (0, 0)]
+    fb.setupGvar({"a": [TupleVariation({"wdth": (-1.0, -1.0, 0.0)}, narrow)], ".notdef": []})
+    var_path = TMP / "var-estilo.ttf"
+    fb.save(var_path)
+    local_path = convert.FONT_DIR / "liberation-400-normal.ttf"
+
+    # Limpieza y CSS de genéricas, palabras clave rechazadas e inyección
+    cleaned = convert.clean_named_styles([
+        {"id": "est-sis", "name": "Sistema", "props": {"font_family": "Monospace"}},
+        {"id": "est-chat", "name": "Chat", "props": {"font_family": "Mi Consola"}},
+        {"id": "est-carta", "name": "Carta", "props": {"font_family": "VarPrueba Condensed"}},
+        {"id": "est-titulo", "name": "Deco", "props": {"font_family": "Eagle Lake"}},
+        {"id": "est-malo", "name": "Malo", "props": {"font_family": "inherit"}},
+        {"id": "est-iny", "name": "Iny", "props": {"font_family": "lnc-mono"}},
+    ])
+    props_by_id = {s["id"]: s["props"] for s in cleaned}
+    assert props_by_id["est-sis"] == {"font_family": "monospace"}
+    assert props_by_id["est-chat"] == {"font_family": "Mi Consola"}
+    assert props_by_id["est-carta"] == {"font_family": "VarPrueba Condensed"}
+    assert props_by_id["est-titulo"] == {"font_family": "Eagle Lake"}
+    assert "font_family" not in props_by_id["est-malo"] and "font_family" not in props_by_id["est-iny"]
+
+    css = convert.named_styles_css(cleaned)
+    assert "p.est-sis, .est-sis { font-family: monospace; }" in css
+    assert 'p.est-chat, .est-chat { font-family: "Mi Consola", serif; }' in css
+    assert 'p.est-carta, .est-carta { font-family: "VarPrueba Condensed", serif; }' in css
+
+    fonts_mod = sys.modules[convert.find_system_font.__module__]
+    before = fonts_mod._SYSTEM_INDEX
+    fonts_mod._SYSTEM_INDEX = {
+        "mi consola": [(local_path, 0, 400, False)],
+        "varprueba": [(var_path, 0, 400, False)],
+    }
+    try:
+        B = convert.Block
+        book = convert.Book("Estilos locales", "Autor", JPEG, [
+            B("heading", 1, "Capítulo 1"),
+            B("p", 1, "Nivel 5.", opening='<p class="est-sis">'),
+            B("p", 1, 'Mensaje de <span style="font-family: &quot;Mi Consola&quot;">chat</span>.',
+              opening='<p class="est-chat">'),
+            B("p", 1, "Carta aaa.", opening='<p class="est-carta">'),
+            B("p", 1, '<span style="font-family: &quot;Literata&quot;">Cita libre</span>.',
+              opening='<p class="est-titulo">'),
+        ], [0], named_styles=cleaned)
+        out = TMP / "estilos-locales.epub"
+        convert.write_epub(book, [(0, "Capítulo 1")], out, font="Bitter", heading_font="Eagle Lake", contents=False)
+    finally:
+        fonts_mod._SYSTEM_INDEX = before
+
+    assert convert.check_epub(out) == [], convert.check_epub(out)
+    with zipfile.ZipFile(out) as z:
+        sheet = z.read("OEBPS/style.css").decode()
+        # Mi Consola declarada una sola vez (el estilo ya la cubre: inline no la duplica)
+        assert sheet.count('font-family: "Mi Consola"') == 2, sheet  # 1 @font-face + 1 regla p.est-chat
+        assert 'font-family: "VarPrueba Condensed"' in sheet
+        assert 'font-family: "Eagle Lake"' in sheet
+        # La fuente variable se incrustó ya fijada (sin tabla fvar y con avance estrecho 400)
+        var_url = re.search(r'@font-face\s*\{[^}]*font-family: "VarPrueba Condensed"[^}]*url\("([^"]+)"\)', sheet)[1]
+        var_font = TTFont(io.BytesIO(z.read(f"OEBPS/{var_url}")))
+        assert "fvar" not in var_font and var_font["hmtx"]["a"][0] == 400
+        # La fuente local se redujo respecto al archivo original
+        cons_url = re.search(r'@font-face\s*\{[^}]*font-family: "Mi Consola"[^}]*url\("([^"]+)"\)', sheet)[1]
+        cons_bytes = z.read(f"OEBPS/{cons_url}")
+        assert len(cons_bytes) < local_path.stat().st_size
+
+    # embedded_system_fonts informa solo de las fuentes del equipo (ni Bitter, ni Literata, ni Eagle Lake)
+    embedded = convert.embedded_system_fonts(out)
+    assert [f.family for f in embedded] == ["Mi Consola", "VarPrueba Condensed"], embedded
+    assert embedded[0].size == len(cons_bytes) and embedded[0].files == (f"OEBPS/{cons_url}",)
+    short, detail = convert.embedded_fonts_summary(embedded)
+    assert "Fuentes del equipo incrustadas" in short and "Mi Consola" in short and "VarPrueba Condensed" in short
+    assert "tras reducirlas" in short and "licencias" in short and short == detail
+
+    # Resumen con 1 fuente y con más de 4 fuentes (recorta en el texto y detalla en el tooltip)
+    one_short, _ = convert.embedded_fonts_summary(embedded[:1])
+    assert one_short.startswith("Fuente del equipo incrustada: Mi Consola") and "tras reducirla" in one_short
+    many = [convert.EmbeddedFont(f"F{n}", 1000 * (n + 1), (f"OEBPS/fonts/est{n}-0.ttf",)) for n in range(5)]
+    many_short, many_tip = convert.embedded_fonts_summary(many)
+    assert "y 2 más" in many_short and "F4" not in many_short and "F4" in many_tip
+
+    # EPUB solo con fuentes OFL empaquetadas: sin aviso de fuentes del equipo
+    ofl_out = TMP / "solo-ofl.epub"
+    convert.write_epub(convert.Book("OFL", "Autor", JPEG, [B("heading", 1, "Cap"), B("p", 1, "Texto.")], [0]),
+                       [(0, "Cap")], ofl_out, font="Literata", heading_font="Eagle Lake", contents=False)
+    assert convert.embedded_system_fonts(ofl_out) == []
+
+
 def test_design_gallery_presets_are_valid_and_distinct():
     assert 8 <= len(convert.GALLERY) <= 10
     styles = set()

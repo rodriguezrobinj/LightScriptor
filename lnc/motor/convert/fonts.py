@@ -4,12 +4,17 @@ import html
 import io
 import logging
 import os
+import posixpath
 import re
 import struct
 import sys
+import urllib.parse
+import zipfile
 from pathlib import Path
+from typing import NamedTuple
 
 from lnc import ROOT
+from lnc.util.sidefiles import file_size as _file_size
 
 
 logger = logging.getLogger("convert")
@@ -22,6 +27,7 @@ FONT_DIR = ROOT / "fonts"  # en el .exe, junto a los módulos (--add-data fonts;
 
 HEADING_FONTS = {"Eagle Lake": "eaglelake.ttf"}  # fuentes de títulos libres (OFL) en la carpeta fonts
 HEADING_FONT_CHOICES = ["La del texto"] + list(HEADING_FONTS)
+_BUNDLED_FAMILIES = frozenset(name.casefold() for name in (*FONTS, *HEADING_FONTS))
 
 _GENERIC_FAMILIES = frozenset({
     "", "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
@@ -32,6 +38,15 @@ _FONT_EXTS = (".ttf", ".otf", ".ttc")
 _STYLE_ATTR_RE = re.compile(r'\bstyle\s*=\s*"([^"]*)"', re.I)
 _FONT_FAMILY_DECL_RE = re.compile(r"(?:^|;)\s*font-family\s*:\s*([^;\}]+)", re.I)
 _FONT_FACE_BLOCK_RE = re.compile(r"@font-face\s*\{([^}]*)\}", re.I | re.S)
+_FONT_URL_RE = re.compile(r"""url\(\s*["']?([^"')]+)["']?\s*\)""", re.I)
+_SYSTEM_FONT_SRC_RE = re.compile(r"(?:^|/)fonts/(?:(?:sel|est)\d+-[^/]+|propia|titulos)\.(?:ttf|otf)$", re.I)
+
+
+class EmbeddedFont(NamedTuple):
+    """Fuente del equipo incrustada en un EPUB: familia, peso total en bytes (tras reducirla) y archivos en el zip."""
+    family: str
+    size: int
+    files: tuple
 
 _SYSTEM_INDEX = None  # {familia_minúsculas: [(Path, ttc_idx, weight, italic)]}
 _TTC_EXTRACT_CACHE = {}  # (Path, ttc_idx) -> bytes .ttf suelto (de una colección o de una instancia variable)
@@ -146,80 +161,96 @@ def font_data(path, ttc_index=0, chars=None):
     return path.read_bytes()
 
 
+def _read_sfnt_stream(f):
+    """Lee nombres de familia (name IDs 1, 16, 21), peso y cursiva (OS/2) de un flujo .ttf/.otf/.ttc sin cargar glifos."""
+    out = []  # [(familias, weight, italic, ttc_idx)]
+    tag = f.read(4)
+    if tag == b"ttcf":
+        hdr = f.read(8)
+        if len(hdr) < 8:
+            return out
+        _, count = struct.unpack(">II", hdr)
+        if count > 64:
+            return out
+        raw_offs = f.read(4 * count)
+        if len(raw_offs) < 4 * count:
+            return out
+        offsets = struct.unpack(f">{count}I", raw_offs)
+    else:
+        offsets = (0,)
+    for idx, off in enumerate(offsets):
+        f.seek(off)
+        hdr = f.read(12)
+        if len(hdr) < 12:
+            continue
+        sfnt, num_tables = struct.unpack(">4sH", hdr[:6])
+        if sfnt not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
+            continue
+        rec = f.read(16 * num_tables)
+        if len(rec) < 16 * num_tables:
+            continue
+        tables = {}
+        for i in range(num_tables):
+            t, _, toff, tlen = struct.unpack_from(">4sIII", rec, i * 16)
+            if t in (b"name", b"OS/2"):
+                tables[t] = (toff, tlen)
+        if b"name" not in tables:
+            continue
+        noff, nlen = tables[b"name"]
+        f.seek(noff)
+        ndata = f.read(nlen)
+        if len(ndata) < 6:
+            continue
+        _, ncount, str_off = struct.unpack_from(">HHH", ndata, 0)
+        names = {}
+        for i in range(ncount):
+            if 6 + (i + 1) * 12 > len(ndata):
+                break
+            pid, eid, lid, nid, length, soff = struct.unpack_from(">HHHHHH", ndata, 6 + i * 12)
+            if nid not in (1, 16, 21):
+                continue
+            pos = str_off + soff
+            raw = ndata[pos:pos + length]
+            if pid == 3 and eid in (1, 10):
+                text = raw.decode("utf-16-be", "ignore").strip()
+                pri = 2 if lid == 0x0409 else 1
+            elif pid == 1 and eid == 0:
+                text = raw.decode("latin-1", "ignore").strip()
+                pri = 0
+            else:
+                continue
+            if text and (nid not in names or pri > names[nid][0]):
+                names[nid] = (pri, text)
+        fams = {v[1] for v in names.values() if v[1]}
+        if not fams:
+            continue
+        weight, italic = 400, False
+        if b"OS/2" in tables:
+            ooff, olen = tables[b"OS/2"]
+            f.seek(ooff)
+            odata = f.read(min(olen, 66))
+            if len(odata) >= 64:
+                weight = struct.unpack_from(">H", odata, 4)[0]
+                italic = bool(struct.unpack_from(">H", odata, 62)[0] & 1)
+        out.append((fams, weight, italic, idx))
+    return out
+
+
 def _read_sfnt_info(path):
     """Lee nombres de familia (name IDs 1, 16, 21), peso y cursiva (OS/2) de un .ttf/.otf/.ttc sin cargar glifos."""
-    out = []  # [(familias, weight, italic, ttc_idx)]
     with open(path, "rb") as f:
-        tag = f.read(4)
-        if tag == b"ttcf":
-            hdr = f.read(8)
-            if len(hdr) < 8:
-                return out
-            _, count = struct.unpack(">II", hdr)
-            if count > 64:
-                return out
-            raw_offs = f.read(4 * count)
-            if len(raw_offs) < 4 * count:
-                return out
-            offsets = struct.unpack(f">{count}I", raw_offs)
-        else:
-            offsets = (0,)
-        for idx, off in enumerate(offsets):
-            f.seek(off)
-            hdr = f.read(12)
-            if len(hdr) < 12:
-                continue
-            sfnt, num_tables = struct.unpack(">4sH", hdr[:6])
-            if sfnt not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
-                continue
-            rec = f.read(16 * num_tables)
-            if len(rec) < 16 * num_tables:
-                continue
-            tables = {}
-            for i in range(num_tables):
-                t, _, toff, tlen = struct.unpack_from(">4sIII", rec, i * 16)
-                if t in (b"name", b"OS/2"):
-                    tables[t] = (toff, tlen)
-            if b"name" not in tables:
-                continue
-            noff, nlen = tables[b"name"]
-            f.seek(noff)
-            ndata = f.read(nlen)
-            if len(ndata) < 6:
-                continue
-            _, ncount, str_off = struct.unpack_from(">HHH", ndata, 0)
-            names = {}
-            for i in range(ncount):
-                if 6 + (i + 1) * 12 > len(ndata):
-                    break
-                pid, eid, lid, nid, length, soff = struct.unpack_from(">HHHHHH", ndata, 6 + i * 12)
-                if nid not in (1, 16, 21):
-                    continue
-                pos = str_off + soff
-                raw = ndata[pos:pos + length]
-                if pid == 3 and eid in (1, 10):
-                    text = raw.decode("utf-16-be", "ignore").strip()
-                    pri = 2 if lid == 0x0409 else 1
-                elif pid == 1 and eid == 0:
-                    text = raw.decode("latin-1", "ignore").strip()
-                    pri = 0
-                else:
-                    continue
-                if text and (nid not in names or pri > names[nid][0]):
-                    names[nid] = (pri, text)
-            fams = {v[1] for v in names.values() if v[1]}
-            if not fams:
-                continue
-            weight, italic = 400, False
-            if b"OS/2" in tables:
-                ooff, olen = tables[b"OS/2"]
-                f.seek(ooff)
-                odata = f.read(min(olen, 66))
-                if len(odata) >= 64:
-                    weight = struct.unpack_from(">H", odata, 4)[0]
-                    italic = bool(struct.unpack_from(">H", odata, 62)[0] & 1)
-            out.append((fams, weight, italic, idx))
-    return out
+        return _read_sfnt_stream(f)
+
+
+def _sfnt_family_name(data):
+    """Nombre legible de familia de un archivo de fuente en memoria, o '' si no se puede leer."""
+    try:
+        entries = _read_sfnt_stream(io.BytesIO(data))
+    except (OSError, struct.error, ValueError):
+        return ""
+    if not entries or not entries[0][0]:
+        return ""
+    return min(entries[0][0], key=lambda name: (len(name), name.casefold()))
 
 
 def _system_font_paths():
@@ -410,3 +441,137 @@ def inline_font_faces(texts, css="", prefix="fonts/sel"):
             extra = f" font-weight: {weight}; font-style: {slant};" if weight and slant else ""
             rules.append(f'@font-face {{ font-family: "{safe_family}";{extra} src: url("{src}"); }}\n')
     return "".join(rules), fonts
+
+
+def _embedded_system_fonts_from_zip(z):
+    """Inspecciona un ZipFile de EPUB y devuelve [EmbeddedFont] de las fuentes del equipo incrustadas por la app
+    (texto inline, estilos con nombre o archivos propios), excluyendo las OFL empaquetadas y las del EPUB original."""
+    url_family = {}
+    for name in z.namelist():
+        if not name.lower().endswith(".css"):
+            continue
+        css = z.read(name).decode("utf-8", "ignore")
+        base = posixpath.dirname(name)
+        for block in _FONT_FACE_BLOCK_RE.findall(css):
+            fam_m = _FONT_FAMILY_DECL_RE.search(block)
+            url_m = _FONT_URL_RE.search(block)
+            if not fam_m or not url_m:
+                continue
+            fam = fam_m[1].split(",")[0].strip().strip("\"'")
+            href = urllib.parse.unquote(url_m[1].split("#", 1)[0].split("?", 1)[0]).strip()
+            if not fam or not href:
+                continue
+            resolved = posixpath.normpath(posixpath.join(base, href)).lstrip("/")
+            url_family.setdefault(resolved, fam)
+
+    grouped, seen = {}, set()
+    for info in z.infolist():
+        name = info.filename
+        if name in seen or not _SYSTEM_FONT_SRC_RE.search(name):
+            continue
+        seen.add(name)
+        stem = posixpath.basename(name).rsplit(".", 1)[0].lower()
+        fam = url_family.get(name, "")
+        if stem not in ("propia", "titulos") and fam.casefold() in _BUNDLED_FAMILIES:
+            continue  # fuente libre (OFL) empaquetada en la app
+        if not fam or (stem in ("propia", "titulos") and fam.casefold() in ("propia", "titulos")):
+            try:
+                sfnt_name = _sfnt_family_name(z.read(info))
+            except (KeyError, OSError, zipfile.BadZipFile):
+                sfnt_name = ""
+            fam = sfnt_name or ("Fuente propia" if stem == "propia" else "Fuente de títulos" if stem == "titulos" else Path(name).stem)
+        key = fam.casefold()
+        if key not in grouped:
+            grouped[key] = [fam, 0, []]
+        grouped[key][1] += info.file_size
+        grouped[key][2].append(name)
+
+    return sorted((EmbeddedFont(fam, size, tuple(files)) for fam, size, files in grouped.values()),
+                  key=lambda item: item.family.casefold())
+
+
+def embedded_system_fonts(source):
+    """Fuentes del equipo incrustadas en un EPUB (ruta o ZipFile): [EmbeddedFont(family, size, files)]."""
+    if isinstance(source, zipfile.ZipFile):
+        return _embedded_system_fonts_from_zip(source)
+    with zipfile.ZipFile(source) as z:
+        return _embedded_system_fonts_from_zip(z)
+
+
+def embedded_fonts_summary(fonts):
+    """(aviso breve, detalle para tooltip) de las fuentes del equipo incrustadas y su peso tras reducirlas."""
+    if not fonts:
+        return "", ""
+    if len(fonts) == 1:
+        f = fonts[0]
+        short = (f"Fuente del equipo incrustada: {f.family} ({_file_size(f.size)} tras reducirla). "
+                 "Comprueba su licencia si vas a distribuir el EPUB.")
+        return short, short
+    total = sum(f.size for f in fonts)
+    if len(fonts) <= 4:
+        items = ", ".join(f"{f.family} ({_file_size(f.size)})" for f in fonts)
+        short = (f"Fuentes del equipo incrustadas ({_file_size(total)} tras reducirlas): {items}. "
+                 "Comprueba sus licencias si vas a distribuir el EPUB.")
+        return short, short
+    shown = ", ".join(f"{f.family} ({_file_size(f.size)})" for f in fonts[:3])
+    rest = len(fonts) - 3
+    short = (f"Fuentes del equipo incrustadas ({_file_size(total)} tras reducirlas): {shown} y {rest} más. "
+             "Comprueba sus licencias si vas a distribuir el EPUB.")
+    lines = "\n".join(f"• {f.family} ({_file_size(f.size)})" for f in fonts)
+    detail = (f"Fuentes del equipo incrustadas ({_file_size(total)} tras reducirlas):\n{lines}\n"
+              "Comprueba sus licencias si vas a distribuir el EPUB.")
+    return short, detail
+
+
+def pending_system_fonts(book, orig_css="", font="", heading_font=""):
+    """Familias del equipo que se incrustarán al generar el EPUB (para un EPUB de entrada aún sin regenerar)."""
+    from .named_styles import clean_named_styles
+
+    declared = _declared_font_faces(orig_css)
+    found, seen = [], set()
+
+    def add(family):
+        key = family.casefold()
+        if family and key not in _BUNDLED_FAMILIES and key not in seen:
+            seen.add(key)
+            found.append(family)
+
+    for style in clean_named_styles(getattr(book, "named_styles", None)):
+        fam = style["props"].get("font_family", "")
+        if fam and fam.casefold() not in declared and fam.casefold() not in _BUNDLED_FAMILIES and find_system_font(fam):
+            add(fam)
+    for fam in inline_font_families((b.html for b in book.blocks), orig_css):
+        if fam.casefold() not in _BUNDLED_FAMILIES and find_system_font(fam):
+            add(fam)
+    for raw, skip in ((font, set(FONTS) | {"", "Del lector", "Otra…"}),
+                      (heading_font, set(HEADING_FONT_CHOICES) | {"", "Archivo propio"})):
+        if raw and raw not in skip and Path(raw).is_file():
+            try:
+                name = _sfnt_family_name(Path(raw).read_bytes()) or Path(raw).stem
+            except OSError:
+                name = Path(raw).stem
+            add(name)
+    return sorted(found, key=str.casefold)
+
+
+def pending_fonts_summary(families):
+    """(aviso breve, detalle) cuando un EPUB de entrada aún no lleva las fuentes del equipo que añadirá al generarse."""
+    if not families:
+        return "", ""
+    if len(families) == 1:
+        short = (f"Al generar el EPUB se incrustará del equipo: {families[0]} (se reducirá al guardar). "
+                 "Comprueba su licencia si vas a distribuir el EPUB.")
+        return short, short
+    if len(families) <= 4:
+        items = ", ".join(families)
+        short = (f"Al generar el EPUB se incrustarán del equipo: {items} (se reducirán al guardar). "
+                 "Comprueba sus licencias si vas a distribuir el EPUB.")
+        return short, short
+    shown = ", ".join(families[:3])
+    rest = len(families) - 3
+    short = (f"Al generar el EPUB se incrustarán del equipo: {shown} y {rest} más (se reducirán al guardar). "
+             "Comprueba sus licencias si vas a distribuir el EPUB.")
+    detail = ("Al generar el EPUB se incrustarán del equipo (se reducirán al guardar):\n"
+              + "\n".join(f"• {fam}" for fam in families)
+              + "\nComprueba sus licencias si vas a distribuir el EPUB.")
+    return short, detail

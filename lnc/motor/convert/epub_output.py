@@ -116,7 +116,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                toc_heading_align="Según el diseño", toc_sub_layout="Según el diseño",
                toc_sub_style="Según el diseño", toc_reading_format="Junto al título", toc_reading_total=False,
                toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
-               full_page=False, before=(), template=None):
+               full_page=False, before=(), template=None, subset_fonts=None):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     before: los bloques del libro de antes de book, cuando book es un capítulo suelto (la vista del editor): sus
     imágenes, anclas, notas y marcas de página siguen la numeración del libro entero, como en su EPUB.
@@ -487,7 +487,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     # El CSS propio del editor, detrás: gana sobre el de la app y Estilo, Letra y Perfil siguen cambiándolo; una hoja
     # completa (con las reglas de la app tocadas o quitadas) la sustituye entera
     css = own_css(css, (book.css_overrides or {}).get("OEBPS/style.css", ""))
-    style_fonts, style_faces = named_style_fonts(book.named_styles, fonts)
+    style_fonts, style_faces = named_style_fonts(book.named_styles, fonts, css)
     fonts.update(style_fonts)
     if style_css := named_styles_css(book.named_styles):
         css += "\n" + style_faces + style_css
@@ -737,13 +737,14 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                 done += 1
                 if progress:
                     progress(done, total)
+            do_subset = (not preview) if subset_fonts is None else bool(subset_fonts)
             reduced = {}  # una misma fuente puede servir de texto y de títulos: reducirla una sola vez
             for src, target in fonts.items():
                 path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
                 key = (path, ttc_idx)
                 if key not in reduced:
                     # la vista previa no se lleva a ningún lector: reducir eran ~0,3 s por fuente cada vez
-                    reduced[key] = font_data(path, ttc_idx, None if preview else chars)
+                    reduced[key] = font_data(path, ttc_idx, chars if do_subset else None)
                 z.writestr(f"OEBPS/{src}", reduced[key])
         os.replace(tmp, out_path)
     except Exception:

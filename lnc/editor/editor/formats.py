@@ -459,9 +459,12 @@ def paragraph_look(opening):
     style = NAMED_LOOK.get(named_style_id(attrs)) if "est-" in attrs else None
     if style:
         decls.update(style)
-    decls.update(_style(_attr(attrs, "style")))
+    inline_decls = _style(_attr(attrs, "style"))
+    decls.update(inline_decls)
     v = {}
     _css(v, decls)
+    if style and style.get("font-family") in ("serif", "sans-serif") and "font-family" not in inline_decls:
+        v["family"] = "Georgia" if style["font-family"] == "serif" else "Segoe UI"
     if style and "font-size" in style:
         v["named_size"] = True
     v.pop("background", None)  # el fondo de un párrafo del CSS (p { background: #fff }) pintaba cada letra en la hoja
@@ -482,16 +485,30 @@ _NAMED_FONTS = {}
 
 
 def use_named_styles(styles):
+    from PySide6.QtCore import QByteArray
     from PySide6.QtGui import QFontDatabase
+    from PySide6.QtWidgets import QApplication
 
-    fonts, _ = convert.named_style_fonts(styles)
-    for path in fonts.values():
-        if path not in _NAMED_FONTS:
-            ident = QFontDatabase.addApplicationFont(str(path))
-            _NAMED_FONTS[path] = QFontDatabase.applicationFontFamilies(ident) if ident >= 0 else []
+    clean = convert.clean_named_styles(styles)
+    if QApplication.instance() is not None:
+        if _SYSTEM_FAMILIES is None:
+            system_families()  # instantánea de fuentes del equipo antes de registrar las empaquetadas
+        known = {name.casefold() for name in QFontDatabase.families()}
+        families = {s["props"]["font_family"] for s in clean if "font_family" in s["props"]}
+        for family in sorted(families, key=str.casefold):
+            is_bundled = family.casefold() in {n.casefold() for n in (*convert.FONTS, *convert.HEADING_FONTS)}
+            if not is_bundled and family.casefold() in known:
+                continue  # fuente del equipo ya conocida por Qt: no hace falta volver a abrirla
+            for _, _, path, ttc_idx in convert.find_system_font(family):
+                key = (path, ttc_idx)
+                if key not in _NAMED_FONTS:
+                    if ttc_idx:
+                        ident = QFontDatabase.addApplicationFontFromData(QByteArray(convert.font_data(path, ttc_idx)))
+                    else:
+                        ident = QFontDatabase.addApplicationFont(str(path))
+                    _NAMED_FONTS[key] = QFontDatabase.applicationFontFamilies(ident) if ident >= 0 else []
     NAMED_LOOK.clear()
-    NAMED_LOOK.update({s["id"]: convert.named_style_declarations(s["props"])
-                       for s in convert.clean_named_styles(styles)})
+    NAMED_LOOK.update({s["id"]: convert.named_style_declarations(s["props"]) for s in clean})
 
 
 def named_style_id(opening):

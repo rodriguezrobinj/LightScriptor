@@ -4,11 +4,14 @@ import html
 import re
 import unicodedata
 
-from .fonts import FONT_DIR, FONTS
+from .fonts import FONT_DIR, FONTS, HEADING_FONTS, _declared_font_faces, find_system_font
 
 
 STYLE_ID = re.compile(r"est-[a-z0-9]+(?:-[a-z0-9]+)*")
 _CLASS = re.compile(r"""\s+class\s*=\s*(["'])(.*?)\1""", re.I)
+GENERIC_FONT_FAMILIES = ("serif", "sans-serif", "monospace", "cursive", "fantasy")
+_FORBIDDEN_FONT_CHARS = re.compile(r"""[\x00-\x1f\x7f"'\\;{}()<>/*,]""")
+_CSS_KEYWORDS = frozenset({"inherit", "initial", "unset", "revert", "revert-layer", "default", "none"})
 STYLE_LENGTHS = {
     "font_size": ("font-size", 0.1, 10),
     "indent": ("text-indent", -20, 20),
@@ -44,6 +47,21 @@ def change_style_classes(opening, changes, add=""):
     return opening[:-1] + attr + ">"
 
 
+def _clean_font_family(value):
+    """Acepta fuentes empaquetadas, genéricas de CSS y cualquier familia del equipo sin caracteres de inyección."""
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if not name or len(name) > 120 or _FORBIDDEN_FONT_CHARS.search(name):
+        return None
+    low = name.casefold()
+    if low in _CSS_KEYWORDS or low.startswith("lnc-"):
+        return None
+    if low in GENERIC_FONT_FAMILIES:
+        return low
+    return name
+
+
 def clean_named_styles(styles):
     """Recupera solo identificadores y propiedades válidos de la revisión."""
     out, seen = [], set()
@@ -64,8 +82,8 @@ def clean_named_styles(styles):
             if isinstance(props.get(prop), bool):
                 clean[prop] = props[prop]
         family, align, color = (props.get(k) for k in ("font_family", "align", "color"))
-        if isinstance(family, str) and family in FONTS:
-            clean["font_family"] = family
+        if cleaned_family := _clean_font_family(family):
+            clean["font_family"] = cleaned_family
         if align in ("left", "center", "right", "justify"):
             clean["align"] = align
         if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
@@ -90,7 +108,8 @@ def named_style_declarations(props):
     """Declaraciones de propiedades ya validadas."""
     out = {}
     if "font_family" in props:
-        out["font-family"] = f'"{props["font_family"]}", serif'
+        family = props["font_family"]
+        out["font-family"] = family if family in GENERIC_FONT_FAMILIES else f'"{family}", serif'
     if "align" in props:
         out["text-align"] = props["align"]
     if "color" in props:
@@ -114,17 +133,54 @@ def named_styles_css(styles):
     return "".join(out)
 
 
-def named_style_fonts(styles, existing=()):
-    """Fuentes de los estilos que aún faltan en la hoja y el EPUB."""
+def named_style_fonts(styles, existing=(), css=""):
+    """Fuentes de los estilos que aún faltan en la hoja y el EPUB (OFL empaquetadas o instaladas en el equipo)."""
     fonts, rules = {}, []
-    families = {style["props"]["font_family"] for style in clean_named_styles(styles)
-                if "font_family" in style["props"]}
-    for family in sorted(families):
-        for weight, slant in (("400", "normal"), ("400", "italic"), ("700", "normal"), ("700", "italic")):
-            filename = f"{FONTS[family]}-{weight}-{slant}.ttf"
-            src = f"fonts/{filename}"
-            if src not in existing:
-                fonts[src] = FONT_DIR / filename
-                rules.append(f'@font-face {{ font-family: "{family}"; font-weight: {weight}; font-style: {slant}; '
-                             f'src: url("{src}"); }}\n')
+    declared = _declared_font_faces(css)
+    taken = set(existing)
+    families = sorted({style["props"]["font_family"] for style in clean_named_styles(styles)
+                       if "font_family" in style["props"]}, key=str.casefold)
+    n = 0
+    for family in families:
+        low = family.casefold()
+        if low in declared:
+            continue
+        safe_family = family.replace("\\", "").replace('"', "")
+        bundled = next((slug for name, slug in FONTS.items() if name.casefold() == low), None)
+        if bundled:
+            for weight, slant in (("400", "normal"), ("400", "italic"), ("700", "normal"), ("700", "italic")):
+                filename = f"{bundled}-{weight}-{slant}.ttf"
+                src = f"fonts/{filename}"
+                if src not in taken:
+                    taken.add(src)
+                    fonts[src] = (FONT_DIR / filename, 0)
+                    rules.append(f'@font-face {{ font-family: "{safe_family}"; font-weight: {weight}; font-style: {slant}; '
+                                 f'src: url("{src}"); }}\n')
+            declared.add(low)
+            continue
+        bundled_heading = next((fname for name, fname in HEADING_FONTS.items() if name.casefold() == low), None)
+        if bundled_heading and (FONT_DIR / bundled_heading).is_file():
+            src = f"fonts/{bundled_heading}"
+            if src not in taken:
+                taken.add(src)
+                fonts[src] = (FONT_DIR / bundled_heading, 0)
+            rules.append(f'@font-face {{ font-family: "{safe_family}"; src: url("{src}"); }}\n')
+            declared.add(low)
+            continue
+        faces = find_system_font(family)
+        if not faces:
+            continue
+        for j, (weight, slant, path, ttc_idx) in enumerate(faces):
+            ext = ".otf" if path.suffix.lower() == ".otf" else ".ttf"
+            suffix = f"-{weight}-{slant}" if weight and slant else f"-{j}"
+            src = f"fonts/est{n}{suffix}{ext}"
+            while src in taken:
+                n += 1
+                src = f"fonts/est{n}{suffix}{ext}"
+            taken.add(src)
+            fonts[src] = (path, ttc_idx)
+            extra = f" font-weight: {weight}; font-style: {slant};" if weight and slant else ""
+            rules.append(f'@font-face {{ font-family: "{safe_family}";{extra} src: url("{src}"); }}\n')
+        n += 1
+        declared.add(low)
     return fonts, "".join(rules)

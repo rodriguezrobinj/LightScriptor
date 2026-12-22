@@ -838,6 +838,72 @@ def test_editor_file_explorer_opens_one_window():
     assert reopened == 1, reopened
 
 
+def test_editor_file_explorer_shows_embedded_system_fonts_notice():
+    """«Archivos» muestra un aviso con las fuentes del equipo incrustadas y su peso tras reducirlas (y en el visor
+    de la fuente); con un libro sin fuentes del equipo el aviso sigue oculto, y en un EPUB de entrada avisa de las
+    que se incrustarán al generarlo."""
+    import sys
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel
+    from lnc.ventana import app
+
+    local_path = convert.FONT_DIR / "liberation-400-normal.ttf"
+    fonts_mod = sys.modules[convert.find_system_font.__module__]
+    before = fonts_mod._SYSTEM_INDEX
+    fonts_mod._SYSTEM_INDEX = {"mi consola": [(local_path, 0, 400, False)]}
+    try:
+        # 1. Libro PDF con estilo que usa fuente del equipo: reducida y visible en «Archivos» y al abrirla
+        B = convert.Block
+        blocks = [B("heading", 1, "Capítulo 1"), B("p", 1, "Estado: nivel 5.", opening='<p class="est-sis">')]
+        root, window, ed = editor_on(blocks, [0])
+        try:
+            window.book.named_styles = [{"id": "est-sis", "name": "Sistema", "props": {"font_family": "Mi Consola"}}]
+            ed.toggle_files()
+            root.update()
+            note = ed.files_fonts_note
+            assert note.isVisible(), "el aviso de fuente del equipo debe verse en Archivos"
+            assert "Mi Consola" in note.text() and "tras reducirla" in note.text() and "licencia" in note.text()
+            groups = {ed.files.topLevelItem(n).text(0): ed.files.topLevelItem(n)
+                      for n in range(ed.files.topLevelItemCount())}
+            font_item = groups["Tipos de letra"].child(0)
+            assert "Fuente del equipo incrustada: Mi Consola" in font_item.toolTip(0)
+            ed.show_file(font_item.data(0, Qt.ItemDataRole.UserRole))
+            root.update()
+            viewer_texts = [w.text() for w in ed.file_view.findChildren(QLabel)]
+            assert any("Mi Consola (fuente del equipo incrustada)" in t for t in viewer_texts), viewer_texts
+            assert any("licencia" in t for t in viewer_texts), viewer_texts
+            ed.file_view.close()
+            # Al quitar el estilo con la fuente del equipo, el aviso se oculta solo
+            ed.delete_named_style("est-sis")
+            root.update()
+            assert ed.files_fonts_note.isHidden()
+        finally:
+            ed.toggle_files()
+            ed.win.done(0)
+            window.close()
+
+        # 2. EPUB de entrada con una fuente del equipo añadida en estilos con nombre: aviso de incrustación pendiente
+        src = sigil_epub(TMP / "Sigil aviso pendiente.epub")
+        root2, window2 = visible_window()
+        try:
+            window2.pdf = src
+            window2.show_book(convert.analyze(src))
+            window2.book.named_styles = [{"id": "est-sis", "name": "Sistema", "props": {"font_family": "Mi Consola"}}]
+            k = window2.book.candidates[2]
+            window2.tree.selection_set(str(k))
+            ed2 = app.TextEditor(window2, str(k), *window2.section_bounds(k))
+            ed2.toggle_files()
+            root2.update()
+            assert ed2.files_fonts_note.isVisible()
+            assert "Al generar el EPUB se incrustará del equipo: Mi Consola" in ed2.files_fonts_note.text()
+            ed2.toggle_files()
+            ed2.win.done(0)
+        finally:
+            window2.close()
+    finally:
+        fonts_mod._SYSTEM_INDEX = before
+
+
 def test_editor_work_log():
     """«Cifras» cuenta el trabajo: aceptar suma los párrafos cambiados y el tiempo de hoy, marcar revisado suma un
     capítulo (desmarcar no resta), y el resumen da hoy, los últimos 7 días y el total."""

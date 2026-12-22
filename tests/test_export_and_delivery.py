@@ -668,6 +668,58 @@ def test_window_result_dialog_shows_the_cover_of_the_epub():
     assert missing is None
 
 
+def test_window_result_dialog_shows_embedded_system_fonts_notice():
+    """«EPUB listo» muestra qué fuentes del equipo se incrustaron y cuánto pesaron tras reducirlas (con aviso de
+    licencias), sin alargar la ventana ni recortar el texto; con fuentes OFL empaquetadas no enseña el aviso."""
+    import sys
+    from PySide6.QtWidgets import QLabel
+
+    B = convert.Block
+    root, window = visible_window()
+    try:
+        # 1. Solo fuentes OFL empaquetadas: sin aviso de fuentes del equipo
+        ofl_out = TMP / "listo-ofl.epub"
+        convert.write_epub(convert.Book("OFL", "", b"", [B("heading", 1, "Uno"), B("p", 1, "Texto.")], [0]),
+                           [(0, "Uno")], ofl_out, font="Literata", heading_font="Eagle Lake", contents=False)
+        window.result_dialog(str(ofl_out))
+        root.update()
+        ofl_labels = [w.text() for w in window.result_window.findChildren(QLabel)]
+        window.result_window.close()
+        assert not any("del equipo" in t for t in ofl_labels), ofl_labels
+
+        # 2. Fuente del equipo en estilo con nombre + otra inline: aviso breve, sin estirar ni recortar
+        local_path = convert.FONT_DIR / "liberation-400-normal.ttf"
+        fonts_mod = sys.modules[convert.find_system_font.__module__]
+        before = fonts_mod._SYSTEM_INDEX
+        fonts_mod._SYSTEM_INDEX = {
+            "mi consola": [(local_path, 0, 400, False)],
+            "mi carta": [(local_path, 0, 400, False)],
+        }
+        try:
+            book = convert.Book("Locales", "", b"", [
+                B("heading", 1, "Uno"),
+                B("p", 1, "Sistema activo.", opening='<p class="est-sis">'),
+                B("p", 1, '<span style="font-family: &quot;Mi Carta&quot;">Querido diario</span>'),
+            ], [0], named_styles=[{"id": "est-sis", "name": "Sistema", "props": {"font_family": "Mi Consola"}}])
+            sys_out = TMP / "listo-locales.epub"
+            convert.write_epub(book, [(0, "Uno")], sys_out, contents=False)
+        finally:
+            fonts_mod._SYSTEM_INDEX = before
+
+        window.result_dialog(str(sys_out))
+        root.update()
+        dialog = window.result_window
+        note = next((w for w in dialog.findChildren(QLabel) if "Fuentes del equipo incrustadas" in w.text()), None)
+        assert note is not None, [w.text() for w in dialog.findChildren(QLabel)]
+        text = note.text()
+        assert "Mi Carta" in text and "Mi Consola" in text and "tras reducirlas" in text and "licencias" in text
+        assert dialog.width() <= 640, dialog.width()
+        assert note.height() >= note.heightForWidth(note.width()), (note.height(), note.heightForWidth(note.width()))
+        dialog.close()
+    finally:
+        window.close()
+
+
 def test_copy_to_reader_replaces_the_old_epub_only_when_finished():
     """«Copiar al lector» escribe a un .tmp y renombra: si la copia falla a mitad (lector desconectado), el EPUB que
     ya estaba en el lector sigue entero y no queda el .tmp."""

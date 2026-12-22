@@ -460,11 +460,12 @@ def sources(book, start, end, lines, pictures, horizontal=False, indent_all=Fals
     first = text_file(book.blocks[start:end]) if origin else None
     head, body_attrs = "", ""
     style_css = convert.named_styles_css(book.named_styles)
-    style_fonts, style_faces = convert.named_style_fonts(book.named_styles)
     if origin and first:
         files = _zip_files(origin)
         for name, css_text in (book.css_overrides or {}).items():
             files[name] = css_text.encode("utf-8")
+        orig_css = "\n".join(data.decode("utf-8", "ignore") for name, data in files.items() if name.lower().endswith(".css"))
+        style_fonts, style_faces = convert.named_style_fonts(book.named_styles, css=orig_css)
         text = files.get(first, b"").decode("utf-8", "replace")
         # lo que el editor escribe con clases propias (versalitas, recuadro): al EPUB van con él (faithful)
         head = _head_css(_sheet_head(text), convert.MARKUP_CSS + style_css)
@@ -472,18 +473,21 @@ def sources(book, start, end, lines, pictures, horizontal=False, indent_all=Fals
             font_css = posixpath.join(posixpath.dirname(first), "lnc-estilos/fuentes.css")
             files[font_css] = style_faces.encode("utf-8")
             head = head.replace("</head>", '<link rel="stylesheet" href="lnc-estilos/fuentes.css"/></head>', 1)
-            for src, font in style_fonts.items():
-                files[posixpath.join(posixpath.dirname(font_css), src)] = font.read_bytes()
+            for src, target in style_fonts.items():
+                f_path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
+                files[posixpath.join(posixpath.dirname(font_css), src)] = convert.font_data(f_path, ttc_idx)
         b = re.search(r"<body\b([^>]*)>", text, re.I)
         body_attrs = _EVENT_ATTR.sub("", b[1]) if b else ""
         path = first
     else:
+        style_fonts, style_faces = convert.named_style_fonts(book.named_styles)
         extra = (book.css_overrides or {}).get("OEBPS/style.css", "")
         css = convert.BASE_CSS + convert.STYLES["Clásico"]
         files["lnc/estilo.css"] = (convert.own_css(convert.indent_css(css, indent_all), extra)
                                    + "\n" + style_faces + style_css).encode("utf-8")
-        for src, font in style_fonts.items():
-            files[f"lnc/{src}"] = font.read_bytes()
+        for src, target in style_fonts.items():
+            f_path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
+            files[f"lnc/{src}"] = convert.font_data(f_path, ttc_idx)
         head = ('<head><meta charset="utf-8"/><title>Hoja</title>'
                 '<link rel="stylesheet" type="text/css" href="estilo.css"/></head>')
         path = "lnc/hoja.xhtml"
