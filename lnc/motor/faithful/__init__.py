@@ -20,7 +20,7 @@ from .markup import (
 from .reader import (
     CSS_RULE, DC, FILE_GROUPS, HORIZONTAL_CSS, MAX_IMAGE_PIXELS, MAX_ZIP_ENTRY_BYTES, MAX_ZIP_TOTAL_BYTES,
     OPF_NS, ORNAMENT_USES, SIMPLE_SELECTOR, VERTICAL, ZIP_ERRORS, BookStyle, _book_meta, _file_title,
-    _first_pages, _meta, _repeated, _turned, _zip_problem, book_style, decode_xml, file_groups, package,
+    _first_pages, _meta, _repeated, _turned, _zip_problem, book_style, cover_data, decode_xml, file_groups, package,
     read_epub, toc_labels, xml_to_utf8,
 )
 from .writer import (

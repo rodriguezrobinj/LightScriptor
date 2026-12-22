@@ -90,6 +90,20 @@ def _glow_obscured(rect, radius, area_f):
     return inner.isValid() and inner.contains(area_f)
 
 
+_DASHES = {"dashed": Qt.PenStyle.DashLine, "dotted": Qt.PenStyle.DotLine}  # bordes CSS que no van llenos
+
+
+def _paint_edge(painter, box, color, style):
+    """Un lado del borde de un título (o su línea ::after) que ocupa box: lleno, o a trozos si es dashed o dotted."""
+    if style not in _DASHES:
+        painter.fillRect(box, color)
+        return
+    wide, mid = box.width() >= box.height(), box.center()
+    painter.setPen(QPen(color, min(box.width(), box.height()), _DASHES[style], Qt.PenCapStyle.FlatCap))
+    painter.drawLine(QPointF(box.left(), mid.y()) if wide else QPointF(mid.x(), box.top()),
+                     QPointF(box.right(), mid.y()) if wide else QPointF(mid.x(), box.bottom()))
+
+
 def paint_glow(painter, rect, color, radius=0.0, blur=10.0, spread=1.0, offset_x=0.0, offset_y=0.0):
     """Pinta un resplandor difuminado exterior estilo CSS box-shadow alrededor de rect sin teñir su interior."""
     col = QColor(color)
@@ -733,7 +747,7 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
                                 for inset in (0.5, 3.5):
                                     painter.drawRect(rect.adjusted(inset, inset, -inset, -inset))
                             else:
-                                painter.setPen(QPen(col, max(1.0, bw)))
+                                painter.setPen(QPen(col, max(1.0, bw), _DASHES.get(bstyle, Qt.PenStyle.SolidLine)))
                                 half = max(1.0, bw) / 2.0
                                 painter.drawRect(rect.adjusted(half, half, -half, -half))
                         else:
@@ -748,26 +762,26 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
                                         painter.fillRect(QRectF(rect.left(), rect.top(), rect.width(), 1), col)
                                         painter.fillRect(QRectF(rect.left(), rect.top() + 3, rect.width(), 1), col)
                                     else:
-                                        painter.fillRect(QRectF(rect.left(), rect.top(), rect.width(), t), col)
+                                        _paint_edge(painter, QRectF(rect.left(), rect.top(), rect.width(), t), col, bstyle)
                                 elif side == "bottom":
                                     if bstyle == "double":
                                         painter.fillRect(QRectF(rect.left(), rect.bottom() - 1, rect.width(), 1), col)
                                         painter.fillRect(QRectF(rect.left(), rect.bottom() - 4, rect.width(), 1), col)
                                     else:
-                                        painter.fillRect(QRectF(rect.left(), rect.bottom() - t, rect.width(), t), col)
+                                        _paint_edge(painter, QRectF(rect.left(), rect.bottom() - t, rect.width(), t), col, bstyle)
                                 elif side == "left":
-                                    painter.fillRect(QRectF(rect.left(), rect.top(), t, rect.height()), col)
+                                    _paint_edge(painter, QRectF(rect.left(), rect.top(), t, rect.height()), col, bstyle)
                                 elif side == "right":
-                                    painter.fillRect(QRectF(rect.right() - t, rect.top(), t, rect.height()), col)
+                                    _paint_edge(painter, QRectF(rect.right() - t, rect.top(), t, rect.height()), col, bstyle)
                         if after["kind"] == "line" and after["border"]:
-                            bw, _, bcol = after["border"]
+                            bw, bstyle, bcol = after["border"]
                             col = resolve_heading_color(bcol, fallback, dark, is_decoration=True)
                             lw = rect.width() * after["width_frac"]
                             lx = (rect.left() if after["align"] == "left"
                                   else rect.right() - lw if after["align"] == "right"
                                   else rect.left() + (rect.width() - lw) / 2.0)
                             ly = rect.bottom() + after["margin_top_em"] * base_px
-                            painter.fillRect(QRectF(lx, ly, lw, max(1.0, bw)), col)
+                            _paint_edge(painter, QRectF(lx, ly, lw, max(1.0, bw)), col, bstyle)
                         elif after["kind"] == "text" and after["text"]:
                             col = resolve_heading_color(after["color"], fallback, dark, is_decoration=True)
                             font = QFont(self.font())
@@ -790,6 +804,9 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
                                              align_flag | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextDontClip,
                                              after["text"])
                     painter.restore()
+            # Lo de más abajo no se ve. En una tabla no se corta: la celda de al lado puede empezar más arriba
+            if block.layout().position().y() - pad_t - dy > area_f.bottom() + 4 and table_of(block) is None:
+                break
             block = block.next()
 
     def paint_frames(self, painter, doc, dx, dy, area, under=False):

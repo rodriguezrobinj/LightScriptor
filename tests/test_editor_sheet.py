@@ -3260,3 +3260,160 @@ def test_hoja_titles_match_epub_style_font_color_alignment_and_decorations():
     finally:
         ed.win.done(0)
         window.close()
+
+
+def test_hoja_title_borders_dashed_and_dotted_leave_gaps():
+    """Un borde o adorno de título «dashed» o «dotted» se dibuja a trozos en la hoja, no como una línea llena."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QColor, QImage, QPainter
+
+    B = convert.Block
+    root, window, ed = editor_on([B("heading", 1, "Prólogo"), B("p", 1, "Texto.")], [0])
+    try:
+        sheet, found = ed.sheet, {}
+
+        def runs(css):
+            """(píxeles rojos, tramos rojos) de la fila con más rojo al pintar los títulos con css."""
+            sheet.heading_style = editor.parse_heading_css(css)
+            image = QImage(sheet.viewport().width(), 200, QImage.Format.Format_RGB32)
+            image.fill(QColor("white"))
+            painter = QPainter(image)
+            sheet.paint_headings(painter, sheet.document(), 0, 0, QRect(0, 0, image.width(), 200))
+            painter.end()
+            rows = ["".join("x" if QColor(image.pixel(x, y)).name() == "#c00000" else " " for x in range(image.width()))
+                    for y in range(200)]
+            best = max(rows, key=lambda row: row.count("x"))
+            return best.count("x"), len(best.split())
+
+        for style in ("solid", "dashed", "dotted"):
+            found[style] = [runs(css % f"2px {style} #c00000") for css in (
+                "h1 { border-bottom: %s; }", "h1 { border: %s; }",
+                'h1::after { content: ""; width: 50%%; border-bottom: %s; }')]
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert all(count and pieces == 1 for count, pieces in found["solid"]), found
+    assert all(pieces > 5 for style in ("dashed", "dotted") for _, pieces in found[style]), found
+
+
+def test_heading_css_important_and_rem_follow_the_cascade():
+    """En el CSS propio, !important gana a un selector más específico y rem no se multiplica por el tamaño del h1."""
+    style = editor.parse_heading_css(
+        "h1 { font-size: 2em; } h1 .num { color: #111111; font-size: 1rem; } h1 .name { font-size: 50%; }"
+        "h1 span { color: #c00000 ! IMPORTANT; } h1 .name.long { font-size: 3rem; }"
+        "h1::after { content: '✦'; font-size: 1rem; }")
+    assert style["num"]["color"] == "#c00000", style["num"]
+    assert style["h1"]["size_em"] * style["num"]["size_em"] == 1.0, style["num"]
+    assert style["h1"]["size_em"] * style["name"]["size_em"] == 1.0, style["name"]
+    assert style["h1"]["size_em"] * style["name"]["size_long_em"] == 3.0, style["name"]
+    assert style["h1"]["size_em"] * style["after"]["size_em"] == 1.0, style["after"]
+    # Entre dos !important vuelve a mandar la especificidad; en los bordes también cuenta
+    style = editor.parse_heading_css("h1 .num { color: #00aa00 !important; } h1 span { color: #c00000 !important; }"
+                                     "h1 { border-bottom: 1px solid red !important; } h1 { border-bottom: none; }")
+    assert style["num"]["color"] == "#00aa00", style["num"]
+    assert style["h1"]["borders"]["bottom"] == (1.0, "solid", "red"), style["h1"]
+
+
+def test_ribbon_font_of_title_3_and_4_is_the_one_drawn():
+    """«Letra» en un h3 o h4 muestra la fuente del cuerpo: la de títulos solo llega a h1 y h2 (y a h3 en un EPUB)."""
+    B = convert.Block
+    root, window, ed = editor_on([B("heading", 1, "Prólogo"), B("p", 1, "Texto.")], [0])
+    names = ("Capítulo", "Subtítulo", "Título 3", "Título 4")
+    try:
+        window.font_var.set("Bitter")
+        window.heading_font_var.set("Eagle Lake")
+        pdf = [ed._book_font(name) for name in names]
+        window.book.origin = "libro.epub"
+        epub = [ed._book_font(name) for name in names]
+        window.book.origin = None
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert pdf == ["Eagle Lake", "Eagle Lake", "Bitter", "Bitter"], pdf
+    assert epub == ["Eagle Lake", "Eagle Lake", "Eagle Lake", "Bitter"], epub
+    drawn = editor.book_heading_style(style="Clásico", font="Bitter", heading_font="Eagle Lake", origin=True)
+    assert "Eagle Lake" in drawn["h3"]["families"] and "Eagle Lake" not in drawn["h4"]["families"], drawn["h3"]
+
+
+def test_paint_headings_stops_below_the_view():
+    """Pintar los títulos de la hoja no recorre el capítulo entero: acaba en el primer párrafo bajo la vista."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QImage, QPainter
+
+    sheet = visual_sheet([(None, text) for n in range(200) for text in (f"# Título {n}", f"Párrafo {n}.")])
+    module, seen = editor.sheet, []
+    real = module.objects_of
+    editor.settle(sheet.document())
+    sheet.heading_style = editor.parse_heading_css("h1 { border-bottom: 2px solid #c00000; }")
+    image = QImage(400, 300, QImage.Format.Format_RGB32)
+    painter = QPainter(image)
+    module.objects_of = lambda block: seen.append(block) or real(block)
+    try:
+        for top in (0, 2000):  # arriba y con la hoja desplazada
+            seen.clear()
+            sheet.paint_headings(painter, sheet.document(), 0, top, QRect(0, 0, 400, 300))
+            found = len(seen)
+            assert 0 < found < 100, (top, found)
+    finally:
+        painter.end()
+        module.objects_of = real
+
+
+def test_heading_letter_spacing_absolute_and_inherited_keep_their_length():
+    """letter-spacing en rem o px mide lo mismo en cada tramo del título, y el heredado del h1 no encoge con .num."""
+    def lengths(css):
+        """Espacio, en tamaños de letra del cuerpo, del h1, .num, .name y .name largo."""
+        style = editor.parse_heading_css("h1 { font-size: 2em; } h1 .num { font-size: 0.5em; } h1 .name { font-size: 1.5em; }"
+                                         "h1 .name.long { font-size: 0.75em; }" + css)
+        h1, num, name = style["h1"], style["num"], style["name"]
+        return [round(v, 4) for v in (h1["size_em"] * h1["letter_spacing"],
+                                      h1["size_em"] * num["size_em"] * num["letter_spacing"],
+                                      h1["size_em"] * name["size_em"] * name["letter_spacing"],
+                                      h1["size_em"] * name["size_long_em"] * name["letter_spacing_long"])]
+
+    assert lengths("h1 { letter-spacing: 0.2rem; }") == [0.2] * 4
+    assert lengths("h1 { letter-spacing: 1.6px; }") == [0.1] * 4
+    assert lengths("h1 { letter-spacing: 0.1em; }") == [0.2] * 4  # 0,1 de un h1 al doble, heredado ya calculado
+    assert lengths("h1 .num { letter-spacing: 0.2rem; } h1 .name { letter-spacing: 0.1em; }") == [0, 0.2, 0.3, 0.15]
+
+
+def test_side_panels_fit_their_tabs_and_keep_a_margin():
+    """«Navegación» no deja que Qt ponga flechas sobre sus pestañas, y su lista y la de «Archivos» no tocan el borde
+    de la ventana ni la cinta."""
+    from PySide6.QtWidgets import QToolButton
+
+    B = convert.Block
+    root, window, ed = editor_on([B("heading", 1, "Prólogo"), B("p", 1, "Texto.")], [0])
+    try:
+        ed.toggle_nav()
+        ed.toggle_files()
+        root.update()
+        ed.win.showNormal()
+        ed.win.resize(1366, 700)  # la pantalla más corriente: con los dos paneles, el editor cabe en ella
+        root.update()
+        needed = {}
+        for n in range(ed.side_tabs.count()):
+            ed.side_tabs.setCurrentIndex(n)
+            root.update()
+            needed[ed.side_tabs.tabText(n)] = sum(max(w.minimumWidth(), w.minimumSizeHint().width()) + ed.split.handleWidth()
+                                                  for w in map(ed.split.widget, range(4)))
+        ed.side_tabs.setCurrentIndex(0)
+        ed.split.setSizes([1, 1, 2000, 1])  # lo más estrechos que se puede
+        root.update()
+        tabs = ed.nav_tabs
+        arrows = [b for b in tabs.findChildren(QToolButton) if b.isVisible()]
+        last = tabs.mapTo(ed.nav_box, tabs.tabRect(tabs.count() - 1).bottomRight()).x()
+        room = ed.nav_box.width()
+        gaps = [(tree.mapTo(box, tree.rect().topLeft()).x(), box.height() - tree.geometry().bottom() - 1)
+                for tree, box in ((ed.nav, ed.nav_box), (ed.files, ed.files_box))]
+        top = ed.files.y()
+        ed.toggle_files()
+        closed = ed.files_box.isHidden() and ed.files.isHidden()
+        ed.toggle_nav()
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert not arrows and last < room, (len(arrows), last, room)
+    assert gaps == [(8, 8), (8, 8)] and top == 8, (gaps, top)
+    assert closed
+    assert max(needed.values()) <= 1366, needed

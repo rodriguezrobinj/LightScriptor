@@ -1557,3 +1557,39 @@ def test_calendar_year_edit_fits_inside_header_and_button_toggles_close():
             window.date_popup[0].close()
         window.close()
         theme.apply(q, "Claro")
+
+
+def test_scrollbars_keep_clear_of_the_rounded_corners():
+    """La barra de desplazamiento, al principio y al final, deja un hueco con el borde de su tarjeta (esquinas de
+    8 px): pegada a ellas parecía no caber."""
+    from PySide6.QtWidgets import QListWidget, QPlainTextEdit, QStyle, QStyleOptionSlider, QTreeWidget, QTreeWidgetItem
+
+    root, window = visible_window()
+    tree, listing, text = QTreeWidget(), QListWidget(), QPlainTextEdit("\n".join("línea" for _ in range(99)))
+    text.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    text.setPlainText(text.toPlainText() + "\n" + "ancha " * 200)
+    tree.addTopLevelItems([QTreeWidgetItem([str(n)]) for n in range(99)])
+    listing.addItems([str(n) for n in range(99)])
+    gaps = []
+    for view in (tree, listing, text):
+        view.resize(200, 200)
+        view.show()
+        root.update()
+        for bar in (view.verticalScrollBar(), view.horizontalScrollBar()):
+            if not bar.isVisible():
+                continue
+            for value in (bar.minimum(), bar.maximum()):
+                bar.setValue(value)
+                option = QStyleOptionSlider()
+                bar.initStyleOption(option)
+                handle = bar.style().subControlRect(QStyle.ComplexControl.CC_ScrollBar, option,
+                                                    QStyle.SubControl.SC_ScrollBarSlider, bar)
+                room = bar.rect()
+                start, end, side = ((handle.top(), room.bottom() - handle.bottom(), room.right() - handle.right())
+                                    if bar is view.verticalScrollBar() else
+                                    (handle.left(), room.right() - handle.right(), room.bottom() - handle.bottom()))
+                gaps.append((type(view).__name__, value, start, end, side))
+        view.deleteLater()
+    window.close()
+    assert len(gaps) == 8, gaps
+    assert all(start >= 6 and end >= 6 and side >= 3 for _, _, start, end, side in gaps), gaps

@@ -403,8 +403,10 @@ def test_text_editor_warns_title_is_an_image():
     editor.sheet.goto_source(0)
     editor.draw_source()
     root.update()
-    # el aviso llena el sitio hasta el zoom del panel: antes dejaba un hueco vacío a su lado
-    gap = editor.side_zoom_bar.x() - editor.source_note.geometry().right()
+    # el aviso va a la derecha de las pestañas, sin pisarlas ni salirse, y encima de la página
+    note, tabs = editor.source_note.geometry(), editor.side_tabs.geometry()
+    placed = (note.left() > tabs.right() and note.right() < editor.side.width()
+              and note.bottom() < editor.scroll.geometry().top())
     # A 1093 px (1366 con el zoom de Windows al 125 %) el aviso ensanchaba el panel y la hoja se estrechaba y
     # recolocaba su texto al entrar o salir de un título dibujado: su hueco está siempre
     editor.win.resize(1093, 760)
@@ -421,7 +423,7 @@ def test_text_editor_warns_title_is_an_image():
     drawn = editor.sheet.document().firstBlock().text() == "￼" and editor.sheet.content().startswith("# Capítulo 1\n")
     hand = editor.canvas.cursor().shape() != Qt.CursorShape.ArrowCursor  # el panel no es un enlace
     centered = bool(editor.sheet.document().firstBlock().blockFormat().alignment() & Qt.AlignmentFlag.AlignHCenter)
-    beside = editor.source_note.parentWidget() is editor.next_page.parentWidget()  # junto a ◀ ▶ del panel
+    beside = editor.source_note.parentWidget() is editor.next_page.parentWidget()  # en el panel
     editor.toggle_focus()  # pantalla completa: sin el aviso
     root.update()
     focused = editor.source_note.isVisible()
@@ -437,7 +439,7 @@ def test_text_editor_warns_title_is_an_image():
     pictures = [listing.item(n).text().split(chr(10))[0] for n in range(listing.count())]
     window.close()
     assert pictures == ["Ilustración 1 · pág. 1 · título de «Capítulo 1»", "Ilustración 2 · pág. 1 · Capítulo 1"], pictures
-    assert gap <= 12, gap
+    assert placed, (note, tabs)
     assert drawn and centered and not hand and beside and not focused and still, (
         drawn, centered, hand, beside, focused, still, editor.sheet.content()[:40])
     assert [on for on, _ in shown] == [True, False, True, False, False] and "imagen" in text, (shown, text)

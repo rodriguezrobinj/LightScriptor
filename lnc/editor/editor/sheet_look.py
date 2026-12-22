@@ -212,7 +212,9 @@ class Look(QSyntaxHighlighter):
             if m:
                 num = style["num"]
                 name = style["name"]
-                name_em = name["size_long_em"] if len(m.group(2)) > 45 else name["size_em"]
+                name_em = name["size_em"]
+                if len(m.group(2)) > 45:
+                    name_em, name = name["size_long_em"], {**name, "letter_spacing": name["letter_spacing_long"]}
                 num_spec = {**num, "effective_em": 0.78 if num["hidden"] else h1["size_em"] * num["size_em"]}
                 sep_spec = {**num_spec, "small_caps": False, "transform": "none", "letter_spacing": 0.0, "_sep": True}
                 name_spec = {**name, "effective_em": h1["size_em"] * name_em}

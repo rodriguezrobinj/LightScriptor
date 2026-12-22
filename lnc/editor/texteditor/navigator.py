@@ -43,6 +43,9 @@ from lnc.util.sidefiles import file_size as _file_size
 
 from .settings import COVER
 
+# Alrededor de «Navegación» y «Archivos»: 8 px como el panel derecho; a la derecha, 2 más los 6 del divisor
+PANEL_MARGINS = (theme.SPACE["pad"], theme.SPACE["pad"], 2, theme.SPACE["pad"])
+
 
 def _fold_filter(text):
     """Minúsculas sin tildes para filtrar el glosario mientras se escribe."""
@@ -92,12 +95,13 @@ class NavigatorMixin:
     # Panel de navegación, como el de Word: pestañas «Capítulo» (lo del capítulo) y «Glosario» (de la serie)
     def nav_panel(self):
         self.nav_box = QWidget()
-        self.nav_box.setMinimumWidth(200)
         column = QVBoxLayout(self.nav_box)
-        column.setContentsMargins(0, 8, 0, 0)
-        column.setSpacing(0)
+        column.setContentsMargins(*PANEL_MARGINS)
+        column.setSpacing(theme.SPACE["tight"])
 
-        self.nav_tabs = QTabBar()
+        # Sin flechas: con ellas el panel podía ser más estrecho que sus pestañas, y tapaban «Índice»
+        self.nav_tabs = QTabBar(objectName="narrowTabs")
+        self.nav_tabs.setUsesScrollButtons(False)
         self.nav_tabs.addTab("Capítulo")
         self.nav_tabs.addTab("Glosario")
         self.nav_tabs.addTab("Notas")
@@ -566,17 +570,26 @@ class NavigatorMixin:
         self.files.header().setStretchLastSection(False)
         self.files.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.files.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.files.setMinimumWidth(240)
+        self.files.setMinimumWidth(210)
+        self.files_box = QWidget()  # el margen alrededor de la lista, como el del panel de navegación
+        files_column = QVBoxLayout(self.files_box)
+        files_column.setContentsMargins(*PANEL_MARGINS)
+        files_column.setSpacing(theme.SPACE["tight"])
+        files_column.addWidget(self.files, 1)
         self.files.itemClicked.connect(lambda item: self.files_go(item, False))
         self.files.itemActivated.connect(lambda item: self.files_go(item))  # doble clic o Intro (sin la columna)
         self.files_path = os.path.join(tempfile.gettempdir(), f"lnepub-vista-archivos-{os.getpid()}.epub")
-        self.files.setVisible(bool(self.app.settings.get("editor_files")))
+        self.show_files(bool(self.app.settings.get("editor_files")))
         self.files_btn.setChecked(not self.files.isHidden())
-        return self.files
+        return self.files_box
+
+    def show_files(self, shown):
+        self.files.setVisible(shown)
+        self.files_box.setVisible(shown)
 
     def toggle_files(self):
         """Muestra u oculta el explorador; se recuerda para la próxima vez."""
-        self.files.setVisible(self.files.isHidden())
+        self.show_files(self.files.isHidden())
         self.files_btn.setChecked(not self.files.isHidden())
         self.app.settings["editor_files"] = not self.files.isHidden()
         self.app.save_settings()

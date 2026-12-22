@@ -469,6 +469,7 @@ def attach(button, menu):
 class StatusLabel(QLabel):
     """Línea de estado: si no cabe acaba en «…», y el texto entero sale al pasar el ratón. text() sigue
     siendo el texto entero."""
+    elide = Qt.TextElideMode.ElideRight  # una ruta, mejor por el medio: ElideMiddle
 
     def setText(self, text):
         super().setText(text)
@@ -481,4 +482,4 @@ class StatusLabel(QLabel):
         painter = QPainter(self)
         painter.setPen(self.palette().color(self.foregroundRole()))
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                         self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width()))
+                         self.fontMetrics().elidedText(self.text(), self.elide, self.width()))

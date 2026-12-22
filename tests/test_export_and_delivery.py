@@ -591,8 +591,8 @@ def test_window_result_dialog_mentions_quality():
 
 
 def test_window_result_dialog_elides_folder_and_groups_more_menu():
-    """V8: en «EPUB listo», la etiqueta muestra el nombre arriba y la carpeta recortada por el medio al ancho del
-    diálogo con la ruta completa en el toolTip, y «Añadir a Calibre» / «Validar con EPUBCheck» van en «Más»."""
+    """V8: en «EPUB listo», el nombre va arriba con la ruta completa en el toolTip y la carpeta, debajo, recortada al
+    ancho del diálogo; «Añadir a Calibre» / «Validar con EPUBCheck» van en «Más»."""
     from lnc.ventana import app
     from PySide6.QtWidgets import QLabel, QPushButton, QToolButton
 
@@ -611,11 +611,11 @@ def test_window_result_dialog_elides_folder_and_groups_more_menu():
         window.result_dialog(str(out))
         root.update()
         dialog = window.result_window
-        info = next(w for w in dialog.findChildren(QLabel) if w.text().startswith(out.name))
-        lines = info.text().splitlines()
-        full_folder_w = info.fontMetrics().horizontalAdvance(str(out.parent))
-        shown_folder_w = info.fontMetrics().horizontalAdvance(lines[1])
-        info_w, dlg_w, tip = info.width(), dialog.width(), info.toolTip()
+        info = next(w for w in dialog.findChildren(QLabel) if w.text() == out.name)
+        folder = next(w for w in dialog.findChildren(QLabel) if w.text() == str(out.parent))
+        full_folder_w = folder.fontMetrics().horizontalAdvance(folder.text())
+        folder_w, dlg_w, tip, folder_tip = folder.width(), dialog.width(), info.toolTip(), folder.toolTip()
+        below = folder.mapTo(dialog, folder.rect().topLeft()).y() > info.mapTo(dialog, info.rect().topLeft()).y()
         push_texts = [b.text() for b in dialog.findChildren(QPushButton)]
         more = next((b for b in dialog.findChildren(QToolButton) if b.text() == "Más"), None)
         more_obj = more.objectName() if more else ""
@@ -626,13 +626,46 @@ def test_window_result_dialog_elides_folder_and_groups_more_menu():
     finally:
         app.delivery._calibre, window.validate_epub = calibre, orig_validate
 
-    assert lines[0] == out.name and len(lines) == 3 and "…" in lines[1], lines
-    assert info_w <= dlg_w and shown_folder_w <= dlg_w < full_folder_w, (info_w, shown_folder_w, dlg_w, full_folder_w)
-    assert tip == str(out), (tip, str(out))
+    assert folder_w < dlg_w < full_folder_w and below, (folder_w, dlg_w, full_folder_w, below)
+    assert (tip, folder_tip) == (str(out), str(out.parent)), (tip, folder_tip)
     assert more is not None and more_obj == "menu", (more, more_obj)
     assert "Añadir a Calibre" in actions and "Validar con EPUBCheck" in actions, list(actions)
     assert "Añadir a Calibre" not in push_texts and "Validar con EPUBCheck" not in push_texts, push_texts
     assert validated == [str(out)], validated
+
+
+def test_window_result_dialog_shows_the_cover_of_the_epub():
+    """«EPUB listo» enseña la portada que lleva el EPUB (la de EPUB 3 y la de EPUB 2); sin portada, no deja hueco."""
+    from PySide6.QtWidgets import QLabel
+
+    image = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 400, 600), False)
+    image.clear_with(90)
+    B = convert.Block
+    book = convert.Book("Libro", "", image.tobytes("jpg"), [B("heading", 1, "Uno"), B("p", 1, "Texto.")], [0])
+    found = {}
+    root, window = visible_window()
+    try:
+        for version in ("3", "2"):
+            out = TMP / f"portada-{version}.epub"
+            convert.write_epub(book, [(0, "Uno")], out, epub2=version == "2")
+            window.result_dialog(str(out))
+            root.update()
+            dialog = window.result_window
+            cover = dialog.findChild(QLabel, "cover")
+            texts = [w for w in dialog.findChildren(QLabel) if w.text() == out.name]
+            found[version] = (cover.pixmap().deviceIndependentSize().toTuple(), cover.accessibleName(),
+                              texts[0].mapTo(dialog, texts[0].rect().topLeft()).x()
+                              > cover.mapTo(dialog, cover.rect().topRight()).x())
+            dialog.close()
+        broken = TMP / "sin-portada.epub"
+        broken.write_bytes(b"x" * 1000)
+        window.result_dialog(str(broken))
+        missing = window.result_window.findChild(QLabel, "cover")
+        window.result_window.close()
+    finally:
+        window.close()
+    assert found == dict.fromkeys(("3", "2"), ((120.0, 180.0), "Portada", True)), found
+    assert missing is None
 
 
 def test_copy_to_reader_replaces_the_old_epub_only_when_finished():
