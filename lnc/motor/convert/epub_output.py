@@ -42,12 +42,23 @@ from .epub_render import (
     _rich,
     _section_kind,
     _separator,
+    _separator_toc_icon,
+    separator_subtitle_label,
     _stamp,
     _title_page,
     _xhtml,
     separator_color_css,
 )
-from .fonts import FONTS, FONT_DIR, HEADING_FONTS, HEADING_FONT_CHOICES, _needed_chars, _subset_font
+from .fonts import (
+    FONTS,
+    FONT_DIR,
+    HEADING_FONTS,
+    HEADING_FONT_CHOICES,
+    _needed_chars,
+    _subset_font,
+    font_data,
+    inline_font_faces,
+)
 from .images import SHRINK, _gray, _jpeg, _rgb, _shrink, _spread, _trim, image_key
 from .language import reading_minutes
 from .markup import (
@@ -333,14 +344,19 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                     anchor = f"t{k + first}"
                     sep_html = re.sub(r"<([a-zA-Z][\w:.-]*)\b", lambda m: f'<{m[1]} id="{anchor}"', sep_html, count=1)
                     parts.append(f"{mark()}{sep_html}")
-                    subtitles.setdefault(name, []).append((here, anchor, fix(html.escape(b.title, quote=False))))
+                    text_label = fix(html.escape(b.title, quote=False))
+                    page_label = text_label
+                    if b.title.strip() == separator_subtitle_label(b, style, separator):
+                        page_label = _separator_toc_icon(sep_html) or text_label
+                    subtitles.setdefault(name, []).append((here, anchor, text_label, page_label))
                 else:
                     parts.append(sep_html)
             elif b.kind == "heading":  # título que no es capítulo: subtítulo ("El lado de la bruja")
                 level = b.tag if b.tag in HEADING_TAGS - {"h1"} else "h2"  # «Título 3» del editor: <h3>
                 parts.append(f'{mark()}<{level} id="t{k + first}">{NOTE.sub(noteref, fix(b.html))}</{level}>')  # fuera: el título queda limpio
                 # en el índice, texto solo: <i> no vale en el <text> del NCX y la nota no es del título
-                subtitles.setdefault(name, []).append((here, f"t{k + first}", TAGS.sub("", NOTE.sub("", fix(b.html)))))
+                head_label = TAGS.sub("", NOTE.sub("", fix(b.html)))
+                subtitles.setdefault(name, []).append((here, f"t{k + first}", head_label, head_label))
             else:
                 if framed[at]:
                     bullet = _plain(b)[:1] in BULLETS  # un apartado nuevo del recuadro («◆ Equipment») se separa
@@ -484,6 +500,14 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         merged = merge_edits(base.split("\n"), own[name].split("\n"), text.split("\n"))
         return text if merged is None else "\n".join(merged)
 
+    # Fuentes seleccionadas en el texto (<span style="font-family: …">): incrustarlas para que se vean en lectores y MuPDF
+    section_texts = [mine(f"OEBPS/{name}", text) for name, text in files.items()]
+    section_texts += [mine(f"OEBPS/{where}", page) for name in files for where, page in more.get(name, ())]
+    inline_css, inline_fonts = inline_font_faces(section_texts, css)
+    if inline_css:
+        css = inline_css + css
+        fonts.update(inline_fonts)
+
     manifest += [f'<item id="f{k}" href="{src}" media-type="application/vnd.ms-opentype"/>' for k, src in enumerate(fonts)]
     # Orden de la referencia (Sigil): portada, sinopsis, láminas, página de título, logo, índice, lectura, notas
     front = [next(iter(files))] if sections and sections[0][0] == "Ilustraciones" else []
@@ -498,11 +522,14 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         own = [(ids[name], name)] + [(f"{ids[name]}p{j}", where) for j, (where, _) in enumerate(more.get(name, ()), 1)]
         props = ' properties="rendition:layout-pre-paginated rendition:spread-none"'
         return [f'<itemref idref="{ident}"{props if where in fixed and not epub2 else ""}/>' for ident, where in own]
+    contents_svg = (not epub2 and contents and toc_subtitles
+                    and any("<svg" in shown_html for subs in subtitles.values() for _, _, _, shown_html in subs))
     for ident, href, on in extra:
         if on and href in files:
             spine += refs(href)
         elif on:
-            manifest.append(f'<item id="{ident}" href="{href}" media-type="application/xhtml+xml"/>')
+            props = ' properties="svg"' if ident == "contents" and contents_svg else ""
+            manifest.append(f'<item id="{ident}" href="{href}" media-type="application/xhtml+xml"{props}/>')
             spine.append(f'<itemref idref="{ident}"/>')
     spine += [ref for name in files if name not in front for ref in refs(name)]
     if endnotes:
@@ -555,8 +582,8 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
             card = None
         subs_page = subtitles.get(name, []) if toc_subtitles else []
         subs_nav = subtitles.get(name, []) if nav_subs_on else []
-        children_nav = "".join(f'<li><a href="{where}#{anchor}">{text}</a></li>' for where, anchor, text in subs_nav)
-        children_shown = toc_subtitles_html([(f"{where}#{anchor}", text) for where, anchor, text in subs_page],
+        children_nav = "".join(f'<li><a href="{where}#{anchor}">{text}</a></li>' for where, anchor, text, _ in subs_nav)
+        children_shown = toc_subtitles_html([(f"{where}#{anchor}", shown_html) for where, anchor, _, shown_html in subs_page],
                                             toc_sub_layout)
         minutes = reading_minutes([b for _, b in sec[2]]) if (reading or toc_reading_total) else 0
         if sec[1]:
@@ -565,7 +592,7 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
         order += 1  # playOrder: el capítulo antes que sus subtítulos, todos correlativos
         point = (f'<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{fix(html.escape(t, quote=False))}</text></navLabel>'
                  f'<content src="{name}"/>')
-        for where, anchor, text in subs_nav:
+        for where, anchor, text, _ in subs_nav:
             order += 1
             point += (f'<navPoint id="n{order}" playOrder="{order}"><navLabel><text>{text}</text></navLabel>'
                       f'<content src="{where}#{anchor}"/></navPoint>')
@@ -704,11 +731,13 @@ def write_epub(book, chapters, out_path, lang="es", removed=(), typography=False
                 if progress:
                     progress(done, total)
             reduced = {}  # una misma fuente puede servir de texto y de títulos: reducirla una sola vez
-            for src, path in fonts.items():
-                if path not in reduced:
+            for src, target in fonts.items():
+                path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
+                key = (path, ttc_idx)
+                if key not in reduced:
                     # la vista previa no se lleva a ningún lector: reducir eran ~0,3 s por fuente cada vez
-                    reduced[path] = path.read_bytes() if preview else _subset_font(path.read_bytes(), chars)
-                z.writestr(f"OEBPS/{src}", reduced[path])
+                    reduced[key] = font_data(path, ttc_idx, None if preview else chars)
+                z.writestr(f"OEBPS/{src}", reduced[key])
         os.replace(tmp, out_path)
     except Exception:
         if os.path.exists(tmp):

@@ -933,7 +933,7 @@ def show(ed):
             b_para = QPushButton("Párrafo", objectName="chip", checkable=True)
             for btn in (b_sep, b_para):
                 btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-                btn.setStyleSheet("padding: 2px 8px; font-size: 8.5pt;")
+                btn.setStyleSheet("padding: 2px 8px; font-size: 8.5pt; border-radius: 10px;")
             b_sep.setChecked(var.decision == "separator")
             b_para.setChecked(var.decision == "paragraph")
             if var.image:

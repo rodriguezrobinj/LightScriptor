@@ -520,6 +520,7 @@ class TextEditor(
         self.opened_separator_color = sheet.separator_color
         self.sep_color_undo, self.sep_color_redo = [], []
         self.sync_indent_all()
+        sheet.heading_style = self.heading_style()
         self.sync_design_controls()
         # «Todo el libro» (Opciones → Editor): [(inicio, fin)] del capítulo de cada paso de deshacer y de rehacer, en
         # orden; cada capítulo sigue con su deshacer de Qt (book_step)

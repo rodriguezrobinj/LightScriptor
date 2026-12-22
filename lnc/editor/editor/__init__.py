@@ -211,6 +211,7 @@ from .html_code import (
     validate_xml,
 )
 from .epub_code import chapter_code, line_stamps, notes_of, read_code, read_segment, segments, stamp_lines, unwrap_preview
+from .heading_style import book_heading_style, parse_heading_css, register_book_font, resolve_heading_color
 from .objects import PICTURE_FILES, _insert_object, _insert_title, _symbol, object_image
 from .paste_tables import html_paste_lines, tsv_paste_lines
 from .raw_table import build_raw_table, is_raw_table, parse_raw_table, raw_table_line

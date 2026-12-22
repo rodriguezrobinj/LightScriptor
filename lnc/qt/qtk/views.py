@@ -14,6 +14,35 @@ from PySide6.QtWidgets import (
 
 IID = Qt.ItemDataRole.UserRole       # fila -> su iid (el índice del bloque, como texto)
 TAGS = Qt.ItemDataRole.UserRole + 1  # fila -> sus tags de aspecto
+PIXMAP = Qt.ItemDataRole.UserRole + 2  # celda -> QPixmap dibujado en lugar de su texto de respaldo
+
+
+class _PixmapCell(QStyledItemDelegate):
+    """Celda con un icono a proporción (el separador de la novela en «Sep. + Subtítulo»): oculta el símbolo de
+    respaldo que guarda la celda para el EPUB y dibuja la imagen centrada verticalmente sin deformarla."""
+
+    def paint(self, painter, option, index):
+        pixmap = index.data(PIXMAP)
+        if not isinstance(pixmap, QPixmap) or pixmap.isNull():
+            super().paint(painter, option, index)
+            return
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        opt.text = ""
+        style = opt.widget.style() if opt.widget else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+        dpr = pixmap.devicePixelRatio() or 1.0
+        w, h = pixmap.width() / dpr, pixmap.height() / dpr
+        r = option.rect.adjusted(6, 3, -6, -3)
+        if r.width() <= 0 or r.height() <= 0 or w <= 0 or h <= 0:
+            return
+        scale = min(r.height() / h, min(r.width(), 96) / w)
+        dw, dh = max(1.0, w * scale), max(1.0, h * scale)
+        target = QRectF(r.left(), r.top() + (r.height() - dh) / 2, dw, dh)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawPixmap(target, pixmap, QRectF(0, 0, pixmap.width(), pixmap.height()))
+        painter.restore()
 
 
 class _Branches(QStyledItemDelegate):
@@ -108,6 +137,9 @@ class RowList(QTreeWidget):
         if item is None:
             return None
         col = index.column()
+        pix = item.data(col, PIXMAP)
+        if isinstance(pix, QPixmap) and not pix.isNull():
+            return None
         text = item.text(col)
         if not text:
             return None
@@ -321,6 +353,19 @@ class RowList(QTreeWidget):
             return self.rows[iid].text(n)
         self.rows[iid].setText(n, str(value))
         return None
+
+    def set_pixmap(self, iid, column, pixmap):
+        """Icono a proporción en una celda (None lo quita y vuelve a dibujar su texto)."""
+        n = self.columns.index(column)
+        if pixmap is not None and not isinstance(self.itemDelegateForColumn(n), _PixmapCell):
+            self.setItemDelegateForColumn(n, _PixmapCell(self))
+        self.rows[iid].setData(n, PIXMAP, pixmap)
+        self.viewport().update()
+
+    def pixmap(self, iid, column):
+        """El QPixmap puesto en la celda con set_pixmap, o None."""
+        val = self.rows[iid].data(self.columns.index(column), PIXMAP)
+        return val if isinstance(val, QPixmap) and not val.isNull() else None
 
     def link(self, shapes, column):
         """Flechas de pertenencia en una columna: {iid: "root" (de ella cuelgan las siguientes), "mid" o "last"

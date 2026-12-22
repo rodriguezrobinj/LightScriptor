@@ -357,6 +357,7 @@ class CssPanelMixin:
             self.draw_web()
         self.reload_web_for_css()
         self.apply_indent_rule()  # «p { text-indent: … }» escrito a mano: la hoja lo dibuja
+        self.apply_heading_style()  # títulos en «Hoja» fieles al estilo, letra, plantilla y CSS del EPUB
 
     def save_css_panel(self):
         """Persiste el CSS editado en book.css_overrides, guarda la revisión y actualiza las vistas."""

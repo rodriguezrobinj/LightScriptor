@@ -806,28 +806,74 @@ def test_color_picker_sections_current_and_own_dialog():
 
 
 def test_ribbon_color_buttons_always_show_their_color_bar():
-    """«Color» y «Resaltado» llevan siempre la raya de color bajo el texto: el de lo elegido o, si no tiene, el
-    último usado (amarillo y rojo al empezar), como en la propuesta A."""
+    """«Letra», «Color» y «Resaltado» reflejan el formato real del cursor: en texto sin formato, «Letra» muestra la
+    fuente del libro, «Color» usa la tinta automática sin marcarse y «Resaltado» no muestra barra; dentro de texto
+    con fuente, color o resaltado explícitos, cada botón se marca y enseña su valor real."""
     from PySide6.QtGui import QTextCursor
     from PySide6.QtWidgets import QFrame
+    from lnc.qt import theme
 
     B = convert.Block
-    _, window, ed = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto de prueba.")], [0])
+    _, window, ed = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto de prueba."),
+                               B("p", 1, "Párrafo plano.")], [0])
     try:
-        def bar_css(button):
+        def bar_of(button):
             bars = [f for f in button.findChildren(QFrame) if f.parent() is button]
-            assert len(bars) == 1 and not bars[0].isHidden(), bars
-            return bars[0].styleSheet()
+            assert len(bars) == 1, bars
+            return bars[0]
 
-        assert "#fff59d" in bar_css(ed.highlight_btn) and "#c00000" in bar_css(ed.color_btn)
+        # Cursor en párrafo plano sin fuente del libro configurada («Del lector»): enseña la fuente concreta de la hoja
+        plain = QTextCursor(ed.sheet.document().findBlockByNumber(2))
+        plain.setPosition(plain.position() + 3)
+        ed.sheet.setTextCursor(plain)
+        ed.update_tools()
+        ink = theme.colors(window.dark)["ink"]
+        shown_plain = ed.family_box.currentText() or ed.family_box.placeholderText()
+        assert shown_plain and shown_plain != "(La del libro)", shown_plain
+        assert shown_plain == ed._sheet_rendered_font(), (shown_plain, ed._sheet_rendered_font())
+        assert not ed.color_btn.isChecked() and not bar_of(ed.color_btn).isHidden()
+        assert ink in bar_of(ed.color_btn).styleSheet(), bar_of(ed.color_btn).styleSheet()
+        assert not ed.highlight_btn.isChecked() and bar_of(ed.highlight_btn).isHidden()
+
+        # Si el libro tiene una fuente elegida, «Letra» muestra esa fuente concreta (sin la etiqueta genérica)
+        window.font_var.set("Georgia")
+        ed.update_tools()
+        shown_book = ed.family_box.currentText() or ed.family_box.placeholderText()
+        assert shown_book == "Georgia", shown_book
+
+        # Al aplicar fuente, color y resaltado a un párrafo, mover el cursor dentro actualiza los tres controles
+        sample_font = ed.family_box.itemText(1) if ed.family_box.count() > 1 else "Arial"
         cur = QTextCursor(ed.sheet.document().findBlockByNumber(1))
         cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
         ed.sheet.setTextCursor(cur)
+        ed.sheet.set_family(sample_font)
+        ed.sheet.set_color("#c00000")
         ed.sheet.set_highlight("#b3e5fc")
         inside = QTextCursor(ed.sheet.document().findBlockByNumber(1))
         inside.setPosition(inside.position() + 4)
-        ed.sheet.setTextCursor(inside)  # el cursor dentro del resaltado: la raya lo sigue
-        assert "#b3e5fc" in bar_css(ed.highlight_btn)
+        ed.sheet.setTextCursor(inside)
+        ed.update_tools()
+        shown_font = ed.family_box.currentText() or ed.family_box.placeholderText()
+        assert shown_font == sample_font, (ed.family_box.currentText(), ed.family_box.placeholderText(), sample_font)
+        assert ed.color_btn.isChecked() and "#c00000" in bar_of(ed.color_btn).styleSheet()
+        assert ed.highlight_btn.isChecked() and not bar_of(ed.highlight_btn).isHidden()
+        assert "#b3e5fc" in bar_of(ed.highlight_btn).styleSheet()
+
+        # Una fuente no instalada en el equipo se enseña igualmente en el desplegable
+        cur = QTextCursor(ed.sheet.document().findBlockByNumber(1))
+        cur.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+        ed.sheet.setTextCursor(cur)
+        ed.sheet.set_family("FuenteInventada")
+        ed.sheet.setTextCursor(inside)
+        ed.update_tools()
+        assert ed.family_box.currentIndex() == -1 and ed.family_box.placeholderText() == "FuenteInventada"
+
+        # Al volver a un párrafo sin formato, vuelven a reflejar el texto plano (no se quedan pegados)
+        ed.sheet.setTextCursor(plain)
+        ed.update_tools()
+        assert (ed.family_box.currentText() or ed.family_box.placeholderText()) == "Georgia"
+        assert not ed.color_btn.isChecked() and ink in bar_of(ed.color_btn).styleSheet()
+        assert not ed.highlight_btn.isChecked() and bar_of(ed.highlight_btn).isHidden()
     finally:
         ed.win.done(0)
         window.close()

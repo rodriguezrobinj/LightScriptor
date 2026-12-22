@@ -52,6 +52,7 @@ from .epub_render import (
     SEPARATORS,
     SEPARATOR_CHOICES,
     SEPARATOR_COLOR,
+    separator_subtitle_label,
     STYLES,
     TITLE_STYLES,
     TITLE_STYLE_CHOICES,
@@ -102,7 +103,19 @@ from .epub_render import (
     separator_color_value,
     set_shell,
 )
-from .fonts import FONTS, FONT_DIR, HEADING_FONTS, HEADING_FONT_CHOICES, _needed_chars, _subset_font, logger
+from .fonts import (
+    FONTS,
+    FONT_DIR,
+    HEADING_FONTS,
+    HEADING_FONT_CHOICES,
+    _needed_chars,
+    _subset_font,
+    find_system_font,
+    font_data,
+    inline_font_faces,
+    inline_font_families,
+    logger,
+)
 from .images import (
     COVER_STYLES,
     GRAY_GAMMA,

@@ -239,8 +239,22 @@ class Caption(QWidget):
         margins = window.contentsMargins()
         window.setContentsMargins(margins.left(), margins.top() + CAPTION, margins.right(), margins.bottom())
         self.setGeometry(0, 0, window.width(), CAPTION)
+        self.sync_frame()
         self.raise_()
         self.show()  # creada al mostrarse la ventana: un hijo nuevo de una ventana visible nace oculto
+
+    def sync_frame(self):
+        """Borde superior de 1 px mientras la ventana no esté maximizada ni a pantalla completa: WM_NCCALCSIZE quita
+        la barra de Windows y con ella su borde de arriba, dejando solo los otros tres."""
+        framed = not (self.window_.isMaximized() or self.window_.isFullScreen())
+        if self.property("framed") != framed:
+            self.setProperty("framed", framed)
+            self.style().unpolish(self)
+            self.style().polish(self)
+        top = 1 if framed else 0
+        self.layout().setContentsMargins(10, top, 0, 0)
+        for button in self.buttons.values():
+            button.setFixedSize(46, CAPTION - top)
 
     def set_icon(self, icon):
         self.icon.setPixmap(icon.pixmap(16, 16) if not icon.isNull() else QPixmap())
@@ -252,6 +266,7 @@ class Caption(QWidget):
         kind = event.type()
         if kind == QEvent.Type.Resize:
             self.setGeometry(0, 0, obj.width(), CAPTION)
+            self.sync_frame()
             self.raise_()
         elif kind == QEvent.Type.WindowStateChange:
             full = obj.isFullScreen()
@@ -265,6 +280,7 @@ class Caption(QWidget):
             self.buttons["max"].setText("" if maximized else "")
             self.buttons["max"].setToolTip(action)
             self.buttons["max"].setAccessibleName(action)
+            self.sync_frame()
         elif kind == QEvent.Type.ActivationChange:  # inactiva, el título en gris, como Windows
             self.title.setEnabled(obj.isActiveWindow())
         return False

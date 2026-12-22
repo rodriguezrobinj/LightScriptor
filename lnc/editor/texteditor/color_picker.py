@@ -221,7 +221,7 @@ def fill_menu(menu, parent, app, on_pick, *, reset_label, title, current=None, g
     more_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
     more_btn.setCursor(Qt.CursorShape.PointingHandCursor)
     more_btn.setStyleSheet(f"QToolButton {{ border: 1px solid {pal['edge']}; border-radius: 5px; background: {pal['press']};"
-                           f" padding: 5px 10px; color: {pal['ink']}; }}"
+                           f" padding: 3px 10px; color: {pal['ink']}; }}"
                            f"QToolButton:hover {{ background: {pal['hover']}; border-color: {pal['acc']}; }}")
     foot.addWidget(more_btn)
     lay.addLayout(foot)

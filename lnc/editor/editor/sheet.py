@@ -11,6 +11,7 @@ from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRectF, QUrl, Qt,
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QFontMetricsF,
     QImage,
     QPainter,
     QPainterPath,
@@ -46,23 +47,28 @@ from .document import (
     set_indents,
 )
 from .formats import (
+    BOOK_LOOK,
     CANON,
     FONT_SIZE,
     FRAMED,
     FRAME_BORDER,
     FRAME_KIND,
     FRAME_PAD,
+    HEADING,
+    HIDDEN_MARK,
+    LEVEL,
     MIME,
     OPENING,
     ORIGINAL,
-    HIDDEN_MARK,
     SCENE_TITLE,
+    SPACE,
     SUBTITLE_MARK,
     TABLE_PAD,
     VOID,
     VOID_CHAR,
     WHOLE,
 )
+from .heading_style import resolve_heading_color
 from .objects import PictureMixin, _insert_object, _symbol
 from .paste_tables import html_paste_lines, tsv_paste_lines
 from .sheet_editing import EditingMixin
@@ -172,13 +178,15 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         self.dark = None  # None: se deduce del fondo del tema; TextEditor lo fija al abrir o cambiar tema
         self.indent_rule = ("0", False)  # sangría del libro (document.first_line_indent): TextEditor la fija
         self.indenting = False  # refresh_indents en marcha: su propio paso de deshacer no lo vuelve a llamar
+        self.heading_style = None  # aspecto EPUB de los títulos (heading_style.book_heading_style)
+        self.heading_styling = False  # refresh_headings en marcha: evita reentrada en undoCommandAdded
         self.set_zoom(100)
 
     def is_dark(self):
         return (self.palette().color(self.backgroundRole()).lightness() < 128
                 if self.dark is None else bool(self.dark))
 
-    def set_content(self, lines, pictures, color="#888888", levels=None):
+    def set_content(self, lines, pictures, color="#888888", levels=None, toc_sheet=False):
         """Hoja nueva con lines; la de antes sigue viva (con su deshacer) para volver con use(). levels: {k:
         tipo de fila} de los títulos. Devuelve (documento, aspecto)."""
         quiet, self.quiet = self.quiet, False  # vale para esta carga: tras un error no se queda puesto
@@ -186,12 +194,13 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         self.color = color
         document = QTextDocument(self)
         document.setDocumentMargin(48)
+        document.setProperty("toc_sheet", bool(toc_sheet))
         load(document, lines, self.pictures, color, levels, self.indent_rule)
         if self.separator_color:
             self.refresh_separator_objects(document)
         # cada paso de deshacer nuevo (tecla, título, recuadro, pegar…) puede cambiar la sangría de su párrafo o del
-        # siguiente: se rehace en ese mismo paso. Deshacer y rehacer no añaden pasos: vuelven con la suya
-        document.undoCommandAdded.connect(lambda: self.refresh_indents(document))
+        # siguiente y el aspecto de títulos nuevos: se rehace en ese mismo paso. Deshacer y rehacer vuelven con el suyo
+        document.undoCommandAdded.connect(lambda: (self.refresh_indents(document), self.refresh_headings(document)))
         self.origins[document] = list(lines)
         loaded = {}  # cómo se volcaba cada párrafo al cargar -> [(bloque, línea)], para reconocerlo si vuelve
         for k, line in lines:
@@ -204,6 +213,7 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         # Letra y hoja antes del aspecto: con él puesto, cambiarlas volvía a colorear todo (3 veces al abrir)
         self.setDocument(document)
         document.setDefaultFont(self.font())
+        self.refresh_headings(document)
         self.apply_marks(document)  # antes de maquetarla: si no, otra vez
         # Strange Grief 1 (432 párrafos): al llegar las palabras del corrector un párrafo de arriba cambiaba de alto,
         # los de abajo se movían y Qt no volvía a pintar lo visible: huecos con el texto «debajo» hasta mover el
@@ -216,6 +226,8 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         look.dark = self.is_dark()
         look.box_style = self.box_style
         look.separator_color = self.separator_color
+        look.heading_style = self.heading_style
+        look.toc_sheet = bool(toc_sheet)
         look.set_unknown(self.unknown)
         # Maqueta la hoja entera ya: Qt lo hace a trozos y pintaba con ella a medias. Sin mostrar todavía (el editor
         # que se abre), no: al mostrarse toma su ancho y resizeEvent la maqueta entera otra vez (dos veces, 0,1 s)
@@ -271,6 +283,75 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         finally:
             self.indenting = False
         if fresh:  # recién cargada: ponerla no es algo que deshacer
+            document.clearUndoRedoStacks()
+
+    def _heading_geometry(self, base_px):
+        """(alineación_qt, top_m, bottom_m, left_m, right_m) de un título de capítulo (h1) según self.heading_style."""
+        h1 = self.heading_style["h1"]
+        after = self.heading_style["after"]
+        align = {"center": Qt.AlignmentFlag.AlignHCenter,
+                 "right": Qt.AlignmentFlag.AlignRight}.get(h1["align"], Qt.AlignmentFlag.AlignLeft)
+        pad_t, pad_r, pad_b, pad_l = (round(v * base_px) for v in h1["padding"])
+        after_extra = 0
+        if after["kind"] == "line":
+            after_extra = round((after["margin_top_em"] + 0.35) * base_px)
+        elif after["kind"] == "text":
+            after_extra = round((after["margin_top_em"] + after["size_em"] * h1["size_em"] * 1.25) * base_px)
+        m_top = max(SPACE * 2, min(42, round(h1["margin_top_em"] * base_px)))
+        m_bot = max(SPACE, min(32, round(h1["margin_bottom_em"] * base_px)))
+        return align, m_top + pad_t, m_bot + pad_b + after_extra, pad_l, pad_r
+
+    def refresh_headings(self, document=None):
+        """Alineación y márgenes/rellenos visuales de los títulos de la hoja según el estilo EPUB del libro
+        (sin alterar lo que devuelve dump ni añadir pasos de deshacer)."""
+        document = document or self.document()
+        if (not self.heading_style or self.heading_styling or getattr(self, "relinking", False)
+                or document.property("toc_sheet")):
+            return
+        base_px = (self.font().pointSizeF() or FONT_SIZE) * 1.33
+        h1_geo = self._heading_geometry(base_px)
+        changes = []
+        block = document.firstBlock()
+        while block.isValid():
+            bf = block.blockFormat()
+            if (bf.property(HEADING) and not bf.property(BOOK_LOOK)
+                    and not objects_of(block) and not hidden_title(block)):
+                subtitle = bf.property(LEVEL) not in (None, "Capítulo")
+                if subtitle:
+                    opening = bf.property(OPENING) or ""
+                    m_tag = convert.OPENING.match(opening)
+                    tag = m_tag[1].lower() if m_tag and m_tag[1].lower() in ("h2", "h3", "h4") else "h2"
+                    sub = self.heading_style.get(tag, self.heading_style["h2"])
+                    align = {"center": Qt.AlignmentFlag.AlignHCenter,
+                             "right": Qt.AlignmentFlag.AlignRight}.get(sub["align"], Qt.AlignmentFlag.AlignLeft)
+                    want = (align, SPACE * 2, SPACE, 0, 0)
+                else:
+                    want = h1_geo
+                cur = (bf.alignment(), round(bf.topMargin()), round(bf.bottomMargin()),
+                       round(bf.leftMargin()), round(bf.rightMargin()))
+                if cur != want:
+                    changes.append((block, want))
+            block = block.next()
+        if not changes:
+            return
+        fresh = not document.isUndoAvailable() and not document.isRedoAvailable()
+        self.heading_styling = True
+        try:
+            cursor = QTextCursor(document)
+            cursor.joinPreviousEditBlock()
+            for block, (align, top_m, bot_m, left_m, right_m) in changes:
+                f = block.blockFormat()
+                f.setAlignment(align)
+                f.setTopMargin(top_m)
+                f.setBottomMargin(bot_m)
+                f.setLeftMargin(left_m)
+                f.setRightMargin(right_m)
+                cursor.setPosition(block.position())
+                cursor.setBlockFormat(f)
+            cursor.endEditBlock()
+        finally:
+            self.heading_styling = False
+        if fresh:
             document.clearUndoRedoStacks()
 
     def refresh_picture(self, n, picture):
@@ -332,6 +413,8 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         self.setDocument(document)
         document.setDefaultFont(self.font())
         self.look = look
+        look.heading_style = self.heading_style
+        self.refresh_headings(document)
         self.apply_marks(document)
         if not quiet:  # de paso por Reemplazar todo, no: se maqueta al volver a verla
             settle(document)  # maquetada entera, como al cargarla
@@ -458,6 +541,7 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         doc = self.document()
         dx, dy = self.horizontalScrollBar().value(), self.verticalScrollBar().value()
         under = QPainter(self.viewport())
+        self.paint_headings(under, doc, dx, dy, event.rect(), under=True)
         self.paint_frames(under, doc, dx, dy, event.rect(), under=True)
         self.paint_table_glows(under, doc, dx, dy, event.rect())
         under.end()
@@ -486,6 +570,7 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         super().paintEvent(event)
         painter = QPainter(self.viewport())
         layout = doc.documentLayout()
+        self.paint_headings(painter, doc, dx, dy, event.rect(), under=False)
         self.paint_frames(painter, doc, dx, dy, event.rect(), under=False)
         self.paint_column_drag(painter)
         if self.marks:
@@ -579,14 +664,129 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         return QRectF(left, text.top() - 3, wide, text.height() + 6)
 
     def band_x(self, block):
-        """(izquierda, ancho) de la banda de un párrafo: a lo ancho de la hoja o, en un recuadro, dentro de su borde
-        (a lo ancho se salía por los lados del recuadro)."""
+        """(izquierda, ancho) de la banda de un párrafo: a lo ancho de la hoja o, en un recuadro o título con
+        estilo EPUB, dentro de su borde (a lo ancho se salía por los lados del recuadro)."""
         doc = self.document()
         margin = doc.documentMargin()
         width = doc.textWidth() if doc.textWidth() > 0 else self.viewport().width()
-        if block.blockFormat().property(FRAMED):
+        bf = block.blockFormat()
+        if bf.property(FRAMED):
             return margin + 5, width - 2 * margin - 10  # el rectángulo de paint_frames, 3 px por dentro
+        if (self.heading_style and not doc.property("toc_sheet") and bf.property(HEADING)
+                and not bf.property(BOOK_LOOK) and bf.property(LEVEL) in (None, "Capítulo")
+                and not objects_of(block) and not hidden_title(block)):
+            h1 = self.heading_style["h1"]
+            if any(h1["borders"].values()) or h1["bg"]:
+                inset = 6 if (h1["borders"]["left"] or h1["borders"]["right"]) else 0
+                return margin + inset, max(0.0, width - 2 * margin - 2 * inset)
         return margin - 10, width - 2 * margin + 20
+
+    def paint_headings(self, painter, doc, dx, dy, area, under=False):
+        """Pinta los fondos, bordes, líneas y adornos (::after) de los títulos de capítulo según el estilo EPUB."""
+        if not self.heading_style or doc.property("toc_sheet"):
+            return
+        h1 = self.heading_style["h1"]
+        after = self.heading_style["after"]
+        borders = h1["borders"]
+        if under and not h1["bg"]:
+            return
+        if not under and not any(borders.values()) and not after["kind"]:
+            return
+        width = doc.textWidth() if doc.textWidth() > 0 else self.viewport().width()
+        margin = doc.documentMargin()
+        base_pt = self.font().pointSizeF() or float(FONT_SIZE)
+        base_px = base_pt * 1.33
+        pad_t, _, pad_b, _ = (v * base_px for v in h1["padding"])
+        dark = self.is_dark()
+        fallback = QColor(theme.colors(dark)["muted"])
+        area_f = QRectF(area)
+        block = doc.firstBlock()
+        while block.isValid():
+            bf = block.blockFormat()
+            if (bf.property(HEADING) and not bf.property(BOOK_LOOK)
+                    and bf.property(LEVEL) in (None, "Capítulo")
+                    and not objects_of(block) and not hidden_title(block)):
+                lay = block.layout()
+                text_rect = lay.boundingRect().translated(lay.position())
+                rect = QRectF(margin - dx, text_rect.top() - pad_t - dy,
+                              max(0.0, width - 2 * margin), text_rect.height() + pad_t + pad_b)
+                if rect.adjusted(-4, -4, 4, base_px * 3).intersects(area_f):
+                    painter.save()
+                    if under:
+                        bg = resolve_heading_color(h1["bg"], None, dark, is_decoration=True)
+                        if bg is not None:
+                            painter.fillRect(rect, bg)
+                    else:
+                        top_b, right_b, bot_b, left_b = (borders["top"], borders["right"],
+                                                         borders["bottom"], borders["left"])
+                        all_same = top_b is not None and top_b == right_b == bot_b == left_b
+                        if all_same:
+                            bw, bstyle, bcol = top_b
+                            col = resolve_heading_color(bcol, fallback, dark, is_decoration=True)
+                            painter.setBrush(Qt.BrushStyle.NoBrush)
+                            if bstyle == "double":
+                                painter.setPen(QPen(col, 1))
+                                for inset in (0.5, 3.5):
+                                    painter.drawRect(rect.adjusted(inset, inset, -inset, -inset))
+                            else:
+                                painter.setPen(QPen(col, max(1.0, bw)))
+                                half = max(1.0, bw) / 2.0
+                                painter.drawRect(rect.adjusted(half, half, -half, -half))
+                        else:
+                            for side, spec in borders.items():
+                                if spec is None:
+                                    continue
+                                bw, bstyle, bcol = spec
+                                col = resolve_heading_color(bcol, fallback, dark, is_decoration=True)
+                                t = max(1.0, bw)
+                                if side == "top":
+                                    if bstyle == "double":
+                                        painter.fillRect(QRectF(rect.left(), rect.top(), rect.width(), 1), col)
+                                        painter.fillRect(QRectF(rect.left(), rect.top() + 3, rect.width(), 1), col)
+                                    else:
+                                        painter.fillRect(QRectF(rect.left(), rect.top(), rect.width(), t), col)
+                                elif side == "bottom":
+                                    if bstyle == "double":
+                                        painter.fillRect(QRectF(rect.left(), rect.bottom() - 1, rect.width(), 1), col)
+                                        painter.fillRect(QRectF(rect.left(), rect.bottom() - 4, rect.width(), 1), col)
+                                    else:
+                                        painter.fillRect(QRectF(rect.left(), rect.bottom() - t, rect.width(), t), col)
+                                elif side == "left":
+                                    painter.fillRect(QRectF(rect.left(), rect.top(), t, rect.height()), col)
+                                elif side == "right":
+                                    painter.fillRect(QRectF(rect.right() - t, rect.top(), t, rect.height()), col)
+                        if after["kind"] == "line" and after["border"]:
+                            bw, _, bcol = after["border"]
+                            col = resolve_heading_color(bcol, fallback, dark, is_decoration=True)
+                            lw = rect.width() * after["width_frac"]
+                            lx = (rect.left() if after["align"] == "left"
+                                  else rect.right() - lw if after["align"] == "right"
+                                  else rect.left() + (rect.width() - lw) / 2.0)
+                            ly = rect.bottom() + after["margin_top_em"] * base_px
+                            painter.fillRect(QRectF(lx, ly, lw, max(1.0, bw)), col)
+                        elif after["kind"] == "text" and after["text"]:
+                            col = resolve_heading_color(after["color"], fallback, dark, is_decoration=True)
+                            font = QFont(self.font())
+                            # Los adornos (❖, ✦, ❧, ◆, ·) necesitan una fuente con símbolos Unicode: Eagle Lake o Georgia no los traen
+                            font.setFamilies(["Segoe UI Symbol", "Segoe UI", *h1["families"]])
+                            pt = max(7.0, base_pt * h1["size_em"] * after["size_em"])
+                            font.setPointSizeF(pt)
+                            font.setWeight(QFont.Weight.Normal)
+                            if after["letter_spacing"]:
+                                font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,
+                                                      after["letter_spacing"] * pt * 1.15)
+                            painter.setFont(font)
+                            painter.setPen(col)
+                            align_flag = {"left": Qt.AlignmentFlag.AlignLeft,
+                                          "right": Qt.AlignmentFlag.AlignRight}.get(h1["align"],
+                                                                                    Qt.AlignmentFlag.AlignHCenter)
+                            ly = rect.bottom() + after["margin_top_em"] * base_px
+                            lh = max(14.0, QFontMetricsF(font).height())
+                            painter.drawText(QRectF(rect.left(), ly, rect.width(), lh),
+                                             align_flag | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextDontClip,
+                                             after["text"])
+                    painter.restore()
+            block = block.next()
 
     def paint_frames(self, painter, doc, dx, dy, area, under=False):
         """Cada grupo de párrafos seguidos en recuadro, con el aspecto de su tipo en el EPUB (juego, carta, nota,
@@ -681,6 +881,9 @@ class Sheet(DocumentMixin, PictureMixin, FormattingMixin, FrameMixin, ListMixin,
         # En la hoja de estilo: la QSS de la ventana (9 pt para todo) pisaría un setFont o la fuente del documento
         self.setStyleSheet(f"QTextEdit#sheet {{ font-size: {FONT_SIZE * percent / 100:.1f}pt; }}")
         self.document().setDefaultFont(self.font())
+        if self.heading_style and not self.document().property("toc_sheet"):
+            self.refresh_headings(self.document())
+            self.look.rehighlight()
         self.settle_shown()  # otra letra, otra maquetación: entera
 
     def undo(self):

@@ -91,16 +91,17 @@ _SYSTEM_FAMILIES = None  # fuentes instaladas en el equipo, tomadas antes de reg
 
 
 def system_families():
-    """Nombres de todas las fuentes instaladas en el equipo (sin las incrustadas de los libros ni las @ verticales
-    de Windows), ordenados alfabéticamente."""
+    """Nombres de las fuentes escalables instaladas en el equipo (sin las incrustadas de los libros, las @ verticales
+    ni las .fon antiguas de Windows que los lectores EPUB y Chromium no pueden dibujar), ordenados alfabéticamente."""
     global _SYSTEM_FAMILIES
     if _SYSTEM_FAMILIES is None:
         from PySide6.QtGui import QFontDatabase
         embedded = {name for _, name in _REGISTERED.values() if name}
-        _SYSTEM_FAMILIES = tuple(sorted(
-            (f for f in QFontDatabase.families() if f and not f.startswith("@") and f not in embedded),
-            key=str.casefold,
-        ))
+        raw = [f for f in QFontDatabase.families() if f and not f.startswith("@") and f not in embedded]
+        # Descarta fuentes raster/vectoriales antiguas (.fon como Roman, Script, Modern, System): Qt/GDI las dibuja,
+        # pero DirectWrite (Chromium) y los lectores EPUB no las soportan ni existen como .ttf/.otf para incrustar.
+        smooth = [f for f in raw if QFontDatabase.isSmoothlyScalable(f)]
+        _SYSTEM_FAMILIES = tuple(sorted(smooth or raw, key=str.casefold))
     return list(_SYSTEM_FAMILIES)
 
 

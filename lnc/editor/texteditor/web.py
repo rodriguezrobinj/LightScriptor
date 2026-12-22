@@ -514,7 +514,10 @@ class WebMixin:
                 menu.addAction("Aviso siguiente\tF8", self.next_issue)
                 menu.addSeparator()
             page = self.web.page()
-            self.web_menu_more(menu, info, word, page.selectedText())
+            selected_text = page.selectedText()
+            self.web_menu_more(menu, info, word, selected_text)
+            mime = QApplication.clipboard().mimeData()
+            can_paste = bool(mime and (mime.hasText() or mime.hasHtml() or mime.hasImage()))
             for item in (("Deshacer", QWebEnginePage.WebAction.Undo), ("Rehacer", QWebEnginePage.WebAction.Redo),
                          None, ("Cortar", QWebEnginePage.WebAction.Cut), ("Copiar", QWebEnginePage.WebAction.Copy),
                          ("Pegar", QWebEnginePage.WebAction.Paste), ("Pegar sin formato\tCtrl+Alt+V", None), None,
@@ -524,8 +527,18 @@ class WebMixin:
                 elif item[1] is None:
                     menu.addAction(item[0], lambda: self.do("paste_plain")).setEnabled(
                         bool(QApplication.clipboard().text().strip()))
+                elif item[1] == QWebEnginePage.WebAction.Undo:
+                    menu.addAction(item[0], lambda: self.do("undo")).setEnabled(self.undo_btn.isEnabled())
+                elif item[1] == QWebEnginePage.WebAction.Redo:
+                    menu.addAction(item[0], lambda: self.do("redo")).setEnabled(self.redo_btn.isEnabled())
                 else:
-                    menu.addAction(item[0], lambda a=item[1]: page.triggerAction(a))
+                    act = menu.addAction(item[0], lambda a=item[1]: page.triggerAction(a))
+                    if item[1] in (QWebEnginePage.WebAction.Cut, QWebEnginePage.WebAction.Copy):
+                        act.setEnabled(bool(selected_text))
+                    elif item[1] == QWebEnginePage.WebAction.Paste:
+                        act.setEnabled(can_paste)
+                    elif (web_act := page.action(item[1])) is not None:
+                        act.setEnabled(web_act.isEnabled())
             menu.popup(self.web.mapToGlobal(pos))
         self.web.call("at", pos.x(), pos.y(), done=show)
 

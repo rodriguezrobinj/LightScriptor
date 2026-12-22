@@ -1,5 +1,6 @@
 """Cinta de herramientas y selector de capítulos."""
 
+from pathlib import Path
 import re
 import threading
 import time
@@ -7,7 +8,8 @@ import time
 import shiboken6
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import (
-    QAction, QActionGroup, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut,
+    QAction, QActionGroup, QColor, QFont, QFontDatabase, QFontInfo, QIcon, QKeySequence, QPainter, QPainterPath,
+    QPen, QPixmap, QShortcut,
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLayout,
@@ -138,35 +140,75 @@ class _VoiceBox(QComboBox):
 
 def _glyph_icon(glyph, color, size=GLYPH):
     """Glifo de theme.ICONS dibujado como icono monocromo de size px, con el color del texto del tema. Se escala
-    a la caja: a tamaño de letra, «±» salía diminuto y «▲» enorme al lado."""
+    a la caja: a tamaño de letra, «±» salía diminuto y «▲» enorme al lado. Incluye estado desactivado atenuado."""
     ratio = QApplication.primaryScreen().devicePixelRatio()
-    pixmap = QPixmap(round(size * ratio), round(size * ratio))
-    pixmap.setDevicePixelRatio(ratio)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    lines = ALIGN_LINES.get(glyph)
-    if lines:  # alineación: cuatro rayas como en Word; los glifos «⇤ ≡ ⇥ ≣» no se parecían entre sí
+
+    def render(tint):
+        pixmap = QPixmap(round(size * ratio), round(size * ratio))
+        pixmap.setDevicePixelRatio(ratio)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        lines = ALIGN_LINES.get(glyph)
+        if lines:  # alineación: cuatro rayas como en Word; los glifos «⇤ ≡ ⇥ ≣» no se parecían entre sí
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            thick, left, width = max(1.5, size / 9), size * 0.12, size * 0.76
+            for n, (start, length) in enumerate(lines):
+                top = size * 0.2 + n * (size * 0.6 - thick) / 3
+                painter.fillRect(QRectF(left + start * width, top, length * width, thick), tint)
+            painter.end()
+            return pixmap
+        path = QPainterPath()
+        path.addText(0, 0, QFont("Segoe UI", 40), glyph)
+        box = path.boundingRect()
+        if box.isEmpty():  # sin fuentes (pruebas sin pantalla): icono vacío
+            return pixmap
+        scale = min(size * 0.85 / box.width(), size * 0.8 / box.height())
         painter = QPainter(pixmap)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        thick, left, width = max(1.5, size / 9), size * 0.12, size * 0.76
-        for n, (start, length) in enumerate(lines):
-            top = size * 0.2 + n * (size * 0.6 - thick) / 3
-            painter.fillRect(QRectF(left + start * width, top, length * width, thick), QColor(color))
+        painter.translate(size / 2, size / 2)
+        painter.scale(scale, scale)
+        painter.translate(-box.center())
+        painter.fillPath(path, tint)
         painter.end()
-        return QIcon(pixmap)
-    path = QPainterPath()
-    path.addText(0, 0, QFont("Segoe UI", 40), glyph)
-    box = path.boundingRect()
-    if box.isEmpty():  # sin fuentes (pruebas sin pantalla): icono vacío
-        return QIcon(pixmap)
-    scale = min(size * 0.85 / box.width(), size * 0.8 / box.height())
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.translate(size / 2, size / 2)
-    painter.scale(scale, scale)
-    painter.translate(-box.center())
-    painter.fillPath(path, QColor(color))
-    painter.end()
-    return QIcon(pixmap)
+        return pixmap
+
+    normal_color = QColor(color)
+    disabled_color = QColor(normal_color)
+    disabled_color.setAlpha(round(normal_color.alpha() * 0.4))
+    icon = QIcon(render(normal_color))
+    icon.addPixmap(render(disabled_color), QIcon.Mode.Disabled)
+    return icon
+
+
+class _CenteredMenu(QMenu):
+    """Submenú de símbolos cortos: pinta cada fila centrada horizontalmente en todo su ancho."""
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c = theme.colors(bool(QApplication.instance().property("theme_dark")))
+        box = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setPen(QPen(QColor(c["edge"]), 1))
+        painter.setBrush(QColor(c["card"]))
+        painter.drawRoundedRect(box, 8, 8)
+        active = self.activeAction()
+        painter.setFont(self.font())
+        pad = 5
+        for action in self.actions():
+            if not action.isVisible():
+                continue
+            rect = self.actionGeometry(action)
+            row = QRect(pad, rect.top(), max(0, self.width() - 2 * pad), rect.height())
+            if action.isSeparator():
+                painter.fillRect(QRectF(row.left() + 6, row.center().y(), max(0, row.width() - 12), 1), QColor(c["line"]))
+                continue
+            if action is active and action.isEnabled():
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(c["sel"]))
+                painter.drawRoundedRect(QRectF(row), 4, 4)
+            painter.setPen(QColor(c["ink"] if action.isEnabled() else c["hint"]))
+            painter.drawText(row, Qt.AlignmentFlag.AlignCenter, action.text())
+        painter.end()
 
 
 class RibbonMixin:
@@ -256,42 +298,56 @@ class RibbonMixin:
             widget = QWidget()
             row = QHBoxLayout(widget)
             row.setContentsMargins(0, 2, 0, 0)
-            row.setSpacing(10)
+            row.setSpacing(8)
             self.ribbon_rows.append(row)
             pages.addWidget(widget)
             tabs.addTab(name)
 
         def group(caption, *rows):
-            """Grupo de la pestaña: botones pequeños en dos filas, como Office, o una fila de botones grandes;
-            el nombre abajo y una línea que lo separa del anterior."""
+            """Grupo de la cinta: rejilla alineada (QLayout) o filas de botones con el nombre del grupo abajo y una
+            línea vertical que lo separa del anterior."""
             row = self.ribbon_rows[-1]
             if row.count():
                 line = QFrame(objectName="sep")
                 line.setFixedWidth(1)
                 row.addWidget(line)
             box = QVBoxLayout()
-            box.setSpacing(2)
+            box.setContentsMargins(2, 2, 2, 0)
+            box.setSpacing(4)
             box.addStretch(1)
-            for widgets in rows:  # centradas en el grupo, como en Word: alineadas a la izquierda parecía desordenado
-                line_box = QHBoxLayout()
-                line_box.setContentsMargins(0, 0, 0, 0)
-                line_box.setSpacing(2)
-                line_box.addStretch(1)
-                has_big = any(isinstance(w, QToolButton) and w.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
-                              for w in widgets)
-                for w in widgets:
-                    if isinstance(w, QWidget):
-                        line_box.addWidget(w, 0, Qt.AlignmentFlag.AlignTop if has_big else Qt.AlignmentFlag(0))
-                    else:
-                        line_box.addLayout(w)
-                line_box.addStretch(1)
-                box.addLayout(line_box)
+            if len(rows) == 1 and len(rows[0]) == 1 and isinstance(rows[0][0], QLayout):
+                box.addLayout(rows[0][0])
+            else:
+                for widgets in rows:
+                    line_box = QHBoxLayout()
+                    line_box.setContentsMargins(0, 0, 0, 0)
+                    line_box.setSpacing(4)
+                    has_big = any(isinstance(w, QToolButton)
+                                  and w.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+                                  for w in widgets)
+                    if has_big or len(rows) == 1:
+                        line_box.addStretch(1)
+                    for w in widgets:
+                        if isinstance(w, QWidget):
+                            line_box.addWidget(w, 0, Qt.AlignmentFlag.AlignTop if has_big
+                                               else Qt.AlignmentFlag.AlignVCenter)
+                        else:
+                            line_box.addLayout(w)
+                    line_box.addStretch(1)
+                    box.addLayout(line_box)
             box.addStretch(1)
             label = _label(caption, "muted")
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             box.addWidget(label)
             row.addLayout(box)
             return label
+
+        def grid(h=4, v=4):
+            g = QGridLayout()
+            g.setContentsMargins(0, 0, 0, 0)
+            g.setHorizontalSpacing(h)
+            g.setVerticalSpacing(v)
+            return g
 
         sheet = self.sheet
         bold_font, italic_font = QFont("Segoe UI", 11, QFont.Weight.Bold), QFont("Segoe UI", 11)
@@ -309,7 +365,7 @@ class RibbonMixin:
             button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         undo_col = QVBoxLayout()
         undo_col.setContentsMargins(0, 0, 0, 0)
-        undo_col.setSpacing(2)
+        undo_col.setSpacing(4)
         undo_col.addStretch(1)
         undo_col.addWidget(self.undo_btn)
         undo_col.addWidget(self.redo_btn)
@@ -338,9 +394,8 @@ class RibbonMixin:
             return False
 
         qtk.watch(self.format_painter_btn, painter_event)
-        # con glifo: al estrecharse la cinta pierde el texto (con él, a 1200 px la cinta se compactaba un nivel más)
-        paste_plain = tool("Sin formato", "Pegar sin formato: solo el texto, sin cursiva, colores ni enlaces "
-                           "(Ctrl+Alt+V)", lambda: self.do("paste_plain"), glyph="clear", level=1)
+        paste_plain = tool("Sin\nformato", "Pegar sin formato: solo el texto, sin cursiva, colores ni enlaces "
+                           "(Ctrl+Alt+V)", lambda: self.do("paste_plain"), icon="clear", short="Texto", level=1)
         paste_plain.setAccessibleName("Pegar sin formato")
         self.edit_group = group("Edición", [undo_col, self.find_btn, self.format_painter_btn, paste_plain])
         self.bold_btn = tool("N", "Negrita (Ctrl+N)", lambda: self.do("toggle_bold"), True, bold_font)
@@ -354,50 +409,55 @@ class RibbonMixin:
         self.strike_btn = tool("abc", "Tachado", lambda: self.do("toggle_strike"), True, strike_font)
         self.sub_btn = tool("x₂", "Subíndice: H₂O (Ctrl+=)", lambda: self.do("toggle_sub"), True)
         # Misma rejilla para las dos filas de «Fuente»: la fila 2 arranca bajo «N» y con el mismo hueco entre botones
-        font_grid = QGridLayout()
-        font_grid.setContentsMargins(0, 0, 0, 0)
-        font_grid.setHorizontalSpacing(2)
-        font_grid.setVerticalSpacing(2)
+        font_grid = grid(h=3, v=4)
         for col, button in enumerate((self.bold_btn, self.italic_btn, self.underline_btn,
                                       self.strike_btn, self.sup_btn, self.sub_btn)):
             font_grid.addWidget(button, 0, col)
-        font_grid.addLayout(_row(self.case_btn, self.caps_btn, 1, spacing=2), 1, 0, 1, 6)
+        font_grid.addLayout(_row(self.case_btn, self.caps_btn, 1, spacing=3), 1, 0, 1, 6)
         group("Fuente", [font_grid])
-        def color_palette_tool(text, tip, reset_label, group, title, apply_color, current_color, default):
-            """Botón con el selector de color común (color_picker): Recientes, group_title, Básicos y «Más colores…»."""
+        def color_palette_tool(text, tip, reset_label, group, title, apply_color, current_color, fallback_color):
+            """Botón con el selector de color común (color_picker): sigue el color/resaltado real en el cursor
+            (marcado cuando hay color aplicado, sin colores fijos falsos en texto normal)."""
             button = QToolButton(objectName="tool")
             button.setText(text.removesuffix(" ▾"))
             button.setToolTip(tip)
+            button.setCheckable(True)
             button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
             button.setProperty("drop", "inline")
             menu = QMenu(button)
             button.setMenu(menu)
             _attach(button, menu)
 
-            # La raya bajo el texto, siempre: el color de lo elegido o, si no tiene, el último usado (como en Word)
-            last = [default]
-            bar = color_picker.color_bar(button, lambda: current_color() or last[0])
-            sheet.cursorPositionChanged.connect(bar)
-            sheet.selectionChanged.connect(bar)
+            bar = color_picker.color_bar(button, lambda: current_color() or fallback_color())
+
+            def sync():
+                if not shiboken6.isValid(button):
+                    return
+                actual = current_color()
+                button.setChecked(bool(actual))
+                button.setToolTip(f"{tip} (actual: {actual})" if actual else f"{tip} ({reset_label})")
+                bar()
+
+            sheet.cursorPositionChanged.connect(sync)
+            sheet.selectionChanged.connect(sync)
 
             def run(color):
-                if color:
-                    last[0] = color
                 self.drop_ribbon()
                 apply_color(color)
                 self.focus_page()
                 self.update_tools()
-                bar()
+                sync()
 
             def rebuild():
                 menu.clear()
                 color_picker.fill_menu(menu, self.win, self.app, run, reset_label=reset_label, title=title,
                                        current=current_color(), groups=[group])
-                bar()
+                sync()
 
             menu.aboutToShow.connect(rebuild)
+            menu.aboutToHide.connect(sync)
             rebuild()
-            return button, menu
+            return button, menu, sync
 
         # Letra, tamaño y color: como en Word, sobre lo elegido; salen en el libro como <span style>. En su pestaña:
         # en Inicio no cabían en 1366 px con el nombre de cada botón
@@ -418,20 +478,28 @@ class RibbonMixin:
                                                      sheet.setFocus(), self.update_tools()))
         grow = tool("A⁺", "Agrandar la letra (Ctrl+Mayús+>)", lambda: self.do("grow_font", 1))
         shrink = tool("A⁻", "Reducir la letra (Ctrl+Mayús+<)", lambda: self.do("grow_font", -1))
-        self.color_btn, _ = color_palette_tool(
+        self.color_btn, _, self._sync_color = color_palette_tool(
             "Color ▾", "Color del texto elegido", "Automático", ("Tintas para texto", color_picker.INKS),
             "Color del texto", lambda c: self.do("set_color", c),
-            lambda: (sheet.currentCharFormat().foreground().color().name()
-                     if sheet.currentCharFormat().foreground().style() != Qt.BrushStyle.NoBrush else None), "#c00000")
+            self._cursor_color, lambda: self.colors["ink"])
         mono_font = QFont("Consolas", 10)
         self.mono_btn = tool("Mono", "Letra monoespaciada (<code>): pantallas de estado, mensajes de chat, texto del "
                              "sistema", lambda: self.do("toggle_mono"), True, mono_font)
-        self.highlight_btn, _ = color_palette_tool(
+        self.highlight_btn, _, self._sync_highlight = color_palette_tool(
             "Resaltado ▾", "Color de fondo del texto elegido, como un rotulador", "Sin resaltado",
             ("Tonos suaves", color_picker.SOFT_TONES), "Color de resaltado", lambda c: self.do("set_highlight", c),
-            lambda: sheet.highlight(), "#fff59d")
+            self._cursor_highlight, lambda: None)
         self.compact.append((self.highlight_btn, "Resaltado", "Fondo", 1))  # si la cinta no cabe
-        letter = [self.family_box, self.mono_btn], [grow, shrink, self.color_btn, self.highlight_btn]
+        self.family_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.mono_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        letter_grid = grid(h=4, v=4)
+        letter_grid.addWidget(self.family_box, 0, 0, 1, 3)
+        letter_grid.addWidget(self.mono_btn, 0, 3)
+        letter_grid.addWidget(grow, 1, 0)
+        letter_grid.addWidget(shrink, 1, 1)
+        letter_grid.addWidget(self.color_btn, 1, 2)
+        letter_grid.addWidget(self.highlight_btn, 1, 3)
+        letter = ([letter_grid],)
         self.style = QComboBox()
         self.style.addItems(STYLES)
         self.style.setToolTip("Estilo del párrafo: capítulo, subtítulo, título 3 y 4 o cita (Ctrl+T: capítulo o normal)")
@@ -465,10 +533,15 @@ class RibbonMixin:
         self.indent_btn = tool("Sangría", "Pone o quita la sangría de la primera línea de los párrafos elegidos. "
                                "Marcado: el párrafo del cursor la lleva", lambda: self.do("toggle_indent", *self.indent_rule()),
                                True, icon="indent")
-        group("Párrafo", [self.style, self.left_btn, self.center_btn, self.right_btn, self.justify_btn],
-              [self.frame_btn, self.list_btn,
-               tool("Unir", "Une el párrafo con el siguiente: arregla uno partido por un salto de página (Ctrl+J)",
-                    lambda: self.do("join_next"), level=2, glyph="join")])
+        para_grid = grid(h=3, v=4)
+        para_grid.addWidget(self.style, 0, 0)
+        for col, btn in enumerate((self.left_btn, self.center_btn, self.right_btn, self.justify_btn), 1):
+            para_grid.addWidget(btn, 0, col)
+        para_grid.addLayout(_row(self.frame_btn, self.list_btn,
+                                 tool("Unir", "Une el párrafo con el siguiente: arregla uno partido por un salto de página (Ctrl+J)",
+                                      lambda: self.do("join_next"), level=2, glyph="join"),
+                                 1, spacing=3), 1, 0, 1, 5)
+        group("Párrafo", [para_grid])
 
         page("Formato")
         group("Letra", *letter)
@@ -515,8 +588,9 @@ class RibbonMixin:
              lambda: self.do("insert_symbol", "\u00a0")), None,
             ("Corregir tipografía del capítulo", lambda: self.on_sheet(self.fix_typography))], icon="symbols")
         # Los de habilidades, rangos y ventanas de sistema; los corchetes rodean lo elegido, como las comillas
-        light = self.symbols_btn.menu().addMenu("Símbolos de novela ligera")
-        self.symbols_btn.menu().insertMenu(self.symbols_btn.menu().actions()[-2], light)
+        light = _CenteredMenu("Símbolos de novela ligera", self.symbols_btn.menu())
+        light.setObjectName("centeredMenu")
+        self.symbols_btn.menu().insertMenu(self.symbols_btn.menu().actions()[-1], light)
         for glyph in ("★", "☆", "♪", "♥", "♦", "♠", "♣", "※", "❖"):
             light.addAction(glyph, lambda g=glyph: (self.drop_ribbon(), self.do("insert_symbol", g), self.focus_page()))
         light.addSeparator()
@@ -593,14 +667,24 @@ class RibbonMixin:
                                         "por sus avisos (el motor se elige en Opciones → Ortografía)", [
             ("Revisar este capítulo", self.check_chapter_grammar),
             ("Aviso de gramática siguiente", self.next_grammar)])
-        # pequeños y en dos filas: grandes, «Revisar» pasaba a ser la pestaña más ancha y la cinta no se estrechaba
-        group("Corrección", [tool("Ortografía", "Siguiente palabra subrayada desde el cursor, con sus sugerencias "
-                                  "(Alt+F7)", self.next_misspelling, glyph="spell", level=2),
-                             tool("Diccionario…", "Las palabras que la ortografía da por buenas en este libro y su serie: "
-                                  "añadir, quitar, importar y exportar", self.dictionary_dialog, glyph="spell", level=2)],
-              [self.grammar_btn])
-        self.assistant_btn = qtk.menu_button("IA", self.build_assistant_menu())
+        corr_grid = grid(h=4, v=4)
+        corr_grid.addWidget(tool("Ortografía", "Siguiente palabra subrayada desde el cursor, con sus sugerencias "
+                                 "(Alt+F7)", self.next_misspelling, glyph="spell", level=2),
+                            0, 0, Qt.AlignmentFlag.AlignLeft)
+        corr_grid.addWidget(tool("Diccionario…", "Las palabras que la ortografía da por buenas en este libro y su serie: "
+                                 "añadir, quitar, importar y exportar", self.dictionary_dialog, glyph="spell", level=2),
+                            0, 1, Qt.AlignmentFlag.AlignLeft)
+        corr_grid.addWidget(self.grammar_btn, 1, 0, Qt.AlignmentFlag.AlignLeft)
+        group("Corrección", [corr_grid])
+        self.assistant_btn = QToolButton(objectName="tool")
+        self.assistant_btn.setText("IA")
         self.assistant_btn.setToolTip("Asistente IA sobre la selección o el párrafo del cursor")
+        self.assistant_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.assistant_btn.setProperty("drop", "big")
+        big(self.assistant_btn, "scene")
+        assistant_menu = self.build_assistant_menu()
+        self.assistant_btn.setMenu(assistant_menu)
+        _attach(self.assistant_btn, assistant_menu)
         group("Asistente", [self.assistant_btn])
         group("Estadísticas", [tool("Estadísticas…", "Palabras, párrafos, minutos de lectura y diálogo del capítulo y "
                                   "del libro", lambda: self.flush_web(self.show_stats) if self.web_on else self.show_stats(),
@@ -619,7 +703,7 @@ class RibbonMixin:
         # en columna, sin rótulos al lado: con ellos la cinta no cabía en 800 px (el grupo ya se llama «Voz»)
         speech_controls = QVBoxLayout()
         speech_controls.setContentsMargins(0, 0, 0, 0)
-        speech_controls.setSpacing(2)
+        speech_controls.setSpacing(4)
         speech_controls.addStretch(1)
         speech_controls.addWidget(self.rate_box)
         speech_controls.addWidget(self.voice_box)
@@ -662,19 +746,26 @@ class RibbonMixin:
         # Pestaña contextual: solo visible mientras el cursor esté dentro de una tabla (update_table_tab)
         self.table_tab = tabs.count()
         page("Tabla")
-        group("Filas y columnas",
-              [tool("Fila arriba", "Insertar una fila vacía encima de la del cursor",
-                    lambda: self.on_sheet(lambda: self.sheet.insert_row(True)), glyph="menu_open", level=1),
-               tool("Fila abajo", "Insertar una fila vacía debajo de la del cursor",
-                    lambda: self.on_sheet(lambda: self.sheet.insert_row(False)), glyph="menu", level=1),
-               tool("Eliminar fila", "Eliminar la fila del cursor (si es la última, quita la tabla)",
-                    lambda: self.on_sheet(self.sheet.delete_row), glyph="minus", level=1)],
-              [tool("Columna izq.", "Insertar una columna vacía a la izquierda de la del cursor",
-                    lambda: self.on_sheet(lambda: self.sheet.insert_column(True)), glyph="prev", level=1),
-               tool("Columna der.", "Insertar una columna vacía a la derecha de la del cursor",
-                    lambda: self.on_sheet(lambda: self.sheet.insert_column(False)), glyph="next", level=1),
-               tool("Eliminar col.", "Eliminar la columna del cursor (si es la última, quita la tabla)",
-                    lambda: self.on_sheet(self.sheet.delete_column), glyph="minus", level=1)])
+        rc_grid = grid(h=4, v=4)
+        for col, w in enumerate((
+            tool("Fila arriba", "Insertar una fila vacía encima de la del cursor",
+                 lambda: self.on_sheet(lambda: self.sheet.insert_row(True)), glyph="menu_open", level=1),
+            tool("Fila abajo", "Insertar una fila vacía debajo de la del cursor",
+                 lambda: self.on_sheet(lambda: self.sheet.insert_row(False)), glyph="menu", level=1),
+            tool("Eliminar fila", "Eliminar la fila del cursor (si es la última, quita la tabla)",
+                 lambda: self.on_sheet(self.sheet.delete_row), glyph="minus", level=1),
+        )):
+            rc_grid.addWidget(w, 0, col, Qt.AlignmentFlag.AlignLeft)
+        for col, w in enumerate((
+            tool("Columna izq.", "Insertar una columna vacía a la izquierda de la del cursor",
+                 lambda: self.on_sheet(lambda: self.sheet.insert_column(True)), glyph="prev", level=1),
+            tool("Columna der.", "Insertar una columna vacía a la derecha de la del cursor",
+                 lambda: self.on_sheet(lambda: self.sheet.insert_column(False)), glyph="next", level=1),
+            tool("Eliminar col.", "Eliminar la columna del cursor (si es la última, quita la tabla)",
+                 lambda: self.on_sheet(self.sheet.delete_column), glyph="minus", level=1),
+        )):
+            rc_grid.addWidget(w, 1, col, Qt.AlignmentFlag.AlignLeft)
+        group("Filas y columnas", [rc_grid])
         self.table_merge_btn = tool("Unir celdas", "Unir las celdas elegidas en una: a lo ancho, a lo alto o un rectángulo",
                                     lambda: self.on_sheet(self.sheet.merge_cells), glyph="join", level=1)
         self.table_split_btn = tool("Separar celdas", "Separar la celda unida del cursor en sus celdas",
@@ -695,7 +786,12 @@ class RibbonMixin:
                                ("Gris suave", "#ececec"), ("Verde suave", "#e8f5e9"), ("Rojo suave", "#fdecea")):
             self.table_cell_bg_menu.addAction(
                 label, lambda c=hex_col: self.on_sheet(lambda: self.sheet.set_cell_bg(c)))
-        group("Celdas", [self.table_merge_btn, self.table_split_btn], [self.table_valign_btn, self.table_cell_bg_btn])
+        cells_grid = grid(h=4, v=4)
+        cells_grid.addWidget(self.table_merge_btn, 0, 0, Qt.AlignmentFlag.AlignLeft)
+        cells_grid.addWidget(self.table_split_btn, 0, 1, Qt.AlignmentFlag.AlignLeft)
+        cells_grid.addWidget(self.table_valign_btn, 1, 0, Qt.AlignmentFlag.AlignLeft)
+        cells_grid.addWidget(self.table_cell_bg_btn, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        group("Celdas", [cells_grid])
         self.table_head_btn = tool("Cabecera", "Primera fila de cabecera (negrita y sombreada)",
                                    lambda: self.on_sheet(self.sheet.toggle_head), True, icon="files")
         self.table_borders_btn, borders_menu = menu_tool(
@@ -755,10 +851,14 @@ class RibbonMixin:
         self.table_to_frame_btn = tool(
             "Convertir a recuadro", "Convertir esta tabla en un recuadro",
             lambda: self.on_sheet(lambda: (self.sheet.table_to_frame(), self.update_tools())), glyph="frame", level=1)
-        group("Tabla", [tool("Editar tabla…", "Editor visual de la tabla actual", self.table_dialog, glyph="table",
-                             level=1), self.table_to_frame_btn],
-              [tool("Quitar tabla", "Quitar la tabla entera del texto",
-                    lambda: self.on_sheet(self.sheet.delete_table), glyph="close", level=1)])
+        table_grid = grid(h=4, v=4)
+        table_grid.addWidget(tool("Editar tabla…", "Editor visual de la tabla actual", self.table_dialog, glyph="table",
+                                  level=1), 0, 0, Qt.AlignmentFlag.AlignLeft)
+        table_grid.addWidget(self.table_to_frame_btn, 0, 1, Qt.AlignmentFlag.AlignLeft)
+        table_grid.addWidget(tool("Quitar tabla", "Quitar la tabla entera del texto",
+                                  lambda: self.on_sheet(self.sheet.delete_table), glyph="close", level=1),
+                             1, 0, Qt.AlignmentFlag.AlignLeft)
+        group("Tabla", [table_grid])
         tabs.setTabVisible(self.table_tab, False)
 
         # Pestaña contextual: solo visible mientras el cursor esté dentro de un recuadro (update_frame_tab)
@@ -795,13 +895,16 @@ class RibbonMixin:
         self.frame_to_table_btn = tool(
             "Convertir a tabla", "Convertir este recuadro en una tabla",
             lambda: self.on_sheet(lambda: (self.sheet.frame_to_table(), self.update_tools())), glyph="table", level=1)
-        group("Recuadro",
-              [tool("Editar recuadro…", "Editor visual del recuadro actual", self.frame_dialog, glyph="frame", level=1),
-               tool("Salir del recuadro", "Insertar un párrafo normal debajo del recuadro",
-                    self.exit_frame, glyph="newline", level=1)],
-              [self.frame_to_table_btn,
-               tool("Quitar recuadro", "Sacar todos los párrafos de este recuadro",
-                    lambda: self.on_sheet(self.sheet.unframe_box), glyph="close", level=1)])
+        frame_grid = grid(h=4, v=4)
+        frame_grid.addWidget(tool("Editar recuadro…", "Editor visual del recuadro actual", self.frame_dialog, glyph="frame",
+                                  level=1), 0, 0, Qt.AlignmentFlag.AlignLeft)
+        frame_grid.addWidget(tool("Salir del recuadro", "Insertar un párrafo normal debajo del recuadro",
+                                  self.exit_frame, glyph="newline", level=1), 0, 1, Qt.AlignmentFlag.AlignLeft)
+        frame_grid.addWidget(self.frame_to_table_btn, 1, 0, Qt.AlignmentFlag.AlignLeft)
+        frame_grid.addWidget(tool("Quitar recuadro", "Sacar todos los párrafos de este recuadro",
+                                  lambda: self.on_sheet(self.sheet.unframe_box), glyph="close", level=1),
+                             1, 1, Qt.AlignmentFlag.AlignLeft)
+        group("Recuadro", [frame_grid])
         tabs.setTabVisible(self.frame_tab, False)
 
         for row in self.ribbon_rows:
@@ -847,6 +950,44 @@ class RibbonMixin:
         for page in self.pages.values():
             self.sheet.refresh_indents(page["doc"])
         self.update_tools()
+
+    def heading_style(self):
+        """Especificación visual de los títulos en «Hoja» según el estilo, letra, plantilla y CSS del EPUB."""
+        app = self.app
+        book = app.book
+        return editor.book_heading_style(
+            style=app.style_var.get(),
+            title_style=app.title_style_var.get(),
+            font=app.font_var.get(),
+            font_file=app.font_file_var.get(),
+            heading_font=app.heading_font_var.get(),
+            heading_font_file=app.heading_font_file_var.get(),
+            template=app.template,
+            css_override=(book.css_overrides or {}).get("OEBPS/style.css", ""),
+            origin=bool(book.origin),
+        )
+
+    def apply_heading_style(self, force=False):
+        """Aplica el estilo EPUB de los títulos a la hoja y a todos los capítulos ya abiertos del editor."""
+        if self.closed or not hasattr(self, "sheet") or not shiboken6.isValid(self.sheet):
+            return
+        style = self.heading_style()
+        if not force and style == self.sheet.heading_style:
+            return
+        self.sheet.heading_style = style
+        seen = set()
+        for page in self.pages.values():
+            doc, look = page["doc"], page["look"]
+            seen.add(id(look))
+            look.heading_style = style
+            self.sheet.refresh_headings(doc)
+            look.rehighlight()
+        if self.sheet.look is not None and id(self.sheet.look) not in seen:
+            self.sheet.look.heading_style = style
+            self.sheet.refresh_headings(self.sheet.document())
+            self.sheet.look.rehighlight()
+        self.sheet.settle_shown()
+        self.sheet.viewport().update()
 
     def indent_rule(self):
         """(text-indent de un párrafo normal, ¿sin él tras un título?) con el CSS que llevará el libro: estilo,
@@ -912,6 +1053,7 @@ class RibbonMixin:
             pal.recolor(dark)
         if getattr(self, "assistant_window", None) is not None and shiboken6.isValid(self.assistant_window):
             self.assistant_window.recolor()
+        self.update_tools()
 
     def glyph_color(self, glyph):
         """Color del glifo de un botón de la cinta: ▲ en el rojo de aviso, como en el resto de la app; lo demás, tinta."""
@@ -977,7 +1119,7 @@ class RibbonMixin:
             for level in range(len(CHAPTER_WIDTHS)):
                 self.ribbon_level = level
                 for row in self.ribbon_rows:  # grupos más juntos si no cabe
-                    row.setSpacing({0: 10, 1: 6, 2: 6}.get(level, 4))
+                    row.setSpacing({0: 8, 1: 6, 2: 6}.get(level, 4))
                 self.compact_to(level)
                 self.show_chapter(next((n for n, s in enumerate(self.sections) if s[1:3] == self.current), None))
                 self.show_counts()
@@ -1034,8 +1176,76 @@ class RibbonMixin:
                                  True, "", self.toggle_focus),)
         return palette.show(self, extra=extra)
 
+    def _cursor_color(self):
+        """Color explícito del texto en el cursor (hoja Qt u Hoja web), o None si usa el automático."""
+        if getattr(self, "web_on", False):
+            return self.web_state.get("color") or None
+        return self.sheet.text_color() if shiboken6.isValid(self.sheet) else None
+
+    def _cursor_highlight(self):
+        """Color de resaltado en el cursor (hoja Qt u Hoja web), o None si no hay resaltado."""
+        if getattr(self, "web_on", False):
+            return self.web_state.get("bg") or None
+        return self.sheet.highlight() if shiboken6.isValid(self.sheet) else None
+
+    def _book_font(self, style_name):
+        """Nombre de la fuente configurada para el libro (o para sus títulos), o '' si usa la del lector."""
+        if style_name in ("Capítulo", "Subtítulo", "Título 3", "Título 4"):
+            hf = self.app.heading_font_var.get()
+            if hf == "Archivo propio":
+                path = self.app.heading_font_file_var.get()
+                if path:
+                    return Path(path).stem
+            elif hf and hf != "La del texto":
+                return hf
+        font = self.app.font_var.get()
+        if font and font not in ("Del lector", "Otra…"):
+            return Path(font).stem if font.lower().endswith((".ttf", ".otf")) else font
+        return ""
+
+    def _sheet_rendered_font(self):
+        """Nombre concreto de la fuente con la que se dibuja el carácter en el cursor dentro de la hoja."""
+        base = self.sheet.font()
+        resolved = self.sheet.currentCharFormat().font().resolve(base)
+        return QFontInfo(resolved).family() or resolved.family() or base.family()
+
+    def _sync_family(self, family, style_name, computed=""):
+        """Actualiza el desplegable «Letra» mostrando siempre el nombre concreto de la fuente activa en el cursor."""
+        if not shiboken6.isValid(self.family_box):
+            return
+        if family:
+            shown, source = family, "cursor"
+        else:
+            book_font = self._book_font(style_name)
+            if book_font:
+                shown, source = book_font, "libro"
+            else:
+                shown, source = (computed or self._sheet_rendered_font()), "editor"
+        with QSignalBlocker(self.family_box):
+            if shown:
+                low = shown.lower()
+                idx = next((i for i in range(1, self.family_box.count())
+                            if self.family_box.itemText(i).lower() == low), -1)
+                if idx >= 0:
+                    self.family_box.setCurrentIndex(idx)
+                    self.family_box.setPlaceholderText("Letra")
+                else:
+                    self.family_box.setCurrentIndex(-1)
+                    self.family_box.setPlaceholderText(shown)
+                    self.family_box.update()
+            else:
+                self.family_box.setCurrentIndex(0)
+                self.family_box.setPlaceholderText("Letra")
+        if source == "cursor":
+            self.family_box.setToolTip(f"Tipo de letra en el cursor: {shown}")
+        elif source == "libro":
+            self.family_box.setToolTip(f"Tipo de letra en el cursor: {shown} (del libro)")
+        else:
+            self.family_box.setToolTip(
+                f"Tipo de letra en el cursor: {shown} (predeterminada del editor; en el EPUB usa la del lector)")
+
     def update_tools(self):
-        """La cinta sigue al cursor, como en Word: N y K marcadas si lo están, y el estilo del párrafo."""
+        """La cinta sigue al cursor, como en Word: N y K marcadas si lo están, y el estilo, letra, color y resaltado."""
         if not shiboken6.isValid(self.sheet) or not shiboken6.isValid(self.style):
             return
         self.update_table_tab()
@@ -1047,18 +1257,23 @@ class RibbonMixin:
                                 (self.caps_btn, "sc"), (self.frame_btn, "frame"), (self.mono_btn, "mono")):
                 button.setChecked(bool(st.get(key)))
             tag = st.get("tag", "p")
-            self.style.setCurrentText(next((name for name, t in WEB_TAGS.items() if t == tag), "Normal"))
+            style_name = next((name for name, t in WEB_TAGS.items() if t == tag), "Normal")
+            self.style.setCurrentText(style_name)
             align = st.get("align", "")
             self.left_btn.setChecked(align in ("left", "", "start"))
             self.center_btn.setChecked(align == "center")
             self.right_btn.setChecked(align == "right")
             self.justify_btn.setChecked(align == "justify")
             self.indent_btn.setChecked(not re.fullmatch(r"(0(\.0+)?px)?", st.get("indent") or ""))  # computado: «24px»
+            self._sync_family(st.get("family", ""), style_name, st.get("computedFamily", ""))
+            self._sync_color()
+            self._sync_highlight()
             return
         f = self.sheet.currentCharFormat()
         self.bold_btn.setChecked(f.fontWeight() >= QFont.Weight.DemiBold)
         self.italic_btn.setChecked(f.fontItalic())
-        self.style.setCurrentIndex(STYLES.index(self.sheet.paragraph_style()))
+        style_name = self.sheet.paragraph_style()
+        self.style.setCurrentIndex(STYLES.index(style_name))
         self.underline_btn.setChecked(f.fontUnderline() and not f.isAnchor())
         self.strike_btn.setChecked(f.fontStrikeOut())
         self.sub_btn.setChecked(self.sheet.is_sub())
@@ -1073,3 +1288,6 @@ class RibbonMixin:
         self.right_btn.setChecked(self.sheet.is_right())
         self.frame_btn.setChecked(self.sheet.is_framed())
         self.indent_btn.setChecked(self.sheet.has_indent(*self.indent_rule()))
+        self._sync_family(self.sheet.font_family(), style_name)
+        self._sync_color()
+        self._sync_highlight()

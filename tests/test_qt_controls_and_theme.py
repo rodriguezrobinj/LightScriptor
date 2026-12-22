@@ -81,8 +81,9 @@ def test_alignment_icons_are_drawn_lines():
     combinaban entre sí."""
     from lnc.ventana import app
     from lnc.editor import texteditor
-    from lnc.qt import theme
+    from lnc.qt import qtk, theme
 
+    qtk.app()
     images = {k: texteditor._glyph_icon(theme.ICONS[k], "#000000", 16).pixmap(16, 16).toImage()
               for k in ("left", "center", "right", "justify")}
     def ink(image, x0, x1):
@@ -202,14 +203,13 @@ def test_editor_focus_mode_edges_drag_and_steady_bar():
 
 
 def test_dropdowns_join_their_button():
-    """Las listas y menús de un botón ▾ se ven como una pieza con su campo: sin borde de acento, sin la línea de en
-    medio (el campo abierto pierde su borde de ese lado y la lista el suyo); si la lista se abre encima, la unión
-    va arriba."""
-    from lnc.ventana import app
-    from lnc.editor import texteditor
-    from lnc.qt import qtk
-    from lnc.qt import theme
+    """Las listas y menús desplegables salen flotantes con borde completo en los cuatro lados y esquinas redondeadas
+    en las cuatro puntas (también cuando sobresalen más allá de su botón); el botón marca menuopen mientras el menú
+    está abierto y si no cabe debajo se abre encima."""
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QComboBox, QMenu
+    from lnc.qt import qtk, theme
+
     q = qtk.app()
     theme.apply(q, "Claro")
     sheet = q.styleSheet()
@@ -219,14 +219,11 @@ def test_dropdowns_join_their_button():
     button.resize(110, 30)
     menu.popup(button.mapToGlobal(button.rect().bottomLeft()))
     q.processEvents()
-    seam = menu.findChild(theme.QWidget, "seam").geometry()
+    menu_open = (button.property("menuopen"), menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground),
+                 menu.width() >= button.width())
     menu.close()
     q.processEvents()
-    button.move(200, 0)  # menú corrido 50 px a la izquierda (no cabe a la derecha): borde a los dos lados del botón
-    menu.popup(button.mapToGlobal(button.rect().bottomLeft()) - texteditor.QPoint(50, 0))
-    q.processEvents()
-    shifted = [(s.x(), s.width()) for s in (w.geometry() for w in menu.findChildren(theme.QWidget, "seam"))]
-    menu.close()
+    menu_closed = button.property("menuopen")
     combo = QComboBox()
     combo.addItems([str(n) for n in range(40)])  # más alta que lo que queda debajo: se abre encima
     combo.resize(160, 28)
@@ -235,15 +232,17 @@ def test_dropdowns_join_their_button():
     combo.showPopup()
     q.processEvents()
     up = combo.property("up")
+    popup_translucent = combo.view().window().testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
     combo.hidePopup()
     combo.close()
-    assert menu.objectName() == "drop" and "QMenu#drop {{ border-top: 0; }}".replace("{{", "{").replace("}}", "}") in sheet
-    assert "border-bottom-color" in sheet.split("QComboBox:on {")[1].split("}")[0] and 'QComboBox[up="true"]:on' in sheet, sheet
-    assert theme.colors(False)["acc"] not in sheet.split("QComboBox QAbstractItemView")[1].split("}")[0]
-    assert up is True, up
+    combo_view_rule = sheet.split("QComboBox QAbstractItemView {")[1].split("}")[0]
+    menu_rule = sheet.split("QMenu {")[1].split("}")[0]
+    assert "border-top: 0" not in combo_view_rule and "border-radius: 8px" in combo_view_rule, combo_view_rule
+    assert "border-top: 0" not in menu_rule and "border-radius: 8px" in menu_rule, menu_rule
+    assert theme.colors(False)["acc"] not in combo_view_rule
+    assert menu_open == (True, True, True) and menu_closed is False, (menu_open, menu_closed)
+    assert up is True and popup_translucent is True, (up, popup_translucent)
     assert button.text() == "Herramientas" and button.objectName() == "menu", button.text()  # flecha de las listas
-    assert seam.left() == 109 and seam.right() == menu.width() - 1 and seam.height() == 1, (seam, menu.width())
-    assert shifted == [(159, menu.width() - 159), (0, 50)], (shifted, menu.width())
 
 
 def test_window_combo_click_leaves_no_focus_ring():
@@ -300,7 +299,7 @@ def test_window_chapter_menu_closes_on_its_button():
     up = []
     qtk.after(100, lambda: (up.append((pop.property("up"), button.property("up"),
                                        pop.geometry().bottom() < button.mapToGlobal(button.rect().topLeft()).y() + 2,
-                                       pop.findChild(QFrame, "seam").geometry().top() == pop.height() - 1)),
+                                       pop.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))),
                             pop.hide()))
     button.showMenu()
     root.update()
@@ -1252,3 +1251,310 @@ def test_text_editor_unified_zoom_controls_for_sheet_and_panel():
     assert side_after_minus == (125, "125 %", 1.25) and side_after_plus == (150, "150 %", 1.5), (
         side_after_minus, side_after_plus)
     assert side_after_wheel == (175, "175 %", 1.75) and narrow_ok, (side_after_wheel, narrow_ok)
+
+
+def test_theme_uniform_borders_rounded_states_and_caption_top_border():
+    """Botones, desplegables y cuadros de texto tienen borde uniforme sin raya inferior resaltada; al mantener
+    presionado un botón el borde inferior no desaparece; los botones activos (checked) mantienen las cuatro esquinas
+    redondeadas; y Caption dibuja el borde superior de 1 px mientras la ventana no está maximizada."""
+    from PySide6.QtWidgets import QDialog, QPushButton, QToolButton
+    from lnc.qt import qtk, theme
+
+    q = qtk.app()
+    theme.apply(q, "Oscuro")
+    sheet = q.styleSheet()
+    assert "QPushButton:open" not in sheet and "QToolButton:open" not in sheet
+    assert "border-bottom-color" not in sheet.split("QTabBar::tab")[0]
+    assert "border-bottom-left-radius: 0" not in sheet and "border-bottom-right-radius: 0" not in sheet
+    assert 'QWidget#caption[framed="true"]' in sheet
+
+    # Botón presionado: conserva su borde inferior del mismo color que el superior
+    btn = QPushButton("Editar texto...")
+    btn.resize(120, 32)
+    btn.setDown(True)
+    shot = btn.grab().toImage()
+    top_edge = shot.pixelColor(60, 0).name()
+    bottom_edge = shot.pixelColor(60, 31).name()
+    assert top_edge == bottom_edge == theme.colors(True)["edge"], (top_edge, bottom_edge)
+
+    # Botón activo de la cinta: las esquinas inferiores se redondean igual que las superiores
+    tool = QToolButton(objectName="tool")
+    tool.setText("≡")
+    tool.setCheckable(True)
+    tool.setChecked(True)
+    tool.resize(34, 30)
+    tshot = tool.grab().toImage()
+    acc = theme.colors(True)["acc"]
+    assert tshot.pixelColor(17, 0).name() == acc and tshot.pixelColor(17, 29).name() == acc
+    assert tshot.pixelColor(0, 0).name() != acc and tshot.pixelColor(0, 29).name() != acc
+    assert tshot.pixelColor(33, 0).name() != acc and tshot.pixelColor(33, 29).name() != acc
+
+    # Caption: borde superior de 1 px en ventana normal y sin él al maximizar
+    win = QDialog()
+    win.resize(300, 200)
+    cap = qtk.application.Caption(win)
+    assert cap.property("framed") is True
+    assert cap.layout().contentsMargins().top() == 1
+    assert cap.buttons["close"].height() == qtk.application.CAPTION - 1
+    win.showMaximized()
+    q.processEvents()
+    cap.sync_frame()
+    assert cap.property("framed") is False
+    assert cap.layout().contentsMargins().top() == 0
+    assert cap.buttons["close"].height() == qtk.application.CAPTION
+    win.close()
+    theme.apply(q, "Claro")
+
+
+def test_long_menu_never_covers_button_and_pretheme_popups_round():
+    """Un menú muy largo nunca tapa su botón (se limita y sale debajo o encima), los desplegables de la ventana
+    principal (incluso los creados antes de theme.apply) tienen fondo translúcido sin esquinas cuadradas, y los
+    botones de menú dejan espacio vertical suficiente para no cortar p, g, j."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtWidgets import QMenu, QPushButton, QWidget
+    from lnc.qt import qtk, theme
+
+    q = qtk.app()
+    theme.apply(q, "Oscuro")
+    host = QWidget()
+    host.resize(300, 120)
+    menu = QMenu(host)
+    for n in range(45):
+        menu.addAction(f"Acción larga {n}")
+    btn = qtk.menu_button("Igualar diseño pgjqy", menu)
+    btn.setParent(host)
+    btn.move(20, 16)
+    btn.adjustSize()
+    area = host.screen().availableGeometry()
+    host.move(area.left() + 40, area.top() + 30)
+    host.show()
+    q.processEvents()
+
+    # Botón arriba: el menú sale estrictamente debajo, nunca encima del botón
+    btn_bottom = btn.mapToGlobal(btn.rect().bottomLeft()).y()
+    menu.popup(btn.mapToGlobal(btn.rect().bottomLeft()))
+    q.processEvents()
+    top_below = menu.geometry().top()
+    menu.close()
+    q.processEvents()
+    assert top_below >= btn_bottom, (top_below, btn_bottom)
+
+    # Botón abajo: el menú sale estrictamente encima, nunca tapando el botón
+    host.move(area.left() + 40, area.bottom() - 100)
+    q.processEvents()
+    btn_top = btn.mapToGlobal(QPoint(0, 0)).y()
+    menu.popup(btn.mapToGlobal(btn.rect().bottomLeft()))
+    q.processEvents()
+    bottom_above = menu.geometry().bottom()
+    menu.close()
+    host.close()
+    q.processEvents()
+    assert bottom_above <= btn_top, (bottom_above, btn_top)
+
+    # Todos los desplegables de la ventana principal (incluidos los creados antes de theme.apply): sin esquinas opacas
+    from PySide6.QtWidgets import QComboBox
+    root, window = visible_window()
+    try:
+        root.update()
+        combos = window.root.findChildren(QComboBox)
+        assert len(combos) >= 4, len(combos)
+        for combo in combos:
+            pop = combo.view().window()
+            assert pop.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground), combo.currentText()
+        assert "QToolButton#menu { padding: 2px 28px 2px 12px;" in q.styleSheet()
+        push = QPushButton("Regenerar pgjqy")
+        assert btn.sizeHint().height() >= push.sizeHint().height() - 1, (btn.sizeHint(), push.sizeHint())
+    finally:
+        window.close()
+        theme.apply(q, "Claro")
+
+
+def test_combobox_dropdown_highlights_and_calendar_popup_borders():
+    """Las listas desplegables (QComboBox) muestran el resaltado sel al seleccionar/pasar el ratón igual que QMenu,
+    y los popups de calendario y resultados pintan su borde completo en los cuatro lados con esquinas redondeadas."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QComboBox
+    from lnc.qt import qtk, theme
+
+    q = qtk.app()
+    for mode, dark in (("Oscuro", True), ("Claro", False)):
+        theme.apply(q, mode)
+        c = theme.colors(dark)
+        sheet = q.styleSheet()
+        assert "QComboBox QAbstractItemView::item:selected" in sheet
+        assert "QComboBox QAbstractItemView::item:hover" in sheet
+
+        # Desplegable normal y editable: la fila seleccionada pinta el fondo sel del tema
+        for editable in (False, True):
+            combo = QComboBox()
+            combo.setEditable(editable)
+            combo.addItems(["Clásico", "Moderno", "Novela ligera", "Editorial"])
+            combo.setCurrentIndex(2)
+            combo.resize(160, 28)
+            combo.show()
+            combo.showPopup()
+            q.processEvents()
+            view = combo.view()
+            r_sel = view.visualRect(combo.model().index(2, 0))
+            r_other = view.visualRect(combo.model().index(0, 0))
+            shot = view.viewport().grab().toImage()
+            sel_px = shot.pixelColor(r_sel.right() - 4, r_sel.center().y()).name()
+            other_px = shot.pixelColor(r_other.right() - 4, r_other.center().y()).name()
+            combo.hidePopup()
+            combo.close()
+            assert sel_px == c["sel"], (mode, editable, sel_px, c["sel"])
+            assert other_px == c["card"], (mode, editable, other_px, c["card"])
+
+        # Calendario emergente: borde visible en los 4 lados, relleno card y puntas exteriores transparentes
+        root, window = visible_window()
+        try:
+            window.theme_var.set(mode)
+            window.apply_theme()
+            window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capítulo 1"),
+                                                              convert.Block("p", 1, "Texto.")], [0]))
+            window.toggle_data()
+            root.update()
+            pop, _ = window.pick_date()
+            q.processEvents()
+            img = pop.grab().toImage()
+            edges = [
+                img.pixelColor(pop.width() // 2, 0).name(),
+                img.pixelColor(pop.width() // 2, pop.height() - 1).name(),
+                img.pixelColor(0, pop.height() // 2).name(),
+                img.pixelColor(pop.width() - 1, pop.height() // 2).name(),
+            ]
+            pad_px = img.pixelColor(4, 4).name()
+            corner_alpha = img.pixelColor(0, 0).alpha()
+            pop.close()
+            assert edges == [c["edge"]] * 4, (mode, edges, c["edge"])
+            assert pad_px == c["card"], (mode, pad_px, c["card"])
+            assert corner_alpha == 0, (mode, corner_alpha)
+        finally:
+            window.close()
+    theme.apply(q, "Claro")
+
+
+def test_disabled_controls_and_menu_items_look_inactive():
+    """Las opciones inactivas de menús y controles en toda la app se ven atenuadas (hint) y distintas de las
+    activas (ink), en claro y en oscuro, incluyendo el menú contextual de la hoja y los iconos de la cinta."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QColor, QIcon, QTextCursor
+    from PySide6.QtWidgets import QMenu
+    from lnc.editor import texteditor
+    from lnc.qt import qtk, theme
+
+    q = qtk.app()
+    for mode, dark in (("Oscuro", True), ("Claro", False)):
+        theme.apply(q, mode)
+        c = theme.colors(dark)
+        sheet = q.styleSheet()
+        for selector in ("QWidget:disabled", "QMenu::item:disabled", "QMenu::item:disabled:selected",
+                         "QCheckBox:disabled", "QPushButton#link:disabled", "QPushButton#chip:disabled",
+                         "QToolButton#tool:disabled", "QTabBar::tab:disabled",
+                         "QComboBox::down-arrow:disabled", "QToolButton#menu::menu-indicator:disabled",
+                         "QComboBox QAbstractItemView::item:disabled", "QListWidget::item:disabled",
+                         "QTreeWidget::item:disabled", "QTableWidget::item:disabled"):
+            assert selector in sheet, (mode, selector)
+        # Nunca :estado::subcontrol (Qt lo aplica como image sobre el control entero y duplica la flecha en el centro)
+        assert ":disabled::" not in sheet, mode
+
+        # Desplegable: el centro vacío (entre el texto corto y la flecha derecha) es fondo ctrl limpio, sin segunda flecha
+        from PySide6.QtWidgets import QComboBox
+        combo = QComboBox()
+        combo.addItems(["Móvil", "Tablet"])
+        combo.resize(150, 28)
+        combo.show()
+        q.processEvents()
+        cshot = combo.grab().toImage()
+        mid_pixels = {cshot.pixelColor(x, y).name() for x in range(62, 108) for y in range(6, 22)}
+        combo.close()
+        assert len(mid_pixels) == 1 and mid_pixels <= {c["ctrl"], c["hover"]}, (mode, mid_pixels, c["ctrl"], c["hover"])
+
+        # Menú con una opción activa y otra inactiva: distinta intensidad de tinta y sin fondo de selección al inactivo
+        menu = QMenu()
+        a_on = menu.addAction("Activa")
+        a_off = menu.addAction("Inactiva")
+        a_off.setEnabled(False)
+        menu.popup(QPoint(40, 40))
+        q.processEvents()
+        shot = menu.grab().toImage()
+        r_on, r_off = menu.actionGeometry(a_on), menu.actionGeometry(a_off)
+        bg_l = QColor(c["card"]).lightness()
+
+        def peak_contrast(rect):
+            return max(abs(shot.pixelColor(x, y).lightness() - bg_l)
+                       for x in range(rect.left() + 8, rect.right() - 8)
+                       for y in range(rect.top() + 3, rect.bottom() - 3))
+
+        c_on, c_off = peak_contrast(r_on), peak_contrast(r_off)
+        assert c_on > c_off + 25, (mode, c_on, c_off)
+        # Iconos de la cinta: el estado desactivado tiene menor opacidad que el normal
+        icon = texteditor._glyph_icon(theme.ICONS["undo"], c["ink"], 16)
+        img_on = icon.pixmap(16, 16, QIcon.Mode.Normal).toImage()
+        img_off = icon.pixmap(16, 16, QIcon.Mode.Disabled).toImage()
+        max_a_on = max(img_on.pixelColor(x, y).alpha() for x in range(16) for y in range(16))
+        max_a_off = max(img_off.pixelColor(x, y).alpha() for x in range(16) for y in range(16))
+        assert max_a_on > max_a_off, (mode, max_a_on, max_a_off)
+        menu.close()
+
+    # Clic derecho en la hoja sin cambios ni selección: Deshacer/Rehacer/Cortar/Copiar desactivadas, Seleccionar todo activa
+    B = convert.Block
+    _, window, ed = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto de prueba.")], [0])
+    try:
+        blk = ed.sheet.document().findBlockByNumber(1)
+        pos = ed.sheet.cursorRect(QTextCursor(blk)).center()
+        ctx = ed.mark_menu(pos)
+        states = {a.text(): a.isEnabled() for a in ctx.actions() if a.text()}
+        assert states["Deshacer"] is False and states["Rehacer"] is False, states
+        assert states["Cortar"] is False and states["Copiar"] is False, states
+        assert states["Seleccionar todo"] is True, states
+    finally:
+        ed.win.done(0)
+        window.close()
+        theme.apply(q, "Claro")
+
+
+def test_calendar_year_edit_fits_inside_header_and_button_toggles_close():
+    """Al editar el año en el calendario, #qt_calendar_yearedit cabe dentro de la cabecera sin tapar las flechas
+    (incluso en septiembre); y volver a pulsar el botón «Elegir…» con el calendario abierto lo cierra sin reabrirlo."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QSpinBox, QToolButton, QWidget
+    from lnc.qt import qtk, theme
+
+    q = qtk.app()
+    root, window = visible_window()
+    try:
+        window.theme_var.set("Oscuro")
+        window.apply_theme()
+        window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capítulo 1"),
+                                                          convert.Block("p", 1, "Texto.")], [0]))
+        window.toggle_data()
+        root.update()
+        pop, cal = window.pick_date()
+        cal.setCurrentPage(2026, 9)  # septiembre: mes más largo en español
+        q.processEvents()
+        nav = cal.findChild(QWidget, "qt_calendar_navigationbar")
+        prev_btn = cal.findChild(QToolButton, "qt_calendar_prevmonth")
+        next_btn = cal.findChild(QToolButton, "qt_calendar_nextmonth")
+        year_btn = cal.findChild(QToolButton, "qt_calendar_yearbutton")
+        year_edit = cal.findChild(QSpinBox, "qt_calendar_yearedit")
+        year_btn.click()
+        q.processEvents()
+        assert year_edit.isVisible()
+        assert nav.rect().contains(year_edit.geometry()), (nav.rect(), year_edit.geometry())
+        assert not year_edit.geometry().intersects(prev_btn.geometry()), (year_edit.geometry(), prev_btn.geometry())
+        assert not year_edit.geometry().intersects(next_btn.geometry()), (year_edit.geometry(), next_btn.geometry())
+        assert cal.maximumDate().year() == 9999
+
+        # Volver a pulsar «Elegir…» con el ratón cierra el calendario sin reabrirlo
+        QTest.mouseClick(window.date_btn, Qt.MouseButton.LeftButton)
+        q.processEvents()
+        assert not pop.isVisible()
+        assert not window.date_popup[0].isVisible()
+    finally:
+        if window.date_popup and window.date_popup[0].isVisible():
+            window.date_popup[0].close()
+        window.close()
+        theme.apply(q, "Claro")
+

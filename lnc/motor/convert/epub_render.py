@@ -47,6 +47,7 @@ ol.toc { padding: 0; }
 ol.toc ol { padding-left: 1em; margin-left: 0.4em; border-left: 1px solid #999999; font-size: 0.9em; }  /* subtítulos colgados de su capítulo */
 ol.toc li { margin: 0.35em 0; }
 ol.toc a { text-decoration: none; color: inherit; }
+ol.toc svg.brk-icono { vertical-align: -0.1em; max-width: 4em; }
 p.credits { text-indent: 0; text-align: center; margin: 0.6em 0; }
 p.center { text-indent: 0; text-align: center; }
 p.right { text-indent: 0; text-align: right; }
@@ -540,6 +541,42 @@ def separator_color_css(color):
         return ""
     # !important y los hijos: el «※» del PDF trae su <span style="color: …"> (Kuro no Senki 2), que ganaba al elegido
     return f"p.brk, p.brk * {{ color: {value} !important; }}\nhr.brk {{ border-top-color: {value}; }}\n"
+
+
+def separator_subtitle_label(block, style="Clásico", choice="Según el estilo"):
+    """Símbolo de texto del separador cuando se usa como subtítulo sin escribir un nombre personalizado."""
+    choice = separator_choice(choice)
+    if choice in ("Icono del original", "Imagen del original"):
+        if block is not None and not block.image:
+            plain = html.unescape(TAGS.sub("", _single_line_separator(block.html or ""))).strip()
+            if plain:
+                return plain
+        return SEPARATORS.get(style, "* * *")
+    if choice == "Línea":
+        return "— — —"
+    if choice in ("Según el estilo", "Icono propio", "Espacio en blanco", ""):
+        return SEPARATORS.get(style, "* * *")
+    return _single_line_separator(choice) or SEPARATORS.get(style, "* * *")
+
+
+def _separator_toc_icon(sep_html):
+    """Icono SVG (o imagen) de un separador ajustado al alto de línea del índice «Contenido», o ''."""
+    m = re.search(r"<svg\b.*?</svg>", sep_html or "", re.S)
+    if m:
+        svg = m.group(0)
+        mh = re.search(r'height="([\d.]+)em"', svg)
+        mw = re.search(r'width="([\d.]+)em"', svg)
+        if mh and mw:
+            h, w = float(mh[1]), float(mw[1])
+            if h > 0.95:
+                scale = 0.95 / h
+                w_str = f"{w * scale:.2f}".rstrip("0").rstrip(".")
+                svg = svg.replace(mw.group(0), f'width="{w_str}em"', 1).replace(mh.group(0), 'height="0.95em"', 1)
+        return svg
+    m_img = re.search(r'<img\b[^>]*\bsrc="([^"]+)"[^>]*/>', sep_html or "")
+    if m_img:
+        return f'<img class="icono" src="{m_img[1]}" alt="* * *"/>'
+    return ""
 
 
 def _separator(block, index, style, choice, images, icon="", color=""):

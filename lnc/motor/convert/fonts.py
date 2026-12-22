@@ -1,7 +1,13 @@
-"""Fuentes empaquetadas y reducción a los caracteres usados por el EPUB."""
+"""Fuentes empaquetadas, resolución de fuentes del equipo y reducción a los caracteres usados por el EPUB."""
 
 import html
+import io
 import logging
+import os
+import re
+import struct
+import sys
+from pathlib import Path
 
 from lnc import ROOT
 
@@ -14,9 +20,22 @@ FONTS = {"Literata": "literata", "Bitter": "bitter", "Liberation Serif": "libera
 FONT_DIR = ROOT / "fonts"  # en el .exe, junto a los módulos (--add-data fonts;fonts)
 
 
-
 HEADING_FONTS = {"Eagle Lake": "eaglelake.ttf"}  # fuentes de títulos libres (OFL) en la carpeta fonts
 HEADING_FONT_CHOICES = ["La del texto"] + list(HEADING_FONTS)
+
+_GENERIC_FAMILIES = frozenset({
+    "", "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
+    "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "emoji", "math", "fangsong",
+    "inherit", "initial", "unset", "revert", "revert-layer",
+})
+_FONT_EXTS = (".ttf", ".otf", ".ttc")
+_STYLE_ATTR_RE = re.compile(r'\bstyle\s*=\s*"([^"]*)"', re.I)
+_FONT_FAMILY_DECL_RE = re.compile(r"(?:^|;)\s*font-family\s*:\s*([^;\}]+)", re.I)
+_FONT_FACE_BLOCK_RE = re.compile(r"@font-face\s*\{([^}]*)\}", re.I | re.S)
+
+_SYSTEM_INDEX = None  # {familia_minúsculas: [(Path, ttc_idx, weight, italic)]}
+_TTC_EXTRACT_CACHE = {}  # (Path, ttc_idx) -> bytes .ttf suelto
+
 
 def _needed_chars(texts):
     """Caracteres que debe conservar una fuente reducida: el texto de las páginas, sus mayúsculas y minúsculas
@@ -27,14 +46,22 @@ def _needed_chars(texts):
     return chars | {c for ch in list(chars) for c in ch.upper() + ch.lower()}
 
 
-def _subset_font(data, chars):
+def _extract_ttc_font(data, font_number=0):
+    """Extrae una sola fuente .ttf de una colección .ttc (los lectores EPUB no aceptan .ttc)."""
+    from fontTools.ttLib import TTFont
+
+    font = TTFont(io.BytesIO(data), fontNumber=font_number)
+    out = io.BytesIO()
+    font.save(out)
+    return out.getvalue()
+
+
+def _subset_font(data, chars, font_number=0):
     """Fuente reducida a los glifos de chars con fontTools (el pyftsubset de Google Fonts): guarda interletraje y
     ligaduras (GPOS, GSUB y la tabla kern, la que leen Kindle y Adobe). Si falla, pierde un carácter o no pesa
-    menos, la entera: el EPUB sale igual, solo más grande."""
-    import io
-    import logging
-
+    menos, la entera (o extraída si era .ttc): el EPUB sale igual, solo más grande."""
     logging.getLogger("fontTools").setLevel(logging.ERROR)  # «FFTM NOT subset» en cada libro llenaba el registro
+    is_ttc = data[:4] == b"ttcf"
     try:
         from fontTools import subset  # dentro: sin fontTools en el .exe, fuentes enteras en vez de sin EPUB
         from fontTools.ttLib import TTFont
@@ -42,7 +69,7 @@ def _subset_font(data, chars):
         options = subset.Options()
         options.layout_features, options.name_IDs, options.name_languages = ["*"], ["*"], ["*"]
         options.legacy_kern, options.notdef_outline = True, True
-        font = TTFont(io.BytesIO(data))
+        font = TTFont(io.BytesIO(data), fontNumber=font_number) if is_ttc else TTFont(io.BytesIO(data))
         cmap = font.getBestCmap() or {}
         subsetter = subset.Subsetter(options)
         subsetter.populate(unicodes=[ord(ch) for ch in chars])
@@ -50,7 +77,7 @@ def _subset_font(data, chars):
         out = io.BytesIO()
         font.save(out)
         reduced = out.getvalue()
-        if len(reduced) >= len(data):
+        if not is_ttc and len(reduced) >= len(data):
             raise ValueError("el resultado no pesa menos")
         kept = TTFont(io.BytesIO(reduced)).getBestCmap() or {}
         lost = next((ch for ch in chars if ord(ch) in cmap and ord(ch) not in kept), None)
@@ -59,6 +86,287 @@ def _subset_font(data, chars):
         return reduced
     except Exception as e:  # fuente propia rara: mejor entera que sin EPUB
         logger.info("Fuente sin reducir (%s bytes): %s", len(data), e)
+        if is_ttc:
+            try:
+                return _extract_ttc_font(data, font_number)
+            except Exception:
+                return data
         return data
 
 
+def font_data(path, ttc_index=0, chars=None):
+    """Bytes listos para empaquetar en el EPUB de un archivo .ttf/.otf/.ttc (reducidos si se pasa chars)."""
+    path = Path(path)
+    if chars is not None:
+        return _subset_font(path.read_bytes(), chars, font_number=ttc_index)
+    if path.suffix.lower() == ".ttc":
+        key = (path, ttc_index)
+        cached = _TTC_EXTRACT_CACHE.get(key)
+        if cached is None:
+            cached = _extract_ttc_font(path.read_bytes(), ttc_index)
+            _TTC_EXTRACT_CACHE[key] = cached
+        return cached
+    return path.read_bytes()
+
+
+def _read_sfnt_info(path):
+    """Lee nombres de familia (name IDs 1, 16, 21), peso y cursiva (OS/2) de un .ttf/.otf/.ttc sin cargar glifos."""
+    out = []  # [(familias, weight, italic, ttc_idx)]
+    with open(path, "rb") as f:
+        tag = f.read(4)
+        if tag == b"ttcf":
+            hdr = f.read(8)
+            if len(hdr) < 8:
+                return out
+            _, count = struct.unpack(">II", hdr)
+            if count > 64:
+                return out
+            raw_offs = f.read(4 * count)
+            if len(raw_offs) < 4 * count:
+                return out
+            offsets = struct.unpack(f">{count}I", raw_offs)
+        else:
+            offsets = (0,)
+        for idx, off in enumerate(offsets):
+            f.seek(off)
+            hdr = f.read(12)
+            if len(hdr) < 12:
+                continue
+            sfnt, num_tables = struct.unpack(">4sH", hdr[:6])
+            if sfnt not in (b"\x00\x01\x00\x00", b"OTTO", b"true"):
+                continue
+            rec = f.read(16 * num_tables)
+            if len(rec) < 16 * num_tables:
+                continue
+            tables = {}
+            for i in range(num_tables):
+                t, _, toff, tlen = struct.unpack_from(">4sIII", rec, i * 16)
+                if t in (b"name", b"OS/2"):
+                    tables[t] = (toff, tlen)
+            if b"name" not in tables:
+                continue
+            noff, nlen = tables[b"name"]
+            f.seek(noff)
+            ndata = f.read(nlen)
+            if len(ndata) < 6:
+                continue
+            _, ncount, str_off = struct.unpack_from(">HHH", ndata, 0)
+            names = {}
+            for i in range(ncount):
+                if 6 + (i + 1) * 12 > len(ndata):
+                    break
+                pid, eid, lid, nid, length, soff = struct.unpack_from(">HHHHHH", ndata, 6 + i * 12)
+                if nid not in (1, 16, 21):
+                    continue
+                pos = str_off + soff
+                raw = ndata[pos:pos + length]
+                if pid == 3 and eid in (1, 10):
+                    text = raw.decode("utf-16-be", "ignore").strip()
+                    pri = 2 if lid == 0x0409 else 1
+                elif pid == 1 and eid == 0:
+                    text = raw.decode("latin-1", "ignore").strip()
+                    pri = 0
+                else:
+                    continue
+                if text and (nid not in names or pri > names[nid][0]):
+                    names[nid] = (pri, text)
+            fams = {v[1] for v in names.values() if v[1]}
+            if not fams:
+                continue
+            weight, italic = 400, False
+            if b"OS/2" in tables:
+                ooff, olen = tables[b"OS/2"]
+                f.seek(ooff)
+                odata = f.read(min(olen, 66))
+                if len(odata) >= 64:
+                    weight = struct.unpack_from(">H", odata, 4)[0]
+                    italic = bool(struct.unpack_from(">H", odata, 62)[0] & 1)
+            out.append((fams, weight, italic, idx))
+    return out
+
+
+def _system_font_paths():
+    """Rutas de archivos .ttf/.otf/.ttc instalados en el equipo (Windows, macOS y Linux), sin duplicados."""
+    paths, seen = [], set()
+
+    def add(p):
+        p = Path(p)
+        if p.suffix.lower() not in _FONT_EXTS:
+            return
+        key = str(p).lower()
+        if key not in seen and p.is_file():
+            seen.add(key)
+            paths.append(p)
+
+    if sys.platform == "win32":
+        import winreg
+
+        win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        user_fonts = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts"
+        for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            try:
+                with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") as reg:
+                    i = 0
+                    while True:
+                        try:
+                            _, val, _ = winreg.EnumValue(reg, i)
+                            i += 1
+                        except OSError:
+                            break
+                        if isinstance(val, str) and val:
+                            cand = Path(val)
+                            add(cand if cand.is_absolute() else win_fonts / cand)
+            except OSError:
+                pass
+        for folder in (win_fonts, user_fonts):
+            if folder.is_dir():
+                for p in folder.iterdir():
+                    add(p)
+    else:
+        for folder in (Path("/usr/share/fonts"), Path("/usr/local/share/fonts"),
+                       Path.home() / ".local" / "share" / "fonts", Path.home() / ".fonts",
+                       Path("/System/Library/Fonts"), Path("/Library/Fonts"), Path.home() / "Library" / "Fonts"):
+            if folder.is_dir():
+                for p in folder.rglob("*"):
+                    add(p)
+    return paths
+
+
+def _system_font_index():
+    """Índice cacheado {familia_casefold: [(Path, ttc_idx, weight, italic)]} de las fuentes del equipo."""
+    global _SYSTEM_INDEX
+    if _SYSTEM_INDEX is None:
+        index = {}
+        for path in _system_font_paths():
+            try:
+                for fams, weight, italic, idx in _read_sfnt_info(path):
+                    entry = (path, idx, weight, italic)
+                    for fam in fams:
+                        index.setdefault(fam.casefold(), []).append(entry)
+            except OSError:
+                continue
+        _SYSTEM_INDEX = index
+    return _SYSTEM_INDEX
+
+
+def _pick_faces(entries):
+    """Elige las variantes (regular, negrita, cursiva, negrita cursiva) que conviene incrustar para una familia.
+    Devuelve [(weight_str_o_None, style_str_o_None, Path, ttc_idx)]. Si solo hay un estilo o falta la normal,
+    devuelve una sola cara sin restringir peso/estilo para que el texto normal la use siempre."""
+    uniq, seen = [], set()
+    for path, idx, weight, italic in entries:
+        key = (str(path).lower(), idx)
+        if key not in seen:
+            seen.add(key)
+            uniq.append((path, idx, weight, italic))
+    if not uniq:
+        return []
+    slots = {}
+    for is_bold, is_italic, target_w in ((False, False, 400), (True, False, 700),
+                                         (False, True, 400), (True, True, 700)):
+        cands = [e for e in uniq if (e[2] >= 600) == is_bold and e[3] == is_italic]
+        if cands:
+            best = min(cands, key=lambda e: (abs(e[2] - target_w), e[0].suffix.lower() == ".ttc"))
+            slots[(is_bold, is_italic)] = best
+    if (False, False) not in slots:
+        # Familias sin variante normal (Cooper Black, Arial Rounded MT Bold, Rage Italic): una regla sin peso/estilo
+        best = min(uniq, key=lambda e: (e[3], abs(e[2] - 400), e[0].suffix.lower() == ".ttc"))
+        return [(None, None, best[0], best[1])]
+    if len(slots) == 1:
+        reg = slots[(False, False)]
+        return [(None, None, reg[0], reg[1])]
+    out = []
+    for (is_bold, is_italic), (path, idx, _, _) in slots.items():
+        out.append(("700" if is_bold else "400", "italic" if is_italic else "normal", path, idx))
+    return out
+
+
+def find_system_font(family):
+    """Resuelve un nombre de familia CSS a archivos locales [(weight, slant, Path, ttc_idx)] para @font-face.
+    Mira primero las fuentes OFL empaquetadas y después las fuentes instaladas en el equipo."""
+    clean = (family or "").strip().strip("\"'")
+    if not clean or clean.casefold() in _GENERIC_FAMILIES or clean.lower().startswith("lnc-"):
+        return []
+    for name, slug in FONTS.items():
+        if name.casefold() == clean.casefold():
+            faces = []
+            for weight, slant in (("400", "normal"), ("400", "italic"), ("700", "normal"), ("700", "italic")):
+                p = FONT_DIR / f"{slug}-{weight}-{slant}.ttf"
+                if p.is_file():
+                    faces.append((weight, slant, p, 0))
+            if faces:
+                return faces
+    for name, filename in HEADING_FONTS.items():
+        if name.casefold() == clean.casefold():
+            p = FONT_DIR / filename
+            if p.is_file():
+                return [(None, None, p, 0)]
+    index = _system_font_index()
+    key = clean.casefold()
+    entries = index.get(key)
+    if not entries:
+        # Familias que Qt recorta del nombre completo («Cooper» -> «Cooper Black», «Rage» -> «Rage Italic»)
+        prefix = key + " "
+        matched = [e for k, lst in index.items() if k.startswith(prefix) for e in lst]
+        if matched:
+            entries = matched
+    if not entries:
+        # Instancias de fuentes variables («Bahnschrift Condensed» -> «Bahnschrift»)
+        parents = [k for k in index if key.startswith(k + " ")]
+        if parents:
+            entries = index[max(parents, key=len)]
+    return _pick_faces(entries) if entries else []
+
+
+def _declared_font_faces(css):
+    """Familias (en minúsculas) que ya tienen su regla @font-face en css."""
+    declared = set()
+    for block in _FONT_FACE_BLOCK_RE.findall(css or ""):
+        for m in _FONT_FAMILY_DECL_RE.finditer(block):
+            fam = m[1].split(",")[0].strip().strip("\"'")
+            if fam:
+                declared.add(fam.casefold())
+    return declared
+
+
+def inline_font_families(texts, css=""):
+    """Familias concretas usadas en style="…font-family: …" en texts que aún no tienen @font-face en css."""
+    declared = _declared_font_faces(css)
+    found, seen = [], set()
+    for text in texts:
+        if "font-family" not in (text or "").lower():
+            continue
+        for style_m in _STYLE_ATTR_RE.finditer(text):
+            raw = html.unescape(style_m[1])
+            if "font-family" not in raw.lower():
+                continue
+            for fam_m in _FONT_FAMILY_DECL_RE.finditer(raw):
+                for part in fam_m[1].split(","):
+                    fam = part.strip().strip("\"'")
+                    low = fam.casefold()
+                    if not fam or low in _GENERIC_FAMILIES or low.startswith("lnc-"):
+                        continue
+                    if low not in declared and low not in seen:
+                        seen.add(low)
+                        found.append(fam)
+                    break  # solo la primera familia concreta del stack; las demás son respaldo
+    return found
+
+
+def inline_font_faces(texts, css="", prefix="fonts/sel"):
+    """Reglas @font-face y diccionario {ruta_en_epub: (Path, ttc_idx)} para las fuentes elegidas en el texto.
+    Así los lectores EPUB, MuPDF y Chromium muestran la fuente elegida aunque el dispositivo no la tenga."""
+    rules, fonts = [], {}
+    for n, family in enumerate(inline_font_families(texts, css)):
+        faces = find_system_font(family)
+        if not faces:
+            continue
+        safe_family = family.replace("\\", "").replace('"', "")
+        for j, (weight, slant, path, ttc_idx) in enumerate(faces):
+            ext = ".otf" if path.suffix.lower() == ".otf" else ".ttf"
+            suffix = f"-{weight}-{slant}" if weight and slant else f"-{j}"
+            src = f"{prefix}{n}{suffix}{ext}"
+            fonts[src] = (path, ttc_idx)
+            extra = f" font-weight: {weight}; font-style: {slant};" if weight and slant else ""
+            rules.append(f'@font-face {{ font-family: "{safe_family}";{extra} src: url("{src}"); }}\n')
+    return "".join(rules), fonts

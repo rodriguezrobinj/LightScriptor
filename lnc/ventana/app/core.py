@@ -182,6 +182,7 @@ class App(
         self.epub_cut = False                  # la sección seleccionada está en "Quitar"
         self.epub_message = ""                 # aviso de la vista previa del EPUB si la sección no va
         self.thumbs = {}                       # miniaturas dibujadas: página -> tamaño
+        self.sep_icon_memo = {}                # miniaturas de iconos separadores en la columna Título
         self.thumb_job = 0                     # tanda de miniaturas en curso (para cancelarla)
         self.wide = set()                      # filas de ilustraciones dobles (apaisadas)
         self.history = []                      # para deshacer: [(fila, tipo, título) de antes] o copia antes de editar texto
@@ -239,6 +240,12 @@ class App(
             setattr(self, f"{name}_var", qtk.Var(value))
         self.separator_before = "Según el estilo"  # al cancelar «Icono propio» sin icono, se vuelve a este
         self.contents_var.listeners.append(lambda: self.book is not None and self.contents_row())  # su fila
+        for _sep_var in (self.style_var, self.separator_var, self.separator_icon_var, self.separator_color_var):
+            _sep_var.listeners.append(lambda: self.book is not None and self.refresh_break_icons(sync_labels=True))
+        for _head_var in (self.style_var, self.title_style_var, self.font_var, self.font_file_var,
+                          self.heading_font_var, self.heading_font_file_var):
+            _head_var.listeners.append(lambda: self.text_editor is not None and not self.text_editor.closed
+                                       and self.text_editor.apply_heading_style())
         self.echoes_var = qtk.Var(False)  # avisos de estilo en el informe: muchos avisos, solo si se piden
         self.quality_language_var = qtk.Var(True)  # avisos de lengua en el informe: activados por defecto
 
@@ -634,6 +641,7 @@ class App(
         colors = theme.kind_colors(self.dark)
         for tag in KIND_TAG.values():
             self.tree.tag_configure(tag, font=self.fonts[tag], foreground=colors[tag])
+        self.refresh_break_icons()
         self.update_quality()
         self.redraw()
         self.find_results.viewport().update()
@@ -649,14 +657,15 @@ class App(
         if self.book is None:  # las tarjetas de recientes llevan colores del tema
             self.fill_recent()
         self.data_btn.setIcon(_fold_icon(self.dark, not self.data_panel.isHidden()))
-        # QToolButton#menu en Fusion es ~1-3 px distinto a QPushButton: igualarlo al alto de los botones vecinos
-        bar_h = max(self.open_btn.sizeHint().height(), self.batch_btn.sizeHint().height())
+        # Igualar el alto de los botones vecinos usando el mayor (nunca encoger un QToolButton#menu bajo su texto)
+        bar_h = max(btn.sizeHint().height() for btn in (self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn))
         if bar_h > 0:
-            for btn in (self.recent_btn, self.tools_btn, self.titles_btn):
+            for btn in (self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn, self.titles_btn):
                 btn.setFixedHeight(bar_h)
-        gen_h = self.gen_btn.sizeHint().height()
+        gen_h = max(self.gen_btn.sizeHint().height(), self.pdf_btn.sizeHint().height())
         if gen_h > 0:
-            self.pdf_btn.setFixedHeight(gen_h)
+            for btn in (self.gen_btn, self.pdf_btn):
+                btn.setFixedHeight(gen_h)
 
     def sync_dark_views(self):
         """Sincroniza el panel «Original» del editor abierto con la casilla «Vistas en oscuro» de la ventana."""

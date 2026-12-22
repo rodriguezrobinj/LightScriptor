@@ -59,6 +59,7 @@ class ViewTogglesMixin:
         self.ribbon_bar.show()
         self.ribbon_tabs.setCurrentIndex(0)
         self.family_box.setCurrentIndex(-1)
+        self.family_box.setPlaceholderText("Letra")
         self.focus_prev.hide()
         self.focus_next.hide()
         self.desk.unsetCursor()

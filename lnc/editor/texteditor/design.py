@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QCheckBox, QComboBox, QMenu, QToolButton
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QMenu, QSizePolicy, QToolButton
 
 from lnc.motor import convert
 from lnc.qt.qtk import ask_line as _ask_line, attach as _attach, filedialog, label as _label
@@ -22,26 +22,40 @@ class DesignMixin:
         de contenido). Los cambios se guardan en la revisión y actualizan EPUB, hoja web y ventana principal."""
         page("Diseño")
 
-        def compact_combo(chars):
+        def compact_combo(chars, width=124):
             box = QComboBox()
             box.setMinimumContentsLength(chars)
             box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            box.setMinimumWidth(width)
+            box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             box.view().setMinimumWidth(160)
             return box
 
-        # Grupo «Libro»: estilo general y recuadros
-        self.design_style_box = compact_combo(8)
+        def form_grid(h=6, v=4):
+            g = QGridLayout()
+            g.setContentsMargins(0, 0, 0, 0)
+            g.setHorizontalSpacing(h)
+            g.setVerticalSpacing(v)
+            return g
+
+        # Grupo «Libro»: estilo general y recuadros, alineados en rejilla
+        self.design_style_box = compact_combo(8, 108)
         self.design_style_box.setToolTip(
             "Estilo general del libro (márgenes, sangría y maqueta base). «Original» solo en EPUB de entrada")
         self.design_style_box.activated.connect(lambda _: self.set_design_style(self.design_style_box.currentText()))
 
-        self.design_box_style_box = compact_combo(8)
+        self.design_box_style_box = compact_combo(8, 108)
         self.design_box_style_box.addItems(list(convert.BOX_STYLES))
         self.design_box_style_box.setToolTip("Aspecto por defecto de los recuadros del libro")
         self.design_box_style_box.activated.connect(
             lambda _: self.set_design_box_style(self.design_box_style_box.currentText()))
 
-        group("Libro", [_label("Estilo:"), self.design_style_box], [_label("Marco:"), self.design_box_style_box])
+        book_grid = form_grid()
+        book_grid.addWidget(_label("Estilo:"), 0, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        book_grid.addWidget(self.design_style_box, 0, 1)
+        book_grid.addWidget(_label("Marco:"), 1, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        book_grid.addWidget(self.design_box_style_box, 1, 1)
+        group("Libro", [book_grid])
 
         # Del libro entero, no del párrafo (eso es «Sangría» en «Formato»): va al CSS del EPUB (indent_everywhere)
         self.indent_all_box = QCheckBox("Sangría en todos\nlos párrafos")
@@ -53,8 +67,8 @@ class DesignMixin:
         self.indent_all_box.toggled.connect(self.set_indent_all)
         group("Párrafos", [self.indent_all_box])
 
-        # Grupo «Títulos»: estilo visual de los títulos de capítulo (<h1>) y su tipografía
-        self.design_title_style_box = compact_combo(9)
+        # Grupo «Títulos»: combos alineados a la izquierda y botón grande «Plantilla…» a la derecha
+        self.design_title_style_box = compact_combo(8, 114)
         self.design_title_style_box.addItems(convert.TITLE_STYLE_CHOICES)
         self.design_title_style_box.setToolTip(
             "Estilo visual de los títulos de capítulo (clásico, moderno, novela ligera, editorial, línea corta, "
@@ -62,7 +76,7 @@ class DesignMixin:
         self.design_title_style_box.activated.connect(
             lambda _: self.set_design_title_style(self.design_title_style_box.currentText()))
 
-        self.design_heading_font_box = compact_combo(9)
+        self.design_heading_font_box = compact_combo(8, 114)
         self.design_heading_font_box.addItems(convert.HEADING_FONT_CHOICES + [HEADING_OWN])
         self.design_heading_font_box.setToolTip(
             "Letra de los títulos de capítulo. «Archivo propio» permite elegir una fuente TTF u OTF")
@@ -72,14 +86,22 @@ class DesignMixin:
         self.design_template_btn = tool(
             "Plantilla…", "Diseñar plantilla: cabecera de capítulo (número, adorno, banda, capitular), recuadros, "
             "notas y letras, sin CSS y con vista previa. Se guarda con nombre para otros libros",
-            lambda: self.app.design_template(), glyph="style", level=1)
+            lambda: self.app.design_template(), icon="style", short="Plantilla", level=1)
 
-        group("Títulos",
-              [_label("Estilo:"), self.design_title_style_box],
-              [_label("Letra:"), self.design_heading_font_box, self.design_template_btn])
+        title_grid = form_grid()
+        title_grid.addWidget(_label("Estilo:"), 0, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        title_grid.addWidget(self.design_title_style_box, 0, 1)
+        title_grid.addWidget(_label("Letra:"), 1, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        title_grid.addWidget(self.design_heading_font_box, 1, 1)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(6)
+        title_row.addLayout(title_grid)
+        title_row.addWidget(self.design_template_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        group("Títulos", [title_row])
 
-        # Grupo «Separadores»: única sección de separadores en la cinta (estilo del libro + color + insertar e iconos)
-        self.design_separator_box = compact_combo(10)
+        # Grupo «Separadores»: rejilla de 2x2 alineada
+        self.design_separator_box = compact_combo(9, 120)
         self.design_separator_box.setToolTip(
             "Aspecto de todos los separadores de escena del libro. Elige uno, «Icono propio» o «Otro…»")
         self.design_separator_box.activated.connect(
@@ -124,12 +146,15 @@ class DesignMixin:
             self.separators_dialog, glyph="scene", level=1)
         self.separators_btn.setAccessibleName("Analizar separadores y párrafos")
 
-        group("Separadores",
-              [self.design_separator_box, self.design_separator_color_btn],
-              [self.break_btn, self.separators_btn])
+        sep_grid = form_grid(h=6, v=4)
+        sep_grid.addWidget(self.design_separator_box, 0, 0)
+        sep_grid.addWidget(self.design_separator_color_btn, 0, 1, Qt.AlignmentFlag.AlignLeft)
+        sep_grid.addWidget(self.break_btn, 1, 0, Qt.AlignmentFlag.AlignLeft)
+        sep_grid.addWidget(self.separators_btn, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        group("Separadores", [sep_grid])
 
-        # Grupo «Índice de contenido»: página Contenido, estilo visual, subtítulos, minutos y acceso directo
-        self.design_toc_style_box = compact_combo(8)
+        # Grupo «Índice de contenido»: 3 columnas limpias (casillas, estilo/subtítulos, acciones)
+        self.design_toc_style_box = compact_combo(7, 100)
         self.design_toc_style_box.addItems(convert.TOC_STYLE_CHOICES)
         self.design_toc_style_box.setToolTip(
             "Aspecto de la página «Contenido»: clásico, novela ligera, editorial, con líneas, numerado, tarjetas, "
@@ -160,9 +185,14 @@ class DesignMixin:
             "Configurar…", "Abre la configuración completa del índice de contenido con vista previa en vivo",
             self.configure_toc_dialog, glyph="style", level=1)
 
-        group("Índice de contenido",
-              [self.design_contents_box, self.design_toc_style_box, self.design_toc_open_btn],
-              [self.design_reading_box, self.design_toc_subtitles_box, self.design_toc_config_btn])
+        toc_grid = form_grid(h=6, v=4)
+        toc_grid.addWidget(self.design_contents_box, 0, 0, Qt.AlignmentFlag.AlignLeft)
+        toc_grid.addWidget(self.design_reading_box, 1, 0, Qt.AlignmentFlag.AlignLeft)
+        toc_grid.addWidget(self.design_toc_style_box, 0, 1)
+        toc_grid.addWidget(self.design_toc_subtitles_box, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        toc_grid.addWidget(self.design_toc_open_btn, 0, 2, Qt.AlignmentFlag.AlignLeft)
+        toc_grid.addWidget(self.design_toc_config_btn, 1, 2, Qt.AlignmentFlag.AlignLeft)
+        group("Índice de contenido", [toc_grid])
 
         self.design_full_page_box = QCheckBox("Página completa")
         self.design_full_page_box.setToolTip(
@@ -235,6 +265,7 @@ class DesignMixin:
         self.app.save_review()
         self._redraw_css_previews()
         self.app.update_preview()
+        self.update_tools()
         if note:
             self.tell(note)
 

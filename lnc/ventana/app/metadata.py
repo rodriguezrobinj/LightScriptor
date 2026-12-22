@@ -6,9 +6,10 @@ import json
 import os
 import re
 import shiboken6
+import time
 import urllib.parse
 import urllib.request
-from PySide6.QtCore import QDate, QLocale, QRect, QSize, Qt
+from PySide6.QtCore import QDate, QEvent, QLocale, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPixmap, QTextCharFormat
 from PySide6.QtWidgets import (
     QApplication,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QScrollArea,
+    QSpinBox,
     QStyle,
     QStyleOptionViewItem,
     QStyledItemDelegate,
@@ -293,6 +295,19 @@ class MetadataMixin:
                     self.date_btn = _button("Elegir…", self.pick_date)
                     self.date_btn.setToolTip("Elegir la fecha en un calendario")
                     self.date_popup = None
+                    self.date_closed = 0.0
+
+                    def _toggle_date(event):
+                        if event.type() == QEvent.Type.MouseButtonPress:
+                            if (self.date_popup is not None and shiboken6.isValid(self.date_popup[0])
+                                    and self.date_popup[0].isVisible()):
+                                self.date_popup[0].close()
+                                return True
+                            if time.monotonic() - self.date_closed < 0.25:
+                                return True
+                        return False
+
+                    qtk.watch(self.date_btn, _toggle_date)
                     date_row = _row(widget, self.date_btn, spacing=theme.SPACE["tight"])
                     date_row.setStretch(0, 1)
                     grid.addLayout(date_row, r, c * 2 + 1)
@@ -334,13 +349,32 @@ class MetadataMixin:
         if self.date_popup is not None and shiboken6.isValid(self.date_popup[0]):
             self.date_popup[0].deleteLater()
         pop = QFrame(self.root, Qt.WindowType.Popup)
-        pop.setObjectName("card")
-        column = QVBoxLayout(pop)
+        pop.setObjectName("popup")
+        outer = QVBoxLayout(pop)
+        outer.setContentsMargins(0, 0, 0, 0)
+        # Tarjeta hija: con WA_TranslucentBackground en el popup superior, Qt solo pinta borde y fondo en hijos
+        card = QFrame(pop, objectName="popupCard")
+        outer.addWidget(card)
+        column = QVBoxLayout(card)
         m = theme.SPACE["pad"]
         column.setContentsMargins(m, m, m, m)
-        cal = QCalendarWidget(pop)
+        cal = QCalendarWidget(card)
         cal.setLocale(QLocale(QLocale.Language.Spanish, QLocale.Country.Spain))
         cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+        # Limita el año a 4 dígitos (AAAA-MM-DD): por defecto llega a 7.999.999 y ensancha #qt_calendar_yearedit
+        # hasta cortar el cuadro fuera de la cabecera del calendario
+        cal.setDateRange(QDate(1000, 1, 1), QDate(9999, 12, 31))
+        year_w = 58
+        if (year_edit := cal.findChild(QSpinBox, "qt_calendar_yearedit")) is not None:
+            year_w = max(58, year_edit.fontMetrics().horizontalAdvance("9999") + 28)
+            year_edit.setFixedWidth(year_w)
+            if (year_line := year_edit.findChild(QLineEdit)) is not None:
+                year_line.setTextMargins(2, 0, 0, 0)
+        # Ancho mínimo del calendario para que el mes más largo («septiembre», en negrita) y el año quepan con las flechas
+        month_font = QFont(cal.font())
+        month_font.setBold(True)
+        month_w = QFontMetrics(month_font).horizontalAdvance("septiembre") + 28
+        cal.setMinimumWidth(max(cal.sizeHint().width(), month_w + year_w + 100))
         # Los fines de semana por defecto salen en rojo puro (ilegible en oscuro): usar colores del tema
         colors = theme.colors(self.dark)
         weekend = QTextCharFormat()
@@ -355,9 +389,24 @@ class MetadataMixin:
         if parsed.isValid():
             cal.setSelectedDate(parsed)
 
+        def set_btn_open(opened):
+            if shiboken6.isValid(self.date_btn) and self.date_btn.property("menuopen") != opened:
+                self.date_btn.setProperty("menuopen", opened)
+                self.date_btn.style().unpolish(self.date_btn)
+                self.date_btn.style().polish(self.date_btn)
+
+        def on_hide(event):
+            if event.type() == QEvent.Type.Hide:
+                self.date_closed = time.monotonic()
+                set_btn_open(False)
+            return False
+
+        qtk.watch(pop, on_hide)
+
         def choose(date):
             self.date_var.set(date.toString("yyyy-MM-dd"))
             pop.close()
+            self.date_closed = 0.0
 
         cal.clicked.connect(choose)
         cal.activated.connect(choose)
@@ -370,6 +419,7 @@ class MetadataMixin:
         if y + pop.height() > area.bottom():
             y = max(area.top(), self.date_btn.mapToGlobal(self.date_btn.rect().topLeft()).y() - pop.height() - 2)
         pop.move(x, y)
+        set_btn_open(True)
         pop.show()
         cal.setFocus()
         self.date_popup = pop, cal
