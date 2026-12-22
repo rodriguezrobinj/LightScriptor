@@ -214,7 +214,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    toc_sub_layout="Según el diseño", toc_sub_style="Según el diseño",
                    toc_reading_format="Junto al título", toc_reading_total=False,
                    toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
-                   full_page=False, template=None):
+                   full_page=False, template=None, subset_fonts=None):
     """Escribe el libro leído por read_epub copiando su EPUB original (book.origin) y parcheando solo lo que cambió:
     un XHTML sin cambios sale con los mismos bytes. Mismas opciones que convert.write_epub; style, font y separator
     con ORIGINAL (o vacíos) dejan el aspecto del original; indent_all no: su CSS es suyo. full_page no se usa
@@ -553,7 +553,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    + f"hr.lnc-sep-color {{ border-top-color: {sep_color} !important; border-color: {sep_color} !important; }}\n"
                    if sep_color else "")
         css += convert.BOX_STYLES.get(box_style, "") + convert.template_css(template) + sep_css + css_extra
-        style_fonts, style_faces = convert.named_style_fonts(book.named_styles, fonts)
+        orig_css = "\n".join(z.read(n).decode("utf-8", "ignore") for n in names if n.lower().endswith(".css"))
+        style_fonts, style_faces = convert.named_style_fonts(book.named_styles, fonts, orig_css + "\n" + css)
         fonts.update(style_fonts)
         css += style_faces + convert.named_styles_css(book.named_styles)
         turned = {}  # separadores dibujados en vertical (区切り), girados para el texto en horizontal
@@ -579,17 +580,20 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                         if new != text:
                             texts[name] = new
         # Fuentes seleccionadas en el texto editado (<span style="font-family: …">): incrustarlas si el EPUB no las trae
-        orig_css = "\n".join(z.read(n).decode("utf-8", "ignore") for n in names if n.lower().endswith(".css"))
         inline_css, inline_fonts = convert.inline_font_faces(texts.values(), orig_css + "\n" + css)
         if inline_css:
             css = inline_css + css
             fonts.update(inline_fonts)
-        inline_chars = convert._needed_chars(texts.values()) if (inline_fonts and not preview) else None
+        do_subset = (not preview) if subset_fonts is None else bool(subset_fonts)
+        subset_chars = None
+        if fonts and do_subset:
+            kept_texts = [texts.get(n) or source(n) for n in spine
+                          if "html" in kinds.get(n, "") and n in names and n not in gone]
+            subset_chars = convert._needed_chars(kept_texts)
         reduced = {}
         for src, target in fonts.items():
             path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
-            subset_chars = inline_chars if src in inline_fonts else None
-            key = (path, ttc_idx, subset_chars is not None)
+            key = (path, ttc_idx)
             if key not in reduced:
                 reduced[key] = convert.font_data(path, ttc_idx, subset_chars)
             add(f"{lnc}/{src}", reduced[key], "font/ttf" if src.endswith(".ttf") else "font/otf")

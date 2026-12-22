@@ -106,17 +106,22 @@ from .epub_render import (
     set_shell,
 )
 from .fonts import (
+    EmbeddedFont,
     FONTS,
     FONT_DIR,
     HEADING_FONTS,
     HEADING_FONT_CHOICES,
     _needed_chars,
     _subset_font,
+    embedded_fonts_summary,
+    embedded_system_fonts,
     find_system_font,
     font_data,
     inline_font_faces,
     inline_font_families,
     logger,
+    pending_fonts_summary,
+    pending_system_fonts,
 )
 from .images import (
     COVER_STYLES,
@@ -334,8 +339,8 @@ from .markup import (
 from .memo import MEMO_SIZE, _memo
 from .model import Block, Book, BookError, Row, SERIES_PARTICLES, VOLUME, _series_volume, combine
 from .named_styles import (
-    STYLE_FLAGS, STYLE_ID, STYLE_LENGTHS, change_style_classes, clean_named_styles, named_style_declarations,
-    named_style_fonts, named_style_ids, named_styles_css, new_style_id,
+    GENERIC_FONT_FAMILIES, STYLE_FLAGS, STYLE_ID, STYLE_LENGTHS, change_style_classes, clean_named_styles,
+    named_style_declarations, named_style_fonts, named_style_ids, named_styles_css, new_style_id,
 )
 from .pdf_annotate import annotate_pdf, page_words, word_edits
 from .pdf_paragraphs import LEARN_RANGE, PARAGRAPH_SCORE, edit_samples, learned_threshold, why_text

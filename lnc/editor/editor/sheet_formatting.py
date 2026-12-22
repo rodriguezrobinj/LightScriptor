@@ -90,7 +90,9 @@ def _without_captured_format(tags, capture):
     kept = []
     for tag in tags:
         name = _name(tag)
-        if tag == f"<{name}>" and simple.get(name) in capture:
+        if tag == f"<{name}>" and (simple.get(name) in capture
+                                   or (name in ("code", "tt", "kbd", "samp")
+                                       and capture.get("font_family") == "monospace")):
             continue
         if name == "span":
             for key in keys.keys() & _style(_attr(tag, "style")).keys():
@@ -601,6 +603,16 @@ class FormattingMixin:
             if fragment.text().strip() and not fmt.isImageFormat():
                 looks.append(visual(_wanted(fmt, _stack_of(fmt), para), para))
             it += 1
+        body_family = ""
+        if _formats.CSS:
+            bv = {}
+            _formats._css(bv, {k: v for k, v in _formats.CSS.props("body", []).items() if k == "font-family"})
+            body_family = bv.get("family", "")
+        style_id = named_style_id(f.property(OPENING))
+        style_generic = (_formats.NAMED_LOOK.get(style_id, {}).get("font-family")
+                         if style_id else None)
+        if style_generic not in convert.GENERIC_FONT_FAMILIES:
+            style_generic = None
         capture = {}
         for prop, key, default in (("font_family", "family", ""), ("font_size", "size", 1),
                                    ("bold", "bold", False), ("italic", "italic", False),
@@ -610,9 +622,23 @@ class FormattingMixin:
                 if prop == "color" and value:
                     color = QColor(value)
                     value = color.name() if color.isValid() else ""
+                elif prop == "font_family" and value:
+                    if looks and all(look.get("mono") for look in looks) and value == "Consolas":
+                        value = "monospace"
+                    elif style_generic and value == para.get("family"):
+                        value = style_generic
+                    elif body_family and value == body_family:
+                        value = ""
                 capture[prop] = value
             elif key in para:
-                props[prop] = para[key]
+                val = para[key]
+                if prop == "font_family":
+                    if style_generic and val == para.get("family"):
+                        val = style_generic
+                    elif body_family and val == body_family:
+                        val = ""
+                if val != default or prop != "font_family":
+                    props[prop] = val
         return props | capture, capture
 
     def set_opening(self, opening):

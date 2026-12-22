@@ -627,6 +627,42 @@ def test_named_styles_faithful_epub():
     assert any(b.opening == '<p class="est-memoria">' for b in flat.blocks)
 
 
+def test_named_styles_system_font_faithful_epub():
+    """En copia fiel, un estilo con nombre que usa una fuente del equipo la incrusta reducida en lnc/fonts/,
+    la hoja web la sirve sin error y embedded_system_fonts no confunde las fuentes propias del EPUB original."""
+    import sys
+    from lnc.editor import websheet
+
+    src = sigil_epub(TMP / "Sigil estilo local.epub")
+    book = convert.analyze(src)
+    start, end = book.candidates[2:4]
+    text = convert.section_text(book, start, end)
+    lines = [line for line in text.split("\n\n") if line]
+    n = next(n for n, line in enumerate(lines) if "Tercero." in line)
+    opening = convert.OPENING.match(lines[n])
+    lines[n] = '<p class="est-sistema">' + (lines[n][opening.end():] if opening else lines[n])
+    convert.edit_section(book, start, end, "\n\n".join(lines))
+    book.named_styles = [{"id": "est-sistema", "name": "Sistema", "props": {"font_family": "Mi Consola"}}]
+
+    local_path = convert.FONT_DIR / "liberation-400-normal.ttf"
+    fonts_mod = sys.modules[convert.find_system_font.__module__]
+    before = fonts_mod._SYSTEM_INDEX
+    fonts_mod._SYSTEM_INDEX = {"mi consola": [(local_path, 0, 400, False)]}
+    try:
+        out = TMP / "Sigil estilo local (LNC).epub"
+        convert.write_epub(book, faithful_chapters(book), out, style=convert.ORIGINAL, contents=False)
+        files, _, _, head, _ = websheet.sources(book, start, end, lines, {})
+    finally:
+        fonts_mod._SYSTEM_INDEX = before
+
+    assert not convert.check_epub(out), convert.check_epub(out)
+    embedded = convert.embedded_system_fonts(out)
+    assert [f.family for f in embedded] == ["Mi Consola"], embedded  # Lucida del original no entra
+    assert 0 < embedded[0].size < local_path.stat().st_size
+    assert any(name.endswith(".ttf") and "est0" in name for name in files), list(files)
+    assert "lnc-estilos/fuentes.css" in head
+
+
 def test_faithful_epub_small_caps_from_the_editor_get_their_css():
     """Versalitas puestas en el editor (<small class="sc">) en un EPUB con su aspecto original: el original no trae
     esa regla, así que el escritor fiel añade la hoja de la app con las de sus marcas, enlazada desde las páginas; y

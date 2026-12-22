@@ -14,7 +14,56 @@ from lnc.editor import editor
 from lnc.motor import convert
 from lnc.qt import qtk
 
+from .ribbon import _FontPreviewDelegate
 from .settings import STYLES
+
+_GENERIC_STYLE_FONTS = (
+    ("Monoespaciada (del lector)", "monospace", "Usa la letra monoespaciada del lector sin incrustar archivos"),
+    ("Sans-serif (del lector)", "sans-serif", "Usa la letra sin remates del lector sin incrustar archivos"),
+    ("Serif (del lector)", "serif", "Usa la letra con remates del lector sin incrustar archivos"),
+)
+
+
+def _font_family_combo(parent, current_value):
+    """Desplegable de fuente para un estilo con nombre: heredado, genéricas, OFL empaquetadas y fuentes del equipo."""
+    widget = QComboBox(parent)
+    widget.addItem("Heredado", None)
+    for text, value, tip in _GENERIC_STYLE_FONTS:
+        widget.addItem(text, value)
+        widget.setItemData(widget.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
+    widget.insertSeparator(widget.count())
+    bundled = (*convert.FONTS, *convert.HEADING_FONTS)
+    for family in bundled:
+        widget.addItem(family, family)
+        widget.setItemData(widget.count() - 1, "Fuente libre (OFL) incluida en la app", Qt.ItemDataRole.ToolTipRole)
+    seen = {name.casefold() for name in bundled}
+    system = editor.system_families()
+    system_low = {name.casefold() for name in system}
+    local = sorted({f for f in (*system, *editor.FAMILIES) if f and f.casefold() not in seen}, key=str.casefold)
+    if local:
+        widget.insertSeparator(widget.count())
+        for family in local:
+            widget.addItem(family, family)
+            tip = ("Fuente del equipo: se incrustará reducida en el EPUB"
+                   if family.casefold() in system_low else "Fuente del EPUB abierto")
+            widget.setItemData(widget.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
+    idx = 0
+    if isinstance(current_value, str) and current_value:
+        idx = widget.findData(current_value)
+        if idx < 0:
+            low = current_value.casefold()
+            idx = next((i for i in range(widget.count())
+                        if isinstance(widget.itemData(i), str) and widget.itemData(i).casefold() == low), -1)
+        if idx < 0:
+            widget.insertSeparator(widget.count())
+            widget.addItem(current_value, current_value)
+            idx = widget.count() - 1
+    widget.setCurrentIndex(max(0, idx))
+    widget.setMaxVisibleItems(16)
+    widget.setMinimumWidth(200)
+    widget.setItemDelegate(_FontPreviewDelegate(widget))
+    widget.view().setMinimumWidth(260)
+    return widget
 
 
 def _style_properties(parent, style):
@@ -33,7 +82,9 @@ def _style_properties(parent, style):
         form.addRow(label, widget)
         fields[key] = widget
 
-    combo("font_family", "Letra", [(family, family) for family in convert.FONTS])
+    font_widget = _font_family_combo(dialog, current.get("font_family"))
+    form.addRow("Letra", font_widget)
+    fields["font_family"] = font_widget
     combo("align", "Alineación", [("Izquierda", "left"), ("Centro", "center"),
                                  ("Derecha", "right"), ("Justificada", "justify")])
     for key, label in (("bold", "Negrita"), ("italic", "Cursiva"), ("small_caps", "Versalitas")):
@@ -246,8 +297,11 @@ class NamedStylesMixin:
         self.fill_named_styles()
         self.update_tools()
         self.code.classes = self.book_classes()
+        self.files_written = False
         self.web_rev = None
         self.epub_lines = None
+        if not self.files.isHidden():
+            self.fill_files()
         if not self.web_on:
             # la regla de sangría del libro no cambia con un estilo: cada hoja ya rehízo la de sus párrafos
             self._redraw_css_previews(indents=False)

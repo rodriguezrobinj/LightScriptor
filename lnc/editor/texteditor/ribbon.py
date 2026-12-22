@@ -40,6 +40,13 @@ ALIGN_LINES = {theme.ICONS["left"]: [(0, 1), (0, 0.6), (0, 1), (0, 0.6)],
 class _FontPreviewDelegate(QStyledItemDelegate):
     """Dibuja cada fuente del desplegable con su propia tipografía, como Word."""
 
+    _GENERIC_PREVIEW = {
+        "monospace": ("Consolas", QFont.StyleHint.Monospace),
+        "sans-serif": ("Segoe UI", QFont.StyleHint.SansSerif),
+        "serif": ("Georgia", QFont.StyleHint.Serif),
+        "cursive": ("Segoe Script", QFont.StyleHint.Cursive),
+    }
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._symbol_only = {}
@@ -54,17 +61,35 @@ class _FontPreviewDelegate(QStyledItemDelegate):
         return cached
 
     def sizeHint(self, option, index):
+        if index.data(Qt.ItemDataRole.AccessibleDescriptionRole) == "separator":
+            return QSize(option.rect.width(), 9)
         return QSize(option.rect.width(), 28)
 
     def paint(self, painter, option, index):
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
+        if index.data(Qt.ItemDataRole.AccessibleDescriptionRole) == "separator":
+            painter.save()
+            painter.setPen(opt.palette.color(opt.palette.ColorRole.Mid))
+            y = opt.rect.center().y()
+            painter.drawLine(opt.rect.left() + 8, y, opt.rect.right() - 8, y)
+            painter.restore()
+            return
         style = opt.widget.style() if opt.widget else QApplication.style()
-        family = index.data(Qt.ItemDataRole.DisplayRole) or ""
-        if index.row() == 0 or not family:
+        display = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        data = index.data(Qt.ItemDataRole.UserRole)
+        if index.row() == 0 or not display:
             style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
             return
         pt = max(10, opt.font.pointSize() + 1)
+        if isinstance(data, str) and data in self._GENERIC_PREVIEW:
+            preview_name, hint = self._GENERIC_PREVIEW[data]
+            font = QFont(preview_name, pt)
+            font.setStyleHint(hint)
+            opt.font = font
+            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
+            return
+        family = data if isinstance(data, str) and data else display
         if self._is_symbol_only(family):
             # Fuentes de símbolos (Wingdings, Symbol…): nombre legible a la izquierda y muestra a la derecha, como Word
             style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)

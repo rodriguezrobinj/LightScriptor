@@ -231,6 +231,20 @@ class DeliveryMixin:
                 rows.addLayout(_row(_label(f"Informe de calidad: {quality}"), 1, _button("Ver informe", self.quality)))
         if is_file and of_book and (note := self.unused_note(out, unused_total)):
             rows.addLayout(_row(_label(note), 1, _button("Ver archivos", self.unused_dialog)))
+        # Fuentes del equipo incrustadas (texto inline, estilos con nombre o archivo propio): tamaño y licencias
+        try:
+            sys_fonts = convert.embedded_system_fonts(out) if is_file and is_epub else []
+        except (zipfile.BadZipFile, OSError):
+            sys_fonts = []
+        if sys_fonts:
+            font_text, font_tip = convert.embedded_fonts_summary(sys_fonts)
+            font_note = _label(font_text)
+            font_note.setTextFormat(Qt.TextFormat.PlainText)
+            font_note.setWordWrap(True)
+            font_note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            if font_tip != font_text:
+                font_note.setToolTip(font_tip)
+            rows.addWidget(font_note)
         # Accesibilidad aparte: el libro abre igual, son avisos para lectores de pantalla (alt, lang, role)
         try:
             access = convert.check_accessibility(out) if is_file and is_epub else []

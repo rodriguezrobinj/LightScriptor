@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QHeaderView,
+    QSizePolicy,
     QSplitter,
     QTabBar,
     QVBoxLayout,
@@ -576,6 +577,12 @@ class NavigatorMixin:
         files_column.setContentsMargins(*PANEL_MARGINS)
         files_column.setSpacing(theme.SPACE["tight"])
         files_column.addWidget(self.files, 1)
+        self.files_fonts_note = _label("", "muted")
+        self.files_fonts_note.setTextFormat(Qt.TextFormat.PlainText)
+        self.files_fonts_note.setWordWrap(True)
+        self.files_fonts_note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.files_fonts_note.hide()
+        files_column.addWidget(self.files_fonts_note)
         self.files.itemClicked.connect(lambda item: self.files_go(item, False))
         self.files.itemActivated.connect(lambda item: self.files_go(item))  # doble clic o Intro (sin la columna)
         self.files_path = os.path.join(tempfile.gettempdir(), f"lnepub-vista-archivos-{os.getpid()}.epub")
@@ -597,12 +604,12 @@ class NavigatorMixin:
             self.fill_files()
 
     def write_files(self, path):
-        """El EPUB de un PDF como se generará con las opciones de ahora, sin reducir imágenes, con el cursor de
-        espera. Devuelve lo de write_epub."""
+        """El EPUB de un PDF como se generará con las opciones de ahora, sin reducir imágenes pero con las fuentes
+        reducidas (su peso real en «Tipos de letra»), con el cursor de espera. Devuelve lo de write_epub."""
         book = self.app.book
         chapters, removed, breaks = _plan(book, self.app.rows())
         options = self.app.write_options(breaks)
-        options.update(shrink=False, trim=False, gray=False, kepub=False, preview=True)
+        options.update(shrink=False, trim=False, gray=False, kepub=False, preview=True, subset_fonts=True)
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             return convert.write_epub(book, chapters, path, removed=removed, **options)
@@ -615,6 +622,10 @@ class NavigatorMixin:
         en un libro grande, con el cursor de espera."""
         book = self.app.book
         self.files.clear()
+        self.file_system_fonts = {}
+        self.files_fonts_note.setText("")
+        self.files_fonts_note.setToolTip("")
+        self.files_fonts_note.hide()
         try:
             if book.origin:
                 path = book.origin
@@ -632,23 +643,52 @@ class NavigatorMixin:
                 groups = faithful.file_groups(z)
                 sizes = {info.filename: info.file_size for info in z.infolist()}
                 groups = self.separator_group(z, groups, sizes)
+                sys_fonts = convert.embedded_system_fonts(z)
+                orig_css = ("\n".join(z.read(n).decode("utf-8", "ignore")
+                                      for n in z.namelist() if n.lower().endswith(".css")) if book.origin else "")
         except Exception:
             sidefiles.log_error(traceback.format_exc())
             QTreeWidgetItem(self.files, ["No se pudo leer el EPUB"])
             return
+        self.file_system_fonts = {p: f.family for f in sys_fonts for p in f.files}
         bold = QFont(self.files.font())
         bold.setBold(True)
         for name, paths in groups:
             group = QTreeWidgetItem(self.files, [name])
             group.setFont(0, bold)
-            for path in paths:
-                item = QTreeWidgetItem(group, [path.rsplit("/", 1)[-1], _file_size(sizes.get(path, 0))])
+            for item_path in paths:
+                item = QTreeWidgetItem(group, [item_path.rsplit("/", 1)[-1], _file_size(sizes.get(item_path, 0))])
                 item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 item.setForeground(1, QColor(self.colors["muted"]))  # gris: el nombre es lo primero
-                item.setToolTip(0, "Adorno del original, dibujado dentro del texto (Separador: «Icono del original»)"
-                                if path in self.separator_images else path)
-                item.setData(0, Qt.ItemDataRole.UserRole, path)
+                if item_path in self.separator_images:
+                    tip = "Adorno del original, dibujado dentro del texto (Separador: «Icono del original»)"
+                elif sys_fam := self.file_system_fonts.get(item_path):
+                    tip = f"{item_path}\nFuente del equipo incrustada: {sys_fam}"
+                else:
+                    tip = item_path
+                item.setToolTip(0, tip)
+                item.setData(0, Qt.ItemDataRole.UserRole, item_path)
             group.setExpanded(True)
+        notes, tips = [], []
+        if sys_fonts:
+            note, tip = convert.embedded_fonts_summary(sys_fonts)
+            notes.append(note)
+            tips.append(tip)
+        if book.origin:
+            opts = self.app.write_options()
+            already = {f.family.casefold() for f in sys_fonts}
+            pending = [fam for fam in convert.pending_system_fonts(
+                book, orig_css, opts.get("font", ""), opts.get("heading_font", "")) if fam.casefold() not in already]
+            if pending:
+                pnote, ptip = convert.pending_fonts_summary(pending)
+                notes.append(pnote)
+                tips.append(ptip)
+        if notes:
+            shown, full = "\n".join(notes), "\n".join(tips)
+            self.files_fonts_note.setText(shown)
+            if full != shown:
+                self.files_fonts_note.setToolTip(full)
+            self.files_fonts_note.show()
 
     def separator_group(self, z, groups, sizes):
         """groups con «Separadores» tras «Imágenes»: las imágenes del EPUB que son separadores de escena y, si el
@@ -828,8 +868,13 @@ class NavigatorMixin:
             if families:
                 sample.setFont(QFont(families[0], 20))
             column.addWidget(sample, 1)
-            column.addWidget(_label(f"{families[0] if families else 'Letra que no se puede mostrar'} · {size}",
-                                    "muted"))
+            sys_fam = self.file_system_fonts.get(path)
+            if sys_fam:
+                column.addWidget(_label(f"{sys_fam} (fuente del equipo incrustada) · {size}", "muted"))
+                column.addWidget(_label("Comprueba su licencia si vas a distribuir el EPUB.", "muted"))
+            else:
+                column.addWidget(_label(f"{families[0] if families else 'Letra que no se puede mostrar'} · {size}",
+                                        "muted"))
         column.addLayout(_row(1, _button("Cerrar", win.close, None if has_actions else "primary")))
         win.show()
         self.file_view = win

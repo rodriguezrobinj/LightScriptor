@@ -339,6 +339,83 @@ def test_named_styles_save_and_reopen_review():
             window.close()
 
 
+def test_named_styles_picker_and_capture_local_and_mono_fonts():
+    """«Estilos con nombre» captura fuentes locales y monoespaciadas desde el párrafo, ofrece genéricas + OFL +
+    fuentes del equipo en «Modificar estilo…», conserva fuentes de otro equipo y no captura la letra del body."""
+    from unittest.mock import patch
+    from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox
+    from lnc.editor import editor
+    from lnc.editor.texteditor.named_styles import _style_properties
+
+    root, window = visible_window()
+    editor_book(window)
+    window.tree.selection_set("0")
+    ed = window.edit_text()
+    try:
+        root.update()
+        sheet = ed.sheet
+        # 1. Párrafo monoespaciado (<code>) -> captura font_family="monospace" y limpia <code>
+        sheet.goto_source(1)
+        cursor = sheet.textCursor()
+        cursor.select(cursor.SelectionType.BlockUnderCursor)
+        sheet.setTextCursor(cursor)
+        sheet.toggle_mono()
+        with patch("lnc.qt.qtk.ask_line", return_value="Sistema"):
+            ed.new_named_style()
+        sys_style = next(s for s in ed.named_styles() if s["id"] == "est-sistema")
+        assert sys_style["props"].get("font_family") == "monospace", sys_style
+        assert "<code>" not in editor.dump(sheet.document())
+
+        # 2. Párrafo con fuente local (<span style="font-family: …">) -> la captura y limpia el span
+        sheet.goto_source(2)
+        cursor = sheet.textCursor()
+        cursor.select(cursor.SelectionType.BlockUnderCursor)
+        sheet.setTextCursor(cursor)
+        sheet.set_family("Mi Consola")
+        with patch("lnc.qt.qtk.ask_line", return_value="Chat"):
+            ed.new_named_style()
+        chat_style = next(s for s in ed.named_styles() if s["id"] == "est-chat")
+        assert chat_style["props"].get("font_family") == "Mi Consola", chat_style
+        assert "font-family" not in editor.dump(sheet.document())
+
+        # 3. «Modificar estilo…» lista genéricas, OFL y sistema, y conserva una fuente ausente de Qt
+        seen_data = []
+
+        def inspect_and_switch(dialog):
+            font_box = dialog.findChildren(QComboBox)[0]
+            seen_data.extend(font_box.itemData(i) for i in range(font_box.count()))
+            assert font_box.currentData() == "Mi Consola"
+            font_box.setCurrentIndex(font_box.findData("monospace"))
+            dialog.findChild(QDialogButtonBox).accepted.emit()
+            return QDialog.DialogCode.Accepted
+
+        with patch.object(QDialog, "exec", inspect_and_switch):
+            updated = _style_properties(ed.win, chat_style)
+        assert updated is not None and updated.get("font_family") == "monospace", updated
+        for expected in (None, "monospace", "sans-serif", "serif", "Literata", "Bitter",
+                         "Liberation Serif", "Eagle Lake"):
+            assert expected in seen_data, (expected, seen_data)
+        for sys_fam in editor.system_families()[:3]:
+            assert any(isinstance(v, str) and v.casefold() == sys_fam.casefold() for v in seen_data), (sys_fam, seen_data)
+
+        # 4. En un EPUB con body { font-family: … }, un párrafo normal no graba la fuente del body en el estilo
+        from lnc.motor import faithful
+        body_epub = TMP / "body-font.epub"
+        convert.write_epub(window.book, [(0, "Capítulo 1")], body_epub, font="Literata", contents=False)
+        body_css = faithful.BookStyle(body_epub)
+        assert "Literata" in body_css.props("body", {}).get("font-family", "")
+        with patch.object(editor.formats, "CSS", body_css):
+            sheet.goto_source(1)
+            sheet.set_paragraph_style("Normal")
+            ed.sheet._restyle(sheet.textCursor().block(), sheet.textCursor().blockFormat().property(editor.OPENING) or "", "<p>")
+            body_props, _ = sheet.paragraph_style_source()
+        assert not body_props.get("font_family"), body_props
+    finally:
+        if not ed.closed:
+            ed.win.done(0)
+        window.close()
+
+
 def test_editor_discards_spare_when_its_configuration_or_book_changes():
     import shiboken6
     from PySide6.QtCore import QCoreApplication, QEvent
