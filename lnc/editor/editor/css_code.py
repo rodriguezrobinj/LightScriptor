@@ -1,6 +1,7 @@
 """Validación, formato y resaltado de hojas CSS."""
 
 import re
+from dataclasses import dataclass, field
 
 from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat
 
@@ -24,7 +25,10 @@ CSS_PROPS = {
     "letter-spacing": "Espacio entre letras", "word-spacing": "Espacio entre palabras",
     "color": "Color del texto", "background-color": "Color de fondo", "background": "Fondo",
     "border": "Borde (ej. 1px solid #888)", "border-left": "Borde izquierdo", "border-top": "Borde superior",
-    "border-bottom": "Borde inferior", "border-radius": "Esquinas redondeadas",
+    "border-bottom": "Borde inferior", "border-right": "Borde derecho", "border-radius": "Esquinas redondeadas",
+    "border-color": "Color del borde", "border-width": "Grosor del borde",
+    "border-style": "Trazo del borde (solid, dashed, dotted, double, none)",
+    "box-shadow": "Sombra o brillo de la caja", "text-shadow": "Sombra o brillo de las letras",
     "border-collapse": "Unir bordes de tabla (collapse, separate)",
     "display": "Modo de caja (block, inline, inline-block, none)",
     "width": "Ancho", "max-width": "Ancho máximo", "height": "Alto", "max-height": "Alto máximo",
@@ -36,6 +40,13 @@ CSS_PROPS = {
     "hyphens": "Partición silábica (auto, none, manual)",
     "-webkit-hyphens": "Partición silábica en lectores WebKit (auto, none)",
     "widows": "Líneas mínimas al inicio de página", "orphans": "Líneas mínimas al final de página",
+    "overflow": "Qué hacer con lo que no cabe (visible, hidden)",
+    "overflow-wrap": "Partir una palabra que no cabe en la línea (normal, break-word)",
+    "word-wrap": "Partir una palabra que no cabe en la línea: nombre antiguo de overflow-wrap",
+    "table-layout": "Ancho de las columnas (auto: según su texto; fixed: iguales)",
+    "float": "A un lado, con el texto alrededor (left, right, none)", "clear": "Debajo de lo flotante (left, right, both)",
+    "opacity": "Opacidad (de 0, invisible, a 1)", "content": "Texto que añade ::before o ::after",
+    "list-style": "Viñeta o numeración de lista (disc, decimal, none)",
     "list-style-type": "Viñeta o numeración de lista (disc, decimal, none)",
     "vertical-align": "Alineación vertical (baseline, super, sub, middle)",
     "white-space": "Espacios y saltos (normal, nowrap, pre-wrap)",
@@ -159,52 +170,109 @@ def validate_css(text):
     return sorted(errors, key=lambda item: item[0])
 
 
+# Todo el CSS en piezas, sin perder ninguna: comentario, cadena, url(…) sin comillas (lleva «;» y «//» en data:),
+# escape, llave, «;», salto de línea y lo demás
+_CSS_TOKEN = re.compile(r"/\*.*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|url\(\s*(?![\"'\s])(?:\\.|[^()\\])*\)|\\."
+                        r"|[{};\n]|(?:(?!url\()[^\"'{};\n/\\])+|.", re.S | re.I)
+_CSS_SPACES = re.compile(r"(/\*.*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')|[ \t]+", re.S)
+
+
 def format_css(text):
-    """Da formato limpio al CSS (sangría de 2 espacios, una declaración por línea) conservando comentarios y cadenas."""
-    tokens = re.findall(r"/\*.*?\*/|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|[{}]|;|\n|[^\"'{};\n/]+|/", text, re.S)
-    out, buf, depth = [], [], 0
+    """Da formato limpio al CSS (sangría de 2 espacios, una declaración por línea): solo cambian los espacios. El
+    comentario que sigue a una regla o declaración en su línea se queda en ella; el de antes de una regla, pegado."""
+    out, buf, depth, breaks = [], [], 0, 0  # breaks: saltos de línea desde la última pieza
 
     def flush_buf():
-        part = re.sub(r"[ \t]+", " ", "".join(buf)).strip()
+        part = _CSS_SPACES.sub(lambda m: m[1] or " ", "".join(buf)).strip()
         buf.clear()
         return part
 
-    for tok in tokens:
+    def statement():
+        part = flush_buf()
+        if not part:
+            return
+        if ":" in part and not part.startswith("@"):
+            k, _, v = part.partition(":")
+            part = f"{k.strip()}: {v.strip()}"
+        out.append("  " * depth + part + ";")
+
+    def gap(after_comment):
+        """Línea en blanco delante de una regla, menos tras el comentario que habla de ella."""
+        if out and depth == 0 and out[-1] and (after_comment or not out[-1].startswith("/*")):
+            out.append("")
+
+    for tok in _CSS_TOKEN.findall(text.replace("\r\n", "\n")):
         if tok == "\n":
             buf.append(" ")
-        elif tok.startswith("/*"):
-            before = flush_buf()
-            if before:
-                out.append("  " * depth + before)
-            out.append("  " * depth + tok.strip())
+            breaks += 1
+            continue
+        if tok.isspace():
+            buf.append(tok)
+            continue
+        if tok.startswith("/*") and not "".join(buf).strip():
+            buf.clear()
+            if out and not breaks:
+                out[-1] += " " + tok
+            else:
+                gap(breaks > 1)
+                out.append("  " * depth + tok)
         elif tok == "{":
             head = flush_buf()
-            if out and depth == 0 and out[-1] != "":
-                out.append("")
             out.append("  " * depth + (f"{head} {{" if head else "{"))
             depth += 1
         elif tok == "}":
-            tail = flush_buf()
-            if tail:
-                if ":" in tail and not tail.startswith("@"):
-                    k, _, v = tail.partition(":")
-                    tail = f"{k.strip()}: {v.strip()}"
-                out.append("  " * depth + tail + ("" if tail.endswith(";") else ";"))
+            statement()
             depth = max(0, depth - 1)
             out.append("  " * depth + "}")
         elif tok == ";":
-            stmt = flush_buf()
-            if stmt:
-                if ":" in stmt and not stmt.startswith("@"):
-                    k, _, v = stmt.partition(":")
-                    stmt = f"{k.strip()}: {v.strip()}"
-                out.append("  " * depth + stmt + ";")
+            statement()
         else:
+            if not "".join(buf).strip():
+                gap(breaks > 1)
             buf.append(tok)
+        breaks = 0
     tail = flush_buf()
     if tail:
         out.append("  " * depth + tail)
     return "\n".join(out).strip() + ("\n" if out else "")
+
+
+@dataclass
+class CssRule:
+    """Una regla de la hoja y dónde está en el texto."""
+    head: str  # el selector, sin comentarios
+    start: int  # donde empieza el selector
+    open: int  # tras «{»
+    close: int = 0  # tras «}»
+    at: tuple = ()  # las @reglas que la contienen
+    decls: list = field(default_factory=list)  # [(propiedad, valor, inicio, fin tras «;»)]
+
+
+def css_rules(text):
+    """Las reglas cerradas de la hoja, también las de dentro de @media, en orden."""
+    rules, stack, begin = [], [], None
+    for m in _CSS_TOKEN.finditer(text):
+        tok = m[0]
+        if tok.isspace() or begin is None and tok.startswith("/*"):
+            continue
+        if tok == "{":
+            begin = m.start() if begin is None else begin
+            head = " ".join(re.sub(r"/\*.*?\*/", " ", text[begin:m.start()], flags=re.S).split())
+            stack.append(CssRule(head, begin, m.end(), at=tuple(r.head for r in stack)))
+            begin = None
+        elif tok in ";}":
+            if begin is not None and stack:
+                prop, colon, value = text[begin:m.start()].partition(":")
+                if colon:
+                    stack[-1].decls.append((prop.strip().lower(), value.strip(), begin,
+                                            m.end() if tok == ";" else m.start()))
+            begin = None
+            if tok == "}" and stack:
+                stack[-1].close = m.end()
+                rules.append(stack.pop())
+        elif begin is None:
+            begin = m.start() + len(tok) - len(tok.lstrip())
+    return sorted(rules, key=lambda rule: rule.start)
 
 
 class CssLook(QSyntaxHighlighter):

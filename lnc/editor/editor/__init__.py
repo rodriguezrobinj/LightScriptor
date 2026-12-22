@@ -75,7 +75,7 @@ from .code_widgets import (
     open_tag_here,
     open_tags,
 )
-from .css_code import CSS_PROPS, CSS_VALUES, CssLook, complete_css_at, format_css, validate_css
+from .css_code import CSS_PROPS, CSS_VALUES, CssLook, complete_css_at, css_rules, format_css, validate_css
 from .document import (
     _canonical,
     _frame_runs,

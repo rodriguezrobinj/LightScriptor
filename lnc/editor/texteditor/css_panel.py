@@ -1,13 +1,14 @@
 """Ventana no modal para editar las hojas CSS del libro, enteras, con vista previa en vivo."""
 
 import os
+import posixpath
 import traceback
 import zipfile
 
 import shiboken6
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
-from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QHBoxLayout, QSplitter, QTabBar, QVBoxLayout, QWidget
 
 from lnc.editor import editor
 from lnc.motor import convert
@@ -15,10 +16,12 @@ from lnc.qt import theme
 from lnc.qt.qtk import Dialog, button as _button, label as _label, messagebox, row as _row
 from lnc.util import sidefiles
 from lnc.util.sidefiles import file_size as _file_size
+from . import css_sample
 
 
 CSS_VALIDATE_MS = 180
 CSS_PREVIEW_MS = 400
+CSS_SAMPLE_MS = 150  # el cursor quieto este tiempo antes de cambiar la muestra
 
 
 class CssPanelMixin:
@@ -50,6 +53,10 @@ class CssPanelMixin:
         self._css_preview_timer = QTimer(panel)
         self._css_preview_timer.setSingleShot(True)
         self._css_preview_timer.timeout.connect(self.apply_css_preview)
+
+        self._css_sample_timer = QTimer(panel)
+        self._css_sample_timer.setSingleShot(True)
+        self._css_sample_timer.timeout.connect(self.show_css_sample)
 
         self._reset_css_panel()
         return panel
@@ -86,6 +93,8 @@ class CssPanelMixin:
                         child.widget().deleteLater()
         self._css_code = None
         self._css_view = None
+        self._css_tabs = None
+        self._css_shown = None  # lo que enseña la vista: la muestra (css_sample.Sample) o «libro»
         self._css_header = None
         self._css_status = None
 
@@ -130,11 +139,17 @@ class CssPanelMixin:
                 current_css = mine[len(convert.FULL_CSS):]
             else:
                 app_css = whole[:len(whole) - len(mine)] if mine and whole.endswith(mine) else whole
-                current_css = app_css + mine
             original_css = app_css
         else:
             original_css = whole
             current_css = overrides.get(path, original_css)
+        # Siempre con formato (una declaración por línea); lo propio de un PDF, aparte: sigue detrás de lo de la app
+        original_css = editor.format_css(original_css)
+        if layered and not mine.startswith(convert.FULL_CSS):
+            own = editor.format_css(mine)
+            current_css = original_css + ("\n" + own if own else "")
+        else:
+            current_css = editor.format_css(current_css)
         self._stop_css_timers()
         self._clear_css_widgets()
 
@@ -158,12 +173,7 @@ class CssPanelMixin:
         else:
             halves = QSplitter(Qt.Orientation.Horizontal)
             halves.addWidget(code)
-            box = QWidget()
-            box_row = QHBoxLayout(box)
-            box_row.setContentsMargins(0, 0, 0, 0)
-            box_row.addWidget(view, 1)
-            box_row.addWidget(view.bar)
-            halves.addWidget(box)
+            halves.addWidget(self._css_view_box(view))
             halves.setSizes([650, 450])
             column.addWidget(halves, 1)
 
@@ -181,12 +191,12 @@ class CssPanelMixin:
         code.setPlainText(current_css)
         code.textChanged.connect(self._on_css_text_changed)
         code.cursorPositionChanged.connect(self.update_code_position)
+        code.cursorPositionChanged.connect(self._on_css_cursor)
 
         self._css_path = path
         self._css_layered = layered
         self._css_original = original_css
-        self._css_initial = current_css
-        self._css_applied = current_css
+        self._css_initial = self._css_applied = code.code()
         self._css_had_override = path in overrides
         self._css_saved_override = overrides.get(path)
         self._css_code = code
@@ -203,6 +213,8 @@ class CssPanelMixin:
             "check": self.check_css_panel,
             "preview": self.apply_css_preview,
             "view": view,
+            "tabs": self._css_tabs,
+            "about": self._css_about if view is not None else [],
             "header": header,
         }
         self.check_css_panel()
@@ -211,6 +223,33 @@ class CssPanelMixin:
         code.setFocus()
         self.sync_navigation_history()
         return True
+
+    def _css_view_box(self, view):
+        """La mitad derecha: «Muestra» (lo que hace el atributo del cursor) y «Libro» (el capítulo), en una sola vista."""
+        box = QWidget()
+        column = QVBoxLayout(box)
+        column.setContentsMargins(theme.SPACE["gap"], 0, 0, 0)
+        column.setSpacing(theme.SPACE["tight"])
+        tabs = self._css_tabs = QTabBar()
+        tabs.setDrawBase(False)
+        tabs.addTab("Muestra")
+        tabs.addTab("Libro")
+        tabs.setTabToolTip(0, "Lo que hace el atributo donde está el cursor")
+        tabs.setTabToolTip(1, "El capítulo abierto con este CSS")
+        tabs.currentChanged.connect(lambda _: self.show_css_preview())
+        column.addWidget(tabs, 0, Qt.AlignmentFlag.AlignLeft)
+        self._css_about = [_label("", "section"), _label(""), _label("", "muted")]
+        for text in self._css_about:
+            text.setTextFormat(Qt.TextFormat.PlainText)  # el CSS y los selectores («ol > li») no son HTML
+            text.setWordWrap(True)
+            column.addWidget(text)
+        row = QHBoxLayout()
+        row.setSpacing(0)
+        row.addWidget(view, 1)
+        row.addWidget(view.bar)
+        column.addLayout(row, 1)
+        view.paged.connect(lambda _: self._probe_css_sample())
+        return box
 
     def _show_css_panel(self):
         """Muestra la ventana de CSS delante del editor."""
@@ -221,39 +260,115 @@ class CssPanelMixin:
 
     def css_value(self, text):
         """Lo que va a css_overrides con el CSS text de la ventana (None: nada propio). Un PDF: lo añadido al final
-        de la hoja de la app, o la hoja entera (convert.FULL_CSS) si se tocaron sus reglas."""
-        if text == self._css_original:
+        de la hoja de la app, o la hoja entera (convert.FULL_CSS) si se tocaron sus reglas. El formato no cuenta: no
+        desliga el libro de la hoja de la app ni cambia lo guardado."""
+        formatted = editor.format_css(text)
+        if formatted == self._css_original:
             return None
+        if text == self._css_initial:
+            return self._css_saved_override
         if not self._css_layered:
             return text
         if text.startswith(self._css_original):
             return text[len(self._css_original):]
+        if formatted.startswith(self._css_original):
+            return formatted[len(self._css_original):]
         return convert.FULL_CSS + text
 
+    def _css_page(self):
+        """El archivo del capítulo abierto en el editor."""
+        start = self.current[0] if self.current else None
+        return next((p for p, k in self.file_sections.items() if k == start), None) or next(
+            (p for p, k in sorted(self.file_sections.items(), key=lambda item: item[1]) if k >= 0), None)
+
+    def _css_book_data(self):
+        """Los bytes del EPUB que enseña la vista, o None si no se puede leer."""
+        try:
+            with open(self.app.book.origin or self.files_path, "rb") as f:
+                return f.read()
+        except OSError:
+            return None
+
     def show_css_preview(self):
-        """La vista previa de la ventana de CSS: el archivo del capítulo abierto con el CSS que se escribe."""
+        """La vista de la ventana de CSS con el CSS que se escribe: «Muestra» o, en «Libro», el capítulo abierto."""
         view = self._css_view
         if view is None or not shiboken6.isValid(view) or self._css_code is None:
             return
-        book = self.app.book
-        start = self.current[0] if self.current else None
-        page = next((p for p, k in self.file_sections.items() if k == start), None) or next(
-            (p for p, k in sorted(self.file_sections.items(), key=lambda item: item[1]) if k >= 0), None)
-        if page is None:
+        book_tab = self._css_tabs.currentIndex() == 1
+        for text in self._css_about:
+            text.setVisible(not book_tab and bool(text.text()))
+        if not book_tab:
+            self.show_css_sample()
             return
-        try:
-            with open(book.origin or self.files_path, "rb") as f:
-                data = f.read()
-        except OSError:
+        page, data = self._css_page(), self._css_book_data()
+        if page is None or data is None:
             return
+        keep, self._css_shown = self._css_shown == "libro" and view.loads > 0, "libro"
         view.show_file(data, page, self.file_size_for_preview(), self.side_dark,
-                       override={self._css_path: self._css_code.toPlainText().encode("utf-8")}, keep=view.loads > 0)
+                       override={self._css_path: self._css_code.code().encode("utf-8")}, keep=keep)
+
+    def _on_css_cursor(self):
+        if self._css_tabs is not None and self._css_tabs.currentIndex() == 0:
+            self._css_sample_timer.start(CSS_SAMPLE_MS)
+
+    def show_css_sample(self):
+        """«Muestra»: el elemento de la regla del cursor, con y sin su atributo (css_sample), y qué hace."""
+        view, code = self._css_view, self._css_code
+        if (self.closed or view is None or not shiboken6.isValid(view) or code is None
+                or self._css_tabs.currentIndex() != 0):
+            return
+        text = code.code()
+        last = self._css_shown if isinstance(self._css_shown, css_sample.Sample) else None
+        if last and text != self._css_sample_text and editor.validate_css(text):
+            return  # a medio escribir: sigue la de antes
+        pos = len(text.encode("utf-16-le")[:code.textCursor().position() * 2].decode("utf-16-le", "ignore"))  # Qt: UTF-16
+        rule, decl = css_sample.rule_at(text, pos)
+        data = None
+        if not view.zip.files:
+            data = self._css_book_data()
+            if data is None:
+                return
+            view.zip.load(data)
+        if rule is None:
+            for label, words in zip(self._css_about, ("", "", "Escribe una regla para ver aquí lo que hace.")):
+                label.setText(words)
+                label.setVisible(bool(words))
+            return
+        sample = css_sample.build(view.zip.files, self._css_path, text, rule, decl, self._css_page())
+        self._css_sample_text = text
+        if last and sample == last:
+            return
+        self._css_shown = sample
+        for label, words in zip(self._css_about, (sample.title, sample.about, sample.note)):
+            label.setText(words)
+            label.setVisible(bool(words))
+        # Siempre sobre papel blanco: el modo oscuro del lector cambia los colores y aquí se miran los del CSS
+        path = posixpath.join(posixpath.dirname(self._css_path), css_sample.NAME)
+        view.show_file(None, path, None, override={path: sample.page})
+
+    def _probe_css_sample(self):
+        """Con la muestra ya cargada: sombrea margen y relleno, y avisa si el atributo no cambia nada."""
+        sample, view = self._css_shown, self._css_view
+        if not isinstance(sample, css_sample.Sample) or view is None or not shiboken6.isValid(view):
+            return
+        note = self._css_about[2]
+
+        def answer(result):
+            words = {"same": "Quitarlo no cambia nada en esta muestra: ya sería así, o manda otra regla.",
+                     "empty": "Aquí vale 0: no deja espacio."}.get(result)
+            if self._css_shown is sample and shiboken6.isValid(note):
+                note.setText(f"{words or ''} {sample.note}".strip())
+                note.setVisible(bool(note.text()))
+
+        view.evaluate(sample.probe, answer)
 
     def _stop_css_timers(self):
         if hasattr(self, "_css_val_timer") and shiboken6.isValid(self._css_val_timer):
             self._css_val_timer.stop()
         if hasattr(self, "_css_preview_timer") and shiboken6.isValid(self._css_preview_timer):
             self._css_preview_timer.stop()
+        if hasattr(self, "_css_sample_timer") and shiboken6.isValid(self._css_sample_timer):
+            self._css_sample_timer.stop()
 
     def _on_css_text_changed(self):
         self._css_val_timer.start(CSS_VALIDATE_MS)
@@ -267,7 +382,7 @@ class CssPanelMixin:
         """Valida el CSS actual y actualiza el indicador y el subrayado de errores."""
         if self._css_code is None or not shiboken6.isValid(self._css_code):
             return []
-        self._css_errors = editor.validate_css(self._css_code.toPlainText())
+        self._css_errors = editor.validate_css(self._css_code.code())
         self._css_code.set_errors(self._css_errors)
         if self._css_errors:
             n = len(self._css_errors)
@@ -286,8 +401,8 @@ class CssPanelMixin:
         """Formatea el CSS del panel conservando el deshacer del editor."""
         if self._css_code is None or not shiboken6.isValid(self._css_code):
             return
-        formatted = editor.format_css(self._css_code.toPlainText())
-        if formatted != self._css_code.toPlainText():
+        formatted = editor.format_css(self._css_code.code())
+        if formatted != self._css_code.code():
             cursor = self._css_code.textCursor()
             cursor.select(QTextCursor.SelectionType.Document)
             cursor.insertText(formatted)
@@ -297,7 +412,7 @@ class CssPanelMixin:
         """Vuelve al CSS original del libro (o al de la app en un PDF, sin lo propio)."""
         if self._css_code is None or not shiboken6.isValid(self._css_code):
             return
-        if self._css_code.toPlainText() != self._css_original:
+        if self._css_code.code() != self._css_original:
             cursor = self._css_code.textCursor()
             cursor.select(QTextCursor.SelectionType.Document)
             cursor.insertText(self._css_original)
@@ -312,7 +427,7 @@ class CssPanelMixin:
             and not self.css_panel.isHidden()
             and self._css_code is not None
             and shiboken6.isValid(self._css_code)
-            and self._css_code.toPlainText() != self._css_initial
+            and self._css_code.code() != self._css_initial
         )
 
     def css_panel_focused(self):
@@ -333,7 +448,7 @@ class CssPanelMixin:
             return False
         if self.check_css_panel():
             return False
-        text = self._css_code.toPlainText()
+        text = self._css_code.code()
         if text == self._css_applied:
             return False
         overrides = self.app.book.css_overrides
@@ -367,7 +482,7 @@ class CssPanelMixin:
         if not self._css_path or self._css_code is None or not shiboken6.isValid(self._css_code):
             return False
         path = self._css_path
-        text = self._css_code.toPlainText()
+        text = self._css_code.code()
         errs = editor.validate_css(text)
         if errs:
             msg = "\n".join(m for _, m in errs[:5])

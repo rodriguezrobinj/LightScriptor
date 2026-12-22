@@ -363,6 +363,211 @@ def test_css_window_shows_the_whole_css_of_a_pdf_book():
     assert reopened == whole and reset_text == app_css and not after_reset
 
 
+def test_format_css_keeps_comments_with_their_rule_and_changes_only_spaces():
+    """«Formatear» solo cambia espacios: el comentario tras una regla o declaración sigue en su línea, el que va antes
+    de una regla queda pegado a ella, y ni cadenas, ni url(data:…;…), ni comillas sueltas pierden nada."""
+    import re
+    from lnc.editor import editor
+
+    out = editor.format_css("@charset \"utf-8\";\nh2{margin:0;color:red /* rojo */}  /* bajo un título */\n\n/* notas */\n"
+                            "p.nota{margin:0;/* sin margen */\n text-indent:0}")
+    assert out == ('@charset "utf-8";\n\nh2 {\n  margin: 0;\n  color: red /* rojo */;\n} /* bajo un título */\n\n'
+                   "/* notas */\np.nota {\n  margin: 0; /* sin margen */\n  text-indent: 0;\n}\n"), out
+    odd = ('a::after{content:"a  b;}"}\nb{src:url(data:font/woff;base64,AA//BB==) format("woff")}\n'
+           "c{margin:0 /* x */ auto}\nd\\:e{color:red}\n@media (min-width:3em){f , g{color:red}}\ni{content:'}\n")
+    sheets = [odd, convert.BASE_CSS, *convert.STYLES.values()]
+    for css in sheets:
+        neat = editor.format_css(css)
+        assert re.sub(r"[\s;]+", "", neat) == re.sub(r"[\s;]+", "", css), neat
+        assert editor.format_css(neat) == neat, neat
+    neat = editor.format_css(odd)
+    assert '"a  b;}"' in neat and "url(data:font/woff;base64,AA//BB==) format" in neat, neat
+    assert "margin: 0 /* x */ auto;" in neat, neat
+
+
+def test_css_window_opens_formatted_without_changing_the_book():
+    """La hoja se abre con una declaración por línea. Solo abrir, «Formatear» o guardar sin cambios no toca el libro:
+    ni un EPUB (su archivo sigue igual) ni un PDF (sigue con la hoja de la app y lo propio detrás)."""
+    from lnc.editor import editor
+    from lnc.ventana import app
+    from tests.helpers import editor_book
+
+    src = sigil_epub(TMP / "Sigil css formato.epub")
+    root, window = visible_window()
+    window.pdf = src
+    window.show_book(convert.analyze(src))
+    k = window.book.candidates[2]
+    window.tree.selection_set(str(k))
+    ed = app.TextEditor(window, str(k), *window.section_bounds(k))
+    path = "OEBPS/Styles/style.css"
+    try:
+        ed.toggle_files()
+        ed.show_file(path)
+        parts = ed.css_panel.parts
+        shown = parts["code"].toPlainText()
+        dirty = ed.css_panel_dirty()
+        parts["format"].click()
+        parts["preview"]()
+        parts["save"].click()
+        epub_overrides = dict(window.book.css_overrides)
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert "p {\n  text-indent: 0;\n}" in shown and not dirty and not epub_overrides, (shown, epub_overrides)
+
+    root, window = visible_window()
+    editor_book(window)
+    ed = window.edit_text()
+    root.update()
+    path, own = "OEBPS/style.css", ".mia{color:red}"
+    overrides = window.book.css_overrides
+    try:
+        ed.toggle_files()
+        ed.show_file(path)
+        parts = ed.css_panel.parts
+        app_css = parts["code"].toPlainText()
+        parts["format"].click()
+        parts["save"].click()
+        untouched = path not in overrides
+        overrides[path] = own  # lo guardado con el formato de antes sigue valiendo
+        ed.files_written = False
+        ed.write_files(ed.files_path)
+        ed.show_file(path)
+        parts = ed.css_panel.parts
+        with_own = parts["code"].toPlainText()
+        parts["save"].click()
+        same = overrides.get(path)
+        overrides[path] = convert.FULL_CSS + app_css  # «Formatear» de antes: solo cambió el formato
+        ed.show_file(path)
+        ed.css_panel.parts["save"].click()
+        healed = path not in overrides
+    finally:
+        ed.win.done(0)
+        window.close()
+    assert "h2 {\n  text-align: left;" in app_css and app_css == editor.format_css(app_css), app_css[:300]
+    assert untouched and same == own and healed, (untouched, same, healed)
+    assert with_own == app_css + "\n.mia {\n  color: red;\n}\n", with_own[-80:]
+
+
+def test_css_sample_takes_the_rule_of_the_cursor_and_an_element_of_the_book():
+    """«Muestra»: la regla y la declaración donde está el cursor (selector, sangría, comentario del final, @media); el
+    elemento sale del libro con sus vecinos o, si no hay ninguno, de un ejemplo; y la segunda mitad solo pierde ese
+    atributo, sin tocar la prioridad de los selectores."""
+    from xml.etree import ElementTree
+    from lnc.editor import editor
+    from lnc.editor.texteditor import css_sample
+
+    css = editor.format_css("body{margin:0 4%}h1, h2.sub{margin:1em 0;color:red}/* fin */ @media (min-width:1em){p.brk{orphans:2}}"
+                            "@media amzn-kf8{h1{line-height:1.2}}ol.x > li::before{content:'a, b'}td{padding:1em}"
+                            "div.marco{margin:1em}@font-face{font-family:Mía;src:url(a.ttf)}")
+
+    def at(words, shift=0):
+        rule, decl = css_sample.rule_at(css, css.index(words) + shift)
+        return rule.head, decl and decl[0]
+
+    assert at("h1, h2") == ("h1, h2.sub", None) and at("  margin: 1em 0") == ("h1, h2.sub", "margin")
+    assert at("color: red;", 10) == ("h1, h2.sub", "color") and at("fin") == ("h1, h2.sub", None)
+    assert at("orphans") == ("p.brk", "orphans") and at("content") == ("ol.x > li::before", "content")
+    assert css_sample.rule_at("/* nada */", 3) == (None, None)
+
+    page = ('<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="../S/a.css"/>'
+            '<link href="../S/otra%20hoja.css" rel="stylesheet"/></head><body class="cap"><div class="main"><p>Antes&nbsp;ya.</p>'
+            '<h2 class="sub">Título <i>propio</i></h2><p>Después.</p><p><img src="../I/a.jpg" alt=""/></p></div></body></html>')
+    files = {"T/c1.xhtml": page.encode(), "S/a.css": css.encode()}
+
+    def sample(words):
+        rule, decl = css_sample.rule_at(css, css.index(words))
+        out = css_sample.build(files, "S/a.css", css, rule, decl, "T/c1.xhtml")
+        root = ElementTree.fromstring(out.page)
+        style = next(e.text for e in root.iter() if e.tag.endswith("style"))
+        halves = ["".join(e.itertext()) for e in root.iter() if e.tag.endswith("lnc-body")]
+        return out, out.page.decode(), style, halves
+
+    out, text, style, halves = sample("color: red")
+    assert halves == ["Antes\xa0ya.Título propioDespués."] * 2 and '<div class="main">' in text, halves
+    assert '"/S/otra%20hoja.css"' in text and text.index("<style>") < text.index("otra%20hoja"), text[:900]
+    with_it, without = style.split("h2.sub:where(.lnc-con, .lnc-con *)")[1].split("h1:where(.lnc-sin")
+    assert "color: red" in with_it and "color: red" not in without.split("}")[0] and "margin: 1em 0" in without, style
+    assert out.title == "h2.sub  ·  color: red" and "h1" in out.note and out.about == "Color del texto"
+    out, text, style, halves = sample("margin: 0 4%")
+    assert len(halves) == 1 and "lnc-body:where(.lnc-con, .lnc-con *) {" in style and not out.note, style
+    out, text, style, halves = sample("content")
+    assert "ol.x > li:where(.lnc-con, .lnc-con *)::before {" in style and '<ol class="x"><li>' in text, style
+    assert len(sample("orphans")[3]) == 1 and "pasar de página" in sample("orphans")[0].note
+    assert "Kindle" in sample("line-height")[0].note
+    assert "<table><tr><td>" in sample("padding")[1] and '<div class="marco"><p>' in sample("margin: 1em;")[1]
+    assert "font-family: Mía" in sample("src")[1] and len(sample("src")[3]) == 1
+
+
+def test_css_window_sample_follows_the_cursor_in_chromium():
+    """Con Chromium, la ventana de CSS abre en «Muestra»: el elemento de la regla del cursor con y sin su atributo,
+    margen y relleno sombreados, aviso si no cambia nada, y lo que se escribe al momento; un CSS a medias deja la de
+    antes. «Libro» enseña el capítulo con ese CSS y al volver sale otra vez la muestra."""
+    from tests.helpers import editor_book, js, wait_for, with_chromium
+
+    root, window = visible_window()
+    editor_book(window)
+    with with_chromium():
+        ed = window.edit_text()
+        root.update()
+        try:
+            ed.toggle_files()
+            ed.show_file("OEBPS/style.css")
+            parts = ed.css_panel.parts
+            view, code, tabs, about = parts["view"], parts["code"], parts["tabs"], parts["about"]
+            assert [tabs.tabText(i) for i in range(tabs.count())] == ["Muestra", "Libro"] and tabs.currentIndex() == 0
+
+            def go(words, change=None):
+                """El cursor en words (con change, en su lugar) y la muestra ya cargada."""
+                loads, text = view.loads, code.toPlainText()
+                cursor = code.textCursor()
+                cursor.setPosition(text.index(words))
+                if change is not None:
+                    cursor.setPosition(text.index(words) + len(words), cursor.MoveMode.KeepAnchor)
+                    cursor.insertText(change)
+                code.setTextCursor(cursor)
+                assert wait_for(lambda: view.loads > loads), words
+                root.update()
+
+            def styles(prop, tag):
+                return js(view, "[].slice.call(document.querySelectorAll('.lnc-con %s, .lnc-sin %s'))"
+                                ".map(e => getComputedStyle(e).%s).join()" % (tag, tag, prop)).split(",")
+
+            spaces = "Array.from(document.querySelectorAll('.lnc-espacio')).map(e => e.textContent).filter(t => t).join(' | ')"
+            assert wait_for(lambda: view.loads > 0)
+            go("font-size: 1.4em")
+            sizes = styles("fontSize", "h1")
+            title = about[0].text()
+            go("margin: 2em 0 1em")
+            shaded = js(view, spaces)
+            one = js(view, "document.querySelectorAll('lnc-body').length")
+            go("margin: 2em 0 1em", "margin: 3em 0 1em")
+            typed = js(view, spaces)
+            go("max-width: 80%")
+            assert wait_for(lambda: about[2].text().startswith("Quitarlo no cambia nada")), about[2].text()
+            page, text = view.zip.files["OEBPS/lnc-muestra.xhtml"], code.toPlainText()
+            code.setPlainText(text + "p { color")
+            ed.show_css_sample()
+            kept = view.zip.files["OEBPS/lnc-muestra.xhtml"] == page
+            code.setPlainText(text + "p { color: red; }")
+            loads = view.loads
+            tabs.setCurrentIndex(1)
+            assert wait_for(lambda: view.loads > loads)
+            chapter = js(view, "document.body.textContent + getComputedStyle(document.querySelector('p')).color")
+            hidden = not any(label.isVisible() for label in about)
+            loads = view.loads
+            tabs.setCurrentIndex(0)
+            assert wait_for(lambda: view.loads > loads)
+            back = js(view, "document.querySelectorAll('lnc-body').length")
+            ed.cancel_css_panel()
+        finally:
+            ed.win.done(0)
+            window.close()
+    assert title == "h1  ·  font-size: 1.4em" and len(sizes) == 2 and sizes[0] == "22.4px" != sizes[1], (title, sizes)
+    assert one == 1 and shaded == "44,8 px | 22,4 px" and typed == "67,2 px | 22,4 px", (one, shaded, typed)
+    assert kept and hidden and "Uno del 1." in chapter and "rgb(255, 0, 0)" in chapter and back >= 1, chapter
+
+
 def test_file_window_edits_a_chapter_xhtml_into_the_sheet():
     """Un XHTML de capítulo del explorador se edita en su ventana (con su vista previa al lado si hay Chromium):
     «Guardar» pasa a la hoja solo lo cambiado (un párrafo cambiado, uno quitado y uno nuevo, el título intacto) y
