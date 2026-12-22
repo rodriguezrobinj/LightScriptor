@@ -28,7 +28,8 @@ jobs:
       - name: Análisis estático (Ruff)
         run: ruff check .
       - name: Auditoría de vulnerabilidades en dependencias (pip-audit)
-        run: pip-audit -r requirements.txt
+        # CVE-2026-137940 (Pillow, ImageMath): la app no usa ImageMath y aún no hay versión corregida; quitar al subir Pillow
+        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   tests:
     runs-on: windows-latest
