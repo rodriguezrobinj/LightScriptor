@@ -671,7 +671,8 @@ if AVAILABLE:
         def show_file(self, data, path, size, dark=False, page=0, find=None, override=None, keep=False):
             """Muestra path del EPUB data (bytes) como en un lector de size (None: tamaño libre del panel);
             page: la página (-1: la última); find: un texto que buscar, y se va a su página. override: {ruta: bytes}.
-            keep: el mismo capítulo con otro lector o desplazamiento, en la página de la letra que se veía arriba."""
+            keep: el mismo capítulo con otro lector o desplazamiento, en la página de la letra que se veía arriba.
+            data None: el EPUB que ya enseña, sin leerlo otra vez."""
             # La letra de la que se volvió la última vez, mientras se siga en esa página: la primera a la vista tras
             # volver es otra de más arriba, y cada cambio de lector retrocedía hasta el principio del capítulo
             anchor = self.anchor[0] if self.anchor and self.anchor[1] == self.page_ else self.page().place
@@ -679,7 +680,10 @@ if AVAILABLE:
             self.anchor = None
             self.hold()
             before = self.zip.files
-            self.zip.load(data)
+            if data is None:
+                self.zip.files = dict(before)
+            else:
+                self.zip.load(data)
             for name, raw in (override or {}).items():
                 clean = _clean_zip_path(name)
                 if clean:

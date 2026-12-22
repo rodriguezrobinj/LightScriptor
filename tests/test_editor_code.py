@@ -1392,7 +1392,7 @@ def test_css_editor_own_css_of_a_pdf_book_goes_after_the_app_css():
     window.close()
     assert "body" in start and editable, start[:200]
     assert own == "p { text-indent: 3em; }\n", own
-    assert again == start + "p { text-indent: 3em; }\n", again[-200:]
+    assert again == start + "\np {\n  text-indent: 3em;\n}\n", again[-200:]  # se abre con formato
     assert all(s.endswith("p { text-indent: 3em; }\n") for s in sheets.values()), sheets
     assert sheets["Clásico"] != sheets["Novela ligera"]  # el estilo sigue cambiando la hoja
 
