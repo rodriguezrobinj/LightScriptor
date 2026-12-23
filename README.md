@@ -215,6 +215,9 @@ La suite incluye más de 700 pruebas automatizadas en [`tests/`](tests/), un arc
 # Solo algunas pruebas: por nombre, módulo o patrón
 .venv\Scripts\python.exe test_convert.py --solo test_a,test_b
 .venv\Scripts\python.exe test_convert.py --solo "test_pdf_*,test_editor_code"
+
+# Los módulos que aún no pasaron con su código actual
+.venv\Scripts\python.exe test_convert.py --si-hace-falta
 ```
 
 ### Compilar el ejecutable, instalador y paquete portable
