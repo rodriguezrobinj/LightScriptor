@@ -19,7 +19,7 @@ FORMAT = "%(asctime)s %(levelname)-7s %(process)5d [%(name)s] %(message)s"
 SIZE, KEPT = 2_000_000, 4  # 2 MB por archivo y 4 de antes: unos días de uso, sin llenar el disco
 # Las partes de la app: su DEBUG se apunta. De las bibliotecas, solo avisos: PIL apuntaba cada etiqueta TIFF de cada
 # ilustración (7 de cada 10 líneas del registro con un EPUB japonés)
-OURS = {"app", "trabajo", "convert", "quality", "faithful", "translate", "chromium", "qt", "congelada", "acciones", "editor",
+OURS = {"app", "trabajo", "convert", "design", "quality", "faithful", "translate", "chromium", "qt", "congelada", "acciones", "editor",
         "websheet", "webview", "options", "qtk", "registro", "updater", "__main__"}
 
 

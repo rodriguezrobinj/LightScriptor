@@ -9,7 +9,7 @@ import pickle
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
-from lnc.motor import convert
+from lnc.motor import convert, design
 from lnc.util import sidefiles
 from pathlib import Path
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
@@ -157,7 +157,9 @@ def _write_options(state, breaks=()):
             "heading_font": _heading_font(state), "logo": _image_file(state.get("logo")),
             "template": convert.clean_template(state.get("template")),
             "title_image": str(state.get("title_image") or ""),
-            "alts": {str(k): str(v) for k, v in state["alts"].items()} if isinstance(state.get("alts"), dict) else {}}
+            "alts": {str(k): str(v) for k, v in state["alts"].items()} if isinstance(state.get("alts"), dict) else {},
+            "target": design.target_for(state.get("profile", "Personalizado"),
+                                        bool(state.get("epub2")), bool(state.get("kepub")))}
 
 
 def _heading_font(state):

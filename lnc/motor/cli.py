@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from lnc.motor import convert
+from lnc.motor import convert, design
 from lnc.util import updater
 
 CLI_COMMANDS = frozenset({"convertir", "lote", "calidad", "omnibus", "--ayuda", "-h", "--help", "--version"})
@@ -25,6 +25,11 @@ def _profile(name):
     return {"gray": p.get("gray", False), "shrink": (p.get("shrink_size") or convert.SHRINK) if p.get("shrink", True)
             else False, "epub2": p.get("epub2", False), "kepub": p.get("kepub", False),
             "hyphenate": p.get("hyphenate", False)}
+
+
+def _css_target(name, opts):
+    """Lector para el que se adapta el CSS, como en la ventana."""
+    return design.target_for(PROFILES.get((name or "").lower(), ""), opts["epub2"], opts["kepub"])
 
 
 def console():
@@ -93,7 +98,7 @@ def _convert_one(src, out=None, fmt="epub", profile=None, style="Clásico", lang
         return target, []
     convert.write_epub(book, chapters, target, lang=lang, removed=removed, typography=typography, style=style,
                        shrink=opts["shrink"], gray=opts["gray"], epub2=opts["epub2"], kepub=opts["kepub"],
-                       hyphenate=opts["hyphenate"], indent_all=indent_all)
+                       hyphenate=opts["hyphenate"], indent_all=indent_all, target=_css_target(profile, opts))
     return target, convert.check_epub(target)
 
 
@@ -173,7 +178,8 @@ def _cmd_omnibus(args):
     opts = _profile(args.perfil)
     convert.write_epub(book, chapters, args.salida, lang=args.idioma, removed=removed, breaks=breaks,
                        typography=not args.sin_tipografia, style=args.estilo, shrink=opts["shrink"],
-                       gray=opts["gray"], epub2=opts["epub2"], kepub=opts["kepub"], hyphenate=opts["hyphenate"])
+                       gray=opts["gray"], epub2=opts["epub2"], kepub=opts["kepub"], hyphenate=opts["hyphenate"],
+                       target=_css_target(args.perfil, opts))
     problems = convert.check_epub(args.salida)
     print(f"OK: {args.salida}")
     for p in problems:
