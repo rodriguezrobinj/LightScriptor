@@ -1541,3 +1541,50 @@ def test_translation_cost_usage_cancel_and_csv_tmx():
     entries = translate.import_memory_tmx(tmx_path, dst="es")
     assert {(s, t) for s, t, _, _ in entries} == {("Good morning.", "Buenos días."), ("Run!", "¡Corre!")}, entries
 
+
+def test_window_glossary_and_memory_files_come_and_go():
+    """«Glosario ▸» Exportar e Importar CSV y TMX: otra sesión recupera los términos y lo traducido, lo que ya había no
+    se pisa, y vale el CSV que guarda Excel en español (Windows-1252 y «;»), que antes daba un error."""
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from lnc.motor import translate
+    from lnc.ventana import translation
+    from lnc.ventana.translation import views
+    from PySide6.QtWidgets import QPushButton
+
+    root, window = versioned_window()
+    translation.path(window.pdf).unlink(missing_ok=True)
+    folder = Path(TMP)
+    chosen = []
+
+    def press(box, label, path):
+        chosen[:] = [str(path)]
+        next(b for b in box["box"].findChildren(QPushButton) if b.text() == label).click()
+
+    def terms(box):
+        grid = box["terms"]
+        return [(grid.item(n, 0).text(), grid.item(n, 1).text()) for n in range(grid.rowCount())]
+
+    try:
+        with patch.object(views.filedialog, "askopenfilename", lambda **_: chosen[0]), \
+                patch.object(views.filedialog, "asksaveasfilename", lambda **_: chosen[0]):
+            win = window.translate_book()
+            win.parts["glossary"]()
+            box = win.glossary_box
+            box["add_term"]("Witch Cult", "Culto de la Bruja")
+            press(box, "Exportar CSV…", folder / "glosario.csv")
+            press(box, "Exportar TMX…", folder / "vacia.tmx")
+            excel = folder / "excel.csv"
+            excel.write_bytes("Término;Traducción\nwitch cult;Otra cosa\nMountain;Montaña\n".encode("cp1252"))
+            press(box, "Importar CSV…", excel)
+            merged = terms(box)
+            memory = folder / "memoria.tmx"
+            translate.export_memory_tmx({"k": {"source": "Good morning.", "text": "Buenos días."}}, memory, src="en")
+            press(box, "Importar TMX…", memory)
+            press(box, "Exportar TMX…", folder / "vuelta.tmx")
+    finally:
+        root.destroy()
+    assert translate.import_glossary_csv(folder / "glosario.csv") == [["Witch Cult", "Culto de la Bruja"]]
+    assert merged == [("Witch Cult", "Culto de la Bruja"), ("Mountain", "Montaña")], merged
+    assert [pair[:2] for pair in translate.import_memory_tmx(folder / "vuelta.tmx")] == [("Good morning.", "Buenos días.")]

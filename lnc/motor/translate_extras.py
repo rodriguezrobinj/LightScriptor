@@ -6,6 +6,8 @@ import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from lnc.motor.convert.text_input import _read_decoded
+
 _CJK = re.compile(r"[぀-ヿ㐀-鿿가-힯]")
 
 # Precios orientativos por millón de tokens (entrada, salida) en USD, de la fecha PRICES_DATE: cambian a menudo,
@@ -178,7 +180,7 @@ def export_glossary_csv(pairs, path, delimiter=","):
 
 def import_glossary_csv(path):
     """Importa pares [[original, traducción]] desde CSV o TSV (detecta separador y salta cabecera)."""
-    raw = Path(path).read_text(encoding="utf-8-sig")
+    raw = _read_decoded(path)  # Excel en español guarda el CSV en Windows-1252: daba un error
     sample = raw[:4096]
     delimiter = "\t" if "\t" in sample else (";" if sample.count(";") > sample.count(",") else ",")
     pairs, seen = [], set()
