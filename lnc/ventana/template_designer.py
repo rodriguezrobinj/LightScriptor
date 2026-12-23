@@ -433,7 +433,7 @@ class TemplateDesigner:
     def options(self):
         """Opciones de write_epub de la muestra: las del libro con la plantilla y las letras elegidas."""
         options = _write_options({**self.book_state(), "replacements": self.owner.replacements, "alts": self.owner.alts})
-        options.update(shrink=False, trim=False, epub2=False, kepub=False, credits=False, contents=False,
+        options.update(shrink=False, size_budget_mb=0, trim=False, epub2=False, kepub=False, credits=False, contents=False,
                        synopsis=False, logo="", preview=True, target=self.css_target())
         return options
 

@@ -123,6 +123,9 @@ OPTIONS = (
            "Muestra la duración estimada de lectura del volumen completo bajo el encabezado del índice."),
     Option("Ilustraciones", "shrink", "check", "Reducir imágenes", "Las imágenes son casi todo el peso del EPUB."),
     Option("Ilustraciones", "shrink_size", "number", "Lado mayor, en píxeles", "Tamaño de las imágenes reducidas."),
+    Option("Ilustraciones", "size_budget", "number", "Peso máximo del EPUB, en MB",
+           "0, sin límite. Si el libro pesa más, las ilustraciones ceden lo justo: primero las de blanco y negro. El "
+           "correo de Kindle admite 50 MB."),
     Option("Ilustraciones", "gray", "check", "Imágenes en gris", "Para lectores de tinta electrónica: pesa menos y se ve igual."),
     Option("Ilustraciones", "trim", "check", "Recortar márgenes blancos de las ilustraciones",
            "Quita el borde blanco que traen algunas ilustraciones escaneadas."),
@@ -200,7 +203,7 @@ BOOK_KEYS = tuple(o.key for o in OPTIONS if o.category in CATEGORIES[BOOK] and o
 
 FILE_TYPES = {"logo": ("Imagen", "*.png *.jpg *.jpeg"), "heading_font_file": ("Fuente", "*.ttf *.otf"),
               "spell_dict": ("Diccionario Hunspell", "*.dic")}
-NUMBERS = {"shrink_size": (400, 4000, 100), "editor_zoom": (50, 200, 10), "recent_max": (3, 30, 1)}  # mín, máx, paso
+NUMBERS = {"shrink_size": (400, 4000, 100), "size_budget": (0, 500, 1), "editor_zoom": (50, 200, 10), "recent_max": (3, 30, 1)}  # mín, máx, paso
 # Opciones y subfilas con etiqueta a la izquierda: comparten un único ancho para no saltar al cambiar de página
 LABELLED_KINDS = ("choice", "editable_choice", "language", "number", "folder", "file", "grammar", "color", "secret")
 EXTRA_LABELS = ("Motor:", "Modelo:", "URL:", "Clave:", "Traducir de:", "Servidor:", "Usuario:")

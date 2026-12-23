@@ -228,6 +228,8 @@ class App(
         self.editor_history = {}
         self.work = {}                         # trabajo en el editor por día: {"AAAA-MM-DD": {"minutes", …}}
         self.alts = {}                         # descripciones de ilustraciones: {convert.image_key: texto}
+        # {image_key de una ilustración limpia: {"source": archivo de la original, "recipe": artwork.apply_recipe}}
+        self.art_recipes = {}
         # Proceso de las miniaturas de recientes y archivos ya probados (self.thumbs es la tira de páginas)
         self.recent_thumbs, self.thumbs_tried = None, set()
         self.ignored = []                      # avisos del informe que no se muestran (_issue_key)

@@ -609,7 +609,7 @@ class NavigatorMixin:
         book = self.app.book
         chapters, removed, breaks = _plan(book, self.app.rows())
         options = self.app.write_options(breaks)
-        options.update(shrink=False, trim=False, gray=False, kepub=False, preview=True, subset_fonts=True)
+        options.update(shrink=False, size_budget_mb=0, trim=False, gray=False, kepub=False, preview=True, subset_fonts=True)
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             return convert.write_epub(book, chapters, path, removed=removed, **options)

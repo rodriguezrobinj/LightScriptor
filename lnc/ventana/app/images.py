@@ -1,11 +1,13 @@
 """Gestiona las ilustraciones y la portada del libro."""
 
+import zipfile
+
 import pymupdf
 import shiboken6
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QLabel, QListWidget, QListWidgetItem, QMenu, QVBoxLayout
-from lnc.motor import convert, upscale
+from lnc.motor import artwork, convert, upscale
 from lnc.qt import qtk
 from lnc.qt.qtk import ask_line as _ask_line, button as _button, filedialog, label as _label, menu_button as _menu_button, messagebox, row as _row
 from lnc.util import sidefiles
@@ -14,7 +16,7 @@ from lnc.ventana.rows import DROPPED, IMG, ROTATED, SPLIT
 from pathlib import Path
 from .constants import COVER
 from .conversion import _cover_image
-from .paths import _store_bytes, _store_image
+from .paths import _store_bytes, _store_image, _stored_image
 from .review import _swap_image
 
 
@@ -63,25 +65,37 @@ class ImageMixin:
         except ValueError as e:
             messagebox.showerror("Recortar", str(e), parent=parent)
             return False
-        self.replace_images([(k, data, _store_bytes(data, "." + illustrations.image_ext(data)))])
-        alt = self.alts.get(convert.image_key(original))
-        if alt:
-            self.alts.setdefault(convert.image_key(data), alt)
+        self.replace_images([(k, data, _store_bytes(data, "." + illustrations.image_ext(data)))], same=True)
         self.status.setText("Ilustración recortada · Ctrl+Z para deshacer")
         return True
 
-    def replace_images(self, changes):
+    def keep_image_data(self, olds, new):
+        """Lo que se apunta por imagen (la descripción, la de la página de título) sigue con new, que sale de olds."""
+        key, keys = convert.image_key(new), [convert.image_key(old) for old in olds]
+        alt = next((self.alts[old] for old in keys if self.alts.get(old)), None)
+        if alt:
+            self.alts.setdefault(key, alt)
+        if self.title_image_var.get() in keys:
+            self.title_image_var.set(key)
+
+    def replace_images(self, changes, drop=(), same=False):
         """Cambia ilustraciones [(bloque, imagen, archivo guardado)] en un solo paso de deshacer. Se apuntan en la
-        revisión como ["image", bloque, archivo]."""
+        revisión como ["image", bloque, archivo]. drop: bloques que quedan descartados (la mitad ya unida). same: es la
+        misma ilustración retocada, no otra: conserva su descripción."""
         rows = self.rows()
         item = self.tree.selection()[0] if self.tree.selection() else None
-        self.remember({"blocks": self.book.blocks, "candidates": self.book.candidates, "rows": rows,
-                             "edits": len(self.edits), "item": item})
+        self.remember({"blocks": self.book.blocks, "candidates": self.book.candidates, "rows": dict(rows),
+                             "edits": len(self.edits), "item": item,
+                             "fields": {"title_image": self.title_image_var.get()}})
         for k, data, path in changes:
+            if same:
+                self.keep_image_data([self.book.blocks[old].image for old in (k, *drop)], data)
             _swap_image(self.book, k, data)
             self.edits.append(["image", k, path])
             if rows[str(k)][0] in (SPLIT, ROTATED) and not convert.is_wide(data):  # si no, el EPUB la partiría
                 rows[str(k)] = [IMG] + rows[str(k)][1:]
+        for k in drop:
+            rows[str(k)] = [DROPPED] + rows[str(k)][1:]
         self.fill_tree(rows)
         if item and self.tree.exists(item):
             self.tree.selection_set(item)
@@ -209,25 +223,128 @@ class ImageMixin:
         images = {k: self.book.blocks[k].image for k in ks}
 
         def done(results):
-            changes, owner = [], _alive_or_none(parent)  # «Ilustraciones» cerrado mientras trabajaba: RuntimeError
-            for k, data in results:
-                # Mientras trabajaba, el libro pudo cambiar: solo se ofrece si sigue la misma ilustración
-                if k >= len(self.book.blocks) or self.book.blocks[k].image != images[k]:
-                    continue
-                answer = self.confirm_image(k, data, batch=len(results) > 1, parent=owner)
-                if answer is None:
-                    break
-                if answer == "replace":
-                    changes.append((k, data, _store_bytes(data, "." + illustrations.image_ext(data))))
-            if changes:
-                self.replace_images(changes)
-                self.status.setText(f"{convert.counted(len(changes), 'ilustración mejorada', 'ilustraciones mejoradas')}"
-                                    " · Ctrl+Z para deshacer")
+            changes = self.offer_images(results, images, parent, ("ilustración mejorada", "ilustraciones mejoradas"))
             if then:
                 then(len(changes))
 
         self.run(upscale.upscale_many, (str(home), list(images.items()), self.upscale_target()), done, report=True,
                  busy="Mejorando ilustraciones…")
+
+    def offer_images(self, results, images, parent, names):
+        """Cada resultado [(bloque, imagen)] de un trabajo con su antes y después; lo aceptado, de una vez (un
+        Ctrl+Z). images: las de antes. names: (singular, plural) para contarlas. Devuelve los cambios hechos."""
+        changes, owner = [], _alive_or_none(parent)  # «Ilustraciones» cerrado mientras trabajaba: RuntimeError
+        for k, data in results:
+            if not self.same_image(k, images[k]):
+                continue
+            answer = self.confirm_image(k, data, batch=len(results) > 1, parent=owner)
+            if answer is None:
+                break
+            if answer == "replace":
+                changes.append((k, data, _store_bytes(data, "." + illustrations.image_ext(data))))
+        if changes:
+            self.replace_images(changes, same=True)
+            self.status.setText(f"{convert.counted(len(changes), *names)} · Ctrl+Z para deshacer")
+        return changes
+
+    def same_image(self, k, data):
+        """La ilustración del bloque k sigue siendo data: mientras se trabajaba con ella, el libro pudo cambiar."""
+        return k < len(self.book.blocks) and self.book.blocks[k].image == data
+
+    def clean_images(self, ks, parent=None, then=None, descreen=False):
+        """«Limpiar ilustración B&N»: papel blanco y trazo negro, sin lo que se transparenta del dorso; con descreen,
+        además, la trama suavizada. Siempre desde la imagen original (art_recipes): limpiar otra vez no degrada.
+        Con su antes y después y un Ctrl+Z. then(cambiadas): al acabar. False si no pudo empezar."""
+        images, items, notes = {k: self.book.blocks[k].image for k in ks}, [], {}
+        for k, data in images.items():
+            saved = self.art_recipes.get(convert.image_key(data), {})
+            source, recipe = saved.get("source", ""), saved.get("recipe", [])
+            try:
+                original = Path(source).read_bytes() if source and _stored_image(source) else b""
+            except OSError:
+                original = b""
+            if not original:  # sin limpiar aún, o su original ya no está: se parte de la de ahora
+                original, recipe = data, []
+                source = _store_bytes(data, "." + illustrations.image_ext(data))
+            recipe = [step for step in recipe if step[0] != "clean_bw"] + [["clean_bw", {"descreen": descreen}]]
+            items.append((k, original, recipe))
+            notes[k] = {"source": str(source), "recipe": recipe}
+
+        def done(results):
+            changes = self.offer_images(results, images, parent, ("ilustración limpia", "ilustraciones limpias"))
+            for k, data, _ in changes:
+                self.art_recipes[convert.image_key(data)] = notes[k]
+            if then:
+                then(len(changes))
+
+        return self.run(artwork.apply_recipes, (items,), done, report=True, busy="Limpiando ilustraciones…")
+
+    def in_book(self, k):
+        """La fila de la ilustración del bloque k va al EPUB."""
+        return self.tree.exists(str(k)) and self.tree.set(str(k), "inc") in (IMG, SPLIT, ROTATED)
+
+    def spread_pair(self, k):
+        """(primera, segunda, orden japonés) si la ilustración del bloque k y la de al lado son las dos mitades de
+        una lámina doble; None si no."""
+        for first in (k, k - 1):
+            if first >= 0 and first + 1 < len(self.book.blocks) and self.in_book(first) and self.in_book(first + 1):
+                found = artwork.detect_split_spreads(self.book.blocks[first:first + 2])
+                if found:
+                    return first, first + 1, found[0].rtl
+        return None
+
+    def confirm_join(self, first, second, options, rtl, parent=None):
+        """La lámina de options ({orden japonés: imagen}) que elige el usuario viéndola, o None si cancela."""
+        order = self.image_blocks()
+        title = f"Ilustraciones {order.index(first) + 1} y {order.index(second) + 1}"
+        return illustrations.ask_join(self, title, options, rtl, parent=parent)
+
+    def join_images(self, first, second, rtl=True, parent=None, then=None):
+        """«Unir lámina doble»: la ilustración first pasa a ser las dos juntas y second queda descartada, en un solo
+        paso de deshacer. then(): si se unió. False si no pudo empezar."""
+        halves = self.book.blocks[first].image, self.book.blocks[second].image
+
+        def done(options):
+            if not (self.same_image(first, halves[0]) and self.same_image(second, halves[1])):
+                return
+            data = self.confirm_join(first, second, options, rtl, parent=_alive_or_none(parent))
+            if data is None:
+                return
+            self.replace_images([(first, data, _store_bytes(data, "." + illustrations.image_ext(data)))], drop=(second,),
+                                same=True)
+            self.status.setText("Lámina doble unida · Ctrl+Z para deshacer")
+            if then:
+                then()
+
+        return self.run(artwork.stitch_orders, halves, done, busy="Uniendo la lámina…")
+
+    def weight_parts(self):
+        """(portada, {bloque: imagen}, peso de lo demás) del EPUB que saldría ahora, para calcular su peso sin
+        escribirlo. Cuenta también las de las secciones quitadas: el cálculo queda, si acaso, por arriba."""
+        images = {str(k): b.image for k, b in enumerate(self.book.blocks)
+                  if b.kind == "image" and b.image and self.in_book(k)}
+        options = self.write_options()
+        fonts = 4 * bool(options["font"]) + bool(options["heading_font"])
+        rest = artwork.text_overhead(sum(len(b.html) for b in self.book.blocks), fonts)
+        if self.book.origin and Path(self.book.origin).is_file():  # su texto, su CSS y sus fuentes se copian
+            with zipfile.ZipFile(self.book.origin) as z:
+                rest = sum(i.compress_size + 200 for i in z.infolist()
+                           if not i.filename.lower().endswith((".jpg", ".jpeg", ".png")))
+        return self.book.cover, images, rest
+
+    def optimize_weight(self, parent=None):
+        """«Optimizar peso del libro…»: un tope para el EPUB, con el ahorro calculado antes de aplicarlo."""
+        if self.book and not self.raise_tool("weight_window"):
+            illustrations.show_weight(self, parent)
+
+    def set_size_budget(self, megabytes):
+        """Pone el tope de peso (0, sin límite) como opción del libro; las ilustraciones no se tocan. Un Ctrl+Z."""
+        self.remember({"blocks": self.book.blocks, "candidates": self.book.candidates, "rows": self.rows(),
+                       "edits": len(self.edits), "item": self.tree.selection()[0] if self.tree.selection() else None,
+                       "fields": {"size_budget": self.size_budget_var.get()}})
+        self.size_budget_var.set(megabytes)
+        self.status.setText((f"El EPUB pesará {megabytes} MB como mucho" if megabytes else "EPUB sin límite de peso")
+                            + " · Ctrl+Z para deshacer")
 
     def describe(self, k, parent=None):
         """Pide la descripción de la ilustración del bloque k (por su imagen: sigue con ella aunque cambie de sitio).

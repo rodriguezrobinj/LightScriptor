@@ -9,7 +9,7 @@ import subprocess
 import time
 import traceback
 
-from lnc.motor import convert
+from lnc.motor import artwork, convert
 from lnc.util import registro
 
 from .paths import _disk_error
@@ -39,7 +39,7 @@ def _worker(events, work, args, report):
         log.info("%s terminó en %.1f s · memoria máx. %s MB", getattr(work, "__name__", work),
                  time.perf_counter() - started, registro.peak_memory_mb())
         events.put(("done", result))
-    except convert.BookError as e:  # el libro no se puede convertir: se avisa, no es un fallo de la app
+    except (convert.BookError, artwork.ArtworkError) as e:  # el libro no se puede convertir: se avisa, no es un fallo de la app
         log.warning("%s no pudo: %s", getattr(work, "__name__", work), e)
         events.put(("error", str(e)))
     except OSError as e:  # carpeta de solo lectura, disco lleno, archivo abierto en otro programa: no es un fallo

@@ -237,7 +237,7 @@ class PreviewMixin:
             css_overrides=dict(getattr(self.book, "css_overrides", None) or {}),
         )
         options.update(  # la imagen mínima de «Ilustraciones» no se decodifica: ni gris ni página completa
-            shrink=False, trim=False, gray=False, full_page=False, epub2=False, contents=True, logo="", kepub=False,
+            shrink=False, size_budget_mb=0, trim=False, gray=False, full_page=False, epub2=False, contents=True, logo="", kepub=False,
             preview=True,
             credits=bool(caps["credits"] and options.get("toc_inc_credits")),
             synopsis=bool(caps["synopsis"] and options.get("toc_inc_synopsis")),
@@ -325,7 +325,7 @@ class PreviewMixin:
                                              + [k for k, v in inner.items() if v == SEP])
                 options["removed"] = [k for k, v in inner.items() if v == CUT]
                 # rápido: solo lo que se ve; sin página de índice: el capítulo 1 es la sección
-                options.update(shrink=False, trim=False, epub2=False, credits=False, contents=False, synopsis=False,
+                options.update(shrink=False, size_budget_mb=0, trim=False, epub2=False, credits=False, contents=False, synopsis=False,
                                logo="")
                 chapters = [(0, self.tree.set(item, "title"))] if kind == ON else []
                 options["fit"] = DEVICES[self.device_var.get()]  # ilustraciones que caben en la página de MuPDF

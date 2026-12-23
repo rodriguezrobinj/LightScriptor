@@ -270,7 +270,7 @@ def write_pdf(book, chapters, out_path, size="A5", progress=None, **options):
             if not attempt or not _restyle(epub, target, written, css):
                 # full_page no: cada ilustración ya ocupa su página del PDF (_full_page_images)
                 write_epub(book, chapters, target, **{**options, "kepub": False, "epub2": False, "css_extra": css,
-                                                         "full_page": False, "target": "epub3"},
+                                                         "full_page": False, "target": "epub3", "size_budget_mb": 0},
                            progress=lambda done, total, a=attempt: step(done * 40 // total, 100) if not a else None)
             epub, written = target, css
             with pymupdf.open(epub) as source:

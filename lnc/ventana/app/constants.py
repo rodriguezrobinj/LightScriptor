@@ -48,6 +48,6 @@ LEVEL_NAMES = {"Grave": ("grave", "graves"), "Revisar": ("por revisar", "por rev
                "Menor": ("menor", "menores")}  # singular y plural: «1 grave», «2 graves»
 LEVEL_PLURAL = {level: names[1] for level, names in LEVEL_NAMES.items()}
 # Herramientas con índices de bloques del libro: se cierran al restaurar una versión y al abrir otro libro
-BLOCK_TOOLS = ("spelling_window", "page_window", "quality_window", "images_window", "cover_window", "goto_window")
+BLOCK_TOOLS = ("spelling_window", "page_window", "quality_window", "images_window", "weight_window", "cover_window", "goto_window")
 # Las que guardan en el libro abierto lo que leyeron del anterior: se cierran al abrir otro libro
 BOOK_TOOLS = ("translate_window", "versions_window", "replacements_window", "glossary_window", "online_window")
