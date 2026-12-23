@@ -12,7 +12,7 @@ TOC_TITLES = ("contents", "table of contents", "contenido", "contenidos", "índi
 # Lo que comparten los tomos de una serie: al abrir un tomo sin revisión se toma de otro ya revisado
 INHERITED = ("author", "publisher", "translator", "illustrator", "subjects", "lang", "style", "separator",
              "separator_icon", "separator_color",
-             "typography", "shrink", "shrink_size", "gray", "trim", "font", "font_file", "epub2", "reading",
+             "typography", "shrink", "shrink_size", "size_budget", "gray", "trim", "font", "font_file", "epub2", "reading",
              "contents", "toc_style", "toc_subtitles", "toc_title", "toc_nav_subtitles", "toc_heading_align",
              "toc_sub_layout", "toc_sub_style", "toc_reading_format", "toc_reading_total", "toc_inc_synopsis",
              "toc_inc_credits", "toc_inc_front_imgs", "toc_inc_notes", "full_page", "credits", "profile", "replacements", "horizontal", "kepub", "words", "hyphenate", "indent_all", "glossary", "tr_glossary", "tr_notes", "snippets",
@@ -48,6 +48,7 @@ FIELD_DEFAULTS = {
     "typography": True,  # comillas «», puntos suspensivos, raya, espacios
     "shrink": True,  # las imágenes son casi todo el peso del EPUB
     "shrink_size": convert.SHRINK,  # lado mayor de las imágenes reducidas
+    "size_budget": 0,  # peso máximo del EPUB en MB (0, sin límite)
     "credits": False,
     "gray": False,  # para e-readers de tinta: pesa menos y se ve igual
     "trim": False,

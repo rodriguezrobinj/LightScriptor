@@ -411,11 +411,14 @@ def series_data(state, base):
 def book_data(state):
     """Lo del tomo que se toma de su revisión, validado (el .json se edita a mano)."""
     at, work = state.get("editor_at"), state.get("work") if isinstance(state.get("work"), dict) else {}
-    history = state.get("editor_history")
+    history, recipes = state.get("editor_history"), state.get("art_recipes")
     return {
         "description": state.get("description", ""), "problems": state.get("problems"),
         "ignored": state["ignored"] if isinstance(state.get("ignored"), list) else [],
         "alts": {str(k): str(v) for k, v in state["alts"].items()} if isinstance(state.get("alts"), dict) else {},
+        "art_recipes": {str(k): {"source": r["source"], "recipe": r["recipe"]} for k, r in recipes.items()
+                        if isinstance(r, dict) and isinstance(r.get("source"), str) and _stored_image(r["source"])
+                        and isinstance(r.get("recipe"), list)} if isinstance(recipes, dict) else {},
         "css_overrides": ({str(k): str(v) for k, v in state["css_overrides"].items() if isinstance(v, str)}
                           if isinstance(state.get("css_overrides"), dict) else None),
         "comments": [c for c in state.get("comments", []) if isinstance(c, dict)
@@ -487,7 +490,7 @@ def replay_saved(pdf, book, state, moved):
 # Lo que la revisión guarda además de los campos, en su orden, con lo que vale si no hay nada
 DATA_KEYS = (("edits", []), ("description", ""), ("cover", None), ("replacements", []), ("rows", {}),
              ("problems", None), ("words", []), ("glossary", []), ("tr_glossary", []), ("snippets", []),
-             ("ignored", []), ("comments", []), ("marks", []), ("alts", {}), ("tr_notes", ""), ("editor_at", None),
+             ("ignored", []), ("comments", []), ("marks", []), ("alts", {}), ("art_recipes", {}), ("tr_notes", ""), ("editor_at", None),
              ("work", {}), ("editor_history", {}), ("css_overrides", {}), ("named_styles", []),
              ("score", None), ("template", {}))
 

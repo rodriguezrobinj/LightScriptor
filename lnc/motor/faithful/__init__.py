@@ -25,5 +25,5 @@ from .reader import (
 )
 from .writer import (
     LIST_JOIN, LIST_MARK, LNC, MANAGED_DC, METADATA_ITEM, META_FIELDS, ORIGINAL, _cut_tree,
-    _patch_opf, _rel, _retitle, _same_format, _set_attr, _swap_text, _with_css, write_faithful,
+    _patch_opf, _rel, _retitle, _set_attr, _swap_text, _with_css, write_faithful,
 )

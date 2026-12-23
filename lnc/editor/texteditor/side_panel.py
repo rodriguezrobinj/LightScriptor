@@ -244,7 +244,7 @@ class SidePanelMixin:
         chapters = [(0, self.app.tree.set(str(start), "title") if self.app.tree.exists(str(start))
                      else convert._plain(first))] if first is not None and first.kind == "heading" else []
         options = self.app.write_options([])
-        options.update(shrink=False, trim=False, epub2=False, credits=False, contents=False, synopsis=False,
+        options.update(shrink=False, size_budget_mb=0, trim=False, epub2=False, credits=False, contents=False, synopsis=False,
                        logo="", kepub=False, preview=True, stamp=stamp, before=draft.blocks[:start])
         convert.write_epub(part, chapters, out, **options)
         data = Path(out).read_bytes()

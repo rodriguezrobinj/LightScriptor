@@ -123,6 +123,7 @@ def _write_options(state, breaks=()):
             "separator_icon": icon if (icon := str(state.get("separator_icon") or "")).startswith("<svg") else "",
             "separator_color": convert.separator_color_value(state.get("separator_color")),
             "shrink": int(state.get("shrink_size") or convert.SHRINK) if state.get("shrink", True) else False,
+            "size_budget_mb": max(0, int(state.get("size_budget") or 0)),
             "replacements": [tuple(rule) for rule in state.get("replacements", [])],
             "credits": bool(state.get("credits")), "gray": bool(state.get("gray")), "trim": bool(state.get("trim")),
             "font": font if font in convert.FONTS

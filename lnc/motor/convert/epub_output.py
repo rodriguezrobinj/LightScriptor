@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pymupdf
 
+from lnc.motor import artwork
 from lnc.util import registro
 
 from .epub_render import (
@@ -117,7 +118,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                toc_heading_align="Según el diseño", toc_sub_layout="Según el diseño",
                toc_sub_style="Según el diseño", toc_reading_format="Junto al título", toc_reading_total=False,
                toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
-               full_page=False, before=(), template=None, subset_fonts=None, target="epub3"):
+               full_page=False, before=(), template=None, subset_fonts=None, target="epub3", size_budget_mb=0):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     before: los bloques del libro de antes de book, cuando book es un capítulo suelto (la vista del editor): sus
     imágenes, anclas, notas y marcas de página siguen la numeración del libro entero, como en su EPUB.
@@ -133,6 +134,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     style: uno de STYLES. contents: añade la página "Contenido" tras la portada (la vista previa
     la omite para dibujar directamente la sección). separator: una de SEPARATOR_CHOICES.
     shrink: reduce las imágenes y la portada (_shrink); True a SHRINK píxeles o un número de píxeles.
+    size_budget_mb: peso máximo del EPUB en MB (0, sin límite): si no cabe, las imágenes ceden lo justo
+    (artwork.limit_book), primero las de blanco y negro y la portada la última.
     replacements: [(buscar, reemplazo)] del usuario, en textos y títulos (nombres, honoríficos…).
     credits: añade tras la portada una página "Créditos" con los datos del libro.
     gray: ilustraciones en escala de grises (la portada no: en la biblioteca del lector se ve en color).
@@ -319,6 +322,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             if b.kind == "image":
                 alt = (alts or {}).get(image_key(b.image)) or ""
                 for i, data in enumerate(_spread(b.image, b.layout) if b.layout else [b.image]):
+                    if limit or gray or size_budget_mb:  # antes de darle nombre: el manifiesto dice el tipo por él
+                        data = artwork.lighter_jpeg(data)
                     ext = "png" if data[:4] == b"\x89PNG" else "jpg"  # PNG si trae transparencia
                     src = f"img/b{k + first:05d}{'_' + str(i) if b.layout else ''}.{ext}"  # por bloque: una página puede tener varias
                     centered = b.align not in ("left", "right", "justify")
@@ -420,6 +425,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     data = next((b.image for b in book.blocks if title_image and b.kind == "image" and b.image
                  and image_key(b.image) == title_image), b"") if credits else b""
     if data:
+        data = artwork.lighter_jpeg(data) if limit or gray or size_budget_mb else data
         title_src = f"img/titulo.{'png' if data[:4] == b'\x89PNG' else 'jpg'}"
         images[title_src] = data
     if logo:
@@ -700,10 +706,11 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             z.writestr("OEBPS/toc.ncx", mine("OEBPS/toc.ncx", BAD_XML.sub("", ncx)))
             z.writestr("OEBPS/style.css", css)
             z.writestr("OEBPS/cover.xhtml", mine("OEBPS/cover.xhtml", cover))
-            cover_data = _shrink(book.cover, limit) if limit and book.cover else book.cover
+            cover_data = book.cover
             if cover_data[:4] == b"\x89PNG":  # ilustración con transparencia como portada: cover.jpg es JPEG
                 cover_data = _jpeg(_rgb(pymupdf.Pixmap(cover_data), alpha=False), 90)
-            z.writestr("OEBPS/cover.jpg", cover_data)
+            if not size_budget_mb:
+                z.writestr("OEBPS/cover.jpg", _shrink(cover_data, limit) if limit and cover_data else cover_data)
             total, done = len(pieces) + len(images) + 1, 1
             if progress:
                 progress(done, total)
@@ -713,10 +720,13 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                 done += 1
                 if progress:
                     progress(done, total)
-            for src, data in images.items():
-                data = _trim(data) if trim and src not in trimmed else data
+            for src, original in images.items():
+                data = _trim(original) if trim and src not in trimmed else original
                 data = _gray(data) if gray else data
-                z.writestr(f"OEBPS/{src}", _shrink(data, limit) if limit else data)
+                if size_budget_mb:  # al final: cuánto les toca depende de lo que pese todo lo demás
+                    images[src] = artwork.in_format(data, original)
+                    continue
+                z.writestr(f"OEBPS/{src}", artwork.in_format(_shrink(data, limit) if limit else data, original))
                 done += 1
                 if progress:
                     progress(done, total)
@@ -729,6 +739,14 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                     # la vista previa no se lleva a ningún lector: reducir eran ~0,3 s por fuente cada vez
                     reduced[key] = font_data(path, ttc_idx, chars if do_subset else None)
                 z.writestr(f"OEBPS/{src}", reduced[key])
+            if size_budget_mb:
+                (ready, _), _ = artwork.limit_book(
+                    cover_data, images, size_budget_mb, artwork.zip_overhead(z.infolist(), ["OEBPS/cover.jpg", *(
+                        f"OEBPS/{src}" for src in images)]), limit,
+                    progress and (lambda n, of: progress(done + (total - done) * n // of, total)))
+                z.writestr("OEBPS/cover.jpg", ready.pop("cover", b""), compress_type=zipfile.ZIP_STORED)
+                for src, data in ready.items():
+                    z.writestr(f"OEBPS/{src}", data, compress_type=zipfile.ZIP_STORED)
         os.replace(tmp, out_path)
     except Exception:
         if os.path.exists(tmp):

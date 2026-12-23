@@ -4,15 +4,17 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QLabel, QListWidget, QListWidgetItem, QMenu,
-                               QSizePolicy, QVBoxLayout, QWidget)
+                               QRadioButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 import shiboken6
 
-from lnc.motor import convert
+from lnc.motor import artwork, convert
 from lnc.qt import qtk
 from lnc.qt import theme
 from lnc.qt.qtk import filedialog, messagebox
+from lnc.util.sidefiles import size_text
 
 IMAGE_TYPES = [("Imagen", "*.jpg *.jpeg *.png *.webp")]
+BUSY = "Espera a que termine el trabajo en curso"
 THUMB_BOX = (72, 72)  # miniatura de la lista de ilustraciones: marco cuadrado, igual para verticales y apaisadas
 
 
@@ -158,6 +160,121 @@ def ask_crop(owner, data, title, parent=None):
     return answer["box"]
 
 
+def ask_join(owner, title, options, rtl, parent=None):
+    """«Unir lámina doble»: las dos mitades ya juntas, para elegir el orden viéndolo. options: {orden japonés:
+    imagen}. Devuelve la elegida o None si se cancela."""
+    win, column = owner.dialog("Unir lámina doble", modal=True, parent=parent)
+    column.addWidget(qtk.label(title, "title"))
+    picture = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
+    picture.setMinimumSize(720, 500)
+    column.addWidget(picture, 1)
+    size = qtk.label("", "muted")
+    column.addWidget(size)
+    japanese, western = QRadioButton("Orden japonés: la primera, a la derecha"), QRadioButton(
+        "Orden occidental: la primera, a la izquierda")
+
+    def draw():
+        data = options[japanese.isChecked()]
+        pixmap = QPixmap()
+        pixmap.loadFromData(data)
+        picture.setPixmap(pixmap.scaled(picture.minimumSize(), Qt.AspectRatioMode.KeepAspectRatio,
+                                        Qt.TransformationMode.SmoothTransformation))
+        size.setText(image_info(data))
+
+    def accept():  # al cerrarse, la ventana se borra con sus botones: la respuesta se toma antes
+        answer["value"] = options[japanese.isChecked()]
+        win.accept()
+
+    answer = {"value": None}
+    (japanese if rtl else western).setChecked(True)
+    japanese.toggled.connect(draw)
+    column.addLayout(qtk.row(japanese, western, 1))
+    column.addLayout(qtk.row(1, qtk.button("Unir", accept, "primary"), qtk.button("Cancelar", win.reject)))
+    draw()
+    win.parts = {"japanese": japanese, "western": western, "picture": picture, "accept": accept}
+    win.exec()
+    return answer["value"]
+
+
+def show_weight(owner, parent=None):
+    """«Optimizar peso del libro…»: elegir un tope para el EPUB y ver, antes de aplicarlo, cuánto se ahorra."""
+    win, column = owner.dialog("Optimizar peso del libro", parent=parent)
+    win.setMinimumWidth(520)
+    about = qtk.label("Si el EPUB pesa más que el límite, las ilustraciones bajan de tamaño y calidad lo justo al "
+                      "generarlo: primero las de blanco y negro, luego las de color y al final la portada. Las del libro "
+                      "abierto no cambian.", "muted")
+    about.setWordWrap(True)
+    column.addWidget(about)
+    kindle = QRadioButton(f"Correo Kindle (< {artwork.KINDLE_MAIL_MB} MB)")
+    other, free = QRadioButton("Otro tamaño:"), QRadioButton("Sin límite")
+    size = QSpinBox()
+    size.setRange(1, 500)
+    size.setSuffix(" MB")
+    now = owner.size_budget_var.get()
+    size.setValue(now or 25)
+    size.setAccessibleName("Tamaño máximo del EPUB")
+    (other if now and now != artwork.KINDLE_MAIL_MB else kindle).setChecked(True)
+    for line in (qtk.row(kindle, 1), qtk.row(other, size, 1), qtk.row(free, 1)):
+        column.addLayout(line)
+    result = qtk.label("")
+    result.setWordWrap(True)
+    column.addWidget(result)
+
+    def target():
+        return 0 if free.isChecked() else size.value() if other.isChecked() else artwork.KINDLE_MAIL_MB
+
+    def changed():
+        size.setEnabled(other.isChecked())
+        apply_btn.setEnabled(free.isChecked())  # con un límite, después de ver lo que ahorra
+        measure_btn.setEnabled(not free.isChecked())
+        result.setText("El EPUB sale con el tamaño y la calidad de las opciones de «Ilustraciones»." if free.isChecked()
+                       else "Pulsa «Calcular» para ver cuánto se ahorra.")
+
+    def measured(answer, asked):
+        if not shiboken6.isValid(win) or target() != asked:
+            return
+        report, before = answer
+        held = sum(s.quality is not None for s in report.per_image_stats)
+        if before <= report.target_bytes:
+            text = f"Ya cabe: el EPUB pesa unos {size_text(before)}. El límite no le quita calidad."
+        elif not report.fits:
+            text = (f"No cabe ni con las ilustraciones al mínimo: quedaría en unos {size_text(report.total_bytes)} "
+                    f"(ahora, unos {size_text(before)}).")
+        else:
+            text = (f"De unos {size_text(before)} a unos {size_text(report.total_bytes)}: ahorra "
+                    f"{size_text(before - report.total_bytes)}. "
+                    + (f"{convert.counted(held, 'imagen baja', 'imágenes bajan')} de calidad." if held
+                       else "Ninguna imagen pierde calidad."))
+        result.setText(text)
+        apply_btn.setEnabled(True)
+
+    def measure():
+        asked, options = target(), owner.write_options()
+        cover, images, rest = owner.weight_parts()
+        if owner.run(artwork.preview_budget, (cover, images, asked, rest, int(options["shrink"] or 0), options["gray"]),
+                     lambda answer: measured(answer, asked), report=True, busy="Calculando el peso…"):
+            if not apply_btn.isEnabled():
+                result.setText("Calculando…")
+        else:
+            result.setText("Espera a que termine el trabajo en curso y pulsa «Calcular».")
+
+    def apply():
+        owner.set_size_budget(target())
+        win.close()
+
+    measure_btn, apply_btn = qtk.button("Calcular", measure), qtk.button("Aplicar", apply, "primary")
+    column.addLayout(qtk.row(measure_btn, 1, apply_btn, qtk.button("Cancelar", win.close)))
+    for radio in (kindle, other, free):
+        radio.toggled.connect(changed)
+    size.valueChanged.connect(changed)
+    changed()
+    win.parts = {"kindle": kindle, "other": other, "free": free, "size": size, "measure": measure, "apply": apply,
+                 "apply_btn": apply_btn, "result": result}
+    owner.weight_window = win
+    win.show()
+    measure()
+
+
 def show(owner):
     """Herramientas → «Ilustraciones…»: todas las del libro con su miniatura, para exportarlas (una o todas),
     cambiarlas (una, o las de una carpeta con los nombres de la exportación) viendo antes y después y describirlas
@@ -181,6 +298,7 @@ def show(owner):
     listing.setTextElideMode(Qt.TextElideMode.ElideRight)
     listing.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     listing.setSpacing(2)
+    listing.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)  # dos seguidas, para unirlas
     preview_card = QFrame(objectName="card")
     preview_box = QVBoxLayout(preview_card)
     preview_box.setContentsMargins(theme.SPACE["pad"], theme.SPACE["pad"], theme.SPACE["pad"], theme.SPACE["pad"])
@@ -190,12 +308,15 @@ def show(owner):
     preview_box.addWidget(preview, 1)
     info = qtk.label("", "muted")
     info.setWordWrap(True)
+    tags = qtk.label("")  # color o blanco y negro, doble, mitad de una lámina
+    tags.setWordWrap(True)
     described = qtk.label("")  # su descripción, a la vista: antes había que ir a otra herramienta para verla
     described.setWordWrap(True)
     described.setTextFormat(Qt.TextFormat.PlainText)
     right = QVBoxLayout()
     right.addWidget(preview_card, 1)
     right.addWidget(info)
+    right.addWidget(tags)
     right.addWidget(described)
     body = qtk.row(listing, right, spacing=theme.SPACE["section"])
     body.setStretch(1, 1)
@@ -228,6 +349,20 @@ def show(owner):
         finally:
             QApplication.restoreOverrideCursor()
 
+    def kind_of(k):
+        """«Color · Doble» y si parece media lámina. Solo de la elegida: mirarlas todas serían segundos al abrir."""
+        data = owner.book.blocks[k].image
+        try:
+            words = [artwork.inspect_image(data).tone]
+        except artwork.ArtworkError:
+            return "No se pudo leer la imagen"
+        if convert.is_wide(data):
+            words.append("Doble")
+        pair = owner.spread_pair(k)
+        if pair:
+            words.append(f"Posible mitad de una lámina doble con la ilustración {order.index(sum(pair[:2]) - k) + 1}")
+        return " · ".join(words)
+
     def show_item(row):
         if row < 0:
             return
@@ -238,6 +373,7 @@ def show(owner):
         draw_preview()
         info.setText(f"{owner.image_title(row + 1, k)}\n{image_info(owner.book.blocks[k].image)} · "
                      f"se exporta como {owner.image_name(row + 1, k)}")
+        tags.setText(kind_of(k))
         alt = owner.alts.get(convert.image_key(owner.book.blocks[k].image), "")
         described.setText(f"Descripción: {alt}" if alt else "Sin descripción: el lector de pantalla la salta")
 
@@ -289,6 +425,42 @@ def show(owner):
 
         owner.improve_images(small, win, finished)
 
+    def join():
+        rows = sorted(listing.row(item) for item in listing.selectedItems())
+        if len(rows) == 2:
+            pair = order[rows[0]], order[rows[1]]
+            found = owner.spread_pair(pair[0])
+            pair += (found[2] if found and found[:2] == pair else True,)
+            ready = rows[1] == rows[0] + 1 and all(
+                owner.book.blocks[k].kind == "image" and owner.in_book(k) for k in pair[:2])
+        else:
+            pair = owner.spread_pair(order[listing.currentRow()])
+            ready = len(rows) < 2 and pair is not None
+        if not ready:
+            note.setText("Elige dos ilustraciones seguidas (Ctrl+clic) para unirlas: esta no parece media lámina")
+            return
+        row = order.index(pair[0])
+
+        def joined():
+            if shiboken6.isValid(win):
+                fill(row)
+                note.setText("Lámina doble unida · Ctrl+Z en la ventana principal para deshacer")
+
+        if owner.join_images(*pair, win, joined) is False:
+            note.setText(BUSY)
+
+    def clean(descreen=False):
+        row = listing.currentRow()
+
+        def finished(count):
+            if shiboken6.isValid(win):
+                fill(row)
+                note.setText("Ilustración limpia · Ctrl+Z en la ventana principal para deshacer" if count
+                             else "La ilustración sigue como estaba")
+
+        if owner.clean_images([order[row]], win, finished, descreen=descreen) is False:
+            note.setText(BUSY)
+
     def describe_one():
         row = listing.currentRow()
         if owner.describe(order[row], win) is not None:
@@ -322,18 +494,28 @@ def show(owner):
     improve_menu = QMenu(win)
     improve_menu.addAction("Esta ilustración", lambda: improve([order[listing.currentRow()]]))
     improve_menu.addAction("Las pequeñas…", lambda: improve(order))
+    prepare_menu = QMenu(win)
+    prepare_menu.addAction("Unir lámina doble…", join)
+    prepare_menu.addAction("Limpiar ilustración B&&N…", clean)
+    prepare_menu.addAction("Limpiar y suavizar la trama…", lambda: clean(descreen=True))
+    prepare_menu.addSeparator()
+    prepare_menu.addAction("Optimizar peso del libro…", lambda: owner.optimize_weight(win))
     export_btn = qtk.menu_button("Exportar", export_menu)
     replace_btn = qtk.menu_button("Cambiar", replace_menu)
     improve_btn = qtk.menu_button("Mejorar", improve_menu)
     improve_btn.setToolTip("Agrandar y quitar los artefactos del JPEG con IA (Real-ESRGAN), hasta el tamaño de "
                            "las imágenes del perfil")
+    prepare_btn = qtk.menu_button("Preparar", prepare_menu)
+    prepare_btn.setToolTip("Unir láminas partidas en dos páginas, limpiar escaneos y poner un límite de peso al EPUB")
     close_btn = qtk.button("Cerrar", win.close)  # secundario: hay acciones propias en el diálogo
     column.addLayout(qtk.row(export_btn, replace_btn, qtk.button("Recortar…", crop_one), improve_btn,
-                             qtk.button("Describir…", describe_one), 1, close_btn))
+                             prepare_btn, qtk.button("Describir…", describe_one), 1, close_btn))
     fill()
     win.show()
     win.parts = {"list": listing, "note": note, "preview": preview, "described": described,
                  "describe": describe_one, "export_all": export_all, "export_one": export_one,
                  "replace_one": replace_one, "replace_folder": replace_folder, "crop_one": crop_one,
-                 "improve_btn": improve_btn, "improve_menu": improve_menu}
+                 "improve_btn": improve_btn, "improve_menu": improve_menu,
+                 "tags": tags, "fill": fill, "join": join, "clean": clean, "prepare_menu": prepare_menu,
+                 "optimize": lambda: owner.optimize_weight(win)}
     owner.images_window = win

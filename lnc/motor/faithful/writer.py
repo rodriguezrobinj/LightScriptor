@@ -6,7 +6,7 @@ import re
 import urllib.parse
 import zipfile
 
-from lnc.motor import convert
+from lnc.motor import artwork, convert
 from lnc.motor.design.compile_css import degrade
 from lnc.util import registro
 
@@ -84,15 +84,6 @@ def _add_class(tag, name):
             return tag
         return tag[:m.start(1)] + " ".join(classes + [name]) + tag[m.end(1):]
     return _set_attr(tag, "class", name)
-
-
-def _same_format(new, old):
-    """new en el formato de old (el manifiesto dice su tipo): una PNG reducida a JPEG vuelve a PNG."""
-    if old[:4] == b"\x89PNG" and new[:4] != b"\x89PNG":
-        return convert.pymupdf.Pixmap(new).tobytes("png")
-    if old[:3] == b"\xff\xd8\xff" and new[:3] != b"\xff\xd8\xff":
-        return convert._jpeg(convert._rgb(convert.pymupdf.Pixmap(new), alpha=False), 85)
-    return new
 
 
 def _cut_tree(text, container, remove, rename, missing=lambda href: False):
@@ -215,7 +206,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    toc_sub_layout="Según el diseño", toc_sub_style="Según el diseño",
                    toc_reading_format="Junto al título", toc_reading_total=False,
                    toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
-                   full_page=False, template=None, subset_fonts=None, target="epub3"):
+                   full_page=False, template=None, subset_fonts=None, target="epub3", size_budget_mb=0):
     """Escribe el libro leído por read_epub copiando su EPUB original (book.origin) y parcheando solo lo que cambió:
     un XHTML sin cambios sale con los mismos bytes. Mismas opciones que convert.write_epub; style, font y separator
     con ORIGINAL (o vacíos) dejan el aspecto del original; indent_all no: su CSS es suyo. full_page no se usa
@@ -778,7 +769,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                         r"url\(\s*[\"']?([^\"')]+)", z.read(name).decode("utf-8", "replace")))
             unused = images - used
         tmp = convert.partial_path(out_path)
-        total, done = len(names) + len(added), 0
+        total, done = len(names) + len(added) + 100 * bool(size_budget_mb), 0
+        held = {}  # con size_budget_mb: las imágenes, que van al final con lo que les quede del límite
         try:
             # la vista previa sin comprimir: comprimir era más de un tercio de lo que tardaba al escribir
             with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED if preview else zipfile.ZIP_DEFLATED) as out:
@@ -797,7 +789,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                         out.writestr(name, xml_to_utf8(texts[name]))
                     elif name in turned:
                         out.writestr(name, turned[name])
-                    elif name in images and (gray or trim or limit or name == cover_item):
+                    elif name in images and (gray or trim or limit or size_budget_mb or name == cover_item):
                         data = _member(z, name)  # dañada en el zip: b"", y la portada toma la del libro
                         new = data
                         if name == cover_item and book.cover and (not data or convert.to_jpeg(data) != book.cover):
@@ -806,9 +798,13 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                             new = convert._trim(new)
                         if gray and name != cover_item and new:
                             new = convert._gray(new)
-                        if limit and new:
+                        if limit and new and not size_budget_mb:
                             new = convert._shrink(new, limit)
-                        out.writestr(name, _same_format(new, data) if new is not data else data)
+                        new = artwork.in_format(new, data) if new is not data else data
+                        if size_budget_mb and new:
+                            held[name] = new
+                        else:
+                            out.writestr(name, new)
                     else:
                         info = z.getinfo(name)
                         if preview:  # sin volver a comprimir lo que no cambia: la mitad de lo que tardaba
@@ -819,9 +815,19 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     done += 1
                     if progress:
                         progress(done, total)
+                    if size_budget_mb and path.lower().endswith((".jpg", ".png")):
+                        held[path] = data
+                        continue
                     out.writestr(path, xml_to_utf8(data) if isinstance(data, str) else data)
                 if fonts and "META-INF/com.apple.ibooks.display-options.xml" not in names:
                     out.writestr("META-INF/com.apple.ibooks.display-options.xml", convert.APPLE_OPTIONS)
+                if held:
+                    front = cover_item if cover_item in held else f"{lnc}/portada.jpg"
+                    overhead = artwork.zip_overhead(out.infolist(), held)
+                    (ready, _), _ = artwork.limit_book(held.pop(front, b""), held, size_budget_mb, overhead, limit,
+                                                       progress and (lambda n, of: progress(done + 100 * n // of, total)))
+                    for path, data in ready.items():
+                        out.writestr(front if path == "cover" else path, data, compress_type=zipfile.ZIP_STORED)
             convert.os.replace(tmp, out_path)
         except Exception:
             if convert.os.path.exists(tmp):

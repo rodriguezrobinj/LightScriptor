@@ -2,10 +2,10 @@
 
 import re
 
+from lnc.motor.artwork import MAX_IMAGE_PIXELS  # el límite de píxeles es uno para todo el motor
 
 MAX_ZIP_ENTRY_BYTES = 300 * 1024 * 1024   # 300 MB límite por entrada de zip
 MAX_ZIP_TOTAL_BYTES = 1024 * 1024 * 1024  # 1 GB límite total descomprimido
-MAX_IMAGE_PIXELS = 75_000_000             # píxeles máximos para proteger contra bombas de imagen
 
 
 def decode_xml(raw):

@@ -95,6 +95,8 @@ class ReviewMixin:
             self.book.blocks, self.book.candidates = change["blocks"], change["candidates"]
             if "named_styles" in change:
                 self.book.named_styles = change["named_styles"]
+            for name, value in change.get("fields", {}).items():
+                self.fields()[name].set(value)
             del self.edits[change["edits"]:]
             self.fill_tree(change["rows"])
             # Lista vacía, o la fila elegida era la de una página añadida que ya no está: nada que volver a elegir
@@ -125,7 +127,7 @@ class ReviewMixin:
                 "replacements": self.replacements, "rows": self.rows(), "problems": self.last_problems,
                 "words": self.words, "glossary": self.glossary, "tr_glossary": self.tr_glossary,
                 "snippets": self.snippets, "ignored": self.ignored, "comments": self.comments, "marks": self.marks,
-                "alts": self.alts, "tr_notes": self.tr_notes, "editor_at": self.editor_at, "work": self.work,
+                "alts": self.alts, "art_recipes": self.art_recipes, "tr_notes": self.tr_notes, "editor_at": self.editor_at, "work": self.work,
                 "editor_history": self.editor_history,
                 "css_overrides": (self.text_editor.saved_css_overrides() if self.text_editor
                                   else dict(getattr(self.book, "css_overrides", None) or {})),
