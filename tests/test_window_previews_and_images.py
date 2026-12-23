@@ -811,6 +811,10 @@ def test_window_illustrations_export_and_replace_with_comparison():
         window.confirm_image = lambda k, data, batch=False, parent=None: None
         before_cancel = [b.image for b in window.book.blocks]
         cancelled = window.replace_from_folder(folder)
+        app.filedialog.askopenfilename = lambda **options: str(folder / exported[0])  # «Cambiar…» y Cancelar
+        (folder / exported[0]).write_bytes(new2)
+        steps = len(window.history)
+        single = window.replace_image(1), len(window.history) - steps
         unchanged = [b.image for b in window.book.blocks] == before_cancel
         window.undo()
         undone = [b.image for b in window.book.blocks if b.kind == "image"]
@@ -833,7 +837,7 @@ def test_window_illustrations_export_and_replace_with_comparison():
     assert asked == [(4, True), (5, True)], asked
     assert after == [pics[0], new2, pics[2]], "la aceptada cambia; la saltada y la igual, no"
     assert note.startswith("1 ilustración reemplazada · 1 saltadas"), note
-    assert cancelled is None and unchanged
+    assert cancelled is None and single == (False, 0) and unchanged
     assert undone == pics, "un Ctrl+Z deshace el lote"
     assert real == "replace", real
     assert fresh.blocks[4].image == new2, "al reabrir, sin la carpeta de exportación, el cambio sigue"

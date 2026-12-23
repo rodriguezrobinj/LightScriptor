@@ -59,24 +59,28 @@ def test_export_docx_markdown_txt_and_roundtrip():
     book = convert.analyze(src)
     book.blocks.append(convert.Block("p", 2, "Párrafo con <i>cursiva</i> y <b>negrita</b>."))
     book.blocks.append(convert.Block("image", 3, image=JPEG))
-    chapters = [(k, convert._plain(book.blocks[k])) for k in book.candidates]
+    # nombres que no parecen de capítulo: al reabrir, solo los delata el estilo de Word
+    chapters = list(zip(book.candidates, ("Llegada al puerto", "La tormenta"), strict=True))
 
     out_docx = TMP / f"salida-{time_ns()}.docx"
     convert.write_docx(book, chapters, out_docx)
     reopened = convert.analyze(out_docx)
     assert reopened.title == "Mi Novela"
+    titles = [(convert._plain(b), b.tag) for b in reopened.blocks if b.kind == "heading"]
+    assert titles == [("Llegada al puerto", "h1"), ("La tormenta", "h1")] and len(reopened.candidates) == 2, titles
     assert any("cursiva" in convert._plain(b) for b in reopened.blocks)
     assert any(b.kind == "image" for b in reopened.blocks)
 
     out_md = TMP / f"salida-{time_ns()}.md"
     convert.write_text(book, chapters, out_md, markdown=True)
     md_text = out_md.read_text(encoding="utf-8")
-    assert "title: Mi Novela" in md_text and "# Prólogo" in md_text and "*cursiva*" in md_text and "**negrita**" in md_text
+    assert "title: Mi Novela" in md_text and "# Llegada al puerto" in md_text
+    assert "\nPárrafo con *cursiva* y **negrita**.\n" in md_text, md_text
 
     out_txt = TMP / f"salida-{time_ns()}.txt"
     convert.write_text(book, chapters, out_txt, markdown=False)
     txt = out_txt.read_text(encoding="utf-8")
-    assert "Prólogo" in txt and "Párrafo con cursiva y negrita." in txt
+    assert "Llegada al puerto" in txt and "Párrafo con cursiva y negrita." in txt
 
 
 def test_cli_convertir_lote_calidad_y_omnibus():

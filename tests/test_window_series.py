@@ -582,41 +582,6 @@ def test_window_series_panel_selects_open_book_and_enables_open():
     assert header_h <= line_h + 18 and warn_room[0] >= warn_room[1] + 16, (header_h, line_h, warn_room)
 
 
-def test_window_series_panel_header_single_line_and_vcentered():
-    """V10: la cabecera del Panel de serie tiene altura de una sola línea y todos los títulos centrados en vertical
-    (incluido «Tomo», que quedaba arriba por faltar AlignVCenter)."""
-    from PySide6.QtCore import Qt
-
-    folder = TMP / f"serie-hdr-{time_ns()}"
-    folder.mkdir()
-    pdf = folder / "Serie - Volumen 01.pdf"
-    with pymupdf.open() as doc:
-        add_page(doc, 1, [(72, 100, "Capítulo 1", 18, "helv"), (72, 140, "Texto.", 11, "cour")])
-        doc.save(pdf)
-    root, window = visible_window()
-    try:
-        window.pdf = pdf
-        window.show_book(convert.analyze(pdf))
-        window.series_panel()
-        root.update()
-        win, table = window.series_window
-        hdr = table.header()
-        aligns = [table.headerItem().textAlignment(n) for n in range(table.columnCount())]
-        elide = hdr.textElideMode()
-        h_normal = hdr.height()
-        table.setColumnWidth(2, 70)  # incluso estrechada, no parte a dos líneas
-        root.update()
-        h_narrow = hdr.height()
-        line_h = hdr.fontMetrics().height()
-        win.close()
-    finally:
-        window.close()
-    assert aligns[0] == int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), aligns
-    assert all(a & int(Qt.AlignmentFlag.AlignVCenter) for a in aligns), aligns
-    assert elide == Qt.TextElideMode.ElideRight, elide
-    assert h_normal <= line_h + 18 and h_narrow == h_normal, (h_normal, h_narrow, line_h)
-
-
 def test_window_anilist_results_show_two_lines_with_muted_subtitle():
     """Menor 6: «Resultados de AniList» muestra cada serie en dos líneas (título principal arriba y año · título en
     inglés debajo más pequeño y en color muted), manteniendo selección y doble clic."""

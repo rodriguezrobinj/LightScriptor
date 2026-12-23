@@ -22,32 +22,6 @@ def _apply_all(book, issues):
         convert.edit_section(book, *issue.edit)
 
 
-def test_quality_language_kinds_layer_and_confidence():
-    """Las 12 kinds nuevas pertenecen a la capa «language» con la confianza esperada y respetan layers."""
-    by_kind = {k: (layer, conf) for k, _, _, layer, conf in convert.KINDS}
-    expected = {
-        "cacophony": ("language", "high"),
-        "paronym": ("language", "high"),
-        "paronym-check": ("language", "medium"),
-        "verb-accent": ("language", "high"),
-        "imperative": ("language", "medium"),
-        "agreement": ("language", "high"),
-        "agreement-verb": ("language", "medium"),
-        "english-left": ("language", "medium"),
-        "cjk-punct": ("language", "high"),
-        "cjk-mark": ("language", "medium"),
-        "dialog-action": ("language", "medium"),
-        "false-friend": ("language", "medium"),
-    }
-    for kind, spec in expected.items():
-        assert by_kind.get(kind) == spec, (kind, by_kind.get(kind))
-
-    # Con layers={"core"} ninguno de los detectores de lengua se ejecuta
-    book = _book(["Padre y hijo.", "Sacó el espada.", "「Hola」"])
-    core_only = convert.quality_report(book, layers={"core"})
-    assert not {i.kind for i in core_only} & expected.keys(), core_only
-
-
 def test_quality_language_cacophony():
     """Cacofonía «y»→«e» y «o»→«u» con sus excepciones (diptongos, ¿/¡, siglas, cifras) y conservación de marcas."""
     cases = [

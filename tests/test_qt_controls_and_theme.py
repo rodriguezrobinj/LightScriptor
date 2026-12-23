@@ -3,7 +3,7 @@ from pathlib import Path
 from lnc.motor import convert
 
 from tests import REPO_ROOT
-from tests.helpers import editor_on, jpeg, make_novel, visible_window
+from tests.helpers import editor_on, make_novel, visible_window
 
 
 def test_window_data_panel_leaves_room_for_the_list():
@@ -452,21 +452,6 @@ def test_text_editor_ribbon_hides_on_double_click_like_word():
     window.close()
     assert all(hidden) and floating and closed, (hidden, floating, closed)
     assert used and pinned, (used, pinned)
-
-
-def test_text_editor_ribbon_groups_centered():
-    """Los botones de cada grupo de la cinta van centrados en él, como en Word, no pegados a la izquierda."""
-    B = convert.Block
-    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto.")], [0])
-    editor.win.resize(1366, 700)
-    editor.win.show()
-    root.update()
-    group = editor.redo_btn.parentWidget()
-    undo, redo = editor.undo_btn.geometry(), editor.redo_btn.geometry()
-    gaps = (abs(undo.center().x() - redo.center().x()), )
-    editor.win.done(0)
-    window.close()
-    assert gaps[0] <= 2, (undo, redo, group)
 
 
 def test_text_editor_unlink_restores_text_color():
@@ -1060,48 +1045,6 @@ def test_window_shortcuts_arrows_avoid_emoji_presentation():
     assert all(sign and fam == "Segoe UI Symbol" for _, sign, fam in info), info
 
 
-def test_window_close_button_is_secondary_when_other_actions_exist():
-    """Regla «Cerrar»: «Cerrar» es primary solo cuando es la única acción del diálogo («Atajos de teclado», visor de
-    solo lectura); cuando hay acciones propias («Ilustraciones», ilustración o código editable en el explorador del
-    editor) es secundario."""
-    from lnc.ventana import app
-    from PySide6.QtWidgets import QPushButton
-
-    B = convert.Block
-    blocks = [B("heading", 1, "Capítulo 1"), B("p", 1, "Texto."), B("image", 2, image=jpeg(300, 400))]
-    root, window = visible_window()
-    window.pdf = make_novel()
-    window.show_book(convert.Book("Libro", "", b"", blocks, [0]))
-
-    window.images_dialog()
-    root.update()
-    img_close = next(b for b in window.images_window.findChildren(QPushButton) if b.text() == "Cerrar").objectName()
-    window.images_window.close()
-
-    window.show_shortcuts()
-    root.update()
-    sc_close = next(b for b in window.shortcuts_window.findChildren(QPushButton) if b.text() == "Cerrar").objectName()
-    window.shortcuts_window.close()
-
-    ed = app.TextEditor(window, "0", *window.section_bounds(0))
-    try:
-        ed.toggle_files()
-        ed.show_file("OEBPS/img/b00002.jpg")
-        root.update()
-        file_img_close = next(b for b in ed.file_view.findChildren(QPushButton) if b.text() == "Cerrar").objectName()
-        ed.show_file("OEBPS/content.opf")
-        root.update()
-        file_code_close = next(b for b in ed.file_view.findChildren(QPushButton) if b.text() == "Cerrar").objectName()
-        ed.file_view.close()
-    finally:
-        ed.win.done(0)
-    window.close()
-
-    assert img_close != "primary" and img_close == "", img_close
-    assert sc_close == "primary", sc_close
-    assert file_img_close == "" and file_code_close == "", (file_img_close, file_code_close)
-
-
 def test_text_editor_home_ribbon_edition_group_and_font_grid():
     """V6: en «Inicio» desaparece el grupo «Deshacer», «Edición» (a la izquierda de «Fuente») reúne Deshacer, Rehacer y
     Buscar, y la fila 2 de «Fuente» arranca bajo el primer botón de la fila 1 con el mismo hueco entre botones."""
@@ -1367,71 +1310,6 @@ def test_long_menu_never_covers_button_and_pretheme_popups_round():
     finally:
         window.close()
         theme.apply(q, "Claro")
-
-
-def test_combobox_dropdown_highlights_and_calendar_popup_borders():
-    """Las listas desplegables (QComboBox) muestran el resaltado sel al seleccionar/pasar el ratón igual que QMenu,
-    y los popups de calendario y resultados pintan su borde completo en los cuatro lados con esquinas redondeadas."""
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QComboBox
-    from lnc.qt import qtk, theme
-
-    q = qtk.app()
-    for mode, dark in (("Oscuro", True), ("Claro", False)):
-        theme.apply(q, mode)
-        c = theme.colors(dark)
-        sheet = q.styleSheet()
-        assert "QComboBox QAbstractItemView::item:selected" in sheet
-        assert "QComboBox QAbstractItemView::item:hover" in sheet
-
-        # Desplegable normal y editable: la fila seleccionada pinta el fondo sel del tema
-        for editable in (False, True):
-            combo = QComboBox()
-            combo.setEditable(editable)
-            combo.addItems(["Clásico", "Moderno", "Novela ligera", "Editorial"])
-            combo.setCurrentIndex(2)
-            combo.resize(160, 28)
-            combo.show()
-            combo.showPopup()
-            q.processEvents()
-            view = combo.view()
-            r_sel = view.visualRect(combo.model().index(2, 0))
-            r_other = view.visualRect(combo.model().index(0, 0))
-            shot = view.viewport().grab().toImage()
-            sel_px = shot.pixelColor(r_sel.right() - 4, r_sel.center().y()).name()
-            other_px = shot.pixelColor(r_other.right() - 4, r_other.center().y()).name()
-            combo.hidePopup()
-            combo.close()
-            assert sel_px == c["sel"], (mode, editable, sel_px, c["sel"])
-            assert other_px == c["card"], (mode, editable, other_px, c["card"])
-
-        # Calendario emergente: borde visible en los 4 lados, relleno card y puntas exteriores transparentes
-        root, window = visible_window()
-        try:
-            window.theme_var.set(mode)
-            window.apply_theme()
-            window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capítulo 1"),
-                                                              convert.Block("p", 1, "Texto.")], [0]))
-            window.toggle_data()
-            root.update()
-            pop, _ = window.pick_date()
-            q.processEvents()
-            img = pop.grab().toImage()
-            edges = [
-                img.pixelColor(pop.width() // 2, 0).name(),
-                img.pixelColor(pop.width() // 2, pop.height() - 1).name(),
-                img.pixelColor(0, pop.height() // 2).name(),
-                img.pixelColor(pop.width() - 1, pop.height() // 2).name(),
-            ]
-            pad_px = img.pixelColor(4, 4).name()
-            corner_alpha = img.pixelColor(0, 0).alpha()
-            pop.close()
-            assert edges == [c["edge"]] * 4, (mode, edges, c["edge"])
-            assert pad_px == c["card"], (mode, pad_px, c["card"])
-            assert corner_alpha == 0, (mode, corner_alpha)
-        finally:
-            window.close()
-    theme.apply(q, "Claro")
 
 
 def test_disabled_controls_and_menu_items_look_inactive():

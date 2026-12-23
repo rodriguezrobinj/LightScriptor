@@ -324,6 +324,43 @@ def test_write_epub():
     assert not Path(f"{out}.tmp").exists()
 
 
+def test_failed_epub_write_keeps_the_previous_one():
+    """Si el disco se llena a mitad o un lector tiene abierto el EPUB, el de antes sigue entero y no queda ningún .tmp,
+    tanto si el libro viene de un PDF como de otro EPUB."""
+    import os
+    from unittest.mock import patch
+
+    folder = TMP / f"a-medias-{time_ns()}"
+    folder.mkdir()
+    source = folder / "origen.epub"
+    convert.write_epub(sectioned_book(), [(0, "Cap 1"), (6, "Cap 2")], source)
+    real, calls = zipfile.ZipFile.writestr, []
+
+    def full_disk(self, *args, **kwargs):
+        calls.append(args[0])
+        if len(calls) > 2:  # con parte del archivo ya escrita
+            raise OSError(28, "No queda espacio en el dispositivo")
+        return real(self, *args, **kwargs)
+
+    for name, book in (("pdf", sectioned_book()), ("epub", convert.analyze(source))):
+        out = folder / f"salida-{name}.epub"
+        chapters = [(k, plain(book.blocks[k].html)) for k in book.candidates]
+        convert.write_epub(book, chapters, out)
+        before = out.read_bytes()
+        for failure in (patch.object(zipfile.ZipFile, "writestr", full_disk),
+                        patch.object(os, "replace", side_effect=PermissionError(13, "Archivo en uso"))):
+            calls.clear()
+            with failure:
+                try:
+                    convert.write_epub(book, chapters, out)
+                except OSError:
+                    pass
+                else:
+                    raise AssertionError(f"{name}: el fallo al escribir no se informó")
+            assert out.read_bytes() == before, name
+            assert not list(folder.glob("*.tmp")), (name, list(folder.iterdir()))
+
+
 def test_removed_subtitle_leaves_out_only_its_part():
     out = TMP / "quitar-subtitulo.epub"
     convert.write_epub(sectioned_book(), [(0, "Cap 1"), (6, "Cap 2")], out, removed=[2])

@@ -1,11 +1,12 @@
 import json
 import re
+import time
 import zipfile
 from pathlib import Path
 import pymupdf
 from lnc.motor import convert
 
-from tests.helpers import make_novel, time_ns, visible_window
+from tests.helpers import editor_book, make_novel, time_ns, visible_window, wait_for
 
 TMP = None
 
@@ -534,6 +535,13 @@ def test_updater_download_verifies_sha256():
         out = updater.download_setup(rel, dest_dir=dest, on_progress=lambda d, t: seen.append((d, t)))
         assert out.is_file() and out.read_bytes() == payload and seen and seen[-1] == (len(payload), len(payload))
 
+        # Cancelar a mitad: ni el instalador ni lo descargado se quedan
+        try:
+            updater.download_setup(rel, dest_dir=dest / "stop", cancel=lambda: True)
+            assert False, "debió cancelar la descarga"
+        except InterruptedError:
+            assert not list((dest / "stop").iterdir())
+
         expected = ["0" * 64]
         try:
             updater.download_setup(rel, dest_dir=dest / "bad")
@@ -586,6 +594,73 @@ def test_window_update_dialog_and_menu():
     finally:
         updater.install_mode = orig_mode
         window.close()
+
+
+def test_window_update_never_loses_text_and_can_be_cancelled():
+    """«Actualizar ahora» cierra la aplicación: con texto sin guardar en el editor ni descarga; un fallo se dice y se
+    puede reintentar; Cancelar para la descarga; y si la ventana no se cierra, el instalador no se lanza."""
+    from unittest.mock import patch
+
+    from lnc.util import updater
+    from lnc.ventana import app
+
+    release = updater.Release("9.9.9", "v9.9.9", "v9.9.9", "", "https://github.com/x", "https://github.com/x/setup.exe",
+                              "setup.exe", "", "", False)
+    root, window = visible_window()
+    editor_book(window, chapters=1)
+    told, failed, launched, downloads = [], [], [], []
+    answers = {"download": None}
+
+    def download(release, on_progress=None, cancel=None):
+        downloads.append(1)
+        return answers["download"](cancel)
+
+    def broken(cancel):
+        raise RuntimeError("Sin conexión")
+
+    def endless(cancel):
+        assert wait_until(cancel), "Cancelar no llegó a la descarga"
+        raise InterruptedError
+
+    def wait_until(condition):
+        end = time.time() + 5
+        while not condition() and time.time() < end:
+            time.sleep(0.01)
+        return condition()
+
+    with patch.object(updater, "install_mode", lambda: "installed"), \
+            patch.object(updater, "download_setup", download), \
+            patch.object(updater, "launch_installer", launched.append), \
+            patch.object(app.messagebox, "showinfo", lambda title, text, **_: told.append(text)), \
+            patch.object(app.messagebox, "showerror", lambda title, text, **_: failed.append(text)):
+        ed = app.TextEditor(window, "0", *window.section_bounds(0))
+        ed.sheet.textCursor().insertText("Sin guardar. ")
+        win = window.show_update_dialog(release)
+        parts = win.parts
+        parts["action"].click()
+        assert told == ["Guarda o cierra el editor de texto antes de instalar la actualización."], told
+        assert not downloads and ed.dirty()
+        ed.save()
+
+        answers["download"] = broken
+        parts["action"].click()
+        assert wait_for(lambda: failed, 5) and failed == ["Sin conexión"], failed
+        assert parts["action"].isEnabled() and parts["later"].text() == "Más tarde"
+
+        answers["download"] = endless
+        parts["action"].click()
+        parts["later"].click()
+        assert wait_for(lambda: parts["status"].text() == "Descarga cancelada.", 5), parts["status"].text()
+        assert win.isVisible() and not launched
+
+        answers["download"] = lambda cancel: "setup.exe"
+        asked = []
+        with patch.object(window, "close", lambda: asked.append(1) and False):  # «No» al preguntar si cierra
+            parts["action"].click()
+            assert wait_for(lambda: asked, 5)
+        assert not launched
+        window.show_update_dialog(release).parts["action"].click()
+        assert wait_for(lambda: launched, 5) and launched == ["setup.exe"] and not root.winfo_exists()
 
 
 def test_upscale_cmyk_picture_does_not_break_the_batch():

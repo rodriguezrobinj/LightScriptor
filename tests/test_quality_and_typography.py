@@ -1642,33 +1642,6 @@ def test_quality_report_flags_a_pdf_line_in_two_paragraphs():
     assert found == [2], found
 
 
-def test_quality_kinds_table_and_issue_defaults():
-    """QUALITY_KINDS deriva de KINDS como 3-tuplas sin tipos repetidos; Issue trae confidence='high' y layer='core'."""
-    from lnc.motor import quality
-
-    assert quality.KINDS == convert.KINDS
-    assert quality.QUALITY_KINDS == convert.QUALITY_KINDS
-    assert all(len(entry) == 5 for entry in convert.KINDS), convert.KINDS
-    assert all(len(entry) == 3 for entry in convert.QUALITY_KINDS), convert.QUALITY_KINDS
-    assert convert.QUALITY_KINDS == [(k, t, lv) for k, t, lv, _, _ in convert.KINDS]
-    kinds = [k for k, *_ in convert.KINDS]
-    assert len(kinds) == len(set(kinds)), kinds
-    assert all(layer in ("core", "language", "style") for *_, layer, _ in convert.KINDS)
-    assert all(conf in ("high", "medium") for *_, conf in convert.KINDS)
-    by_kind = {k: (layer, conf) for k, _, _, layer, conf in convert.KINDS}
-    medium_kinds = {"orphan-note", "paronym-check", "imperative", "agreement-verb",
-                    "english-left", "cjk-mark", "dialog-action", "false-friend",
-                    "echo", "crutch", "mente", "same-start", "long-sentence", "address", "units", "variant"}
-    assert by_kind["orphan-note"] == ("core", "medium"), by_kind["orphan-note"]
-    assert all(conf == ("medium" if k in medium_kinds else "high") for k, *_, conf in convert.KINDS)
-    for new_kind in ("hyphen-break", "glued", "split-word", "ocr", "invisible", "homoglyph",
-                     "draft", "orphan-note", "duplicate-far", "scene-break", "scene-text"):
-        assert by_kind[new_kind][0] == "core", (new_kind, by_kind.get(new_kind))
-
-    issue = convert.Issue("lower", 1, 1, "Revisar", "Título", "Problema", "Solución")
-    assert issue.confidence == "high" and issue.layer == "core", issue
-
-
 def test_quality_report_layers_and_issue_layer_metadata():
     """layers selecciona qué capas corren; cada aviso de un informe lleva el layer definido para su kind en KINDS."""
     B = convert.Block

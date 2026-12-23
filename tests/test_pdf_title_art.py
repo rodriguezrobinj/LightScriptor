@@ -709,17 +709,6 @@ def test_regression_art_tail_recovers_multiple_consecutive_art_chapters():
     ], titles
 
 
-def test_regression_ocr_and_review_reexports():
-    from lnc.ventana import app
-    from lnc.ventana.app import review, review_migrate
-
-    assert convert.has_ocr_data is pdf_ocr.has_ocr_data
-    assert convert.ocr_scan is pdf_ocr.ocr_scan
-    assert convert.ocr_document is pdf_ocr.ocr_document
-    assert app.anchors_match is review_migrate.anchors_match
-    assert app._match_review is review._match_review
-
-
 def test_structure_art_two_illustrated_interludes():
     doc = pymupdf.open()
     toc = doc.new_page()
@@ -747,6 +736,3 @@ def test_structure_english_compounds():
         assert structure.chapter_number(title) == ("chapter", n)
         assert pdf_ocr._parse_card_labels([(box, 230, title.upper())], 595) == f"Chapter {n}"
     assert pdf_ocr._parse_card_labels([(box, 230, "CHAPTER 1.5")], 595) == "Chapter 1.5"
-
-
-

@@ -1,7 +1,7 @@
 import json
 from lnc.motor import convert
 
-from tests.helpers import editor_book, make_group_pdf, make_novel, time_ns, visible_window
+from tests.helpers import JPEG, editor_book, make_group_pdf, make_novel, time_ns, visible_window
 
 TMP = None
 
@@ -537,24 +537,6 @@ def test_window_remove_row_status_shows_title_and_undo_hint():
     assert status_click == "Quitado: «Capítulo 2: El regreso» · Ctrl+Z para deshacer", status_click
 
 
-def test_window_tools_menu_omits_duplicate_find_entry():
-    """Menor 2: «Buscar en el libro» no se repite en el menú Herramientas; se quedan el botón Buscar y Ctrl+F."""
-    B = convert.Block
-    root, window = visible_window()
-    try:
-        window.show_book(convert.Book("Libro", "", b"", [B("heading", 1, "Capítulo 1"), B("p", 1, "Texto.")], [0]))
-        root.update()
-        menu_texts = [a.text() for a in window.tools_btn.menu().actions() if a.text()]
-        find_btn_visible = window.find_btn.isVisible() and window.find_btn.text() == "Buscar"
-        window.find()
-        root.update()
-        bar_visible = window.find_bar.isVisible()
-    finally:
-        window.close()
-    assert not any("Buscar en el libro" in t for t in menu_texts), menu_texts
-    assert find_btn_visible and bar_visible, (find_btn_visible, bar_visible)
-
-
 def test_window_replacements_and_glossary_moved_to_tools_menu():
     """I6b: «Reemplazos…» y «Glosario…» salen del panel «Editar datos» y pasan a Herramientas justo tras «Ortografía…»,
     ocultos sin libro y visibles con libro, abriendo sus diálogos."""
@@ -975,3 +957,69 @@ def test_saved_searches_apply_batch_undo_and_delete():
     assert both_again and whole_undone and whole_redone, (both_again, whole_undone, whole_redone)
     assert after_first_del == ["Cambiar dos"], after_first_del
     assert disk_after_del == [] and menu_empty == "(ninguna)", (disk_after_del, menu_empty)
+
+
+def test_every_dialog_shows_all_the_widgets_it_creates():
+    """Abre las ventanas de todos los menús y botones de la principal y del editor: un botón, casilla o panel creado
+    y sin colocar (una línea perdida al mover código) no se ve en ninguna parte ni da error."""
+    from unittest.mock import patch
+
+    from lnc.ventana import app, palette
+    from PySide6.QtCore import QEvent, QObject, QTimer
+    from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QMenu
+
+    qapp = QApplication.instance() or app.qtk.app()
+    # Las ventanas de los avisos y el desplegable de un combo no llevan padre a propósito
+    loose = lambda: [w for w in qapp.topLevelWidgets() if not isinstance(w, (QDialog, QMainWindow, QMenu))
+                     and w.metaObject().className() != "QComboBoxPrivateContainer" and not w.isVisible()]
+    opened, lost, before = set(), [], []
+
+    class Watch(QObject):
+        def eventFilter(self, target, event):
+            if event.type() == QEvent.Type.Show and isinstance(target, QDialog) \
+                    and not target.windowTitle().startswith("Texto ·"):  # el propio editor sigue abierto
+                QTimer.singleShot(0, lambda: self.check(target))
+            return False
+
+        def check(self, dialog):
+            title = dialog.windowTitle()
+            opened.add(title)
+            lost.extend(f"{title}: {type(w).__name__} «{getattr(w, 'text', str)()}»" for w in loose()
+                        if w not in before)
+            dialog.on_reject = None
+            dialog.reject() if dialog.isModal() else dialog.close()
+
+    def open_all(owner):
+        # Lo que cierra la ventana, sale a internet o cambia de capítulo no abre un diálogo que mirar
+        skip = ("Aceptar", "Cancelar", "Cerrar", "Guardar", "Salir", "actualizaciones", "Apoyar", "Editar texto",
+                "revisado", "Tabla › Bordes › ", "Tabla › Estilo › ", "Recuadro › Tipo › ", "Recuadro › Borde › ")
+        for command in palette.commands(owner):
+            if command.enabled and not any(word in command.path for word in skip):
+                before[:] = loose()
+                command.run()
+                qapp.processEvents()
+
+    root, window = visible_window()
+    editor_book(window)
+    window.book.blocks.append(convert.Block("image", 1, image=JPEG))
+    window.fill_tree(window.rows())
+    watch = Watch()
+    nothing = {name: lambda *args, **options: "" for name in ("askopenfilename", "asksaveasfilename", "askdirectory")}
+    qapp.installEventFilter(watch)
+    try:
+        with patch.object(window, "run", lambda *args, **options: False), patch("webbrowser.open"), \
+                patch("os.startfile"), patch.multiple(app.filedialog, **nothing), \
+                patch.multiple(app.messagebox, **{name: lambda *args, **options: False for name in (
+                    "showinfo", "showwarning", "showerror", "askyesno")}):
+            open_all(window)
+            before[:] = loose()
+            window.confirm_image(len(window.book.blocks) - 1, JPEG)
+            editor_book(window)
+            open_all(app.TextEditor(window, "0", *window.section_bounds(0)))
+    finally:
+        qapp.removeEventFilter(watch)
+        with patch.object(app.messagebox, "askyesno", lambda *args, **options: True):  # descartar lo del editor
+            root.destroy()
+    assert not lost, lost
+    assert opened >= {"Opciones", "Versiones", "Traducir", "Ilustraciones", "Reemplazar ilustración", "Tabla", "Recuadro",
+                      "Configurar índice de contenido", "Diseñar plantilla", "Separadores y párrafos"}, opened

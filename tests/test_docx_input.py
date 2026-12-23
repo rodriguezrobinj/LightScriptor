@@ -87,7 +87,9 @@ def test_docx_basic_structure_notes_changes_and_epub():
     numbering_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
     <w:numbering {_W_DECL}>
       <w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+      <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>
       <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+      <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
     </w:numbering>"""
     core_xml = """<?xml version="1.0" encoding="UTF-8"?>
     <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
@@ -109,6 +111,8 @@ def test_docx_basic_structure_notes_changes_and_epub():
         <w:r><w:t>.</w:t></w:r>
       </w:p>
       <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Objeto mágico</w:t></w:r></w:p>
+      <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr><w:r><w:t>Primer paso</w:t></w:r></w:p>
+      <w:p><w:r><w:t xml:space="preserve">Volumen </w:t></w:r><w:fldSimple w:instr=" SEQ Tomo "><w:r><w:t>siete</w:t></w:r></w:fldSimple></w:p>
       <w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>* * *</w:t></w:r></w:p>
       <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Escena 2</w:t></w:r></w:p>
       <w:p><w:r><w:drawing><a:blip r:embed="rIdIllus"/></w:drawing></w:r></w:p>
@@ -140,7 +144,9 @@ def test_docx_basic_structure_notes_changes_and_epub():
     assert "<b>negrita</b>" in para_html and "<i>cursiva</i>" in para_html
     assert "añadido" in para_html and "BORRADO" not in para_html
     assert '<span class="nota">Aclaración del traductor.</span>' in para_html
-    assert any(b.align == "list-disc" for b in book.blocks)
+    lists = [(convert._plain(b), b.align) for b in book.blocks if b.align.startswith("list-")]
+    assert lists == [("Objeto mágico", "list-disc"), ("Primer paso", "list-decimal")], lists
+    assert "Volumen siete" in [convert._plain(b) for b in book.blocks], "falta el texto de un campo de Word"
     assert any(b.kind == "break" for b in book.blocks)
     assert any(b.kind == "heading" and b.tag == "h2" for b in book.blocks)
     assert sum(b.kind == "image" for b in book.blocks) == 1  # la portada no se duplica

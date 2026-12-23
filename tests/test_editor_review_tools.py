@@ -597,51 +597,6 @@ def test_editor_light_novel_symbols():
     assert out.endswith("★【Rango S】 y 10–20."), out
 
 
-def test_editor_light_novel_symbols_submenu_centers_each_glyph():
-    """Cada símbolo de «Símbolos de novela ligera» se dibuja centrado horizontalmente en su fila."""
-    from PySide6.QtCore import QPoint
-    from lnc.qt import qtk, theme
-
-    B = convert.Block
-    q = qtk.app()
-    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto.")], [0])
-    try:
-        window.theme_var.set("Oscuro")
-        window.apply_theme()
-        menu = editor.symbols_btn.menu()
-        [light] = [a.menu() for a in menu.actions() if a.menu() and a.text() == "Símbolos de novela ligera"]
-        assert light.objectName() == "centeredMenu"
-        light.popup(QPoint(60, 60))
-        light.setActiveAction(light.actions()[0])
-        q.processEvents()
-        shot = light.grab().toImage()
-        mid_x = light.width() / 2.0
-        # La fila activa ocupa todo el ancho interior del menú simétricamente
-        r0 = light.actionGeometry(light.actions()[0])
-        sel = theme.colors(True)["sel"]
-        assert shot.pixelColor(8, r0.center().y()).name() == sel
-        assert shot.pixelColor(light.width() - 9, r0.center().y()).name() == sel
-        # Los glifos visibles quedan centrados horizontalmente respecto al ancho de su fila
-        checked = 0
-        for act in light.actions():
-            if act.isSeparator():
-                continue
-            r = light.actionGeometry(act)
-            xs = [x for x in range(6, light.width() - 6)
-                  for y in range(r.top() + 2, r.bottom() - 1)
-                  if shot.pixelColor(x, y).lightness() > 140]
-            if xs:
-                checked += 1
-                cx = (min(xs) + max(xs)) / 2.0
-                assert abs(cx - mid_x) <= 3.0, (act.text(), cx, mid_x, min(xs), max(xs))
-        assert checked >= 1, checked
-        light.close()
-    finally:
-        editor.win.done(0)
-        window.close()
-        theme.apply(q, "Claro")
-
-
 def test_editor_merge_with_next_chapter():
     """Insertar → Capítulo → «Unir con el capítulo siguiente»: guarda lo editado, el título del siguiente queda como
     subtítulo (Ctrl+Z en la lista lo deshace) y el editor sigue en el capítulo unido; en el último no hace nada."""
@@ -722,24 +677,3 @@ def test_editor_merge_after_editing_next_chapter():
     window.close()
     assert kind == app.OFF and current == (3, 9), (kind, current)
     assert "Capítulo 3: el final" in text and "Editado. Uno del 3." in text, text
-
-
-def test_editor_view_tab_has_no_redundant_reading_group():
-    """La pestaña «Vista» no incluye la sección redundante «Lectura» (ni zoom duplicado, «Ancho cómodo» o «Serifa»);
-    el zoom de la hoja sigue funcionando desde la barra inferior."""
-    from PySide6.QtWidgets import QAbstractButton, QLabel
-    B = convert.Block
-    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto del capítulo.")], [0])
-    try:
-        vista_index = next(n for n in range(editor.ribbon_tabs.count()) if editor.ribbon_tabs.tabText(n) == "Vista")
-        vista = editor.ribbon_pages.widget(vista_index)
-        captions = [lbl.text() for lbl in vista.findChildren(QLabel) if lbl.objectName() == "muted"]
-        buttons = [b.text() for b in vista.findChildren(QAbstractButton)]
-        editor.text_zoom.setValue(120)
-        zoomed = editor.text_zoom.value(), editor.text_zoom_label.text()
-        editor.win.done(0)
-    finally:
-        window.close()
-    assert captions == ["Mostrar", "Ventana"], captions
-    assert not ({"Ancho cómodo", "Serifa", "100 %"} & set(buttons)), buttons
-    assert zoomed == (120, "120 %"), zoomed

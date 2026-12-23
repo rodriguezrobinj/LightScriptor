@@ -478,6 +478,56 @@ def test_reader_kind_and_size_text():
     assert all(len(root) == 3 and root.endswith(":\\") for root, _ in app._drives())
 
 
+def test_window_export_menu_writes_files_that_read_back():
+    """«Exportar como ▸» Word, Markdown, texto plano y PDF anotado: cada archivo sale completo, con lo corregido en la
+    ventana, y se vuelve a abrir. Elegir el PDF original no lo pisa."""
+    from unittest.mock import patch
+
+    from lnc.ventana import app
+    from PySide6.QtWidgets import QMenu
+    from tests.helpers import book_text, first_title, wait_for
+
+    root, window = versioned_window()
+    item = first_title(window)
+    start, end = window.section_bounds(int(item))
+    text = convert.section_text(window.book, start + 1, end)
+    window.apply_edit((start + 1, end, text.replace("fin del primer parrafo", "final corregido")), item)
+    window.tree.set(item, "title", "Llegada al puerto")
+    assert "final corregido" in book_text(window)
+    actions = {a.text(): a for menu in window.root.findChildren(QMenu) for a in menu.actions()}
+    original, refused = window.pdf.read_bytes(), []
+    folder = TMP / f"exportado-{time_ns()}"
+    folder.mkdir()
+    try:
+        with patch.object(app.messagebox, "showerror", lambda title, message, **_: refused.append(message)):
+            for label, name in (("Word (.docx)…", "libro.docx"), ("Markdown (.md)…", "libro.md"),
+                                ("Texto plano (.txt)…", "libro.txt"),
+                                ("PDF anotado con las correcciones…", "anotado.pdf")):
+                out = folder / name
+                with patch.object(app.filedialog, "asksaveasfilename", lambda **_: str(out.with_suffix(""))):
+                    actions[label].trigger()  # sin extensión: la pone la ventana
+                    assert wait_for(lambda: not window.done, 60), label
+                assert out.is_file(), (label, window.status.text(), refused)
+                if name == "anotado.pdf":
+                    assert window.status.text() == "PDF anotado guardado: 1 corrección", window.status.text()
+                    with pymupdf.open(out) as pdf:
+                        notes = [a.info["content"] for page in pdf for a in page.annots()]
+                    assert any("final corregido" in note for note in notes), notes
+                    continue
+                book = convert.analyze(out)
+                read = " ".join(convert._plain(b) for b in book.blocks)
+                assert "Llegada al puerto" in read and "final corregido" in read and "2: Final" in read, (name, read)
+                if name == "libro.md":
+                    assert "# Llegada al puerto\n" in out.read_text(encoding="utf-8"), "salió como texto plano"
+            assert not refused, refused
+            with patch.object(app.filedialog, "asksaveasfilename", lambda **_: str(window.pdf)):
+                actions["PDF anotado con las correcciones…"].trigger()
+            assert refused == ["Ese es el archivo original: elige otro nombre."] and not window.done, refused
+    finally:
+        window.close()
+    assert window.pdf.read_bytes() == original
+
+
 def test_window_generates_pdf_from_menu():
     """«PDF ▾» → «Generar PDF (A5…)»: el PDF sale en el proceso de trabajo, abre «PDF listo» con «Abrir PDF» y sin
     EPUBCheck, y no deja pisar el PDF original."""

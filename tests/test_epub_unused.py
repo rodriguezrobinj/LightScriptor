@@ -52,7 +52,8 @@ def _epub(path, active=False, reference=None):
                        for key, href, kind, attrs in entries)
     opf = f"""<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0">
-    <metadata><dc:title>El libro de prueba</dc:title><meta name="cover" content="cover"/></metadata>
+    <metadata><dc:title>El libro de prueba</dc:title><meta name="cover" content="cover"/>
+    <meta name="nota" content="unusedImage"/></metadata>
     <!-- <item id='unusedImage' href='huérfana.png' media-type='image/png'/> -->
     <manifest>{manifest}</manifest><spine><itemref idref="chapter"/></spine>
     <guide><reference type="other" title='A > B href="huérfana.png"' href="guia.png"/></guide></package>"""

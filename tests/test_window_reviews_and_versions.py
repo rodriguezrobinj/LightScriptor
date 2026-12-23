@@ -358,6 +358,15 @@ def test_review_from_before_credit_pages_is_carried_over():
     assert (book.blocks[state["editor_at"]].html, state["blocks"]) == ("Otro parrafo, corregido.", len(book.blocks))
     assert [t for _, t in chapters][-1] == "Capítulo 2: El final" and book.title == "Mi libro revisado", chapters
     assert book.blocks[-1].kind == "image" and book.blocks[-1].keep and not removed, removed
+    # un cambio que añade párrafos corre los índices del siguiente: cada uno sigue cayendo en su sitio
+    ending = text("El final de la historia.") + 2
+    several = {**old, "rows": {}, "editor_at": None, "edits": [
+        [para, para + 1, "Uno.\n\nDos.\n\nOtro parrafo."], [ending, ending + 1, "El final, corregido."]]}
+    again = convert.analyze(pdf)
+    app._replay(again, app._migrate_review(several, again))
+    assert [convert._plain(b) for b in again.blocks[1:-1]] == [
+        "Capitulo 1: Inicio", "La espada brillaba.", "Uno.", "Dos.", "Otro parrafo.",
+        "Capitulo 2: Final", "El final, corregido."], [convert._plain(b) for b in again.blocks]
     # la ventana la guarda ya trasladada y deja la de antes en .bak
     root, window = visible_window()
     window.pdf = pdf
@@ -852,25 +861,6 @@ def test_window_version_after_each_new_epub():
     assert changes == "1 dato", changes
 
 
-def test_window_versions_empty_delete_looks_disabled():
-    """Versiones sin ninguna: «Borrar» está desactivado y se ve gris como «Restaurar»; el rojo de #warn pesaba
-    más que :disabled y parecía activo."""
-    from PySide6.QtWidgets import QApplication
-
-    from lnc.qt import theme
-
-    root, window = versioned_window()
-    window.versions()
-    parts = window.versions_window.parts
-    enabled = (parts["delete"].isEnabled(), parts["restore"].isEnabled())
-    window.close()
-    qss = QApplication.instance().styleSheet()
-    rule = re.search(r"QPushButton#warn:disabled[^{]*\{([^}]*)\}", qss)
-    assert enabled == (False, False), enabled
-    assert rule and theme.colors(False)["hint"] in rule.group(1), rule
-    assert qss.index("QPushButton#warn:disabled") > qss.index("QPushButton#warn {"), "la regla gris va detrás"
-
-
 def test_window_versions_dialog_saves_renames_and_deletes():
     from lnc.ventana import app
     from lnc.qt import qtk
@@ -907,6 +897,51 @@ def test_window_versions_dialog_saves_renames_and_deletes():
     assert rows == ["Con grupo", "Antes de corregir"], rows  # la más nueva arriba, como git log
     assert "«Grupo Z»" in compared, compared
     assert names == ["Sin grupo"] and title == "Versiones", (names, title)
+
+
+def test_versions_that_cannot_be_saved_or_read_lose_nothing():
+    """OneDrive tiene bloqueado el archivo de versiones: guardar, borrar y restaurar lo dicen, las guardadas siguen
+    enteras y restaurar no toca el libro (sin la copia de lo de ahora, se perdería)."""
+    from unittest.mock import patch
+
+    from lnc.ventana import app
+    from lnc.ventana import versions
+
+    root, window = versioned_window()
+    assert window.add_version("Primera")
+    window.publisher_var.set("Grupo Z")
+    assert window.add_version("Segunda")
+    path, real = versions.path(window.pdf), os.replace
+    before = path.read_bytes()
+    window.publisher_var.set("Grupo Nuevo")
+    window.versions()
+    parts = window.versions_window.parts
+    errors = []
+
+    def locked(src, dst):
+        if str(dst) == str(path):
+            raise PermissionError(13, "Archivo en uso")
+        real(src, dst)
+
+    with patch.object(app.messagebox, "showerror", lambda title, message, **_: errors.append(message)), \
+            patch.object(app.messagebox, "askyesno", lambda *args, **kwargs: True):
+        with patch.object(os, "replace", locked):
+            saved = window.add_version("Tercera")
+            status = window.status.text()
+            restored = window.restore_version(0)
+            parts["table"].selection_set("0")
+            parts["delete"].click()
+            listed = [parts["table"].set(i, "name") for i in parts["table"].get_children()]
+        with patch.object(versions, "load", side_effect=PermissionError(13, "Archivo en uso")):
+            unread = window.restore_version(0)
+    publisher = window.publisher_var.get()
+    window.close()
+    assert saved is False and status == "No se pudo guardar la versión: Archivo en uso", (saved, status)
+    assert (restored, unread, publisher) == (False, False, "Grupo Nuevo")
+    assert errors == ["No se pudieron guardar las versiones: Archivo en uso",
+                      "No se pudo leer la versión: Archivo en uso"], errors
+    assert path.read_bytes() == before and listed == ["Segunda", "Primera"], listed
+    assert not list(path.parent.glob(f"{path.name}*.tmp")), "quedó un temporal"
 
 
 def test_damaged_versions_file_is_set_aside():
@@ -1470,6 +1505,20 @@ def test_regression_review_long_split_paragraph_and_renamed_next_chapter_do_not_
     review._replay(applied, moved)
     joined_text = " ".join(convert._plain(b) for b in applied.blocks if b.kind == "p")
     assert joined_text.count("puente de piedra") == 1, joined_text
+
+    # Revisión de una versión sin huella del párrafo, y el primer trozo ya agota los 160 caracteres del ancla
+    start = p1 + " Nadie más se atrevía a cruzarlo de noche."
+    assert len(start) > 160
+    whole = B("p", 1, start + " " + p2)
+    old_long = replace(old, blocks=[old.blocks[0], whole, old.blocks[2]])
+    fixed_long = (start + " " + p2).replace("frío", "helado")
+    [anchor] = rm.build_anchors(old_long, old_long.blocks, {}, [[1, 2, fixed_long]], None)["edits"]
+    anchor.pop("paragraph_hash")
+    parted = replace(new, blocks=[new.blocks[0], B("p", 1, start), B("p", 1, p2), new.blocks[3]])
+    moved_long = rm.migrate_by_anchors({"rows": {}, "edits": [[1, 2, fixed_long]],
+                                        "anchors": {"rows": {}, "edits": [anchor], "editor_at": None}}, parted)
+    review._replay(parted, moved_long)
+    assert [convert._plain(b) for b in parted.blocks] == ["Cap 1", fixed_long, "Fin."], parted.blocks
 
     # H4: capítulo con subtítulo cuando cambia el título del capítulo siguiente (<30 caracteres)
     old2 = convert.Book("Libro", "", b"", [

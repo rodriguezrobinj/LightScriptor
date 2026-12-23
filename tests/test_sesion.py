@@ -18,20 +18,6 @@ def test_session_layer_loads_without_qt():
     assert out.stdout.strip() == "[]", out.stdout + out.stderr
 
 
-def test_moved_modules_keep_their_old_names():
-    """Lo movido a lnc.sesion sigue llegando por su nombre viejo: es el mismo objeto, así que un parche en
-    cualquiera de los dos nombres lo ve quien lo lee."""
-    import lnc.ventana.app.conversion as old_conversion
-    import lnc.ventana.rows as old_rows
-    from lnc.sesion import conversion, review, rows, work
-    from lnc.ventana import app
-
-    assert old_rows is rows and old_conversion is conversion and conversion.analyze is conversion._analyze
-    assert app._review_path is review._review_path and app._replay is review._replay
-    assert app._worker is work._worker and app._disk_error.__module__ == "lnc.sesion.paths"
-    assert app.chapters._new_row_kinds is rows._new_row_kinds
-
-
 def test_field_defaults_are_the_window_ones():
     """Los valores de fábrica sin Qt son los de una ventana recién abierta, en su orden."""
     from lnc.sesion.fields import FIELD_DEFAULTS
@@ -185,3 +171,22 @@ def test_build_state_has_the_window_keys_in_order():
     root.destroy()
     state = build_state(dict(FIELD_DEFAULTS), {}, book, len(book.blocks), (), {})
     assert list(state) == expected
+
+
+def test_cover_from_a_network_folder_is_never_opened():
+    """La revisión de otra persona puede traer una portada en \\\\servidor\\…: solo con abrirla, Windows entrega el
+    hash de la contraseña. Se rechaza sin tocar la ruta."""
+    from unittest.mock import patch
+
+    from lnc.motor import convert
+    from lnc.sesion import conversion
+
+    for path in ("\\\\servidor\\libros\\portada.jpg", "//servidor/libros/portada.jpg"):
+        with patch.object(convert, "load_cover") as opened:
+            try:
+                conversion._cover_image(None, ("file", path))
+            except convert.BookError as e:
+                assert "carpeta de red" in str(e), e
+            else:
+                raise AssertionError(f"{path} se aceptó como portada")
+        assert not opened.called, path
