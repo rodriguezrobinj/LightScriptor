@@ -720,6 +720,66 @@ def test_runner_changes_pick_their_area_and_timings_rank_the_slowest():
     assert slowest(lines, 2) == [(9.0, "test_b"), (2.0, "test_c")]
 
 
+def test_runner_fingerprint_changes_only_for_the_modules_of_the_area():
+    """Un módulo se repite si cambió algo que prueba: su área, lo que usa todo, o una prueba de la que toma ayudas."""
+    from tests.runner import MODULES, fingerprints
+
+    files = {"lnc/motor/translate/jobs.py": "1", "lnc/qt/theme.py": "1", "tests/test_pdf_title_art.py": "1",
+             "README.md": "1"}
+    base = fingerprints(files)
+
+    def changed(name):
+        now = fingerprints({**files, name: "2"})
+        return {module for module in MODULES if now[module] != base[module]}
+
+    assert changed("README.md") == set()
+    assert changed("lnc/qt/theme.py") == set(MODULES)
+    assert changed("lnc/motor/translate/jobs.py") == {
+        "test_architecture", "test_translation", "test_editor_assistant", "test_editor_source_text"}
+    used = changed("tests/test_pdf_title_art.py")
+    assert {"test_pdf_title_art", "test_pdf_structure_megavolume"} <= used and "test_translation" not in used, used
+
+
+def test_runner_remembers_only_modules_that_passed_whole():
+    """Una prueba sin hacer, un FAIL o una parte caída no dejan el módulo por bueno."""
+    from tests.runner import results
+
+    tests = [("test_m", "test_a"), ("test_m", "test_b"), ("test_n", "test_c"), ("test_o", "test_d")]
+    lines = ["ok test_a 0.1s", "FAIL test_b 0.2s", "ok test_c 0.1s"]
+    assert results(tests, lines) == ({"test_n"}, {"test_m"})
+    assert results(tests, lines + ["FAIL la parte 1 de 4 terminó con el código 3221225477"]) == (set(), {"test_m"})
+
+
+def test_runner_stops_a_part_without_progress_but_not_a_slow_one():
+    """El límite total de 900 s cortaba suites lentas que seguían avanzando y las daba por fallidas."""
+    from tests.runner import _wait_parts
+
+    class Part:
+        def __init__(self, log, turns):
+            self.log, self.turns, self.killed = log, turns, False
+
+        def poll(self):
+            if self.turns is None:
+                return None
+            self.turns -= 1
+            self.log.write("ok test_x 0.1s\n")
+            self.log.flush()
+            return None if self.turns else 0
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self):
+            return 1
+
+    with open(TMP / "lenta.log", "w+", encoding="utf-8") as a, open(TMP / "colgada.log", "w+", encoding="utf-8") as b:
+        slow, hung = Part(a, 10), Part(b, None)
+        assert _wait_parts([(slow, a), (hung, b)], limit=0.2, pause=0.05) == [0, 1]
+        b.seek(0)
+        assert "parte parada" in b.read()
+    assert hung.killed and not slow.killed
+
+
 def test_cancel_finishes_even_if_the_partial_file_is_locked():
     """Cancelar con el .tmp aún abierto por el antivirus: borrarlo fallaba antes de finish y la ventana se quedaba
     ocupada para siempre («Espera a que termine el trabajo en curso»)."""

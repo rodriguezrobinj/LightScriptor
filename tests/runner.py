@@ -1,10 +1,14 @@
 """Descubre y reparte las pruebas entre procesos."""
 import argparse
 import ast
+from fnmatch import fnmatchcase
+import hashlib
 from importlib import import_module
+import json
 import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -143,8 +147,73 @@ def tree_id():
 
 
 def _stamp():
-    """Archivo, dentro de .git, con el árbol con el que pasó la suite entera por última vez."""
+    """Archivo, dentro de .git, con la huella con la que pasó cada módulo por última vez."""
     return REPO_ROOT / _git("rev-parse", "--git-path", "lnc-suite-ok").strip()
+
+
+def file_ids():
+    """{ruta: hash} de los archivos de trabajo, o None sin git."""
+    tree = tree_id()
+    if tree is None:
+        return None
+    entries = (entry.split("\t", 1) for entry in _git("ls-tree", "-r", "-z", tree).split("\0") if entry)
+    return {path: info.split()[2] for info, path in entries}
+
+
+def _test_imports():
+    """{módulo: módulos de prueba que usa}, él incluido y siguiendo la cadena: unos toman ayudas de otros."""
+    uses = {module: {module, *re.findall(r"\btests\.(test_\w+)",
+                                         (Path(__file__).parent / f"{module}.py").read_text(encoding="utf-8"))}
+            for module in MODULES}
+    for _ in MODULES:
+        uses = {module: set().union(*(uses.get(name, {name}) for name in names)) for module, names in uses.items()}
+    return uses
+
+
+def fingerprints(files):
+    """Huella de cada módulo: los archivos que prueba según AREAS, los que usa todo y los suyos."""
+    imports = _test_imports()
+    inputs = {module: [sys.version] for module in MODULES}
+    for name, blob in sorted(files.items()):
+        if name.startswith(QUIET) or name.endswith(".md"):
+            continue
+        if name.startswith("tests/test_") and name.endswith(".py"):
+            modules = [m for m in MODULES if Path(name).stem in imports[m] or m == "test_architecture"]
+        else:
+            area = next((modules for prefix, modules in AREAS if name.startswith(prefix)), "*")
+            modules = [m for m in MODULES if m == "test_architecture"
+                       or any(fnmatchcase(m, pattern) for pattern in area.split(","))]
+        for module in modules:
+            inputs[module].append(f"{name} {blob}")
+    return {module: hashlib.sha256("\n".join(lines).encode()).hexdigest() for module, lines in inputs.items()}
+
+
+def _passed():
+    try:
+        saved = json.loads(_stamp().read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # no existe, o es el sello antiguo (un solo hash)
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def results(tests, lines):
+    """(módulos con todas sus pruebas correctas, módulos con algún FAIL). Si una parte se cayó, ninguno pasa."""
+    said = {parts[1]: parts[0] for parts in map(str.split, lines) if len(parts) == 3 and parts[0] in ("ok", "FAIL")}
+    crashed = any(line.startswith("FAIL la parte") for line in lines)
+    names = {}
+    for module, name in tests:
+        names.setdefault(module, []).append(said.get(name))
+    return ({m for m, found in names.items() if not crashed and all(r == "ok" for r in found)},
+            {m for m, found in names.items() if "FAIL" in found})
+
+
+def _remember(tests, lines, before):
+    """Apunta los módulos que pasaron, salvo los que cambiaron mientras corrían."""
+    now = fingerprints(file_ids() or {})
+    good, bad = results(tests, lines)
+    passed = {m: mark for m, mark in _passed().items() if m not in bad}
+    passed.update({m: before[m] for m in good if before[m] == now[m]})
+    _stamp().write_text(json.dumps(passed, indent=1), encoding="utf-8")
 
 
 def slowest(lines, count=10):
@@ -197,8 +266,6 @@ def discover():
 def select(tests, solo):
     """Filtra por nombre de prueba o de módulo, con comodines; un archivo vale por su módulo.
     Devuelve las pruebas elegidas y los patrones que no eligieron ninguna."""
-    from fnmatch import fnmatchcase
-
     patterns = {Path(p.strip()).stem if p.strip().endswith(".py") else p.strip() for p in solo.split(",")}
     patterns.discard("")
     hit = {p: [t for t in tests if fnmatchcase(t[1], p) or fnmatchcase(t[0], p)] for p in patterns}
@@ -262,7 +329,9 @@ def _run_tests(part, parts, tests, lines=None):
     return failed
 
 
-PART_LIMIT = 900  # s que puede tardar la suite en paralelo (unos 300 en local, 60 en CI): más es una parte colgada
+# s sin acabar ninguna prueba: la parte está colgada. No es un límite total, que cortaba suites lentas pero sanas
+# (la prueba más lenta vista en local tardó 95 s)
+STALL_LIMIT = 300
 
 
 def _quiet_crashes():
@@ -276,6 +345,33 @@ def _quiet_crashes():
         ctypes.cdll.ucrtbase._set_abort_behavior(0, 0x1 | 0x2)  # abort(): sin mensaje ni informe a Windows
     except (OSError, AttributeError):
         pass
+
+
+def _wait_parts(runs, limit=STALL_LIMIT, pause=0.5):
+    """Espera a los procesos [(proceso, registro)]; para el que lleva limit segundos sin acabar una prueba.
+    Devuelve sus códigos de salida."""
+    codes = [None] * len(runs)
+    done = [0] * len(runs)
+    since = [time.monotonic()] * len(runs)
+    while True:
+        for i, (proc, log) in enumerate(runs):
+            if codes[i] is not None:
+                continue
+            codes[i] = proc.poll()
+            if codes[i] is not None:
+                continue
+            with open(log.name, encoding="utf-8", errors="replace") as written:
+                count = sum(line.startswith(("ok ", "FAIL ")) for line in written)
+            if count != done[i]:
+                done[i], since[i] = count, time.monotonic()
+            elif time.monotonic() - since[i] > limit:  # cuenta como caída, con lo que llegó a escribir
+                proc.kill()
+                codes[i] = proc.wait()
+                log.seek(0, os.SEEK_END)
+                log.write(f"\nparte parada: {limit} s sin acabar ninguna prueba\n")
+        if None not in codes:
+            return codes
+        time.sleep(pause)
 
 
 def _run_parallel(parts, tests, launcher, only, every=None):
@@ -298,15 +394,8 @@ def _run_parallel(parts, tests, launcher, only, every=None):
             proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=env)
             runs.append((proc, log))
         ok = failed = 0
-        deadline = start + PART_LIMIT
-        for part, (proc, log) in enumerate(runs):
-            try:
-                code = proc.wait(timeout=max(1.0, deadline - time.time()))
-            except subprocess.TimeoutExpired:  # colgada: se para y cuenta como caída, con lo que llegó a escribir
-                proc.kill()
-                code = proc.wait()
-                log.seek(0, os.SEEK_END)
-                log.write(f"\nparte parada: seguía al cabo de {PART_LIMIT} s\n")
+        codes = _wait_parts(runs)
+        for part, ((_, log), code) in enumerate(zip(runs, codes)):
             log.seek(0)
             output = log.read()
             log.close()
@@ -322,9 +411,12 @@ def _run_parallel(parts, tests, launcher, only, every=None):
             if undone or (code and not failed_here):
                 failed += 1  # se cayó (con o sin un FAIL antes): las que quedaban no pasan por buenas
                 # todas hechas y aun así un código: se cayó al cerrar (orden de destrucción de Qt/WebEngine), no en una prueba
-                print(f"FAIL la parte {part + 1} de {parts} terminó con el código {code} " +
-                      (f"y {len(undone)} pruebas sin hacer, desde {undone[0]}" if undone else
-                       "al salir del proceso, con todas sus pruebas hechas"))
+                crash = (f"FAIL la parte {part + 1} de {parts} terminó con el código {code} " +
+                         (f"y {len(undone)} pruebas sin hacer, desde {undone[0]}" if undone else
+                          "al salir del proceso, con todas sus pruebas hechas"))
+                print(crash)
+                if every is not None:
+                    every.append(crash)
     print(f"\n{ok} correctas, {failed} con FAIL en {time.time() - start:.0f} s ({parts} procesos)")
     return 1 if failed else 0
 
@@ -332,26 +424,22 @@ def _run_parallel(parts, tests, launcher, only, every=None):
 def main(launcher):
     parser = argparse.ArgumentParser()
     parser.add_argument("--cambios", action="store_true",
-                        help="solo los módulos de las áreas que cambiaron respecto de master (sin commit incluido)")
+                        help="los módulos de las áreas que cambiaron respecto de master (sin commit incluido), "
+                             "menos los que ya pasaron con su código actual")
     parser.add_argument("--si-hace-falta", action="store_true",
-                        help="la suite entera, salvo que ya pasara con estos mismos archivos")
+                        help="la suite entera, menos los módulos que ya pasaron con su código actual")
     parser.add_argument("--parte", metavar="K/N")
     parser.add_argument("--paralelo", type=int, metavar="N")
     parser.add_argument("--solo", metavar="PRUEBA[,PRUEBA...]",
                         help="pruebas o módulos por nombre o patrón: test_a,test_pdf_*,tests/test_web_sheet_editing.py")
     args = parser.parse_args()
-    tests = discover()
+    tests = every = discover()
     if args.cambios:
         if args.solo is not None:
             parser.error("--cambios y --solo no van juntos")
         files = changed_files()
         args.solo = patterns_for(files)
         print("--cambios:", "toda la suite" if args.solo is None else args.solo, flush=True)
-    whole = args.solo is None and args.parte is None
-    tree = tree_id() if whole else None
-    if args.si_hace_falta and tree is not None and _stamp().is_file() and _stamp().read_text() == tree:
-        print("La suite entera ya pasó con estos mismos archivos: no se repite.")
-        return 0
     if args.solo is not None:
         tests, unknown = select(tests, args.solo)
         if unknown:
@@ -361,6 +449,17 @@ def main(launcher):
         part, parts = map(int, args.parte.split("/"))
         _quiet_crashes()
         return int(bool(_run_tests(part, parts, tests)))
+    files = file_ids()
+    prints = fingerprints(files) if files is not None else None
+    if prints is not None and (args.cambios or args.si_hace_falta):
+        passed = _passed()
+        left = [test for test in tests if passed.get(test[0]) != prints[test[0]]]
+        if not left:
+            print("Todos esos módulos ya pasaron con su código actual: no se repiten.")
+            return 0
+        if len(left) < len(tests):
+            print(f"{len(tests) - len(left)} pruebas ya pasaron con su código actual; faltan {len(left)}.", flush=True)
+            tests, args.solo = left, ",".join(dict.fromkeys(module for module, _ in left))
     # pocas pruebas en un proceso: arrancar cuatro (Qt, la app) cuesta más de lo que se gana
     default_parts = 1 if len(tests) < 40 else min(4, os.cpu_count() or 1)
     parts = args.paralelo if args.paralelo is not None else default_parts
@@ -370,6 +469,6 @@ def main(launcher):
     else:
         code = int(bool(_run_tests(0, 1, tests, lines)))
     _print_slowest(lines)
-    if code == 0 and tree is not None:
-        _stamp().write_text(tree)
+    if prints is not None:
+        _remember(every, lines, prints)
     return code
