@@ -6,6 +6,7 @@ la heredan los tomos nuevos de la serie (INHERITED)."""
 import io
 import re
 import tempfile
+import zipfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,16 +14,21 @@ import pymupdf
 import shiboken6
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import (QColorDialog, QComboBox, QFormLayout, QGridLayout, QLabel, QScrollArea,
-                               QSizePolicy, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFormLayout, QGridLayout, QLabel, QPlainTextEdit,
+                               QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
-from lnc.motor import convert
+from lnc.motor import convert, design
 from lnc.qt import qtk
+from lnc.qt.qtk import filedialog, messagebox
+from lnc.sesion.conversion import _write_options
+from lnc.sesion.fields import HEADING_OWN
 
 LABELS = (("align", "Alineación del título"), ("size", "Tamaño del título"), ("number", "Número del capítulo"),
           ("ornament", "Adorno bajo el título"), ("band", "Banda o marco del título"),
-          ("opening", "Inicio del capítulo"), ("box", "Recuadros (estados, mensajes)"), ("note", "Notas"))
+          ("opening", "Inicio del capítulo"), ("box", "Recuadros (estados, mensajes)"), ("note", "Notas"),
+          ("line_height", "Interlineado"), ("paragraph_gap", "Espacio entre párrafos"))
 BODY_FONTS = ["Del lector"] + list(convert.FONTS)
+THEME_TYPES = [("Tema de LightScriptor", "*.lnstyle")]
 SAMPLE_TITLE = "Capítulo 1: El archivo que respira"
 SAMPLE = ("La lluvia no había parado en tres días cuando la puerta del archivo se abrió sin que nadie la tocara.",
           "—¿Hay alguien ahí? —preguntó Elian, con la linterna temblando entre los dedos.",
@@ -47,8 +53,8 @@ def gallery_thumbnail(items):
                 'body { font-family: texto, serif; }')
     if heading := convert.HEADING_FONTS.get(state["heading_font"]):
         css += f'@font-face {{ font-family: titulo; src: url("{heading}"); }} h1 {{ font-family: titulo, serif; }}'
-    css += convert.template_css(state).replace("h1 .num", "h1 span.num")
-    # MuPDF necesita el salto explícito y el fondo de la cinta sobre blanco.
+    css += design.degrade(convert.template_css(state), "preview").replace("h1 .num", "h1 span.num")
+    # MuPDF necesita el salto explícito.
     title = convert._chapter_heading(SAMPLE_TITLE)
     if state["number"] == "Oculto":
         title = re.sub(r'<span class="num">.*?</span> ', "", title)
@@ -59,10 +65,6 @@ def gallery_thumbnail(items):
         title = title.replace("</h1>", '<div class="linea"></div></h1>')
     elif state["ornament"] != "Ninguno":
         title = title.replace("</h1>", "<br/></h1>")
-    if state["band"] == "Cinta":
-        rgb = bytes.fromhex(state["color"][1:])
-        paper = "#" + "".join(f"{round(255 * 0.87 + channel * 0.13):02x}" for channel in rgb)
-        css = re.sub(r"rgba\([^)]+\)", paper, css)
     paragraph = SAMPLE[0].split(" cuando")[0] + "."
     if "Capitular" in state["opening"]:
         css = css.replace("h1 + p::first-letter", ".capitular").replace("float: left; ", "")
@@ -109,6 +111,14 @@ class TemplateDesigner:
         self.owner, self.closed = owner, False
         fields = owner.fields()
         self.state = design_state(owner.template, fields["font"].get(), fields["heading_font"].get())
+        # La letra de un archivo no está en las listas: sin esto, Aplicar la cambiaba por la del lector
+        self.files = {"font": fields["font_file"].get(), "heading_font": fields["heading_font_file"].get()}
+        if self.files["font"] and Path(self.files["font"]).name == fields["font"].get():
+            self.state["font"] = fields["font"].get()
+        if self.files["heading_font"] and fields["heading_font"].get() == HEADING_OWN:
+            self.state["heading_font"] = HEADING_OWN
+        self.audits = {}  # avisos del EPUB de entrada: abrirlo en cada cambio frenaba el diálogo
+        self.extra, self.imported = {}, []  # lo que trae un tema además de la plantilla: opciones y estilos con nombre
         self.tmp = tempfile.TemporaryDirectory(prefix="lnc-plantilla-")
         parent = owner.text_editor.win if getattr(owner, "text_editor", None) and not owner.text_editor.closed else None
         win, column = owner.dialog("Diseñar plantilla", modal=True, parent=parent)
@@ -152,6 +162,7 @@ class TemplateDesigner:
         hint.setWordWrap(True)
         form.addRow(hint)
         tabs.addTab(left, "Personalizar")
+        tabs.addTab(self.build_compat(), "Compatibilidad")
         split.addWidget(tabs)
 
         from lnc.editor import webview
@@ -168,7 +179,14 @@ class TemplateDesigner:
             pane.addWidget(missing, 1)
         split.addWidget(right)
         split.setSizes([440, 660])
-        column.addLayout(qtk.row(1, qtk.button("Aplicar al libro", self.accept, "primary"),
+        self.note = QLabel("", objectName="muted")  # lo que cambia el tema importado además de la plantilla
+        self.note.setTextFormat(Qt.TextFormat.PlainText)
+        self.note.setWordWrap(True)
+        self.note.hide()
+        column.addWidget(self.note)
+        column.addLayout(qtk.row(qtk.button("Importar tema (.lnstyle)…", self.import_theme),
+                                 qtk.button("Exportar tema (.lnstyle)…", self.export_theme), 1,
+                                 qtk.button("Aplicar al libro", self.accept, "primary"),
                                  qtk.button("Cancelar", self.cancel)))
         self.timer = QTimer(win)
         self.timer.setSingleShot(True)
@@ -214,7 +232,64 @@ class TemplateDesigner:
         grid.setRowStretch(grid.rowCount(), 1)
         scroll.setWidget(cards)
         scroll.setMinimumWidth(grid.minimumSize().width() + scroll.verticalScrollBar().sizeHint().width())
-        return scroll
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(scroll, 1)
+        self.suggest = QCheckBox("Añadir también sus estilos de párrafo")
+        column.addWidget(self.suggest)
+        return page
+
+    def build_compat(self):
+        """Pestaña «Compatibilidad»: qué parte del diseño no se verá igual en el lector elegido."""
+        page = QWidget()
+        column = QVBoxLayout(page)
+        self.profile_box = QComboBox()
+        self.profile_box.addItems(["Personalizado"] + list(convert.OUTPUT_PROFILES))
+        self.profile_box.setCurrentText(self.owner.profile_var.get())
+        self.profile_box.setAccessibleName("Perfil del lector")
+        self.profile_box.activated.connect(lambda _: self.timer.start())
+        column.addLayout(qtk.row(QLabel("Lector:"), self.profile_box, 1))
+        self.compat = QPlainTextEdit()
+        self.compat.setReadOnly(True)
+        self.compat.setAccessibleName("Avisos de compatibilidad")
+        column.addWidget(self.compat, 1)
+        return page
+
+    def css_target(self):
+        """Para qué lector se adapta el CSS con el perfil elegido en «Compatibilidad»."""
+        profile = self.profile_box.currentText()
+        options = convert.OUTPUT_PROFILES.get(profile, {})
+        if profile == self.owner.profile_var.get():  # el del libro, con sus casillas tal como están
+            options = {"epub2": self.owner.epub2_var.get(), "kepub": self.owner.kepub_var.get()}
+        return design.target_for(profile, options.get("epub2", False), options.get("kepub", False))
+
+    def check_compat(self):
+        """Audita el diseño tal cual y como sale con el perfil: lo que solo está en lo primero lo adapta la app."""
+        profile, target = self.profile_box.currentText(), self.css_target()
+        theme, own, book = self.theme(), "", self.owner.book
+        if book and not book.origin:  # en un EPUB, el CSS propio es de sus archivos
+            own = (book.css_overrides or {}).get("OEBPS/style.css", "")
+        found = design.check_reader_compatibility(convert.own_css(design.compile_css(theme), own), profile)
+        left = {w.rule for w in design.check_reader_compatibility(
+            convert.own_css(design.compile_css(theme, target), own), profile)}
+        lines = [f"{w.severity} · {w.reader}\n{w.message}\n"
+                 + (w.suggestion if w.rule in left else "La app lo adapta sola al generar con este perfil.") for w in found]
+        if book and book.origin and target != "epub2":  # sus hojas salen tal cual; en EPUB 2 el libro se rehace sin ellas
+            lines += [f"{w.severity} · {w.reader} · {w.file}\n{w.message}\n{w.suggestion}" for w in self.origin_warnings(profile)]
+        self.compat.setPlainText("\n\n".join(lines) or "Sin avisos: el diseño se verá bien con este perfil.")
+
+    def origin_warnings(self, profile):
+        """Avisos de las hojas del EPUB de entrada con lo cambiado en el editor: la app no las adapta."""
+        key = profile, tuple(style["id"] for style in self.styles())
+        if key not in self.audits:
+            book = self.owner.book
+            try:
+                self.audits[key] = design.check_reader_compatibility(
+                    Path(book.origin), profile, overrides=book.css_overrides, named_styles=self.styles())
+            except (zipfile.BadZipFile, OSError):
+                self.audits[key] = []
+        return self.audits[key]
 
     def fill_thumbnail(self, cards):
         if self.closed or not shiboken6.isValid(self.win):
@@ -227,7 +302,102 @@ class TemplateDesigner:
 
     def load_gallery(self, state):
         self.saved_box.setCurrentIndex(0)
+        self.forget_theme()
         self.load_state(state)
+
+    def forget_theme(self):
+        """Otra plantilla elegida: lo demás del tema importado ya no se aplica."""
+        self.extra, self.imported = {}, []
+        self.note.hide()
+
+    def card(self):
+        """Nombre del preset de la galería que coincide con lo elegido, o ""."""
+        return next((name for name, (_, _, state) in self.gallery_cards.items() if state == self.state), "")
+
+    def book_styles(self):
+        """Estilos con nombre del libro; los del editor, si está abierto."""
+        editor = getattr(self.owner, "text_editor", None)
+        if editor is not None and not editor.closed:
+            return editor.named_styles()
+        return convert.clean_named_styles(self.owner.book.named_styles) if self.owner.book else []
+
+    def styles(self):
+        """Estilos con nombre que tendrá el libro al aplicar: los suyos, con el aspecto del tema en los que repite, y
+        los nuevos. Los sugeridos por la galería nunca cambian uno que ya exista."""
+        new = {style["id"]: style for style in self.imported}
+        out = [new.pop(style["id"], style) for style in self.book_styles()] + list(new.values())
+        if self.suggest.isChecked() and (name := self.card()):
+            have = {style["id"] for style in out}
+            out += [style for style in design.gallery_theme(name, with_styles=True).named_styles if style["id"] not in have]
+        return out
+
+    def book_state(self):
+        """Las opciones del libro (como en su revisión) con lo elegido aquí."""
+        state = {name: var.get() for name, var in self.owner.fields().items()} | self.extra
+        state.update(template=self.template(), font=self.state["font"], heading_font=self.state["heading_font"],
+                     font_file=self.files["font"], heading_font_file=self.files["heading_font"])
+        return state
+
+    def theme(self, name="", named_styles=None):
+        return design.theme_from_options(self.book_state(), self.styles() if named_styles is None else named_styles, name)
+
+    def export_theme(self):
+        """Guarda el diseño entero en un .lnstyle para otro tomo u otra persona del equipo."""
+        saved = self.saved_box.currentText() if self.saved_box.currentIndex() > 0 else ""
+        name = saved or self.card() or (self.owner.book.title if self.owner.book else "") or "Mi tema"
+        styles = self.styles()
+        if styles:
+            names = ", ".join(f"«{style['name']}»" for style in styles[:4]) + ("…" if len(styles) > 4 else "")
+            answer = messagebox.askyesnocancel(
+                "Exportar tema", f"¿Incluir en el tema los estilos con nombre? ({names})", parent=self.win)
+            if answer is None:
+                return
+            styles = styles if answer else []
+        chosen = filedialog.asksaveasfilename(filetypes=THEME_TYPES, title="Exportar tema", parent=self.win,
+                                              initialfile=re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip(" .") + ".lnstyle")
+        path = chosen if chosen.lower().endswith(".lnstyle") else chosen + ".lnstyle"
+        if not chosen or not qtk.confirm_name(chosen, path, self.win):
+            return
+        try:
+            design.export_theme(self.theme(name, styles), path)
+        except (design.ThemeError, OSError) as e:
+            messagebox.showerror("Exportar tema", f"No se pudo guardar el tema:\n{e}", parent=self.win)
+            return
+        messagebox.showinfo("Exportar tema", f"Tema guardado en:\n{path}\n\nLas letras van por su nombre, no dentro del "
+                            "archivo: en otro equipo tienen que estar instaladas.", parent=self.win)
+
+    def import_theme(self):
+        """Carga un .lnstyle en el diálogo. El libro no cambia hasta «Aplicar al libro»."""
+        path = filedialog.askopenfilename(filetypes=THEME_TYPES, title="Importar tema", parent=self.win)
+        if not path:
+            return
+        try:
+            loaded = design.import_theme(path)
+        except (design.ThemeError, OSError) as e:
+            messagebox.showerror("Importar tema", f"No se pudo abrir el tema:\n{e}", parent=self.win)
+            return
+        extra = design.theme_to_options(loaded.theme)
+        styles, template = extra.pop("named_styles"), extra.pop("template")
+        font, heading = extra.pop("font"), extra.pop("heading_font")
+        self.files = {"font": extra.pop("font_file"), "heading_font": extra.pop("heading_font_file")}
+        origin = bool(self.owner.book and self.owner.book.origin)
+        if origin or extra["style"] == convert.ORIGINAL:  # «Original» solo es de un EPUB, y a un EPUB no se le quita
+            del extra["style"]
+        self.saved_box.setCurrentIndex(0)
+        self.extra = extra
+        self.imported = styles if styles and messagebox.askyesno(
+            "Importar tema", "El tema trae estilos con nombre: " + ", ".join(f"«{s['name']}»" for s in styles)
+            + ".\n\n¿Añadirlos al libro al aplicar? Los que el libro ya tenga tomarán el aspecto del tema.",
+            parent=self.win) else []
+        name = loaded.theme.meta.name or Path(path).stem
+        self.note.setText(f"Tema «{name}»: al aplicarlo cambian también "
+                          + ("" if origin else "el estilo del libro, ") + "los títulos, los separadores y el índice.")
+        self.note.show()
+        self.load_state({**convert.TEMPLATE_DEFAULTS, **template, "font": font, "heading_font": heading})
+        if loaded.missing_fonts:
+            messagebox.showwarning("Importar tema", "Este equipo no tiene estas letras del tema: "
+                                   + ", ".join(loaded.missing_fonts) + ".\n\nEn su lugar se usa la del lector. Instálalas "
+                                   "y vuelve a importar el tema para verlo completo.", parent=self.win)
 
     def template(self):
         """La plantilla tal cual va a write_epub y a la revisión (sin las letras, que son opciones aparte)."""
@@ -236,9 +406,15 @@ class TemplateDesigner:
     def sync(self):
         for key, box in self.boxes.items():
             with QSignalBlocker(box):
+                if box.findText(self.state[key]) < 0:  # letra de un archivo o del equipo
+                    box.addItem(self.state[key])
                 box.setCurrentText(self.state[key])
         for card, _, state in self.gallery_cards.values():
             card.setChecked(self.state == state)
+        name = self.card()
+        self.suggest.setEnabled(bool(name))
+        self.suggest.setText("Añadir también sus estilos de párrafo"
+                             + (": " + " y ".join(f"«{s}»" for s in convert.GALLERY[name]["named_styles"]) if name else ""))
         color = self.state.get("color") or ""
         self.color_btn.setText(color or "Elegir…")
         ink = "#ffffff" if color and QColor(color).lightness() < 140 else "#000000"  # se lee sobre cualquier color
@@ -256,16 +432,17 @@ class TemplateDesigner:
 
     def options(self):
         """Opciones de write_epub de la muestra: las del libro con la plantilla y las letras elegidas."""
-        options = self.owner.write_options([])
-        options.update(template=self.template(), font=self.state["font"] if self.state["font"] in convert.FONTS else "",
-                       heading_font=self.state["heading_font"] if self.state["heading_font"] in convert.HEADING_FONTS
-                       else "", shrink=False, trim=False, epub2=False, kepub=False, credits=False, contents=False,
-                       synopsis=False, logo="", preview=True)
+        options = _write_options({**self.book_state(), "replacements": self.owner.replacements, "alts": self.owner.alts})
+        options.update(shrink=False, trim=False, epub2=False, kepub=False, credits=False, contents=False,
+                       synopsis=False, logo="", preview=True, target=self.css_target())
         return options
 
     def refresh(self):
         """Reescribe la muestra y la enseña."""
-        if self.closed or not shiboken6.isValid(self.win) or self.view is None:
+        if self.closed or not shiboken6.isValid(self.win):
+            return
+        self.check_compat()
+        if self.view is None:
             return
         part = sample_book(self.owner.book)
         out = Path(self.tmp.name) / "muestra.epub"
@@ -287,6 +464,7 @@ class TemplateDesigner:
         raw = self.saved().get(name)
         if not isinstance(raw, dict):
             return
+        self.forget_theme()
         self.load_state(design_state(raw, raw.get("font"), raw.get("heading_font")))
 
     def load_state(self, state):
@@ -319,18 +497,36 @@ class TemplateDesigner:
         self.fill_saved()
 
     def accept(self):
-        """La plantilla y las letras, al libro: revisión, vista previa de la ventana y del editor."""
-        owner = self.owner
+        """La plantilla, las letras y lo demás del tema, al libro: revisión, vista previa de la ventana y del editor."""
+        owner, styles, before = self.owner, self.styles(), self.book_styles()
         owner.template = self.template()
         fields = owner.fields()
-        fields["font"].set(self.state["font"])
-        fields["heading_font"].set(self.state["heading_font"])
+        if self.state["font"] not in BODY_FONTS:
+            owner.show_font(self.state["font"])
+        # el archivo antes que el nombre: el editor redibuja los títulos con cada cambio
+        for key, value in (("font_file", self.files["font"]), ("heading_font_file", self.files["heading_font"]),
+                           ("font", self.state["font"]), ("heading_font", self.state["heading_font"]),
+                           ("separator_icon", self.extra.get("separator_icon")), *self.extra.items()):
+            if value is not None and fields[key].get() != value:
+                fields[key].set(value)
+        owner.separator_before = owner.separator_var.get()
+        owner.font_last = owner.font_var.get()
+        editor = getattr(owner, "text_editor", None)
+        open_editor = editor is not None and not editor.closed
+        if styles != before and open_editor:
+            editor.set_named_styles(styles)  # se guardan con el editor, como los que se crean en él
+        elif styles != before:
+            selected = owner.tree.selection()
+            owner.book.named_styles = styles
+            owner.apply_edits([], selected[0] if selected else next(iter(owner.tree.get_children()), None),
+                              named_styles=before)  # Ctrl+Z devuelve los de antes
         owner.save_review()
         owner.update_preview()
-        editor = getattr(owner, "text_editor", None)
-        if editor is not None and not editor.closed:
+        if open_editor:
             editor.files_written = False
+            editor.sheet.box_style = owner.box_style_var.get()
             editor.sync_design_controls()
+            editor.apply_indent_rule()
             editor._redraw_css_previews()
         owner.status.setText("Plantilla de diseño aplicada al libro")
         self.cancel()

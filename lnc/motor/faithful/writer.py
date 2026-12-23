@@ -7,6 +7,7 @@ import urllib.parse
 import zipfile
 
 from lnc.motor import convert
+from lnc.motor.design.compile_css import degrade
 from lnc.util import registro
 
 from .markup import HEADINGS, OPENING_TAG, _attr, _descendants, _resolve, _start_tag, _tree, parse, shell_span
@@ -214,11 +215,14 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    toc_sub_layout="Según el diseño", toc_sub_style="Según el diseño",
                    toc_reading_format="Junto al título", toc_reading_total=False,
                    toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
-                   full_page=False, template=None, subset_fonts=None):
+                   full_page=False, template=None, subset_fonts=None, target="epub3"):
     """Escribe el libro leído por read_epub copiando su EPUB original (book.origin) y parcheando solo lo que cambió:
     un XHTML sin cambios sale con los mismos bytes. Mismas opciones que convert.write_epub; style, font y separator
     con ORIGINAL (o vacíos) dejan el aspecto del original; indent_all no: su CSS es suyo. full_page no se usa
-    (shortcut: las ilustraciones quedan donde las puso el original; partir sus XHTML si se pide para EPUB de entrada). stamp: como en write_epub, cada elemento con data-lnc."""
+    (shortcut: las ilustraciones quedan donde las puso el original; partir sus XHTML si se pide para EPUB de entrada).
+    stamp: como en write_epub, cada elemento con data-lnc.
+    target: destino de compatibilidad CSS (design.TARGETS); solo degrada las hojas añadidas por la app, jamás el
+    CSS original del EPUB ni css_overrides."""
     rules = convert._rules(replacements)
     separator = convert.separator_choice(separator)  # «Original del PDF» de antes: el adorno como icono
     sep_color = convert.separator_color_value(separator_color)
@@ -591,13 +595,14 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                           if "html" in kinds.get(n, "") and n in names and n not in gone]
             subset_chars = convert._needed_chars(kept_texts)
         reduced = {}
-        for src, target in fonts.items():
-            path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
+        for src, font_target in fonts.items():
+            path, ttc_idx = font_target if isinstance(font_target, tuple) else (font_target, 0)
             key = (path, ttc_idx)
             if key not in reduced:
                 reduced[key] = convert.font_data(path, ttc_idx, subset_chars)
             add(f"{lnc}/{src}", reduced[key], "font/ttf" if src.endswith(".ttf") else "font/otf")
         if css:
+            css = degrade(css, target)
             sheet = add(f"{lnc}/estilo.css", css.encode(), "text/css")
             for name in spine:
                 if "html" in kinds.get(name, "") and name in names and name not in gone:
@@ -686,7 +691,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             add(f"{lnc}/portada.jpg", book.cover, "image/jpeg")
         app_pages = ([cover_page] if cover_page else []) + pages + ([notes_page] if notes_page else [])
         if app_pages:
-            add(f"{lnc}/lnc.css", page_css.encode(), "text/css")
+            add(f"{lnc}/lnc.css", degrade(page_css, target).encode(), "text/css")
         for path, text in app_pages:
             add(path, (convert._kepub(text) if kepub else text).encode(), "application/xhtml+xml")
         if kepub:

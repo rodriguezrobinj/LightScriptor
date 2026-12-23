@@ -133,6 +133,7 @@ def clean_fields(fields):
     out["separator_color"] = convert.separator_color_value(out["separator_color"])
     if not _font_file(out["font_file"]):  # ruta de red o que no es una fuente: ni se mira
         out["font_file"] = ""
+    out["heading_font_file"] = _font_file(out["heading_font_file"])
     font, path = out["font"], Path(out["font_file"])
     if (font not in FONT_CHOICES or font == "Otra…") and not (out["font_file"] and path.name == font
                                                               and path.is_file()):

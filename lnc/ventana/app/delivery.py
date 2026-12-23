@@ -20,7 +20,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QMenu, QPlainTextEdit, QSizePolicy, QVBoxLayout
 from datetime import datetime
-from lnc.motor import convert, faithful
+from lnc.motor import convert, design, faithful
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import StatusLabel, button as _button, label as _label, menu_button as _menu_button, messagebox, row as _row
 from lnc.util import sidefiles
@@ -250,16 +250,32 @@ class DeliveryMixin:
             access = convert.check_accessibility(out) if is_file and is_epub else []
         except (zipfile.BadZipFile, OSError):
             access = []  # lo que no es un zip ya lo dice check_epub en «problems»
-        listing = None
-        if access:
-            listing = QPlainTextEdit("\n".join(access))
+        listings = []
+
+        def folded(text, lines):
+            """Una fila de la tarjeta con su lista, que «Ver» despliega debajo."""
+            listing = QPlainTextEdit("\n".join(lines))
             listing.setReadOnly(True)
             listing.setMinimumHeight(100)
             listing.hide()
             show = _button("Ver", lambda: (listing.setVisible(listing.isHidden()),
                                            show.setText("Ocultar" if listing.isVisible() else "Ver")))
-            rows.addLayout(_row(_label(f"Accesibilidad: {len(access)} aviso{'s' if len(access) > 1 else ''} "
-                                       "para lectores de pantalla"), 1, show))
+            rows.addLayout(_row(_label(text), 1, show))
+            listings.append(listing)
+
+        if access:
+            folded(f"Accesibilidad: {len(access)} aviso{'s' if len(access) > 1 else ''} para lectores de pantalla", access)
+        # Solo lo grave para el lector elegido; el resto está en «Diseñar plantilla…», pestaña «Compatibilidad»
+        own = {"overrides": self.book.css_overrides, "origin": self.book.origin} if of_book and self.book and self.book.origin else {}
+        try:
+            compat = [w for w in design.check_reader_compatibility(path, self.profile_var.get(), **own)
+                      if w.severity == "Grave"] if is_file and is_epub else []
+        except (zipfile.BadZipFile, OSError):
+            compat = []
+        if compat:
+            folded(f"Compatibilidad: {len(compat)} aviso{'s' if len(compat) > 1 else ''} importante"
+                   f"{'s' if len(compat) > 1 else ''} al leerlo",
+                   [f"{w.reader} · {w.file}: {w.message} {w.suggestion}" for w in compat])
         details.addStretch(1)
         if rows.count():
             details.addSpacing(theme.SPACE["pad"])
@@ -271,7 +287,7 @@ class DeliveryMixin:
             found.setReadOnly(True)
             found.setMinimumHeight(120)
             column.addWidget(found)
-        if listing:
+        for listing in listings:
             column.addWidget(listing)
         left, right = [], []
         if is_file:

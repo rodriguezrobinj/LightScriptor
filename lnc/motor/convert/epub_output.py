@@ -89,6 +89,7 @@ from .pdf_ocr import title_picture
 from .sections import BACK_MATTER, CARD_TITLE, skipped
 from .storage import partial_path
 from .templates import template_css
+from lnc.motor.design.compile_css import degrade, font_faces, sheet_css
 from .typography import _hyphenate, _replace, _rules, _typography
 
 # Perfil de salida -> opciones que fija; la ventana (Opciones) y la línea de comandos usan esta misma tabla
@@ -116,7 +117,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                toc_heading_align="Según el diseño", toc_sub_layout="Según el diseño",
                toc_sub_style="Según el diseño", toc_reading_format="Junto al título", toc_reading_total=False,
                toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
-               full_page=False, before=(), template=None, subset_fonts=None):
+               full_page=False, before=(), template=None, subset_fonts=None, target="epub3"):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     before: los bloques del libro de antes de book, cuando book es un capítulo suelto (la vista del editor): sus
     imágenes, anclas, notas y marcas de página siguen la numeración del libro entero, como en su EPUB.
@@ -157,7 +158,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     y la hoja y la vista se encuentran por él, sin adivinar por las letras ni contar imágenes.
     Devuelve {archivo de sección: su primer bloque} (None con un EPUB de entrada: ahí lo dice Block.src).
     Un libro leído de un EPUB (book.origin) se escribe parcheando el original (faithful.write_faithful), salvo en
-    EPUB 2, que no puede llevar su HTML de EPUB 3 y se rehace."""
+    EPUB 2, que no puede llevar su HTML de EPUB 3 y se rehace.
+    target: destino de compatibilidad CSS (design.TARGETS); con epub2=True se fuerza "epub2"."""
     if lang is None:
         lang = book.language or "es"
     if book.origin and Path(book.origin).is_file():
@@ -456,41 +458,22 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                  for name in files for j, (where, page) in enumerate(more.get(name, ()), 1)]
     manifest += [f'<item id="i{k}" href="{src}" media-type="image/{"png" if src.endswith(".png") else "jpeg"}"/>'
                  for k, src in enumerate(images)]
-    fonts = {}  # ruta en el EPUB -> archivo de la carpeta fonts
-    css = BASE_CSS + STYLES.get(style, STYLES["Clásico"])  # «Original» rehecho (EPUB 2): el clásico
-    css += TITLE_STYLES.get(title_style, "")
-    css += toc_css(toc_style, toc_heading_align, toc_sub_layout, toc_sub_style,
-                   toc_reading_format if reading else "Junto al título", toc_reading_total)
-    css = indent_css(css, indent_all)  # sin sangría salvo «Sangría en todos los párrafos»
-    if whole_words:  # el PDF maquetado por MuPDF partía «mu-jer», «cue-ro» con hyphens: auto
-        css += "p { -webkit-hyphens: none; hyphens: none; }\n"
-    if font in FONTS:
-        for weight, slant in (("400", "normal"), ("400", "italic"), ("700", "normal"), ("700", "italic")):
-            fonts[f"fonts/{FONTS[font]}-{weight}-{slant}.ttf"] = FONT_DIR / f"{FONTS[font]}-{weight}-{slant}.ttf"
-            css += (f'@font-face {{ font-family: "{font}"; font-weight: {weight}; font-style: {slant}; '
-                    f'src: url("fonts/{FONTS[font]}-{weight}-{slant}.ttf"); }}\n')
-        css += f'body {{ font-family: "{font}", serif; }}\n'
-    elif font and Path(font).is_file():  # fuente propia: un solo archivo, el lector simula negrita y cursiva
-        src, family = f"fonts/propia{Path(font).suffix.lower()}", re.sub(r'["\\]', "", Path(font).stem)
-        fonts[src] = Path(font)  # nombre fijo: el del usuario puede llevar espacios o tildes, que rompen el href
-        css += f'@font-face {{ font-family: "{family}"; src: url("{src}"); }}\nbody {{ font-family: "{family}", serif; }}\n'
-    bundled = HEADING_FONTS.get(heading_font)
-    if bundled or (heading_font and heading_font not in HEADING_FONT_CHOICES and Path(heading_font).is_file()):
-        src = f"fonts/{bundled}" if bundled else f"fonts/titulos{Path(heading_font).suffix.lower()}"
-        fonts[src] = FONT_DIR / bundled if bundled else Path(heading_font)
-        css += (f'@font-face {{ font-family: "Titulos"; src: url("{src}"); }}\n'
-                'h1, h1 span, h2 { font-family: "Titulos", serif; font-weight: normal; }\n')
-    css += BOX_STYLES.get(box_style, "")
-    css += template_css(template)  # «Diseñar plantilla…»: tras estilo, títulos y recuadros, gana sobre ellos
-    css += separator_color_css(separator_color)
-    css += css_extra
+    eff_target = "epub2" if epub2 else target
+    faces, fonts = font_faces(font, heading_font)
+    css = sheet_css(
+        style, title_style,
+        (toc_style, toc_heading_align, toc_sub_layout, toc_sub_style,
+         toc_reading_format if reading else "Junto al título"),
+        toc_reading_total, indent_all, whole_words, faces, box_style,
+        template, separator_color, css_extra, target=eff_target,
+    )
     # El CSS propio del editor, detrás: gana sobre el de la app y Estilo, Letra y Perfil siguen cambiándolo; una hoja
-    # completa (con las reglas de la app tocadas o quitadas) la sustituye entera
+    # completa (con las reglas de la app tocadas o quitadas) la sustituye entera (no se degrada css_overrides)
     css = own_css(css, (book.css_overrides or {}).get("OEBPS/style.css", ""))
     style_fonts, style_faces = named_style_fonts(book.named_styles, fonts, css)
     fonts.update(style_fonts)
     if style_css := named_styles_css(book.named_styles):
-        css += "\n" + style_faces + style_css
+        css += "\n" + degrade(style_faces + style_css, eff_target)
     own = book.css_overrides or {}
 
     def mine(name, text):
@@ -739,8 +722,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                     progress(done, total)
             do_subset = (not preview) if subset_fonts is None else bool(subset_fonts)
             reduced = {}  # una misma fuente puede servir de texto y de títulos: reducirla una sola vez
-            for src, target in fonts.items():
-                path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
+            for src, font_target in fonts.items():
+                path, ttc_idx = font_target if isinstance(font_target, tuple) else (font_target, 0)
                 key = (path, ttc_idx)
                 if key not in reduced:
                     # la vista previa no se lleva a ningún lector: reducir eran ~0,3 s por fuente cada vez
