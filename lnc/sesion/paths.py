@@ -7,6 +7,7 @@ import re
 import shutil
 import tempfile
 import time
+from lnc.motor.series.files import documents as _sources, epub_name as _epub_name, in_cloud as _in_cloud, out_base as _out  # noqa: F401
 from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 from pathlib import Path
@@ -85,43 +86,6 @@ def _image_file(path):
                     and Path(path).is_file()) else ""
 
 
-def _epub_name(path, kepub):
-    """Nombre del EPUB: el Kobo solo usa su motor KEPUB si el archivo acaba en .kepub.epub."""
-    return re.sub(r"(\.kepub)?\.epub$", "", str(path), flags=re.I) + (".kepub.epub" if kepub else ".epub")
-
-
-def _out(source):
-    """Ruta del EPUB de salida sin extensión: junto al original y con su nombre; un EPUB de entrada lleva
-    además «(LNC)» para no pisarse."""
-    source = Path(source)
-    return source.with_name(source.stem + " (LNC)") if source.suffix.lower() == ".epub" else source.with_suffix("")
-
-
 def _has_epub(source):
     """El original ya tiene su EPUB de salida (normal o KEPUB)."""
     return any(Path(_epub_name(_out(source), kepub)).exists() for kepub in (False, True))
-
-
-def _sources(folder):
-    """PDF, Word (.docx) y EPUB de la carpeta que se pueden convertir. Un EPUB que es la salida de otro archivo no lo es:
-    acaba en «(LNC)» o .kepub.epub, o hay un PDF o Word con su nombre."""
-    found = []
-    for path in sorted(Path(folder).iterdir()):
-        suffix = path.suffix.lower()
-        if suffix in (".pdf", ".docx", ".md", ".markdown") or (
-            suffix == ".epub" and not path.stem.endswith(" (LNC)")
-            and not path.name.lower().endswith(".kepub.epub")
-            and not any(path.with_suffix(ext).exists()
-                        for ext in (".pdf", ".PDF", ".docx", ".DOCX", ".md", ".MD"))
-        ):
-            found.append(path)
-    return [path for path in found if path.is_file()]
-
-
-def _in_cloud(path):
-    """El archivo es un marcador de OneDrive (u otro proveedor) cuyos datos aún no están en el equipo."""
-    try:
-        # FILE_ATTRIBUTE_OFFLINE, RECALL_ON_OPEN y RECALL_ON_DATA_ACCESS
-        return bool(getattr(os.stat(path), "st_file_attributes", 0) & (0x1000 | 0x40000 | 0x400000))
-    except OSError:
-        return False

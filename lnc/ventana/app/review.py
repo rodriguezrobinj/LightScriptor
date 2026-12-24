@@ -5,7 +5,7 @@ import hashlib
 import json
 import os
 from datetime import datetime
-from lnc.motor import convert
+from lnc.motor import convert, series
 from lnc.qt import qtk
 from lnc.qt.qtk import messagebox
 from lnc.util import sidefiles
@@ -164,6 +164,7 @@ class ReviewMixin:
             state["pdf"] = _fingerprint(self.pdf)
             sidefiles.write_json(_review_path(self.pdf), state)
             _remember_series(state)
+            series.register_volume(self.pdf, state)
             self.save_thumb()  # la portada elegida, para la tarjeta de recientes
         except OSError as e:  # PDF borrado, carpeta de solo lectura, OneDrive bloqueándolo: el trabajo en curso sigue
             self.status.setText(f"No se pudo guardar la revisión: {e.strerror or e}")

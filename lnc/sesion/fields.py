@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from lnc.motor import convert
+from lnc.motor.series.model import VOCAB as SERIES_VOCAB  # noqa: F401
 
 from .paths import _font_file
 
@@ -17,9 +18,8 @@ INHERITED = ("author", "publisher", "translator", "illustrator", "subjects", "la
              "toc_sub_layout", "toc_sub_style", "toc_reading_format", "toc_reading_total", "toc_inc_synopsis",
              "toc_inc_credits", "toc_inc_front_imgs", "toc_inc_notes", "full_page", "credits", "profile", "replacements", "horizontal", "kepub", "words", "hyphenate", "indent_all", "glossary", "tr_glossary", "tr_notes", "snippets",
              "book_type", "franchise", "author_native", "illustrator_native", "relay", "epub_by", "distributor", "links",
-             "synopsis", "endnotes", "note_style", "title_style", "heading_font", "heading_font_file", "box_style", "logo", "template")
-# De INHERITED, lo que es de toda la serie aunque el tomo ya tenga revisión: glosarios, diccionario, personajes y fragmentos
-SERIES_VOCAB = ("words", "glossary", "tr_glossary", "tr_notes", "snippets")
+             "synopsis", "endnotes", "note_style", "title_style", "heading_font", "heading_font_file", "box_style", "logo", "template",
+             "named_styles")
 BOOK_FIELDS = ("title", "author", "series", "volume", "publisher", "translator", "description", "illustrator",
                "proofreader", "editor", "original_title", "subjects", "date")  # datos del libro en la revisión
 # Los de «Más datos…» (página de título y catálogo): también son datos del libro, como convert.Book
