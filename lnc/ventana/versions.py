@@ -60,6 +60,8 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "echoes": "Avisos de estilo", "quality_language": "Avisos de lengua",
                 "whole_words": "No partir palabras en el PDF",
                 "pdf_size": "Tamaño de PDF preferido",
+                "pdf_headers": "Cabeceras en el PDF", "pdf_mirror": "Márgenes espejo en el PDF",
+                "pdf_recto": "Capítulos en página impar en el PDF", "pdf_notes": "Notas en el PDF",
                 "subtitle": "Subtítulo", "book_type": "Tipo", "franchise": "Franquicia",
                 "rating": "Valoración (0-5)", "romaji_title": "Título romanizado",
                 "author_native": "Autor en japonés", "illustrator_native": "Ilustrador en japonés",

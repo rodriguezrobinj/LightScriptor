@@ -129,9 +129,22 @@ OPTIONS = (
     Option("Ilustraciones", "gray", "check", "Imágenes en gris", "Para lectores de tinta electrónica: pesa menos y se ve igual."),
     Option("Ilustraciones", "trim", "check", "Recortar márgenes blancos de las ilustraciones",
            "Quita el borde blanco que traen algunas ilustraciones escaneadas."),
+    _section("PDF", "Página"),
     Option("PDF", "whole_words", "check", "No partir palabras al final de línea",
            "La palabra que no cabe pasa entera a la línea siguiente, sin guion."),
     Option("PDF", "pdf_size", "choice", "Tamaño preferido", "Sale primero en el menú «PDF ▾»."),
+    Option("PDF", "pdf_headers", "check", "Cabeceras en cada página",
+           "Arriba, el título del libro en las páginas pares y el del capítulo en las impares. No salen donde empieza un "
+           "capítulo, ni en la portada, las ilustraciones o las páginas en blanco."),
+    Option("PDF", "pdf_notes", "choice", "Notas del traductor",
+           "Al pie de la página que las llama, al final de cada capítulo o al final del libro. «Como en el EPUB» sigue "
+           "a «Notas al final del libro», de Páginas."),
+    _section("PDF", "Para imprimir"),
+    Option("PDF", "pdf_mirror", "check", "Márgenes espejo",
+           "Más margen del lado del lomo, a la izquierda en las páginas impares y a la derecha en las pares, y el número "
+           "en la esquina de fuera. Todas las hojas miden lo mismo, también las de ilustraciones."),
+    Option("PDF", "pdf_recto", "check", "Empezar los capítulos en página impar",
+           "Como en un libro impreso, a la derecha. Deja una página en blanco cuando hace falta."),
     _section("Apariencia", "Colores"),
     Option("Apariencia", "theme", "choice", "Tema", "«Sistema» sigue el modo claro u oscuro de Windows."),
     Option("Apariencia", "accent", "choice", "Color de acento",

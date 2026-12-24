@@ -173,8 +173,14 @@ def _heading_font(state):
 
 def _write_pdf(book, chapters, out, removed, options, size, progress=None):
     """convert.write_pdf en el proceso de trabajo (maquetar un libro largo tarda unos segundos)."""
-    convert.write_pdf(book, chapters, out, size, progress, removed=removed, **options)
-    return []
+    return convert.write_pdf(book, chapters, out, size, progress, removed=removed, **options)
+
+
+def _pdf_options(state):
+    """Lo que solo es del PDF, de los campos de la revisión a convert.write_pdf."""
+    return {"whole_words": bool(state.get("whole_words")), "running_headers": bool(state.get("pdf_headers")),
+            "mirror_margins": bool(state.get("pdf_mirror")), "chapter_start": "recto" if state.get("pdf_recto") else "any",
+            "footnote_mode": convert.PDF_NOTES.get(state.get("pdf_notes"), "")}
 
 
 def _write_docx(book, chapters, out, removed, options, progress=None):

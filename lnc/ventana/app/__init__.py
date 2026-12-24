@@ -134,6 +134,7 @@ from .conversion import (
     _toc_page,
     _write_checked,
     _write_options,
+    _pdf_options,
     _write_pdf,
 )
 from .core import (

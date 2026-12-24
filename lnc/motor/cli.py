@@ -93,9 +93,9 @@ def _convert_one(src, out=None, fmt="epub", profile=None, style="Clásico", lang
         convert.write_text(book, chapters, target, markdown=(fmt == "md"), removed=removed, typography=typography)
         return target, []
     if fmt == "pdf":
-        convert.write_pdf(book, chapters, target, pdf_size, removed=removed, lang=lang, typography=typography,
-                          style=style, gray=opts["gray"], shrink=opts["shrink"], indent_all=indent_all)
-        return target, []
+        notes = convert.write_pdf(book, chapters, target, pdf_size, removed=removed, lang=lang, typography=typography,
+                                  style=style, gray=opts["gray"], shrink=opts["shrink"], indent_all=indent_all)
+        return target, notes
     convert.write_epub(book, chapters, target, lang=lang, removed=removed, typography=typography, style=style,
                        shrink=opts["shrink"], gray=opts["gray"], epub2=opts["epub2"], kepub=opts["kepub"],
                        hyphenate=opts["hyphenate"], indent_all=indent_all, target=_css_target(profile, opts))
@@ -207,7 +207,8 @@ def build_parser():
     p_conv = sub.add_parser("convertir", help="Convierte un libro a EPUB, PDF, Word, Markdown o TXT.")
     p_conv.add_argument("entrada", help="Archivo PDF, EPUB, DOCX, TXT, MD, HTML o carpeta de capítulos.")
     p_conv.add_argument("-o", "--salida", default=None, help="Ruta del archivo de salida.")
-    p_conv.add_argument("--tamano-pdf", default="A5", help="Tamaño de página para salida PDF (A5, A4, e-reader 6″).")
+    p_conv.add_argument("--tamano-pdf", default="A5", choices=list(convert.PDF_SIZES),
+                        help="Tamaño de página para salida PDF.")
     add_common(p_conv)
 
     p_lote = sub.add_parser("lote", help="Convierte todos los libros compatibles de una carpeta.")

@@ -441,18 +441,12 @@ from .pdf_ocr import (
 )
 from .pdf_output import (
     ILLUSTRATION_SHARE,
-    PAGE_FOOT,
-    PAGE_GRAY,
-    PDF_CSS,
+    PDF_NOTES,
     PDF_SIZES,
-    _contents_numbers,
-    _cut_split_frames,
+    PageGeometry,
+    RunningHeaderSpec,
+    TypesetOptions,
     _full_page_images,
-    _image_page,
-    _page_font,
-    _restyle,
-    _stranded_subtitles,
-    _write_number,
     write_pdf,
 )
 from .sections import (

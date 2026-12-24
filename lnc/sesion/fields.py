@@ -77,6 +77,10 @@ FIELD_DEFAULTS = {
     "indent_all": False,  # sangría también tras título y separador (casilla del editor)
     "whole_words": False,  # PDF maquetado sin palabras partidas al final de línea
     "pdf_size": "A5",  # tamaño de PDF que sale primero en «PDF ▾»
+    "pdf_headers": False,  # PDF con cabeceras corrientes: el libro en las pares, el capítulo en las impares
+    "pdf_mirror": False,  # márgenes espejo, para imprimir y encuadernar
+    "pdf_recto": False,  # cada capítulo empieza en página impar
+    "pdf_notes": "Como en el EPUB",  # dónde van las notas (convert.PDF_NOTES)
     **{name: "" for name, _ in MORE_FIELDS},  # «Más datos…»
     "title_image": "",  # image_key de la ilustración de la página de título ("" sin ilustración)
     "synopsis": True,  # página «Sinopsis»
@@ -109,7 +113,9 @@ def book_options(factory, defaults):
 
 
 # Campo -> (valores que admite, el que toma si trae otro)
-CHOICES = (("title_style", convert.TITLE_STYLES, "Según el estilo"), ("toc_style", convert.TOC_STYLES, "Clásico"),
+CHOICES = (("pdf_size", convert.PDF_SIZES, "A5"), ("pdf_notes", convert.PDF_NOTES, "Como en el EPUB"),
+           ("title_style", convert.TITLE_STYLES, "Según el estilo"),
+           ("toc_style", convert.TOC_STYLES, "Clásico"),
            ("toc_nav_subtitles", convert.TOC_NAV_CHOICES, "Igual que la página"),
            ("toc_heading_align", convert.TOC_ALIGN_CHOICES, "Según el diseño"),
            ("toc_sub_layout", convert.TOC_SUB_LAYOUT_CHOICES, "Según el diseño"),

@@ -76,6 +76,7 @@ class SettingsMixin:
         """Valores de las listas de «Opciones»."""
         return {"editor_undo": list(UNDO_SCOPES), "editor_side": list(EDITOR_SIDES),
                 "profile": list(PROFILES), "lang": LANGUAGES, "pdf_size": list(convert.PDF_SIZES),
+                "pdf_notes": list(convert.PDF_NOTES),
                 "theme": theme.CHOICES, "device": list(DEVICES), "note_style": list(convert.NOTE_STYLES),
                 "title_style": convert.TITLE_STYLE_CHOICES, "toc_style": convert.TOC_STYLE_CHOICES,
                 "toc_title": convert.TOC_TITLE_CHOICES, "toc_nav_subtitles": convert.TOC_NAV_CHOICES,

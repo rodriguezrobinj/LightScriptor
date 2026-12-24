@@ -126,7 +126,7 @@ Ve a la sección de [**Releases**](https://github.com/rodriguezrobinj/LightScrip
 ## Perfiles y formatos
 
 - **Formatos de entrada**: `PDF`, `EPUB` (EPUB 2, EPUB 3 y EPUB japoneses), `Word (.docx)`, `TXT`, `Markdown (.md)`, `HTML` y carpetas de capítulos.
-- **Formatos de salida**: `EPUB 3`, `EPUB 2`, `KEPUB` (`.kepub.epub` para Kobo), `PDF maquetado` (`A5`, `e-reader 6″`, `A4`), `Word (.docx)`, `TXT` y `Markdown (.md)`.
+- **Formatos de salida**: `EPUB 3`, `EPUB 2`, `KEPUB` (`.kepub.epub` para Kobo), `PDF maquetado` (`A5`, `B6`, `Bunkobon`, `5×8″`, `e-reader 6″`, `A4`; con cabeceras, márgenes espejo y notas al pie si se eligen en Opciones → PDF), `Word (.docx)`, `TXT` y `Markdown (.md)`.
 
 | Perfil | Formato | Imágenes | Partición silábica (`pyphen`) | Uso recomendado |
 | :--- | :--- | :--- | :---: | :--- |
