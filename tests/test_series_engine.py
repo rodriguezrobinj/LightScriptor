@@ -1,0 +1,288 @@
+"""El motor de series (lnc/motor/series): índice de tomos, canon de nombres, avisos entre tomos y cambios en varias
+revisiones a la vez; y su pestaña en el panel de serie."""
+import json
+import os
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+from lnc.motor import convert, series
+from tests.helpers import make_novel, time_ns, visible_window
+
+TMP = None
+
+STYLE = {"id": "est-sistema", "name": "Sistema", "props": {"bold": True}}
+LETTER = {"id": "est-carta", "name": "Carta", "props": {"italic": True}}
+
+
+@contextmanager
+def own_index():
+    """Carpeta de datos vacía: las series de otras pruebas no se mezclan."""
+    with patch.dict(os.environ, APPDATA=str(TMP / f"datos-{time_ns()}")):
+        yield
+
+
+def review(folder, volume, name="Saga", stem=None, **state):
+    """Un tomo con su revisión, sin analizar nada: devuelve su ruta."""
+    folder.mkdir(parents=True, exist_ok=True)
+    pdf = folder / f"{stem or f'{name} {volume}'}.pdf"
+    pdf.write_bytes(f"%PDF {pdf}".encode())
+    from lnc.sesion.review import _fingerprint
+    state = {"pdf": _fingerprint(pdf), "blocks": 1, "rows": {"0": ["Capítulo", "Uno", "✓"]}, "edits": [],
+             "series": name, "volume": volume, "title": f"{name} {volume}", **state}
+    series.review_path(pdf).write_text(json.dumps(state), encoding="utf-8")
+    return pdf
+
+
+def saved(pdf):
+    return json.loads(series.review_path(pdf).read_text(encoding="utf-8"))
+
+
+def book(*lines):
+    return convert.Book("Libro", "", b"", [convert.Block("p", 1, line) for line in lines], [])
+
+
+def test_series_joins_folders_and_sorts_volumes():
+    """Los tomos de dos carpetas salen juntos y en orden («2.5» entre 2 y 10, «Extra» al final), con el índice aunque
+    solo uno esté en recientes. Una copia de un tomo en otra carpeta no lo repite, y un índice roto usa su copia."""
+    with own_index():
+        a, b = TMP / f"a-{time_ns()}", TMP / f"b-{time_ns()}"
+        first = [review(a, v) for v in ("10", "2", "Extra")]
+        other = [review(b, v) for v in ("1", "2.5", "2")]
+        for pdf in other:
+            series.register_volume(pdf, saved(pdf))
+        found, = series.discover_series([str(first[0])])
+        assert [v.volume for v in found.volumes] == ["1", "2", "2.5", "10", "Extra"], found.volumes
+        assert Path(found.volumes[1].path) == first[1], found.volumes[1]
+        assert series.missing_volumes(found) == [3, 4, 5, 6, 7, 8, 9]
+        # lo mismo con la carpeta pedida y nada en recientes; «Saga» y «SAGA» son la misma serie
+        review(b, "3", name="SAGA")
+        found, = series.discover_series([], (a, b))
+        assert [v.volume for v in found.volumes] == ["1", "2", "2", "2.5", "3", "10", "Extra"], found.volumes
+        assert found.name == "Saga" and found.aliases == ("SAGA",), found
+        series.save_series(found)
+        index = next((Path(os.environ["APPDATA"]) / "LightScriptor" / "series").glob("*.json"))
+        index.write_text("{roto", encoding="utf-8")
+        assert [v.volume for v in series.load_series("saga").volumes] == ["1", "2", "2.5"]
+
+
+def test_saving_a_review_updates_the_index_only_when_it_changes():
+    """Cada guardado apunta el tomo; si nada cambió no se escribe, y al cambiar de serie deja la de antes."""
+    with own_index():
+        pdf = review(TMP / f"r-{time_ns()}", "1", name="Sag")
+        series.register_volume(pdf, saved(pdf))
+        state = {**saved(pdf), "series": "Saga"}
+        series.review_path(pdf).write_text(json.dumps(state), encoding="utf-8")
+        series.register_volume(pdf, state)
+        assert series.load_series("Sag") is None and series.load_series("Saga").volumes[0].done == 1
+        with patch.object(series.catalog, "save_series") as wrote:
+            series.register_volume(pdf, state)
+            assert not wrote.called
+            series.register_volume(pdf, {**state, "rows": {"0": ["Capítulo", "Uno", ""]}})
+            assert wrote.called
+
+
+def three_volumes(folder):
+    """Tres tomos: el 3 escribe «Kayto», «Aincrat» y «sempai», y traduce otra cosa un término."""
+    vols = [review(folder, "1", tr_glossary=[["Holy Sword", "Espada Santa"]], author="Ana", tr_notes="Kaito: el héroe"),
+            review(folder, "2", tr_glossary=[["Holy Sword", "Espada Santa"]], author="Ana"),
+            review(folder, "3", tr_glossary=[["Holy Sword", "Espada Sagrada"]], author="Eva",
+                   tr_notes="Kaito: muere aquí\nRengoku: el traidor")]
+    good = ["Entonces Kaito miró a Kairo, y Kairo llegó a Aincrad con su senpai."] * 6
+    texts = {str(vols[0]): book(*good), str(vols[1]): book(*good),
+             str(vols[2]): book(*["Entonces Kayto miró a Kairo, y Kairo llegó a Aincrat con su sempai y Rengoku."] * 6)}
+    return vols, texts
+
+
+def test_canon_finds_terms_written_differently_across_volumes():
+    """El tomo 3 cambia un nombre, un lugar, un honorífico y un término traducido: sale un aviso de cada uno, con su
+    arreglo. «Kaito» y «Kairo» conviven en cada tomo: son dos personajes. Aplicado el arreglo, no queda aviso."""
+    with own_index():
+        folder = TMP / f"canon-{time_ns()}"
+        vols, texts = three_volumes(folder)
+        record, = series.discover_series([], (folder,))
+        issues = series.audit_series(record, texts.get)
+        swaps = {i.replace for i in issues if i.replace}
+        assert swaps == {("Kayto", "Kaito"), ("Aincrat", "Aincrad"), ("sempai", "senpai"),
+                         ("Espada Sagrada", "Espada Santa")}, swaps
+        assert {i.volume_path for i in issues if i.replace} == {str(vols[2])}
+        assert [i.volume_label for i in issues if i.kind == "metadato_serie"] == ["tomo 3"], issues
+        canon = {e.canonical: e for e in series.build_canon(series.refresh_names(record, texts.get)).entries}
+        assert canon["Kaito"].variants == {"Kayto": ["3"]} and canon["Kaito"].first_volume == "1", canon["Kaito"]
+        assert canon["Aincrad"].kind != "termino" and canon["Espada Santa"].term == "Holy Sword", canon
+        for issue in issues:
+            if issue.replace:
+                series.apply_canon_replacement([issue.volume_path], *issue.replace)
+        record, = series.discover_series([], (folder,))
+        left = [i for i in series.audit_series(record, texts.get) if i.replace]
+        assert not left, left
+        assert series.same_term("Sitri", "Sytry") and not series.same_term("Tino", "Tina")  # Strange Grief 1 y 2
+        assert ["Kayto", "Kaito"] in saved(vols[2])["replacements"] and "Kaito" in saved(vols[2])["glossary"]
+
+
+def test_characters_up_to_a_volume_never_spoil_later_ones():
+    """La página de personajes del tomo 2 no trae al traidor del 3 ni lo que el 3 cuenta del héroe, tampoco si el tomo 1
+    heredó sus notas."""
+    with own_index():
+        folder = TMP / f"personajes-{time_ns()}"
+        vols, texts = three_volumes(folder)
+        state = saved(vols[0])
+        state["tr_notes"] += "\nRengoku: el traidor"
+        series.review_path(vols[0]).write_text(json.dumps(state), encoding="utf-8")
+        record, = series.discover_series([], (folder,))
+        record = series.refresh_names(record, texts.get)
+        early = {e.canonical: e.notes for e in series.characters(record, "2")}
+        late = {e.canonical: e.notes for e in series.characters(record, "3")}
+        assert "Rengoku" not in early and early["Kaito"] == "el héroe", early
+        assert late["Rengoku"] == "el traidor", late
+
+
+def test_sync_design_copies_styles_with_backup():
+    """Fusión: llegan los estilos con nombre y siguen los propios del tomo. Reemplazo: solo quedan los de la fuente y el
+    que el texto del tomo usa. Siempre con .bak, sin tocar lo revisado y con el EPUB desfasado; una revisión dañada se
+    queda como estaba."""
+    folder = TMP / f"diseno-{time_ns()}"
+    own = {"id": "est-propio", "name": "Propio", "props": {}}
+    used = {"id": "est-usado", "name": "Usado", "props": {}}
+    source = review(folder, "1", style="Moderno", named_styles=[STYLE, LETTER], glossary=["Kaito"])
+    changed = dict(STYLE, props={"bold": False})
+    edits = [[0, 1, '<p class="est-usado">Texto</p>']]
+    targets = [review(folder, v, style="Clásico", template={"ornament": "❖"}, named_styles=[own, used, changed],
+                      edits=edits, glossary=["Rengoku"]) for v in ("2", "3")]
+    broken = review(folder, "4")
+    series.review_path(broken).write_text("{roto", encoding="utf-8")
+    before = series.review_path(targets[0]).read_bytes()
+    series.volume_epub(targets[0]).write_bytes(b"epub")
+    result = series.sync_design(source, [targets[0], broken])
+    assert result == ([targets[0]], [broken]), result
+    got = saved(targets[0])
+    assert got["named_styles"] == [own, used, STYLE, LETTER] and got["style"] == "Moderno", got
+    assert "template" not in got and got["edits"] == edits and got["rows"] and got["glossary"] == ["Rengoku"], got
+    review_file = series.review_path(targets[0])
+    assert review_file.with_name(review_file.name + ".bak").read_bytes() == before
+    assert series.volume_status(targets[0]) == series.STALE
+    assert series.review_path(broken).read_text(encoding="utf-8") == "{roto"
+    assert series.sync_design(source, [targets[0]]).changed == []  # ya igual: ni se escribe ni se copia
+    series.sync_design(source, [targets[1]], include_vocab=True, replace_styles=True)
+    got = saved(targets[1])
+    assert got["named_styles"] == [used, STYLE, LETTER] and got["glossary"] == ["Rengoku", "Kaito"], got
+
+
+def test_new_volume_inherits_named_styles():
+    """«Sistema» y «Carta» del tomo 1 están al abrir el 2 por primera vez, en la ventana y en el lote."""
+    from lnc.sesion.conversion import _prepare
+
+    folder = TMP / f"hereda-{time_ns()}"
+    folder.mkdir()
+    vols = [folder / f"Heredera - Volumen 0{n}.pdf" for n in (1, 2)]
+    for pdf in vols:
+        make_novel().replace(pdf)
+    root, window = visible_window()
+    try:
+        window.pdf = vols[0]
+        window.show_book(convert.analyze(vols[0]))
+        window.book.named_styles = [STYLE, LETTER]
+        window.save_review()
+        assert _prepare(vols[1], {})[0].named_styles == [STYLE, LETTER]
+        window.pdf = vols[1]
+        window.show_book(convert.analyze(vols[1]))
+        assert window.book.named_styles == [STYLE, LETTER], window.book.named_styles
+        window.save_review()
+        assert saved(vols[1])["named_styles"] == [STYLE, LETTER]
+    finally:
+        window.close()
+
+
+def wait(root, window):
+    limit = time.time() + 60
+    while window.done and time.time() < limit:
+        root.update()
+        time.sleep(0.02)
+    root.update()
+
+
+def test_series_panel_checks_and_fixes_the_series():
+    """La pestaña «Coherencia y canon» se comprueba sola en el proceso de trabajo; «Aplicar» arregla el tomo elegido (el
+    abierto, en la ventana), «Sincronizar» copia el diseño y el informe se guarda."""
+    from lnc.ventana import app, series_check
+
+    folder = TMP / f"panel-{time_ns()}"
+    folder.mkdir()
+    names = [["Holy Sword", "Espada Santa"]]
+    vols = [folder / "Panelera - Volumen 01.pdf"] + [
+        review(folder, v, name="Panelera", stem=f"Panelera - Volumen 0{v}", tr_glossary=words, named_styles=[STYLE])
+        for v, words in (("2", names), ("3", [["Holy Sword", "Espada Sagrada"]]), ("4", names))]
+    make_novel().replace(vols[0])
+    with own_index():
+        root, window = visible_window()
+        try:
+            window.pdf = vols[0]
+            window.show_book(convert.analyze(vols[0]))
+            window.series_var.set("Panelera")
+            window.volume_var.set("1")
+            window.tr_glossary = [["Holy Sword", "Espada Divina"]]
+            window.style_var.set("Moderno")
+            window.series_panel()
+            win = window.series_window[0]
+            check = win.check
+            win.tabs.setCurrentIndex(1)
+            assert window.done and not check.check_btn.isEnabled()  # en el proceso de trabajo, no aquí
+            wait(root, window)
+            shown = {check.table.set(i, "summary"): i for kind in check.table.get_children()
+                     for i in check.table.get_children(kind)}
+            wrong = [i for text, i in shown.items() if text.startswith(("«Espada Divina»", "«Espada Sagrada»"))]
+            assert len(wrong) == 2, shown
+            assert check.canon.set(check.canon.get_children()[0], "name") == "Espada Santa (Holy Sword)"
+            with patch.object(series_check.messagebox, "askyesno", return_value=True), \
+                    patch.object(series_check.messagebox, "showinfo") as told:
+                check.table.selection_set("glosario_desviado")
+                assert check.apply_btn.isEnabled()
+                check.apply_btn.click()
+                wait(root, window)
+                assert ["Espada Divina", "Espada Santa"] in window.replacements
+                assert ["Espada Sagrada", "Espada Santa"] in saved(vols[2])["replacements"]
+                assert not [i for i in check.issues if i.replace], check.issues
+                check.sync_btn.click()
+                assert check.sync_window.parts["source"].currentData() == str(vols[0])
+                check.sync_window.parts["start"]()
+                wait(root, window)
+                assert told.call_count == 2, told.call_args_list
+            assert saved(vols[1])["style"] == saved(vols[2])["style"] == "Moderno"
+            assert saved(vols[1])["named_styles"] == [STYLE]
+            assert not [i for i in check.issues if i.kind == "diseno_desfasado"], check.issues
+            out = folder / "informe.md"
+            with patch.object(series_check.filedialog, "asksaveasfilename", return_value=str(out)):
+                check.export_btn.click()
+            text = out.read_text(encoding="utf-8")
+            assert text.startswith("# Panelera\n") and "Espada Santa (Holy Sword)" in text, text
+        finally:
+            window.close()
+
+
+def test_character_page_offers_the_ones_of_the_series():
+    """«Página de personajes» propone los de los tomos anteriores, con su nota, y ninguno de los posteriores."""
+    from lnc.ventana.app import metadata
+
+    folder = TMP / f"pagina-{time_ns()}"
+    with own_index():
+        vols = [review(folder, "1", name="Reparto", tr_notes="Kaito: el héroe"),
+                review(folder, "3", name="Reparto", tr_notes="Rengoku: el traidor")]
+        for pdf in vols:
+            series.register_volume(pdf, saved(pdf))
+        root, window = visible_window()
+        try:
+            window.pdf = folder / "Reparto - Volumen 02.pdf"
+            make_novel().replace(window.pdf)
+            window.show_book(convert.analyze(window.pdf))
+            assert (window.series_var.get(), window.volume_var.get()) == ("Reparto", "2")
+            window.tr_notes = ""
+            with patch.object(metadata.messagebox, "askyesno", return_value=True) as asked:
+                window.character_page()
+                wait(root, window)
+            assert "1 personaje" in asked.call_args[0][1], asked.call_args
+            parts = root.dialogs()[-1].parts
+            assert [(r["name"].text(), r["note"].text(), r["check"].isChecked()) for r in parts["rows"]] == \
+                [("Kaito", "el héroe", True)]
+        finally:
+            window.close()

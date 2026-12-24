@@ -1,0 +1,150 @@
+"""Los archivos de un tomo: su revisión, su EPUB, su estado, y los libros que hay en una carpeta. sesion y ventana los
+usan con su nombre de siempre."""
+
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+
+from lnc.motor import convert
+from lnc.util import sidefiles
+
+DONE, STALE, IN_PROGRESS, FRESH = ("EPUB generado", "EPUB anterior a la revisión", "En curso, sin EPUB",
+                                   "Sin empezar")  # estado de un tomo (volume_status)
+SAVED_AFTER = 5  # segundos: la revisión se guarda justo después de escribir el EPUB, y no lo deja desfasado
+
+
+def path_key(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+# La revisión (tipos, títulos editados, datos del libro y opciones) se guarda junto al PDF en un
+# .json: al volver a abrir el mismo PDF se recupera, aunque se haya cerrado la ventana sin generar.
+def review_path(pdf):
+    return sidefiles.path(pdf, ".lnepub.json")
+
+
+def fingerprint(pdf):
+    """Tamaño, fecha y resumen del final del archivo (o de los capítulos si es carpeta): si cambian el tamaño o el
+    resumen, la revisión guardada es de otro libro y no se usa. La fecha no cuenta: OneDrive la cambia."""
+    p = Path(pdf)
+    if p.is_dir():
+        digest, total = hashlib.sha1(), 0
+        for f in sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in convert.TEXT_EXTS):
+            sz = f.stat().st_size
+            total += sz
+            digest.update(f"{f.name}:{sz}\0".encode("utf-8"))
+        return [total, p.stat().st_mtime_ns, digest.hexdigest()]
+    with open(pdf, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        f.seek(max(0, size - 65536))
+        return [size, os.fstat(f.fileno()).st_mtime_ns, hashlib.sha1(f.read()).hexdigest()]
+
+
+def same_pdf(saved, pdf):
+    """saved (el "pdf" de una revisión) es de este PDF. Las revisiones de antes no traen resumen: basta el tamaño."""
+    now = fingerprint(pdf)
+    return saved[0] == now[0] and list(saved[2:]) in ([], now[2:])
+
+
+def read_review(pdf, blocks=None):
+    """Revisión guardada de este PDF, o None si no hay o si el PDF cambió desde entonces. Sin blocks
+    (el panel de serie, que no analiza) solo se compara el PDF (same_pdf: sin la fecha, que OneDrive cambia y
+    apartaba la revisión aunque el PDF fuera el mismo)."""
+    try:
+        state = json.loads(review_path(pdf).read_text(encoding="utf-8"))
+        if (same_pdf(state["pdf"], pdf) and blocks in (None, state["blocks"])
+                and isinstance(state["rows"], dict)):
+            return state
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+    return None
+
+
+def epub_name(path, kepub):
+    """Nombre del EPUB: el Kobo solo usa su motor KEPUB si el archivo acaba en .kepub.epub."""
+    return re.sub(r"(\.kepub)?\.epub$", "", str(path), flags=re.I) + (".kepub.epub" if kepub else ".epub")
+
+
+def out_base(source):
+    """Ruta del EPUB de salida sin extensión: junto al original y con su nombre; un EPUB de entrada lleva
+    además «(LNC)» para no pisarse."""
+    source = Path(source)
+    return source.with_name(source.stem + " (LNC)") if source.suffix.lower() == ".epub" else source.with_suffix("")
+
+
+def volume_epub(pdf):
+    """El EPUB de un tomo: el normal o el de Kobo, el que exista."""
+    epub = Path(epub_name(out_base(pdf), False))
+    return epub if epub.exists() else Path(epub_name(out_base(pdf), True))
+
+
+def in_cloud(path):
+    """El archivo es un marcador de OneDrive (u otro proveedor) cuyos datos aún no están en el equipo."""
+    try:
+        # FILE_ATTRIBUTE_OFFLINE, RECALL_ON_OPEN y RECALL_ON_DATA_ACCESS
+        return bool(getattr(os.stat(path), "st_file_attributes", 0) & (0x1000 | 0x40000 | 0x400000))
+    except OSError:
+        return False
+
+
+def epub_state(pdf, reviewed):
+    """Estado del EPUB de un tomo según tenga revisión o no (ver volume_status)."""
+    epub = volume_epub(pdf)
+    if epub.exists():
+        fresh = not reviewed or epub.stat().st_mtime >= review_path(pdf).stat().st_mtime - SAVED_AFTER
+        return DONE if fresh else STALE
+    return IN_PROGRESS if reviewed else FRESH
+
+
+def volume_status(pdf):
+    """Estado de un tomo: «EPUB generado», «EPUB anterior a la revisión», «En curso, sin EPUB» o «Sin empezar».
+    «Revisado» queda para el ✓ de cada capítulo: una revisión guardada no dice cuántos se han revisado."""
+    pdf = Path(pdf)
+    # Un PDF solo en la nube (OneDrive «disponible en línea»): leer su huella lo descargaba entero al abrir la app
+    return epub_state(pdf, review_path(pdf).exists() if in_cloud(pdf) else bool(read_review(pdf)))
+
+
+def outdate_epub(pdf):
+    """Tras cambiar la revisión desde fuera, el EPUB queda desfasado aunque sea de hace un momento."""
+    epub, review = volume_epub(pdf), review_path(pdf)
+    if epub.exists() and epub.stat().st_mtime >= review.stat().st_mtime - SAVED_AFTER:
+        when = epub.stat().st_mtime + SAVED_AFTER + 1
+        os.utime(review, (when, when))
+
+
+def ebook_kind(path):
+    name = str(path).lower()
+    if name.endswith(convert.FB2_EXTS):
+        return "FB2"
+    if name.endswith(convert.MOBI_EXTS):
+        return Path(path).suffix[1:].upper()
+    return ""
+
+
+def documents(folder):
+    """PDF, Word (.docx) y EPUB de la carpeta que se pueden convertir. Un EPUB que es la salida de otro archivo no lo es:
+    acaba en «(LNC)» o .kepub.epub, o hay un PDF o Word con su nombre."""
+    found = []
+    for path in sorted(Path(folder).iterdir()):
+        suffix = path.suffix.lower()
+        if suffix in (".pdf", ".docx", ".md", ".markdown") or (
+            suffix == ".epub" and not path.stem.endswith(" (LNC)")
+            and not path.name.lower().endswith(".kepub.epub")
+            and not any(path.with_suffix(ext).exists()
+                        for ext in (".pdf", ".PDF", ".docx", ".DOCX", ".md", ".MD"))
+        ):
+            found.append(path)
+    return [path for path in found if path.is_file()]
+
+
+def sources(folder, *, include_outputs=False):
+    """Enumera los originales y, para planificar el lote, las posibles salidas existentes."""
+    books = [path for path in Path(folder).iterdir()
+             if (ebook_kind(path) or (include_outputs and path.suffix.lower() == ".epub")) and path.is_file()]
+    originals = documents(folder)
+    if include_outputs:
+        return sorted(set(books + originals))
+    generated = {Path(epub_name(out_base(path), False)).name.casefold() for path in books}
+    return sorted(books + [path for path in originals if path.name.casefold() not in generated])

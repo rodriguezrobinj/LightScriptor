@@ -1,0 +1,80 @@
+"""Los trabajos de una serie en el proceso de trabajo: comprobar la coherencia de sus tomos (leyendo su texto si hace
+falta) y cambiar varias revisiones a la vez."""
+
+import dataclasses
+import logging
+from pathlib import Path
+
+from lnc.motor import convert, series
+
+from .conversion import _cached_analysis
+from .profiles import _threshold
+from .review import _fit_review, _read_review, _replay, _review_for
+
+LOG = logging.getLogger("series")
+
+
+def volume_book(path, deep=True):
+    """El libro de un tomo como quedó revisado, para leer sus nombres. El EPUB al día es lo más rápido y trae todo lo
+    corregido; sin él hay que analizar el original (deep), que tarda. None si no se puede."""
+    try:
+        if series.volume_status(path) == series.DONE:
+            return convert.analyze(series.volume_epub(path))
+        if not deep:
+            return None
+        # keep=False: leer una serie entera no debe borrar del disco los análisis de los libros en que se trabaja
+        book = _cached_analysis(path, None, _threshold(path, _read_review(path)), keep=False)
+        _fit_review(path, book)
+        state = _review_for(path, book)
+        if state:
+            _replay(book, state)
+        return book
+    except (convert.BookError, OSError, ValueError, KeyError):
+        LOG.warning("No se pudo leer el texto de «%s»", Path(path).name, exc_info=True)
+        return None
+
+
+def _find(name, recent, folder):
+    found = series.discover_series(recent, (folder,))
+    if name:
+        record = next((r for r in found if r.series_id == series.series_id(name)), None)
+    else:  # sin libro abierto: la serie con más tomos en la carpeta
+        here = series.path_key(folder)
+        record = max(found, key=lambda r: sum(series.path_key(Path(v.path).parent) == here for v in r.volumes),
+                     default=None)
+    if record is None:
+        raise convert.BookError("Aún no hay tomos revisados de esta serie. Abre cada tomo, rellena «Serie» en «Editar "
+                                "datos» y vuelve a comprobar.")
+    return record
+
+
+def audit(name, recent, folder, deep=False, progress=None):
+    """(la serie, sus avisos, cuántos tomos quedan con el texto sin leer). recent: rutas de libros recientes; deep: lee
+    también los tomos sin EPUB al día."""
+    record = series.refresh_names(_find(name, recent, folder), lambda path: volume_book(path, deep), progress,
+                                  series.save_series)
+    record = series.save_series(dataclasses.replace(record, canon=series.build_canon(record)))
+    return record, series.audit_series(record), len(series.unread(record))
+
+
+def people(name, volume):
+    """[(personaje, nota, tomo en el que aparece)] de la serie hasta ese volumen: nada de los posteriores."""
+    record = series.load_series(name)
+    return [(e.canonical, e.notes, e.first_volume) for e in series.characters(record, volume)] if record else []
+
+
+def sync(name, recent, folder, source, targets, vocab=False, replace_styles=False):
+    """Copia el diseño de source a targets y lo fija como el de la serie. (SyncResult, audit)."""
+    result = series.sync_design(source, targets, include_vocab=vocab, replace_styles=replace_styles)
+    series.pin_design(source)
+    return result, audit(name, recent, folder)
+
+
+def replace_terms(name, recent, folder, changes):
+    """changes: [(ruta, forma mala, forma buena)]. (SyncResult, audit)."""
+    changed, failed = [], []
+    for path, wrong, right in changes:
+        result = series.apply_canon_replacement([path], wrong, right)
+        changed += result.changed
+        failed += result.failed
+    return series.SyncResult(list(dict.fromkeys(changed)), list(dict.fromkeys(failed))), audit(name, recent, folder)

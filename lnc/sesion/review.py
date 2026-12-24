@@ -4,7 +4,6 @@ cambios. Sin interfaz."""
 import contextlib
 import dataclasses
 import glob
-import hashlib
 import json
 import os
 import shutil
@@ -12,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lnc.motor import convert
+from lnc.motor.series.files import (fingerprint as _fingerprint, read_review as _read_review,  # noqa: F401
+                                     review_path as _review_path, same_pdf as _same_pdf)
 from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 
@@ -26,51 +27,8 @@ def _swap_image(book, k, data):
     book.blocks = book.blocks[:k] + [dataclasses.replace(book.blocks[k], image=data)] + book.blocks[k + 1:]
 
 
-# La revisión (tipos, títulos editados, datos del libro y opciones) se guarda junto al PDF en un
-# .json: al volver a abrir el mismo PDF se recupera, aunque se haya cerrado la ventana sin generar.
-def _review_path(pdf):
-    return sidefiles.path(pdf, ".lnepub.json")
-
-
 def _grammar_path(pdf):
     return sidefiles.path(pdf, ".lnepub.gramatica.json")
-
-
-def _fingerprint(pdf):
-    """Tamaño, fecha y resumen del final del archivo (o de los capítulos si es carpeta): si cambian el tamaño o el
-    resumen, la revisión guardada es de otro libro y no se usa. La fecha no cuenta: OneDrive la cambia."""
-    p = Path(pdf)
-    if p.is_dir():
-        digest, total = hashlib.sha1(), 0
-        for f in sorted(x for x in p.iterdir() if x.is_file() and x.suffix.lower() in convert.TEXT_EXTS):
-            sz = f.stat().st_size
-            total += sz
-            digest.update(f"{f.name}:{sz}\0".encode("utf-8"))
-        return [total, p.stat().st_mtime_ns, digest.hexdigest()]
-    with open(pdf, "rb") as f:
-        size = os.fstat(f.fileno()).st_size
-        f.seek(max(0, size - 65536))
-        return [size, os.fstat(f.fileno()).st_mtime_ns, hashlib.sha1(f.read()).hexdigest()]
-
-
-def _same_pdf(saved, pdf):
-    """saved (el "pdf" de una revisión) es de este PDF. Las revisiones de antes no traen resumen: basta el tamaño."""
-    now = _fingerprint(pdf)
-    return saved[0] == now[0] and list(saved[2:]) in ([], now[2:])
-
-
-def _read_review(pdf, blocks=None):
-    """Revisión guardada de este PDF, o None si no hay o si el PDF cambió desde entonces. Sin blocks
-    (el panel de serie, que no analiza) solo se compara el PDF (_same_pdf: sin la fecha, que OneDrive cambia y
-    apartaba la revisión aunque el PDF fuera el mismo)."""
-    try:
-        state = json.loads(_review_path(pdf).read_text(encoding="utf-8"))
-        if (_same_pdf(state["pdf"], pdf) and blocks in (None, state["blocks"])
-                and isinstance(state["rows"], dict)):
-            return state
-    except (OSError, ValueError, KeyError, TypeError, IndexError):
-        pass
-    return None
 
 
 def _migrate_review(state, book):

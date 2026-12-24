@@ -28,10 +28,11 @@ from PySide6.QtWidgets import (
     QStyle,
     QStyleOptionViewItem,
     QStyledItemDelegate,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
-from lnc.motor import convert, translate
+from lnc.motor import convert, series, translate
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import (
     button as _button,
@@ -41,14 +42,17 @@ from lnc.qt.qtk import (
     messagebox,
     row as _row,
 )
+from lnc.sesion import series as series_jobs
 from lnc.util.sidefiles import APP_NAME
+from lnc.ventana.series_check import SeriesCheck
 from lnc.ventana.rows import ON
 from pathlib import Path
 from .constants import KIND_TAG, MORE_FIELDS
 from .delivery import _sent_text
+from lnc.motor.series.files import volume_epub as _volume_epub, volume_status as _volume_status
 from lnc.motor.online_metadata import lookup_books, lookup_ranobedb, translate_synopsis_text
-from .paths import _epub_name, _in_cloud, _out, _sources
-from .review import _read_review, _review_path
+from .paths import _sources
+from .review import _read_review
 
 
 ANILIST = "https://graphql.anilist.co"  # API pública, sin clave
@@ -130,12 +134,6 @@ def _missing_volumes(paths):
     return "\n".join(f"{name}: {text}" for name, text in lines)
 
 
-def _volume_epub(pdf):
-    """El EPUB de un tomo: el normal o el de Kobo, el que exista."""
-    epub = Path(_epub_name(_out(pdf), False))
-    return epub if epub.exists() else Path(_epub_name(_out(pdf), True))
-
-
 def _title_score(series, item):
     """Cuánto se parece series a algún título del resultado de AniList (romanizado, inglés o japonés): 1 si es igual."""
     wanted = series.casefold().strip()
@@ -143,20 +141,6 @@ def _title_score(series, item):
     names += [re.sub(r" \(\d{4}\)$", "", part) for part in item.get("name", "").split(" · ")]
     names += [n.split(":")[0] for n in names]  # sin el subtítulo: «Serie: Subtítulo largo» es la serie
     return max((difflib.SequenceMatcher(None, wanted, n.casefold().strip()).ratio() for n in names if n), default=0)
-
-
-def _volume_status(pdf):
-    """Estado de un tomo: «EPUB generado», «EPUB anterior a la revisión», «En curso, sin EPUB» o «Sin empezar».
-    «Revisado» queda para el ✓ de cada capítulo: una revisión guardada no dice cuántos se han revisado."""
-    pdf = Path(pdf)
-    # Un PDF solo en la nube (OneDrive «disponible en línea»): leer su huella lo descargaba entero al abrir la app
-    state = (_review_path(pdf).exists() or None) if _in_cloud(pdf) else _read_review(pdf)
-    epub = _volume_epub(pdf)
-    if epub.exists() and (not state or epub.stat().st_mtime >= _review_path(pdf).stat().st_mtime - 5):
-        return "EPUB generado"
-    if epub.exists():
-        return "EPUB anterior a la revisión"
-    return "En curso, sin EPUB" if state else "Sin empezar"
 
 
 def _combo(var, values, width, other=None, changed=None):
@@ -467,20 +451,38 @@ class MetadataMixin:
         return at
 
     def character_page(self):
-        """Página «Personajes» con los de la serie en AniList (character_dialog)."""
-        if self.book:
-            self.search_online(lambda item: self.character_dialog(item["characters"]), purpose="characters")
+        """Página «Personajes»: con los que la serie ya tiene hasta este tomo, si los hay, o con los de AniList
+        (character_dialog)."""
+        if not self.book:
+            return
+        name, volume = self.series_var.get().strip(), self.volume_var.get().strip()
 
-    def character_dialog(self, characters):
+        def choose(known):
+            if known and messagebox.askyesno("Página de personajes", (
+                    f"«{name}» ya tiene {convert.counted(len(known), 'personaje')} hasta este tomo. ¿Hacer la página con "
+                    "ellos?\n\nNo entra nadie que aparezca en un tomo posterior. Con «No» se buscan en AniList y luego "
+                    "puedes añadirlos.")):
+                self.character_dialog([], known, included=True)
+                return
+            self.search_online(lambda item: self.character_dialog(item["characters"], known), purpose="characters")
+
+        self.save_review()  # sus notas de personajes, también las de ahora
+        if series.load_series(name) is None:
+            choose([])
+        else:
+            self.run(series_jobs.people, (name, volume), choose, busy="Buscando los personajes de la serie…")
+
+    def character_dialog(self, characters, known=(), included=False):
         """Personajes de AniList con casilla, nombre y nota editables. Solo los principales vienen marcados: los
         demás pueden destripar la historia. Cada fila cuenta cuántas veces sale el nombre en el libro: con 0 el
-        nombre no está escrito como en la traducción."""
-        if not characters:
+        nombre no está escrito como en la traducción. known: los de la serie hasta este tomo, [(nombre, nota, tomo)]; van
+        en la lista con included, o al pulsar su botón."""
+        if not characters and not known:
             messagebox.showinfo("Página de personajes", "AniList no tiene personajes de esta serie.")
             return
         win, column = self.dialog("Personajes")
-        column.addWidget(_label("Solo vienen marcados los principales: los demás pueden destripar la historia. "
-                                "Escribe los nombres como en la traducción: «0 veces» es que no salen así en el libro.",
+        column.addWidget(_label(("" if included else "Solo vienen marcados los principales: los demás pueden destripar la "
+                                 "historia. ") + "Escribe los nombres como en la traducción: «0 veces» es que no salen así en el libro.",
                                 "muted"))
         grid_box = QWidget()
         grid = QGridLayout(grid_box)
@@ -493,18 +495,34 @@ class MetadataMixin:
             times = convert.count_matches(self.book, [(name, "")])[0][1] if name else 0
             row["count"].setText(convert.counted(times, "vez", "veces") if name else "")
 
-        for n, (name, role) in enumerate(characters, 1):
-            row = {"check": QCheckBox(), "name": QLineEdit(name), "note": QLineEdit(), "count": QLabel()}
-            row["check"].setChecked(role == "MAIN")
+        def add(name, role, checked, note=""):
+            n = len(rows) + 1
+            row = {"check": QCheckBox(), "name": QLineEdit(name), "note": QLineEdit(note), "count": QLabel()}
+            row["check"].setChecked(checked)
             row["name"].setMinimumWidth(220)
             row["note"].setMinimumWidth(260)
             row["name"].textChanged.connect(lambda _, row=row: count(row))
             count(row)
-            for k, widget in enumerate((row["check"], row["name"], row["note"], QLabel(ROLES.get(role, role)),
-                                        row["count"])):
+            for k, widget in enumerate((row["check"], row["name"], row["note"], QLabel(role), row["count"])):
                 grid.addWidget(widget, n, k)
+            grid.setRowStretch(n, 0)
+            grid.setRowStretch(n + 1, 1)
             rows.append(row)
-        grid.setRowStretch(len(rows) + 1, 1)
+
+        def add_known():
+            have = {row["name"].text().strip().casefold() for row in rows}
+            for name, note, first in known:
+                if name.casefold() not in have:
+                    add(name, f"Desde el tomo {first}" if first else "", True, note)
+            known_btn.hide()
+
+        known_btn = _button(f"Incluir los de la serie hasta este tomo ({len(known)})", add_known)
+        if not known or included:
+            known_btn.hide()
+        for name, role in characters:
+            add(name, ROLES.get(role, role), role == "MAIN")
+        if included:
+            add_known()
         scroll = QScrollArea()
         scroll.setWidget(grid_box)
         scroll.setWidgetResizable(True)
@@ -521,9 +539,9 @@ class MetadataMixin:
             self.insert_page("Personajes", [f"<b>{name}</b>" + (f": {note}" if note else "") for name, note in chosen])
             win.close()
 
-        column.addLayout(_row(1, _button("Añadir antes del primer capítulo", save, "primary"),
+        column.addLayout(_row(known_btn, 1, _button("Añadir antes del primer capítulo", save, "primary"),
                               _button("Cancelar", win.close)))
-        win.parts = {"rows": rows, "save": save}
+        win.parts = {"rows": rows, "save": save, "known": known_btn}
         win.show()
 
     def add_page(self, parent=None, choices=None, done=None):
@@ -752,14 +770,33 @@ class MetadataMixin:
             self.description = description
         self.status.setText(f"Datos tomados de {source}")
 
+    def replace_term(self, wrong, right):
+        """En el libro abierto, «wrong» pasa a escribirse «right» (series.replace_term), y se guarda."""
+        names = ("replacements", "glossary", "tr_glossary", "words")
+        for name, value in series.replace_term({name: getattr(self, name) for name in names}, wrong, right).items():
+            setattr(self, name, value)
+        self.save_review()
+        self.update_quality()
+        self.update_preview()
+
     def series_panel(self):
-        """Los tomos de la carpeta con su estado; doble clic abre uno."""
+        """Los tomos de la carpeta con su estado (doble clic abre uno) y lo que no cuadra entre los de la serie
+        (series_check.SeriesCheck)."""
         folder = self.pdf.parent if self.pdf else filedialog.askdirectory(initialdir=self.settings.get("folder"))
         if not folder:
             return
         # El nombre de la serie del libro abierto; si no, el de la carpeta («Serie · pdf» no decía nada)
-        series = self.series_var.get().strip() if self.pdf and Path(folder) == Path(self.pdf).parent else ""
-        win, column = self.dialog(f"Serie · {series or Path(folder).name}")
+        name = self.series_var.get().strip() if self.pdf and Path(folder) == Path(self.pdf).parent else ""
+        win, outer = self.dialog(f"Serie · {name or Path(folder).name}")
+        tabs = QTabWidget()
+        outer.addWidget(tabs, 1)
+        volumes = QWidget()
+        column = QVBoxLayout(volumes)
+        column.setContentsMargins(0, theme.SPACE["pad"], 0, 0)
+        tabs.addTab(volumes, "Tomos")
+        check = win.check = SeriesCheck(self, win, name, folder)
+        tabs.addTab(check, "Coherencia y canon")
+        tabs.currentChanged.connect(lambda n: n == 1 and check.first_check())
         # «Avisos del EPUB»: los de check_epub al generar, no los del informe de calidad (decía «Ninguno» con 12)
         warn_w = max(140, self.root.fontMetrics().horizontalAdvance("Avisos del EPUB") + 28)
         table = qtk.RowList(("pdf", "state", "warn", "sent"),
@@ -797,7 +834,9 @@ class MetadataMixin:
             table.see(current)
             open_btn.setEnabled(True)
         column.addWidget(table, 1)
-        column.addLayout(_row(_label("Doble clic o «Abrir» para abrir el tomo", "muted"), 1,
-                              open_btn, _button("Cerrar", win.close)))
+        column.addLayout(_row(_label("Doble clic o «Abrir» para abrir el tomo", "muted"), 1, open_btn,
+                              _button("Cerrar", win.close)))
+        win.tabs = tabs
+        win.resize(900, 640)
         win.show()
         self.series_window = win, table

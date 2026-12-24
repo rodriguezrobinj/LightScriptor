@@ -82,6 +82,15 @@ class FilesMixin:
         self.book_lock, self.lock_key = lock, key
         return True
 
+    def open_elsewhere(self, path):
+        """¿Otra ventana de la app tiene abierto ese libro? Guardaría su revisión encima de lo que se cambie aquí."""
+        key = hashlib.sha1(str(path).lower().encode()).hexdigest()[:16]
+        lock = QLockFile(str(sidefiles.SETTINGS.parent / "abiertos" / f"{key}.lock"))
+        lock.setStaleLockTime(0)
+        free = key == self.lock_key or lock.tryLock(0) or lock.error() != QLockFile.LockError.LockFailedError
+        lock.unlock()
+        return not free
+
     def open_pdf(self):
         path = filedialog.askopenfilename(
             # .doc también, como al soltarlo: read_docx explica que hay que guardarlo como .docx
@@ -324,6 +333,8 @@ class FilesMixin:
                         + (f"; los cambios de texto y de la lista quedan en {backup.name}" if backup else ""))
             elif restored.inherited:
                 self.apply_state(restored.inherited)
+                # «Sistema», «Carta»… de la serie, listos en el editor de este tomo
+                book.named_styles = convert.clean_named_styles(restored.inherited.get("named_styles"))
                 text += " · datos de la serie tomados de otro tomo"
         self.history = []  # lo recuperado no se deshace
         self.status.setText(text)
@@ -556,7 +567,7 @@ class FilesMixin:
     def align_series(self, series, source, volumes):
         """Copia el diseño de un tomo a los demás de la serie (library.align); sus EPUB quedan desfasados."""
         targets = [v["path"] for v in volumes if v["path"] != source and v["stamp"] is not None
-                   and not (self.book and self.pdf and Path(self.pdf) == v["path"])]
+                   and not (self.book and self.pdf and Path(self.pdf) == v["path"]) and not self.open_elsewhere(v["path"])]
         if not targets or not messagebox.askyesno(
                 "Igualar diseño", f"Se copiará el diseño de «{source.stem}» (estilo, separador, letras, títulos, "
                 f"recuadros, notas, índice y CSS) a {convert.counted(len(targets), 'tomo')} más de «{series}».\n\n"

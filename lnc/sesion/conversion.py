@@ -50,9 +50,10 @@ def _engine_stamp():
     return [(f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files]
 
 
-def _cached_analysis(pdf, progress, threshold):
+def _cached_analysis(pdf, progress, threshold, keep=True):
     """convert.analyze de un PDF, guardado en disco: reabrir el libro en que se trabaja lo analizaba de cero cada vez
-    (registro.log: 11 s de media, 89 s el peor). Clave: ruta, tamaño y fecha del PDF, umbral y versión del motor."""
+    (registro.log: 11 s de media, 89 s el peor). Clave: ruta, tamaño y fecha del PDF, umbral y versión del motor. keep=False: usa
+    el guardado, pero uno nuevo no se guarda."""
     path = Path(pdf)
     if path.suffix.lower() != ".pdf" or not path.is_file():
         return convert.analyze(pdf, progress, threshold=threshold)
@@ -71,6 +72,8 @@ def _cached_analysis(pdf, progress, threshold):
     except Exception:  # a medio escribir o de otra versión de Python: se analiza otra vez
         LOG.warning("Análisis guardado ilegible de «%s»: se analiza de nuevo", path.name, exc_info=True)
     book = convert.analyze(pdf, progress, threshold=threshold)
+    if not keep:
+        return book
     try:
         folder.mkdir(parents=True, exist_ok=True)
         part = saved.with_suffix(f".{os.getpid()}.tmp")
@@ -339,6 +342,7 @@ def _prepare(pdf, options):
         state = {**options, **(EPUB_DEFAULTS if book.origin else {}),
                  **({"lang": book.language} if book.language else {}), **_inherited(pdf, book.series)}
         state["author"] = book.author or state.get("author", "")
+        book.named_styles = convert.clean_named_styles(state.get("named_styles"))
         chapters = [(k, _block_title(book.blocks[k])) for k in book.candidates]
         removed, breaks = convert.link_sections(book), []
         for k in convert.duplicate_images(book):
