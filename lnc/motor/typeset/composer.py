@@ -1,0 +1,334 @@
+"""Del libro al documento de maquetación: capítulos con su HTML, sus notas y sus ilustraciones a página completa.
+
+El HTML lo escribe write_epub en un EPUB de paso: el PDF sale con las mismas opciones, estilos, tablas y fuentes que
+el EPUB, y también un EPUB de entrada con sus cambios. Aquí se separa en piezas que el paginado coloca."""
+
+import html as html_lib
+import io
+import re
+import urllib.parse
+import zipfile
+import posixpath
+from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from xml.etree import ElementTree
+
+import pymupdf
+
+from lnc.motor.convert.epub_output import write_epub
+from lnc.motor.convert.fonts import embedded_system_fonts, find_system_font
+from lnc.motor.convert.named_styles import clean_named_styles
+from lnc.motor.convert.storage import decode_xml
+
+from .footnotes import NOTE_CSS, extract_notes
+from .layout import OWN_ID, lay_out, mark
+
+ILLUSTRATION_SHARE = 0.25  # una imagen que ocupa más de esto de la página es una ilustración, no un adorno
+
+# Solo del PDF, detrás del CSS del libro. MuPDF no centra con márgenes auto, y los márgenes son de PageGeometry
+PDF_CSS = """@page { margin: 0; }
+body { margin: 0; padding: 0; }
+div.img, div.tp-img { page-break-before: auto; page-break-after: auto; }
+hr.brk { width: auto; margin: 1.2em 33%; }
+a.nref, div.lnc-nota a, .nota a, ol.toc a, ol.notes a { color: inherit; text-decoration: none; }
+ol.toc { padding-right: 2.5em; }
+"""  # el relleno de ol.toc: el hueco del número de página
+# Sin versalitas de verdad en la fuente, mayúsculas algo menores: se ven casi igual
+CAPS_CSS = "{ font-variant: normal; text-transform: uppercase; }"
+SERIF = "Charis SIL"  # la letra con remates de MuPDF, que sí las tiene
+
+_BODY = re.compile(r"<body\b([^>]*)>(.*)</body>", re.S | re.I)
+_LANG = re.compile(r"""<html\b[^>]*?\blang\s*=\s*["']([^"']+)["']""", re.I)
+_CSS_LINK = re.compile(r"<link\b[^>]*>", re.I)
+_STYLE = re.compile(r"<style\b[^>]*>(.*?)</style>", re.S | re.I)
+_URL = re.compile(r"""url\(\s*["']?([^"')]+)["']?\s*\)""", re.I)
+_SVG_IMAGE = re.compile(r"""<svg\b(?:(?!</svg>).)*?<(?:\w+:)?image\b[^>]*?\bhref\s*=\s*["']([^"']+)["'](?:(?!</svg>).)*</svg>""",
+                        re.S | re.I)
+_IMG_SRC = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*)["']([^"']*)["']""", re.I)
+_ID_ATTR = re.compile(r"""(\s)id\s*=\s*["']([^"']+)["']""")
+
+
+@dataclass
+class Flow:
+    """HTML que corre de página en página."""
+    html: str
+    css: str
+    kinds: dict
+    readings: dict
+
+
+@dataclass
+class Picture:
+    """Ilustración en su propia página: los bytes tal como están en el libro."""
+    data: bytes
+
+
+@dataclass
+class Section:
+    """Un archivo del libro. kind: cover, front (preliminares), contents, chapter o back (notas del final)."""
+    file: str
+    kind: str
+    title: str = ""
+    starts: bool = False  # abre capítulo (no es la continuación de otro archivo)
+    items: list = field(default_factory=list)
+
+
+@dataclass
+class TypesetDocument:
+    sections: list
+    toc: list        # [(nivel, título, archivo, ancla)]
+    notes: dict      # (archivo, id) -> Flow, con las notas al pie de página
+    archive: object  # pymupdf.Archive con las imágenes y fuentes del libro
+    details: dict    # title, author, series, subjects
+    missing: list    # familias de los estilos con nombre que no están en el equipo
+    fonts: list = field(default_factory=list)  # [EmbeddedFont] del equipo que lleva el libro
+    source: io.BytesIO = None  # el EPUB de paso: el archivo lee de él
+
+
+def resolve(file, href):
+    """(archivo, ancla) al que lleva un enlace del libro, o None si sale de él."""
+    if re.match(r"[a-z][a-z0-9+.-]*:", href, re.I):
+        return None
+    path, _, anchor = href.partition("#")
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(file), urllib.parse.unquote(path))) if path else file
+    return path, urllib.parse.unquote(anchor)
+
+
+def _contents_of(z, items, ncx_id):
+    """[(nivel, título, archivo, ancla)] del índice: toc.ncx (el que escribe la app) o, si no hay, el nav."""
+    if ncx_id in items:
+        ncx, out = items[ncx_id][0], []
+
+        def walk(node, level):
+            for point in node:
+                if not point.tag.endswith("navPoint"):
+                    continue
+                label = next((t.text for t in point.iter() if t.tag.endswith("text")), "") or ""
+                src = next((c.get("src") for c in point if c.tag.endswith("content")), "") or ""
+                target = resolve(ncx, src)
+                if target and label.strip():
+                    out.append((level, " ".join(label.split()), *target))
+                walk(point, level + 1)
+        try:
+            root = ElementTree.fromstring(decode_xml(z.read(ncx)))
+            walk(next(n for n in root.iter() if n.tag.endswith("navMap")), 1)
+        except (KeyError, StopIteration, ElementTree.ParseError):
+            out = []  # índice roto: sin marcadores, pero con PDF
+        if out:
+            return out
+    from lnc.motor.faithful.reader import toc_labels
+    labels = toc_labels(z, items, "")
+    return [(2 if "#" in key else 1, title, *key.partition("#")[::2]) for key, title in labels.items()]
+
+
+def _style_sheet(z, file, head, cache):
+    """El CSS que usa un XHTML, con las rutas de sus url() desde la raíz del EPUB: Story solo lee esas."""
+    def rooted(css, base):
+        return _URL.sub(lambda m: m[0] if m[1].startswith("data:") else f'url("{resolve(base, m[1])[0]}")'
+                        if resolve(base, m[1]) else m[0], css)
+    out = []
+    for link in _CSS_LINK.findall(head):
+        href = re.search(r"""\bhref\s*=\s*["']([^"']+)["']""", link)
+        target = resolve(file, html_lib.unescape(href[1])) if href and "stylesheet" in link.lower() else None
+        if target:
+            if target[0] not in cache:
+                try:
+                    cache[target[0]] = rooted(decode_xml(z.read(target[0])), target[0])
+                except KeyError:
+                    cache[target[0]] = ""
+            out.append(cache[target[0]])
+    return "\n".join(out + [rooted(css, file) for css in _STYLE.findall(head)])
+
+
+def _has_small_caps(data):
+    from fontTools.ttLib import TTFont, TTLibError
+    try:
+        with TTFont(io.BytesIO(data), lazy=True) as font:
+            table = font["GSUB"].table if "GSUB" in font else None
+            return bool(table and table.FeatureList
+                        and any(r.FeatureTag == "smcp" for r in table.FeatureList.FeatureRecord))
+    except (TTLibError, AssertionError, KeyError, ValueError):
+        return False
+
+
+def _caps_css(css, z, styles):
+    """Dónde no puede haber versalitas de verdad: donde la letra no las trae MuPDF pondría minúsculas normales."""
+    def real(selector):
+        families = re.findall(rf"(?:^|[}}\n])\s*{selector}\s*\{{[^}}]*?font-family:\s*([^;}}]+)", css)
+        family = families[-1].split(",")[0].strip(" \"'") if families else "serif"
+        if family == "serif":
+            return True
+        for block in re.findall(r"@font-face\s*\{([^}]*)\}", css):
+            if re.search(rf"""font-family:\s*["']?{re.escape(family)}["']?\s*;""", block) and (src := _URL.search(block)):
+                try:
+                    return _has_small_caps(z.read(src[1]))
+                except KeyError:
+                    return False
+        return False
+    # Con otra letra dentro del texto; y la negrita y la cursiva, que ni en Charis las traen
+    plain = [f"{place} small.sc" for place in ("div.marco", "span", "b", "strong", "i", "em", "h1", "h2", "h3")]
+    plain += [f".{style['id']} small.sc" for style in styles if "font_family" in style["props"]]
+    if not real("body"):
+        plain.append("small.sc")
+    # Un estilo con nombre en versalitas, con otra letra o en negrita o cursiva
+    plain += [f".{style['id']}" for style in styles if style["props"].get("small_caps")
+              and ({"font_family", "bold", "italic"} & style["props"].keys() or not real("body"))]
+    title = real("h1, h1 span, h2") if 'font-family: "Titulos"' in css else real("body")
+    if not title:
+        plain += ["h1 .num", "h1.toc"] if re.search(r"h1 \.num\s*\{[^}]*small-caps", css) else []
+    return f"{', '.join(plain)} {CAPS_CSS}\n" + (f"{', '.join(p for p in plain if 'small.sc' in p)} {{ font-size: 0.8em; }}\n")
+
+
+def _cut(text, nodes, kinds):
+    """Parte el cuerpo de un XHTML en sus ilustraciones: [html | (inicio, fin) de la imagen]. nodes: [(imagen, sus
+    ancestros)]. Los elementos abiertos se cierran antes y se reabren después, sin repetir su id."""
+    out, start, prefix = [], text.index(">") + 1, ""
+    for n, (image, parents) in enumerate(nodes):
+        out.append(prefix + text[start:image.start] + "".join(f"</{p.tag}>" for p in reversed(parents)))
+        out.append((image.start, image.inner))
+        reopened = []
+        for depth, parent in enumerate(parents):
+            def again(m, depth=depth):
+                kind = kinds.get(m[2])
+                if not kind:
+                    return m[1]
+                ident = f"{OWN_ID}c{n}-{depth}"
+                kinds[ident] = kind
+                return f'{m[1]}id="{ident}"'
+            reopened.append(_ID_ATTR.sub(again, text[parent.start:parent.inner]))
+        prefix, start = "".join(reopened), image.inner
+    out.append(prefix + text[start:text.rindex("</body>")])
+    return out
+
+
+def _images(root):
+    """[(nodo de <img>, [ancestros])] en orden de lectura."""
+    out = []
+
+    def walk(node, parents):
+        for child in node.children:
+            if child.tag == "img":
+                out.append((child, parents))
+            else:
+                walk(child, [*parents, child])
+    walk(root, [])
+    return out
+
+
+def compose(book, chapters, options, folder, progress=lambda share: None):
+    """TypesetDocument del libro. folder: carpeta temporal del EPUB de paso. progress(0..1)."""
+    epub = Path(folder) / "libro.epub"
+    book = options.styled(book)
+    firsts = write_epub(book, chapters, epub, **options.epub_options(),
+                        progress=lambda done, total: progress(0.8 * done / total))
+    # En memoria: recién escrito, Windows (el antivirus) a veces no deja abrirlo dos veces
+    source = io.BytesIO(epub.read_bytes())
+    styles = clean_named_styles(book.named_styles)
+    with zipfile.ZipFile(source) as z:
+        document = _split(z, book, dict(chapters), firsts, options, styles, progress)
+        document.fonts = embedded_system_fonts(z)
+    document.source = source
+    document.missing = sorted({s["props"]["font_family"] for s in styles if "font_family" in s["props"]
+                               and not find_system_font(s["props"]["font_family"])}, key=str.casefold)
+    return document
+
+
+def _split(z, book, chapters, firsts, options, styles, progress):
+    from lnc.motor.faithful.markup import parse  # dentro: faithful importa convert, que nos importa
+    from lnc.motor.faithful.reader import package
+
+    _, _, items, order, ncx_id = package(z)
+    toc = _contents_of(z, items, ncx_id)
+    titles = {}
+    for _, title, file, anchor in toc:
+        if not anchor:
+            titles.setdefault(file, title)
+    archive = pymupdf.Archive()
+    for name in z.namelist():
+        if re.search(r"\.(?:jpe?g|png|gif|svg|webp|bmp|ttf|otf|woff2?)$", name, re.I):
+            archive.add(z.read(name), name)
+    geometry = options.geometry
+    box = geometry.box(1)
+    own_css = PDF_CSS + NOTE_CSS + f"img {{ max-height: {0.9 * box.height:.0f}pt; }}\n"
+    if geometry.line_height:
+        own_css += f"body {{ line-height: {geometry.line_height}; }}\n"
+    sheets, pages, notes = {}, [], {}
+
+    @lru_cache(maxsize=None)
+    def full_css(css):
+        return css + "\n" + _caps_css(css, z, styles) + own_css
+
+    # Primero las notas de todos los archivos: en un EPUB de entrada pueden ir en otro que sus llamadas
+    for ident in order:
+        file, media, props = items[ident]
+        try:
+            text = decode_xml(z.read(file))
+        except KeyError:
+            continue
+        found = _BODY.search(text)
+        if "html" not in media or not found:
+            continue
+        css = full_css(_style_sheet(z, file, text[:found.start()], sheets))
+        lang = (_LANG.search(text) or ("", book.language or "es"))[1]
+        body = _SVG_IMAGE.sub(lambda m: f'<img src="{m[1]}" alt=""/>', found[2])
+        body = _IMG_SRC.sub(lambda m: f'{m[1]}"{html_lib.escape((resolve(file, html_lib.unescape(m[2])) or ("",))[0])}"', body)
+        opening = f"<body{found[1]}>"
+        if options.footnote_mode == "page":
+            whole = f"<body>{body}</body>"
+            texts, spans = extract_notes(whole, parse(whole))
+            for start, end in sorted(spans, reverse=True):
+                whole = whole[:start] + whole[end:]
+            body = whole[6:-7]
+            for key, note in texts.items():
+                marked, kinds, readings = mark(note)
+                notes[file, key] = Flow(f'<html lang="{lang}">{opening}{marked}</body></html>', css, kinds, readings)
+        # El índice que escribe la app (contenido.xhtml, en un EPUB de entrada) o su nav, si se lee como una página más
+        index = posixpath.basename(file) in ("contents.xhtml", "contenido.xhtml") or "nav" in props.split()
+        pages.append((file, css, lang, opening, body, index))
+
+    document = TypesetDocument([], toc, notes, archive,
+                               {"title": book.title, "author": book.author, "series": book.series,
+                                "subjects": book.subjects}, [])
+    chapter = ""  # el que corre: un archivo sin entrada en el índice es la continuación del anterior
+    for n, (file, css, lang, opening, body, index) in enumerate(pages):
+        progress(0.8 + 0.2 * n / len(pages))
+        name = posixpath.basename(file)
+        title = titles.get(file, "")
+        if firsts is None:  # EPUB de entrada: capítulo es lo que nombra su índice
+            is_chapter = bool(title) and n > 0
+        else:
+            is_chapter = firsts.get(name) in chapters
+        section = Section(file, "chapter" if is_chapter or chapter else "front", title if is_chapter else chapter,
+                          is_chapter)
+        if index:
+            section.kind, section.title, section.starts = "contents", "", False
+        elif firsts is not None and name == "notas.xhtml":
+            section.kind, section.title = "back", "Notas"
+        elif is_chapter:
+            chapter = title
+        document.sections.append(section)
+        marked, kinds, readings = mark(body)
+        wrap = lambda part: f'<html lang="{lang}">{opening}{part}</body></html>'
+        whole = f"<body>{marked}</body>"
+        images = _images(parse(whole)) if "<img" in marked else []
+        if images:
+            sizes = {}
+            for segment in lay_out(wrap(marked), css, archive, box.width, geometry.fontsize, box.height, kinds):
+                sizes.update(segment.sizes)
+            alone = n == 0 and not re.sub(r"<[^>]*>|\s|&#?\w+;", "", marked)  # la portada: siempre a página completa
+            limit = 0 if alone else ILLUSTRATION_SHARE * geometry.width * geometry.height
+
+            def large(node):
+                width, height = sizes.get(_ID_ATTR.search(node.attrs)[2], (0, 0))
+                return width * height > limit
+            images = [(node, parents) for node, parents in images if large(node)]
+            if alone:
+                section.kind = "cover"
+        for part in _cut(whole, images, kinds):
+            if isinstance(part, tuple):
+                src = html_lib.unescape(_IMG_SRC.search(whole[part[0]:part[1]])[2])
+                section.items.append(Picture(z.read(src)))
+            else:
+                section.items.append(Flow(wrap(part), css, kinds, readings))
+    return document

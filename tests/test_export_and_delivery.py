@@ -530,7 +530,7 @@ def test_window_export_menu_writes_files_that_read_back():
 
 def test_window_generates_pdf_from_menu():
     """«PDF ▾» → «Generar PDF (A5…)»: el PDF sale en el proceso de trabajo, abre «PDF listo» con «Abrir PDF» y sin
-    EPUBCheck, y no deja pisar el PDF original."""
+    EPUBCheck, y no deja pisar el PDF original. «Empezar los capítulos en página impar» llega a él."""
     import time
 
     from lnc.ventana import app
@@ -540,6 +540,7 @@ def test_window_generates_pdf_from_menu():
     root, window = visible_window()
     window.pdf = make_novel()
     window.show_book(convert.analyze(window.pdf))
+    window.pdf_recto_var.set(True)
     out = TMP / "desde-menu.pdf"
     saved, errors = app.filedialog.asksaveasfilename, []
     showerror = app.messagebox.showerror
@@ -559,14 +560,16 @@ def test_window_generates_pdf_from_menu():
         title = dialog.windowTitle()
         buttons = [b.text() for b in dialog.findChildren(QPushButton)]
         more_actions = [a.text() for b in dialog.findChildren(texteditor.QToolButton) if b.menu() for a in b.menu().actions()]
-        pages = len(pymupdf.open(out))
+        with pymupdf.open(out) as pdf:
+            pages, starts = len(pdf), [page for _, _, page in pdf.get_toc()]
+            blanks = [n for n, page in enumerate(pdf, 1) if not page.get_text().strip() and not page.get_images()]
         window.close()
     finally:
         app.filedialog.asksaveasfilename, app.messagebox.showerror = saved, showerror
     assert errors == ["Ese es el PDF original: elige otro nombre."], errors
     assert title == "PDF listo" and "Abrir PDF" in buttons and "Validar con EPUBCheck" not in buttons + more_actions, (
         title, buttons, more_actions)
-    assert pages > 1, pages
+    assert pages > 1 and blanks and all(page + 1 in starts for page in blanks), (pages, starts, blanks)
 
 
 def test_window_result_dialog_phone_and_calibre():

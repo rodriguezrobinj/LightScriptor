@@ -32,6 +32,7 @@ from .conversion import (
     _write_book_epub,
     _write_docx,
     _write_options,
+    _pdf_options,
     _write_pdf,
     _write_text,
 )
@@ -351,7 +352,7 @@ class FilesMixin:
 
     def fill_pdf_menu(self):
         """«PDF ▾»: el tamaño preferido (Opciones → PDF) primero."""
-        labels = {"A5": "A5, para leer o imprimir", "e-reader 6″": "e-reader 6″", "A4": "A4"}
+        labels = {size: size for size in convert.PDF_SIZES} | {"A5": "A5, para leer o imprimir"}
         preferred = self.pdf_size_var.get()
         self.pdf_menu.clear()
         for size in sorted(labels, key=lambda s: s != preferred):
@@ -372,7 +373,8 @@ class FilesMixin:
             return
         chapters, removed, breaks = self.prepare_output()
         self.status.setText(f"Generando PDF {size}…")
-        options = {**self.write_options(breaks), "whole_words": self.whole_words_var.get()}  # solo el PDF
+        state = {name: var.get() for name, var in self.fields().items()}
+        options = {**self.write_options(breaks), **_pdf_options(state)}
         self.run(_write_pdf, (self.book, chapters, out, removed, options, size),
                  lambda problems: self.saved(out, problems), report=True, busy="Maquetando el PDF…",
                  partial=[convert.partial_path(out)])

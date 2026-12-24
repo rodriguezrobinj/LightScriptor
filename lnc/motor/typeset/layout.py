@@ -1,0 +1,342 @@
+"""Maquetar un trozo de HTML en una tira continua (pymupdf.Story) y pintar franjas de ella en las páginas.
+
+La tira se mide una vez, sin cortes: así el paginado conoce cada línea, título, fila y recuadro antes de decidir. Con
+Story.place página a página, MuPDF dejaba abiertos los recuadros partidos y repetía su relleno arriba de las siguientes."""
+
+import re
+from bisect import bisect_right
+from dataclasses import dataclass, field
+
+import pymupdf
+
+mupdf = pymupdf.mupdf
+_raw = mupdf._mupdf  # las funciones sin envolver: aceptan el color tal como lo da el dispositivo, un puntero
+
+STRIP = 200_000  # alto de la tira: más que el capítulo más largo, y aún exacto en coma flotante
+SLACK = 12         # puntos de más a la derecha de la tira
+ASCENT, DESCENT = 0.8, 0.22  # caja de una línea, en em desde su base: la de la fuente (1,47 em) solapa las vecinas
+ROW_SHARE = 0.6  # una fila de tabla más alta que esto de la página se puede partir
+
+_VOID = {"br", "img", "hr", "wbr", "image", "meta", "link", "col", "area", "source", "input"}
+_TAG = re.compile(r"""<([A-Za-z][\w:.-]*)((?:[^<>"']|"[^"]*"|'[^']*')*?)(/?)>""")
+_ID = re.compile(r"""(?:^|\s)id\s*=\s*["']([^"']+)["']""")
+_CLASS = re.compile(r"""(?:^|\s)class\s*=\s*["']([^"']*)["']""")
+_RUBY = re.compile(r"<ruby\b[^>]*>(.*?)</ruby>", re.S)
+_RT = re.compile(r"(.*?)<rt\b[^>]*>(.*?)</rt>", re.S)
+_TAGS = re.compile(r"<[^>]*>")
+OWN_ID = "lnc-t"  # prefijo de los id que pone el motor: no son anclas del libro
+
+
+def _kind(tag, classes):
+    """Papel del elemento en el paginado, o "" si da igual."""
+    if tag == "hr" or tag in ("p", "div") and any(c == "brk" or c.startswith("brk-") for c in classes):
+        return "brk"
+    if tag == "div" and "marco" in classes:
+        return "frame"
+    if re.fullmatch("h[1-6]", tag):
+        return "head"
+    return {"p": "p", "li": "p", "tr": "row", "img": "img"}.get(tag, "")
+
+
+def mark(html, start=0):
+    """(html, {id: papel}, {id: lectura}) con un id en cada elemento que el paginado debe localizar. Las etiquetas
+    vacías de XHTML (<a id="x"/>) se cierran: Story lee HTML 5 y las dejaría abiertas. La lectura de un <ruby> sale
+    del texto y se pinta encima (MuPDF la escribe al lado); si es mucho más ancha que su base, se queda al lado."""
+    kinds, readings, count = {}, {}, start
+
+    def new_id():
+        nonlocal count
+        count += 1
+        return f"{OWN_ID}{count}"
+
+    def ruby(m):
+        def pair(part):
+            base, reading = part[1], _TAGS.sub("", part[2]).strip()
+            plain = _TAGS.sub("", base).strip()
+            wide = lambda s: sum(1 if ord(ch) > 0x2e80 else 0.5 for ch in s)
+            if not plain or not reading or wide(reading) * 0.5 > wide(plain) + 1:
+                return f"{base}<small>({reading})</small>" if plain and reading else base
+            ident = new_id()
+            readings[ident] = reading
+            return f'<span id="{ident}">{base}</span>'
+        inner = re.sub(r"<rp\b[^>]*>.*?</rp>|</?r(?:b|tc)\b[^>]*>", "", m[1], flags=re.S)
+        return _RT.sub(pair, inner)
+
+    def tag(m):
+        name, attrs, empty = m[1].split(":")[-1].lower(), m[2], m[3]
+        kind = _kind(name, (_CLASS.search(attrs) or ("", ""))[1].split())
+        if kind:
+            own = _ID.search(attrs)
+            ident = own[1] if own else new_id()
+            kinds[ident] = kind
+            if not own:
+                attrs = f' id="{ident}"{attrs}'
+        if empty and name not in _VOID:
+            return f"<{m[1]}{attrs}></{m[1]}>"
+        return f"<{m[1]}{attrs}{empty}>"
+
+    return _TAG.sub(tag, _RUBY.sub(ruby, html)), kinds, readings
+
+
+@dataclass
+class Atom:
+    """Lo que no se corta entre páginas: una línea, una imagen, un título entero, una fila de tabla."""
+    y0: float
+    y1: float
+    kind: str = "line"
+    lines: list = field(default_factory=list)
+    para: int = -1    # párrafo de la línea, y cuál es de cuántas
+    line: int = 0
+    count: int = 1
+    frame: object = None
+    notes: list = field(default_factory=list)  # claves de las notas a las que llama (las pone el paginado)
+
+
+@dataclass
+class Frame:
+    """Recuadro: su borde de fuera (y0, y1) y dónde empieza y acaba lo de dentro."""
+    y0: float
+    y1: float
+    inner0: float
+    inner1: float
+    first: int
+    last: int
+
+
+@dataclass
+class Line:
+    y0: float
+    y1: float
+    base: float
+    size: float
+    x0: float
+    x1: float
+
+
+class _Band(mupdf.FzDevice2):
+    """Pasa a otro dispositivo el texto con la base entre lo y hi, y todo lo demás tal cual (lo recorta quien llama).
+    Un párrafo es un solo objeto de texto en la tira: recortarlo sin repartir sus letras dejaba en cada página el
+    párrafo entero, oculto pero copiable y encontrable."""
+
+    def __init__(self, target, lo, hi):
+        super().__init__()
+        self.target, self.lo, self.hi = target, lo, hi
+        for name in ("fill_text", *_FORWARDED):
+            getattr(self, "use_virtual_" + name)()
+
+    def fill_text(self, ctx, text, ctm, colorspace, color, alpha, params):
+        if self.hi <= self.lo:
+            return
+        box = mupdf.ll_fz_bound_text(text, None, ctm)
+        if box.y0 >= self.lo and box.y1 <= self.hi:
+            _raw.ll_fz_fill_text(self.target, text, ctm, colorspace, color, alpha, params)
+            return
+        part, span, found = mupdf.FzText(), text.head, False
+        out = part.m_internal
+        while span:
+            items, trm = mupdf.FzTextSpan(span), span.trm
+            low, high = (self.lo - ctm.f) / ctm.d, (self.hi - ctm.f) / ctm.d
+            count = span.len
+            # Las letras van por líneas, de arriba abajo, y casi cada tramo es una palabra: con su principio y su final
+            # basta para saltarlo o para acabar
+            if items.items(0).y >= high:
+                break
+            if items.items(count - 1).y >= low:
+                matrix = mupdf.ll_fz_make_matrix(trm.a, trm.b, trm.c, trm.d, 0, 0)
+                font, wmode, bidi, markup, language = (span.font, span.wmode, span.bidi_level, span.markup_dir,
+                                                       span.language)
+                for n in range(count):
+                    item = items.items(n)
+                    y = item.y
+                    if low <= y < high:
+                        matrix.e, matrix.f = item.x, y
+                        _raw.ll_fz_show_glyph(out, font, matrix, item.gid, item.ucs, wmode, bidi, markup, language)
+                        found = True
+            span = span.next
+        if found:
+            _raw.ll_fz_fill_text(self.target, out, ctm, colorspace, color, alpha, params)
+
+
+_FORWARDED = ("fill_path", "stroke_path", "clip_path", "clip_stroke_path", "stroke_text", "clip_text",
+              "clip_stroke_text", "ignore_text", "fill_shade", "fill_image", "fill_image_mask", "clip_image_mask",
+              "pop_clip", "begin_mask", "end_mask", "begin_group", "end_group")
+
+
+def _forward(name):
+    call = getattr(_raw, "ll_fz_" + name)
+    return lambda self, ctx, *args: call(self.target, *args)
+
+
+for _name in _FORWARDED:
+    setattr(_Band, _name, _forward(_name))
+
+
+@dataclass
+class Segment:
+    """Un tramo de la tira hasta un salto de página forzado por el CSS."""
+    drawing: object
+    width: float
+    atoms: list
+    lines: list
+    anchors: dict  # id del libro -> altura
+    links: list    # (href, Rect), uno por línea
+    readings: list  # (lectura, Rect de su base, color)
+    sizes: dict    # id de imagen -> (ancho, alto)
+
+    def draw(self, device, x, y, y0, y1, above=0, below=0, text=True):
+        """Pinta la franja y0..y1 con su esquina en (x, y) de la página. above y below: puntos de más para lo que
+        asoma (acentos, trazos); el texto, solo el de la franja."""
+        target, clip = device.this.m_internal, mupdf.FzRect(0, y - above, 100_000, y + y1 - y0 + below)
+        path = mupdf.FzPath()
+        path.fz_rectto(clip.x0, clip.y0, clip.x1, clip.y1)
+        mupdf.fz_clip_path(device.this, path, 0, mupdf.FzMatrix(), clip)
+        band = _Band(target, y, y + y1 - y0 if text else y)
+        mupdf.fz_run_display_list(self.drawing, band, mupdf.FzMatrix(1, 0, 0, 1, x, y - y0), clip, mupdf.FzCookie())
+        mupdf.fz_close_device(band)
+        mupdf.fz_pop_clip(device.this)
+
+
+def lay_out(html, css, archive, width, em, room, kinds=None, readings=None):
+    """[Segment] del cuerpo html (con sus <html> y <body>) en una caja de width puntos. room: alto de la página."""
+    # Story recorta lo que pasa de su caja, y MuPDF dibuja fuera de ella el borde derecho de un recuadro: con holgura
+    story = pymupdf.Story(html, f"{css}\nhtml {{ margin: 0 {SLACK}pt 0 0; }}", em, archive)
+    segments, more = [], 1
+    while more:
+        more, filled = story.place(pymupdf.Rect(0, 0, width + SLACK, STRIP))
+        events = []
+        story.element_positions(lambda p: events.append((p.open_close, p.id, p.href, pymupdf.Rect(p.rect))))
+        box = mupdf.FzRect(-50, -50, width + 50, filled[3] + 50)
+        drawing = mupdf.FzDisplayList(box)
+        device = mupdf.fz_new_list_device(drawing)
+        mupdf.fz_draw_story(story.this, device, mupdf.FzMatrix())
+        mupdf.fz_close_device(device)
+        segments.append(_segment(drawing, events, width, em, room, kinds or {}, readings or {}))
+    return segments
+
+
+def _segment(drawing, events, width, em, room, kinds, readings):
+    lines, spans = [], []
+    page = pymupdf.TextPage(mupdf.FzStextPage(drawing, mupdf.FzStextOptions()))
+    for block in page.extractDICT()["blocks"]:
+        for line in block.get("lines", ()):
+            inked = [s for s in line["spans"] if s["text"].strip()]
+            if inked:
+                spans += [(pymupdf.Rect(s["bbox"]), s["color"]) for s in inked]
+                big = max(inked, key=lambda s: s["size"])
+                base, size = big["origin"][1], big["size"]
+                lines.append(Line(base - ASCENT * size, base + DESCENT * size, base, size,
+                                  inked[0]["bbox"][0], inked[-1]["bbox"][2]))
+    shapes = []  # [(operación, caja)] de todo lo pintado
+    device = pymupdf.JM_new_bbox_device(shapes, False)
+    mupdf.fz_run_display_list(drawing, device, mupdf.FzMatrix(), mupdf.FzRect(mupdf.FzRect.Fixed_INFINITE), mupdf.FzCookie())
+    mupdf.fz_close_device(device)
+    paths = [pymupdf.Rect(box) for code, box in shapes if code in ("fill-path", "stroke-path", "fill-shade")]
+    images = [pymupdf.Rect(box) for code, box in shapes if code.startswith("fill-image")]
+
+    boxes, anchors, links, bases, sizes = {}, {}, [], {}, {}
+    for state, ident, href, rect in events:
+        if ident:
+            anchors.setdefault(ident, rect.y0)
+            if kinds.get(ident) == "img":  # MuPDF da bien su tamaño, pero no su altura en la tira
+                if rect.width > sizes.get(ident, (0, 0))[0]:
+                    sizes[ident] = rect.width, rect.height
+                continue
+            if ident in readings:
+                if rect.width > 0:
+                    bases.setdefault(ident, []).append(rect)
+                continue
+            if state != 3:  # el bloque entero; los trozos de texto que lleva repiten su id
+                boxes[ident] = rect if ident not in boxes else boxes[ident] | rect
+        if href and rect.width > 0:
+            if links and links[-1][0] == href and abs(links[-1][1].y0 - rect.y0) < 1:
+                links[-1][1].include_rect(rect)
+            else:
+                links.append((href, pymupdf.Rect(rect)))
+    shown = []
+    for ident, parts in bases.items():
+        rect = pymupdf.Rect(parts[0])
+        for part in parts[1:]:
+            if abs(part.y0 - rect.y0) < 1:  # partida entre líneas: la lectura va sobre el primer trozo
+                rect |= part
+        middle = pymupdf.Point((rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2)
+        shown.append((readings[ident], rect, next((color for box, color in spans if middle in box), 0)))
+    atoms = _atoms(lines, images, boxes, paths, shown, kinds, em, room)
+    return Segment(drawing, width, atoms, lines, {k: y for k, y in anchors.items() if not k.startswith(OWN_ID)},
+                   links, shown, sizes)
+
+
+def _atoms(lines, images, boxes, paths, readings, kinds, em, room):
+    """Los Atom de la tira, de arriba abajo, con su párrafo y su recuadro."""
+    raw = [Atom(line.y0, line.y1, "line", [line]) for line in lines]
+    raw += [Atom(box.y0, box.y1, "image") for box in images]
+    of_kind = lambda kind: [box for ident, box in boxes.items() if kinds.get(ident) == kind]
+    for box in of_kind("brk"):
+        raw.append(Atom(box.y0 - 1, max(box.y1, box.y0) + 1, "brk"))
+    for box in of_kind("row"):
+        if 0 < box.height < ROW_SHARE * room:
+            raw.append(Atom(box.y0 - 0.4, box.y1 + 0.4, "row"))
+    for box in of_kind("head"):
+        if box.height <= 0:  # título oculto
+            continue
+        around = pymupdf.Rect(box)
+        for path in paths:  # su filete, su fondo o su recuadro
+            if path.y0 >= box.y0 - 1.2 * em and path.y1 <= box.y1 + 1.2 * em:
+                around |= path
+        raw.append(Atom(around.y0, around.y1, "head"))
+    for _, box, _ in readings:  # la lectura del furigana sobresale de su línea
+        raw.append(Atom(box.y0 - 0.5 * box.height, box.y1, "line"))
+    raw.sort(key=lambda a: (a.y0, a.y1))
+    atoms = []
+    rank = {"head": 3, "row": 2, "image": 1, "brk": 1, "line": 0}
+    for atom in raw:
+        last = atoms[-1] if atoms else None
+        if last and last.y1 - atom.y0 > 0.4 * min(last.y1 - last.y0, atom.y1 - atom.y0):
+            last.y1 = max(last.y1, atom.y1)
+            last.lines += atom.lines
+            last.kind = max(last.kind, atom.kind, key=rank.get)
+        else:
+            atoms.append(atom)
+    # Más alto que la página (una celda larguísima): se corta entre sus líneas
+    # shortcut: celdas con interlineado distinto pueden perder el alineado en ese corte; vale hasta que alguien lo pida
+    atoms = [part for atom in atoms for part in (_lines_of(atom) if atom.y1 - atom.y0 > room and atom.lines else [atom])]
+
+    paragraphs = sorted((box for box in of_kind("p") if box.height > 0), key=lambda box: box.y0)
+    tops, groups = [box.y0 for box in paragraphs], {}
+    for atom in atoms:
+        middle = (atom.y0 + atom.y1) / 2
+        n = bisect_right(tops, middle) - 1
+        if atom.kind == "line" and n >= 0 and middle <= paragraphs[n].y1 + 1:
+            atom.para = n
+            groups.setdefault(n, []).append(atom)
+    for group in groups.values():
+        for n, atom in enumerate(group):
+            atom.line, atom.count = n, len(group)
+
+    for box in sorted(of_kind("frame"), key=lambda box: box.y0):
+        inside = [n for n, atom in enumerate(atoms) if box.y0 - 1 <= (atom.y0 + atom.y1) / 2 <= box.y1 + 1]
+        if not inside:
+            continue
+        # Su borde y su fondo: lo pintado a su alrededor, sin llegar al recuadro vecino
+        margin, y0, y1 = 0.9 * em + 2, box.y0, box.y1
+        for path in paths:
+            if path.y0 >= box.y0 - margin and path.y1 <= box.y1 + margin:
+                y0, y1 = min(y0, path.y0), max(y1, path.y1)
+        first, last = atoms[inside[0]], atoms[inside[-1]]
+        frame = Frame(y0, y1, first.y0, last.y1, inside[0], inside[-1])
+        first.y0, last.y1 = min(y0, first.y0), max(y1, last.y1)
+        for n in inside:
+            atoms[n].frame = frame
+    return atoms
+
+
+def _lines_of(atom):
+    """El átomo partido en sus líneas; las de la misma altura, juntas."""
+    parts = []
+    for line in sorted(atom.lines, key=lambda line: line.y0):
+        if parts and line.base - parts[-1].lines[0].base < 0.5 * line.size:
+            parts[-1].lines.append(line)
+            parts[-1].y1 = max(parts[-1].y1, line.y1)
+        else:
+            parts.append(Atom(line.y0, line.y1, "line", [line]))
+    parts[0].y0, parts[-1].y1 = atom.y0, atom.y1
+    return parts
