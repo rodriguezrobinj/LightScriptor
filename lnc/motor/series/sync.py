@@ -4,6 +4,8 @@ copia antes en un .bak y se escribe entera o nada; su EPUB queda desfasado, list
 import json
 import logging
 import re
+import zipfile
+import zlib
 from pathlib import Path
 from typing import NamedTuple
 
@@ -31,13 +33,13 @@ def _load(pdf):
 
 
 def _rewrite(targets, change):
-    """Aplica change(revisión) -> revisión nueva a cada tomo. Los que no cambian no se tocan."""
+    """Aplica change(revisión, ruta del tomo) -> revisión nueva a cada tomo. Los que no cambian no se tocan."""
     changed, failed = [], []
     for pdf in map(Path, targets):
         path = review_path(pdf)
         try:
             state = _load(pdf)
-            new = change(state)
+            new = change(state, pdf)
             if new == state:
                 continue
             sidefiles.backup(path).write_bytes(path.read_bytes())
@@ -49,6 +51,20 @@ def _rewrite(targets, change):
             continue
         changed.append(pdf)
     return SyncResult(changed, failed)
+
+
+def _used_styles(state, source):
+    """Los id de los estilos con nombre que usa el texto de un tomo: los de sus correcciones y, si es un EPUB, los que ya
+    traían sus páginas. Lanza ValueError si el EPUB no se puede leer."""
+    texts = [json.dumps(state.get("edits") or [])]
+    if source.suffix.lower() == ".epub":
+        try:
+            with zipfile.ZipFile(source) as z:
+                texts += [convert.decode_xml(z.read(name)) for name in z.namelist()
+                          if name.lower().endswith((".xhtml", ".html", ".htm"))]
+        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as e:
+            raise ValueError("no se puede leer el EPUB") from e
+    return {key for text in texts for key in re.findall(r"\best-[a-z0-9-]+", text)}
 
 
 def merge_styles(source, target, used=()):
@@ -92,11 +108,11 @@ def sync_design(source_path, target_paths, include_named_styles=True, include_vo
     design = {k: source[k] for k in DESIGN if k in source and k != "named_styles"}
     missing = set(DESIGN) - set(design) - {"named_styles"}
 
-    def change(state):
+    def change(state, pdf):
         new = {k: v for k, v in {**state, **design}.items() if k not in missing}
         if include_named_styles and "named_styles" in source:
-            used = {key for key in re.findall(r"\best-[a-z0-9-]+", json.dumps(state.get("edits") or []))}
-            styles = merge_styles(source["named_styles"], state.get("named_styles"), used if replace_styles else None)
+            styles = merge_styles(source["named_styles"], state.get("named_styles"),
+                                  _used_styles(state, pdf) if replace_styles else None)
             if styles or "named_styles" in state:
                 new["named_styles"] = styles
         if include_vocab:
@@ -128,7 +144,7 @@ def apply_canon_replacement(target_paths, wrong, right):
     """replace_term en las revisiones de los tomos elegidos. Devuelve SyncResult."""
     if not wrong or not right or wrong == right:
         return SyncResult([], [])
-    return _rewrite(target_paths, lambda state: replace_term(state, wrong, right))
+    return _rewrite(target_paths, lambda state, _: replace_term(state, wrong, right))
 
 
 def _cell(text):

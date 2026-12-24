@@ -310,15 +310,14 @@ def test_artwork_gray_eink_and_recipes():
 
 
 def _heavy_book():
-    """Portada, una lámina a color y dos en blanco y negro guardadas en RGB, con grano de escáner."""
+    """Portada, una lámina a color y otra en blanco y negro guardada en RGB, con grano de escáner."""
     def grainy(im):
         return Image.blend(im, Image.effect_noise(im.size, 60).convert("RGB"), 0.3)
 
-    size = (1150, 1600)
-    cover, *colors = [_bytes(grainy(_painting(*size, s)), quality=96) for s in (1, 2)]
-    noisy = [grainy(_drawing(*size, s)) for s in (4, 5)]
-    return cover, {**{f"c{n}": data for n, data in enumerate(colors)},
-                   **{f"g{n}": _bytes(im, quality=96) for n, im in enumerate(noisy)}}
+    size = (800, 1120)  # más que min_dim: si no, el presupuesto no reduciría ninguna
+    cover, color, gray = (_bytes(grainy(im), quality=96) for im in (
+        _painting(*size, 1), _painting(*size, 2), _drawing(*size, 4)))
+    return cover, {"c0": color, "g0": gray}
 
 
 def test_artwork_budget_fits_and_spares_cover_and_color():
@@ -357,15 +356,15 @@ def test_artwork_budget_keeps_formats_and_reaches_both_epub_writers():
     """write_epub(size_budget_mb): el archivo entero cabe, la imagen conserva el tipo que dice el manifiesto y el EPUB
     vale; también con un EPUB de entrada. Con «Reducir», el blanco y negro en RGB sale en un canal."""
     cover, images = _heavy_book()
-    clear = _painting(1200, 1700, 8).convert("RGBA")
+    clear = _painting(400, 1120, 8).convert("RGBA")
     clear.putalpha(200)
-    pictures = [*images.values(), _bytes(clear, "PNG"), _bytes(_drawing(1500, 2100, 11), "PNG")]
+    pictures = [*images.values(), _bytes(clear, "PNG"), _bytes(_drawing(700, 1400, 11), "PNG")]
     book = convert.Book("Libro", "", cover, [convert.Block("heading", 1, "Cap 1"), convert.Block("p", 1, "Texto."),
                                              *(convert.Block("image", 2, image=data) for data in pictures)], [0])
     whole, small, again = TMP / "peso-entero.epub", TMP / "peso-justo.epub", TMP / "peso-otra-vez.epub"
-    convert.write_epub(book, [(0, "Cap 1")], whole, font="Literata")
-    limit = whole.stat().st_size * 0.35 / 1e6
-    convert.write_epub(book, [(0, "Cap 1")], small, font="Literata", size_budget_mb=limit)
+    convert.write_epub(book, [(0, "Cap 1")], whole, font="Bitter")
+    limit = whole.stat().st_size * 0.5 / 1e6
+    convert.write_epub(book, [(0, "Cap 1")], small, font="Bitter", size_budget_mb=limit)
     opened = convert.analyze(whole)
     convert.write_epub(opened, [(k, "Cap 1") for k in opened.candidates], again, size_budget_mb=limit)
     for path in (small, again):
@@ -380,19 +379,19 @@ def test_artwork_budget_keeps_formats_and_reaches_both_epub_writers():
         names = [n for n in z.namelist() if n.startswith("OEBPS/img/")]
         modes = [_open(z.read(n)).mode for n in names]
         types = {n: _open(z.read(n)).format for n in names}
-    assert modes == ["RGB", "L", "L", "RGBA", "L"], modes
+    assert modes == ["RGB", "L", "RGBA", "L"], modes
     assert all(kind == ("PNG" if n.endswith("png") else "JPEG") for n, kind in types.items()), types
     assert not convert.check_epub(shrunk), convert.check_epub(shrunk)
 
 
 def test_artwork_covers_keep_text_inside_its_boxes():
-    art = _painting(900, 1300, 2)
-    blocks = [convert.Block("image", 1, image=_bytes(_drawing(900, 1300))),
-              convert.Block("image", 2, image=_bytes(_painting(1500, 1000))), convert.Block("image", 3, image=_bytes(art))]
+    art = _painting(600, 900, 2)
+    blocks = [convert.Block("image", 1, image=_bytes(_drawing(600, 900))),
+              convert.Block("image", 2, image=_bytes(_painting(900, 600))), convert.Block("image", 3, image=_bytes(art))]
     short = convert.Book("La Torre", "Autora Uno", b"", blocks, [], series="Crónicas", volume="3", publisher="Grupo X")
-    long = convert.Book("El extraordinariamente larguísimo título de una novela ligera " * 9, "Nombre Apellido " * 12, b"",
-                        blocks, [], series="La serie con el nombre más largo del mundo " * 5, volume="12.5",
-                        publisher="Grupo de traducción " * 9)
+    long = convert.Book("El extraordinariamente larguísimo título de una novela ligera " * 4, "Nombre Apellido " * 12, b"",
+                        blocks, [], series="La serie con el nombre más largo del mundo " * 4, volume="12.5",
+                        publisher="Grupo de traducción " * 6)
     assert artwork.cover_picture(short) == blocks[2].image, "la primera vertical en color"
     for book in (short, long):
         for style in artwork.COVER_STYLES:

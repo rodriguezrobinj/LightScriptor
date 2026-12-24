@@ -1,3 +1,5 @@
+# Al subir PyMuPDF: typeset/layout.py y convert/pdf_pictures.py usan su capa C interna (mupdf._mupdf, FzDevice2), que
+# cambia sin aviso. Pasar test_pdf_typeset y mirar un PDF maquetado con recuadros, furigana y notas.
 pymupdf==2.2
 pillow==13.0.0
 pyinstaller==6.22.3

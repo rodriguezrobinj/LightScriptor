@@ -140,8 +140,8 @@ def test_characters_up_to_a_volume_never_spoil_later_ones():
 
 def test_sync_design_copies_styles_with_backup():
     """Fusión: llegan los estilos con nombre y siguen los propios del tomo. Reemplazo: solo quedan los de la fuente y el
-    que el texto del tomo usa. Siempre con .bak, sin tocar lo revisado y con el EPUB desfasado; una revisión dañada se
-    queda como estaba."""
+    que el texto del tomo usa, también si lo traía ya su EPUB de entrada. Siempre con .bak, sin tocar lo revisado y con
+    el EPUB desfasado; una revisión dañada se queda como estaba."""
     folder = TMP / f"diseno-{time_ns()}"
     own = {"id": "est-propio", "name": "Propio", "props": {}}
     used = {"id": "est-usado", "name": "Usado", "props": {}}
@@ -167,6 +167,16 @@ def test_sync_design_copies_styles_with_backup():
     series.sync_design(source, [targets[1]], include_vocab=True, replace_styles=True)
     got = saved(targets[1])
     assert got["named_styles"] == [used, STYLE, LETTER] and got["glossary"] == ["Rengoku", "Kaito"], got
+    epub = folder / "Saga 5.epub"
+    text = [convert.Block("heading", 1, "Uno"), convert.Block("p", 1, "Texto", opening='<p class="est-usado">')]
+    convert.write_epub(convert.Book("Saga 5", "", b"", text, [0]), [(0, "Uno")], epub)
+    damaged = folder / "Saga 6.epub"
+    damaged.write_bytes(b"no es un zip")
+    for volume in (epub, damaged):
+        series.review_path(volume).write_text(json.dumps({"edits": [], "named_styles": [own, used]}), encoding="utf-8")
+    assert series.sync_design(source, [epub, damaged], replace_styles=True) == ([epub], [damaged])
+    assert saved(epub)["named_styles"] == [used, STYLE, LETTER], saved(epub)
+    assert saved(damaged)["named_styles"] == [own, used], "sin poder leer qué usa, no se le quita nada"
 
 
 def test_new_volume_inherits_named_styles():
