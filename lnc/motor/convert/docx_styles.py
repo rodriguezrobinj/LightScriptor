@@ -75,6 +75,14 @@ NUM_LIST_STYLE = {
 }
 BORDER_SIDES = ("top", "bottom", "left", "right")
 
+# Nombres de los estilos con los que la app exporta recuadros y tablas (lnc.motor.export): al reabrir ese .docx se
+# reconocen y vuelven a ser lo que eran. Por nombre: Word rehace los identificadores al guardar
+OWN_FRAMES = {"Marco": "", "Marco Juego": "juego", "Marco Carta": "carta", "Marco Nota": "nota", "Marco Cita": "cita"}
+OWN_TABLES = {"Tabla Libro": "", "Tabla Compacta": "compacta", "Tabla Cebra": "cebra", "Tabla Juego": "juego"}
+OWN_ICON, OWN_BREAK = "icono", "separador"  # nombres de sus imágenes que no son ilustraciones
+OWN_ANCHOR = "_cap"  # marcador de cada título, al que apuntan los enlaces entre capítulos
+MONO = "Consolas"  # letra de <code>
+
 
 def _wattr(el, name, default=""):
     return el.get(W + name, default) if el is not None else default
@@ -288,6 +296,8 @@ def _parse_rpr(rpr, theme):
     u = rpr.find(W + "u")
     if u is not None:
         out["underline"] = _wattr(u, "val", "single").lower() not in ("none", "0", "false")
+    if (font := _wattr(rpr.find(W + "rFonts"), "ascii")):
+        out["mono"] = font == MONO
     va = rpr.find(W + "vertAlign")
     if va is not None:
         v = _wattr(va, "val", "")
@@ -479,11 +489,15 @@ class _StyleBook:
             rpr.update(_parse_rpr(ppr_el.find(W + "rPr"), self.theme))
         return ppr, rpr, level
 
+    def name(self, sid):
+        return self.styles.get(sid, {}).get("name", "")
+
     def run_props(self, rpr_el, base_rpr):
         out = dict(base_rpr)
         local = _parse_rpr(rpr_el, self.theme)
         for st in self._chain(local.get("rstyle", "")):
-            out.update(st["rpr"])
+            if st["name"].lower() != "hyperlink":  # el azul subrayado lo pone ya <a>: escrito, taparía el del libro
+                out.update(st["rpr"])
         out.update(local)
         return out
 
@@ -516,7 +530,7 @@ def _wrap_run(text_html, props, body_color="#000000"):
     """Envuelve un fragmento ya escapado con sus etiquetas HTML/CSS de formato."""
     if not text_html:
         return ""
-    out = text_html
+    out = f"<code>{text_html}</code>" if props.get("mono") else text_html
     if props.get("small_caps"):
         out = f'<small class="sc">{out}</small>'
     if props.get("bold"):

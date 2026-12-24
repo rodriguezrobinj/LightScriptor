@@ -9,6 +9,7 @@ import pickle
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
+from dataclasses import replace
 from lnc.motor import convert, design
 from lnc.util import sidefiles
 from pathlib import Path
@@ -183,11 +184,24 @@ def _pdf_options(state):
             "footnote_mode": convert.PDF_NOTES.get(state.get("pdf_notes"), "")}
 
 
+def _export_options(options, *more):
+    """De las opciones de write_epub, las que valen para exportar a otros formatos."""
+    return {name: options[name] for name in ("typography", "replacements", "breaks", "alts", *more) if name in options}
+
+
 def _write_docx(book, chapters, out, removed, options, progress=None):
-    """convert.write_docx en el proceso de trabajo."""
-    convert.write_docx(book, chapters, out, removed=removed, typography=options.get("typography", False),
-                       replacements=options.get("replacements", ()), breaks=options.get("breaks", ()),
-                       progress=progress)
+    """convert.write_docx en el proceso de trabajo, con la portada del libro si la tiene."""
+    book = replace(book, language=options.get("lang") or book.language)
+    convert.write_docx(book, chapters, out, removed=removed, progress=progress, include_cover=True,
+                       **_export_options(options))
+    return []
+
+
+def _write_html(book, chapters, out, removed, options, progress=None):
+    """convert.write_html en el proceso de trabajo: con el aspecto elegido para el EPUB."""
+    book = replace(book, language=options.get("lang") or book.language)
+    convert.write_html(book, chapters, out, removed=removed, progress=progress, include_cover=True,
+                       **_export_options(options, "style", "title_style", "box_style", "indent_all", "template"))
     return []
 
 
@@ -226,10 +240,10 @@ def _annotate(book, pdf, out, progress=None):
 
 
 def _write_text(book, chapters, out, removed, options, markdown=False, progress=None):
-    """convert.write_text en el proceso de trabajo."""
-    convert.write_text(book, chapters, out, markdown=markdown, removed=removed,
-                       typography=options.get("typography", False), replacements=options.get("replacements", ()),
-                       breaks=options.get("breaks", ()), progress=progress)
+    """convert.write_text en el proceso de trabajo; en Markdown, con las ilustraciones en su carpeta."""
+    book = replace(book, language=options.get("lang") or book.language)
+    convert.write_text(book, chapters, out, markdown=markdown, removed=removed, progress=progress,
+                       export_images=markdown, **_export_options(options))
     return []
 
 

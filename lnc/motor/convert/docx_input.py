@@ -1,5 +1,6 @@
 """Lectura de archivos Word (.docx) en bloques editables, con soporte híbrido de tablas."""
 
+import base64
 import collections
 import colorsys
 import html
@@ -10,6 +11,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 from PIL import Image
 
@@ -27,6 +29,7 @@ from .markup import (
     rowspans_options,
     spans_options,
     table_align,
+    table_options,
     valign_options,
     widths_option,
 )
@@ -49,6 +52,11 @@ from .docx_styles import (
     HIGHLIGHT_COLORS,
     NUM_LIST_STYLE,
     OLE2_MAGIC,
+    OWN_ANCHOR,
+    OWN_BREAK,
+    OWN_FRAMES,
+    OWN_ICON,
+    OWN_TABLES,
     R,
     R_NS,
     REL_NS,
@@ -87,6 +95,9 @@ def _read_notes(z, path, elem_name, theme, styles, rels):
         root = ET.fromstring(z.read(path))
     except ET.ParseError:
         return notes
+    # sus enlaces y sus iconos cuelgan de sus propias relaciones, con otra numeración que las del texto
+    own = path.replace("word/", "word/_rels/") + ".rels"
+    rels = _read_rels(z, own) if own in z.namelist() else rels
     for item in root.findall(W + elem_name):
         nid = _wattr(item, "id")
         ntype = _wattr(item, "type")
@@ -122,6 +133,11 @@ def _image_rids(elem):
     return rids
 
 
+def _drawing_name(elem):
+    """Nombre que lleva una imagen en Word (wp:docPr): la app marca así las suyas que no son ilustraciones."""
+    return next((el.get("name", "") for el in elem.iter() if el.tag.endswith("}docPr")), "")
+
+
 def _extract_para_runs(p, base_rpr, styles, theme, rels, footnotes, endnotes, z, body_color="#000000"):
     """Extrae (html_del_párrafo, [bytes_de_imágenes], saltos_de_página) de un <w:p>, respetando control de cambios."""
     pieces, images, breaks = [], [], 0
@@ -141,7 +157,7 @@ def _extract_para_runs(p, base_rpr, styles, theme, rels, footnotes, endnotes, z,
                 continue
             if tag == W + "hyperlink":
                 rid = child.get(R + "id", "")
-                href = ""
+                href = rels.get(child.get(W + "anchor", ""), ("", ""))[0]
                 if rid and rid in rels:
                     target, mode = rels[rid]
                     if mode == "External" and target.lower().startswith(("http://", "https://", "mailto:")):
@@ -161,7 +177,11 @@ def _extract_para_runs(p, base_rpr, styles, theme, rels, footnotes, endnotes, z,
             run_buf = []
             for part in child:
                 pt = part.tag
-                if pt == W + "t":
+                if pt == W + "ruby":
+                    base, reading = (html.escape("".join(t.text or "" for t in part.findall(f"{W}{name}//{W}t")), quote=False)
+                                     for name in ("rubyBase", "rt"))
+                    run_buf.append(f"<ruby>{base}<rt>{reading}</rt></ruby>" if base and reading else base or reading)
+                elif pt == W + "t":
                     if part.text:
                         run_buf.append(html.escape(part.text, quote=False))
                 elif pt == W + "tab":
@@ -198,8 +218,11 @@ def _extract_para_runs(p, base_rpr, styles, theme, rels, footnotes, endnotes, z,
                         if rid in rels:
                             mpath = _media_path(rels[rid][0])
                             if mpath in z.namelist():
-                                img = _decode_image(z.read(mpath))
-                                if img:
+                                data = z.read(mpath)
+                                if data.startswith(b"\x89PNG") and _drawing_name(part) == OWN_ICON:
+                                    code = base64.b64encode(data).decode("ascii")
+                                    run_buf.append(f'<img class="icono" src="data:image/png;base64,{code}" alt=""/>')
+                                elif img := _decode_image(data):
                                     images.append(img)
             if run_buf:
                 pieces.append(_wrap_run("".join(run_buf), props, body_color))
@@ -226,11 +249,27 @@ def _is_standard_border(border):
     return border["style"] == "solid" and border["width"] <= 2 and border["color"] in ("#000000", "#888888", "#808080", "#666666", "#777777", "#999999", "#cccccc", "#d9d9d9", "#bfbfbf")
 
 
-def _parse_table(tbl, page, styles, theme, rels, footnotes, endnotes, z):
-    """Convierte un <w:tbl> en [Block]: nativo <tabla> si es simple, o <table style=...> preservado si tiene diseño."""
+def _read_table(tbl, page, styles, *context):
+    """[Block] de un <w:tbl>. Una tabla que exportó la app con uno de sus estilos vuelve a ser la <tabla> que era; si
+    en Word se le dio otro aspecto, se lee como cualquiera."""
+    style = tbl.find(f"{W}tblPr/{W}tblStyle")
+    option = OWN_TABLES.get(styles.name(_wattr(style, "val")))
+    if option is not None:
+        blocks = _parse_table(tbl, page, styles, *context, plain=True)
+        if blocks and not blocks[0].opening:
+            for b in blocks if option else ():
+                head, options = table_options(b.align)
+                b.align = table_align(head, [option, *options])
+            return blocks
+    return _parse_table(tbl, page, styles, *context)
+
+
+def _parse_table(tbl, page, styles, theme, rels, footnotes, endnotes, z, plain=False):
+    """Convierte un <w:tbl> en [Block]: nativo <tabla> si es simple, o <table style=...> preservado si tiene diseño.
+    plain: sin contar el aspecto que le da su estilo."""
     tbl_pr = tbl.find(W + "tblPr")
     tbl_style_id = _wattr(tbl_pr.find(W + "tblStyle"), "val") if tbl_pr is not None else ""
-    st_borders, st_bg, st_conds = styles.table_props(tbl_style_id)
+    st_borders, st_bg, st_conds = ({}, "", {}) if plain else styles.table_props(tbl_style_id)
 
     tbl_borders = dict(st_borders)
     if tbl_pr is not None:
@@ -499,15 +538,18 @@ def _parse_table(tbl, page, styles, theme, rels, footnotes, endnotes, z):
     return [Block("p", page, "".join(parts), tag="table", opening=opening)]
 
 
-def _para_frame_align(ppr):
-    """Si un párrafo de Word tiene bordes o sombreado propio (recuadro), devuelve su align <marco …>; si no, ''."""
+def _para_frame_align(ppr, kind=None):
+    """Si un párrafo de Word tiene bordes o sombreado propio (recuadro), devuelve su align <marco …>; si no, ''.
+    kind: el tipo de recuadro de la app que dice su estilo; ppr trae entonces solo lo que ese párrafo cambia."""
+    if kind is not None and not (ppr.get("borders") or ppr.get("bg")):
+        return frame_align(ppr.get("align", "") if ppr.get("align") in ("center", "right") else "", kind)
     borders = ppr.get("borders") or {}
     bg = ppr.get("bg", "")
     visible = [b for s, b in borders.items() if s in BORDER_SIDES and b["style"] != "none"]
     if not visible and not bg:
         return ""
     # Un solo borde inferior en párrafo vacío es raya horizontal, no recuadro (se trata aparte)
-    if len(visible) == 1 and "bottom" in borders and not bg:
+    if kind is None and len(visible) == 1 and "bottom" in borders and not bg:
         return ""
     side = ppr.get("align", "")
     side = side if side in ("center", "right") else ""
@@ -517,7 +559,7 @@ def _para_frame_align(ppr):
     if visible and visible[0]["color"] not in ("#000000", "#777777", "#888888"):
         colors.append(f"borde-{visible[0]['color'].lstrip('#')}")
     border_opt = "simple" if visible else "sin-borde"
-    return frame_align(side, "", frame_style([border_opt, *colors]))
+    return frame_align(side, kind or "", frame_style([border_opt, *colors]))
 
 
 def _is_horizontal_rule(p, ppr, plain):
@@ -544,6 +586,7 @@ def _read_core_meta(z):
     for key, tag in (("title", f"{DC_NS and f'{{{DC_NS}}}'}title"),
                      ("author", f"{DC_NS and f'{{{DC_NS}}}'}creator"),
                      ("description", f"{DC_NS and f'{{{DC_NS}}}'}description"),
+                     ("category", f"{{{CP_NS}}}category"),
                      ("subjects", f"{DC_NS and f'{{{DC_NS}}}'}subject"),
                      ("date", f"{DCTERMS_NS and f'{{{DCTERMS_NS}}}'}created")):
         el = root.find(tag)
@@ -633,6 +676,10 @@ def read_docx(docx_path, progress=None):
         footnotes = _read_notes(z, "word/footnotes.xml", "footnote", theme, styles, rels)
         endnotes = _read_notes(z, "word/endnotes.xml", "endnote", theme, styles, rels)
         meta = _read_core_meta(z)
+        for p in body.findall(W + "p"):  # los enlaces entre capítulos de la app van por el título
+            for mark in p.findall(W + "bookmarkStart"):
+                if (name := _wattr(mark, "name")).startswith(OWN_ANCHOR):
+                    rels[name] = ("lnc:cap:" + quote("".join(t.text or "" for t in p.iter(W + "t"))), "")
 
         # Tamaño dominante del texto del cuerpo (para heurística de títulos cuando no usan estilos Heading)
         size_counts = collections.Counter()
@@ -657,7 +704,7 @@ def read_docx(docx_path, progress=None):
                 progress(idx + 1, total)
 
             if el.tag == W + "tbl":
-                tbl_blocks = _parse_table(el, page, styles, theme, rels, footnotes, endnotes, z)
+                tbl_blocks = _read_table(el, page, styles, theme, rels, footnotes, endnotes, z)
                 blocks.extend(tbl_blocks)
                 after_break = False
                 continue
@@ -667,6 +714,10 @@ def read_docx(docx_path, progress=None):
 
             ppr_el = el.find(W + "pPr")
             ppr, base_rpr, level = styles.para_props(ppr_el)
+            style_name = styles.name(ppr.get("pstyle", ""))
+            own_frame = OWN_FRAMES.get(style_name)
+            if own_frame is not None:  # la letra del recuadro la pone su tipo: aquí, solo lo que cambia el párrafo
+                ppr, base_rpr = _parse_ppr(ppr_el, theme), styles.default_rpr
             if ppr.get("page_break_before") and blocks:
                 page += 1
                 after_break = True
@@ -674,6 +725,10 @@ def read_docx(docx_path, progress=None):
             frag, imgs, breaks = _extract_para_runs(el, base_rpr, styles, theme, rels, footnotes, endnotes, z)
             plain = html.unescape(re.sub(r"<[^>]+>", "", frag)).strip()
 
+            if imgs and not plain and _drawing_name(el) == OWN_BREAK:
+                blocks.append(Block("break", page, image=imgs[0]))
+                after_break = False
+                continue
             if _is_horizontal_rule(el, ppr, plain):
                 blocks.append(Block("break", page, "", tag="hr"))
                 after_break = False
@@ -713,7 +768,7 @@ def read_docx(docx_path, progress=None):
                     blocks.append(Block("heading", page, frag, tag=tag))
                 else:
                     lst = styles.list_style(ppr)
-                    frame = "" if lst else _para_frame_align(ppr)
+                    frame = "" if lst else _para_frame_align(ppr, own_frame)
                     if lst:
                         align = f"list-{lst}"
                     elif frame:
@@ -722,7 +777,8 @@ def read_docx(docx_path, progress=None):
                         align = ppr["align"]
                     else:
                         align = ""
-                    blocks.append(Block("p", page, frag, align=align))
+                    opening = "<blockquote>" if style_name.lower() == "quote" and not align else ""
+                    blocks.append(Block("p", page, frag, align=align, opening=opening))
                 after_break = False
 
             for img_data in imgs:
@@ -793,6 +849,8 @@ def read_docx(docx_path, progress=None):
         # Metadatos desde core.xml, nombre de archivo y créditos preliminares
         meta_title = meta.get("title", "").strip()
         series, volume = _series_volume(path.stem, meta_title)
+        if own := re.fullmatch(r"(.+), volumen (\S+)", meta.get("category", "")):  # como la escribe la app
+            series, volume = own.groups()
         title = meta_title or path.stem
         front_end = candidates[0] if candidates else min(20, len(blocks))
         credits = _credits(blocks[:front_end])
