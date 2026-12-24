@@ -31,6 +31,7 @@ from .conversion import (
     _omnibus,
     _write_book_epub,
     _write_docx,
+    _write_html,
     _write_options,
     _pdf_options,
     _write_pdf,
@@ -381,22 +382,34 @@ class FilesMixin:
 
     def export_docx(self):
         """Exporta el libro actual a un documento Word (.docx) editable."""
+        self.export_as(".docx", "Word", _write_docx)
+
+    def export_html(self):
+        """Exporta el libro actual a una página web en un solo archivo (.html)."""
+        self.export_as(".html", "Página web", _write_html)
+
+    def export_text(self, markdown=False):
+        """Exporta el libro actual a texto plano (.txt) o Markdown (.md)."""
+        self.export_as(*((".md", "Markdown") if markdown else (".txt", "Texto plano")), _write_text, markdown)
+
+    def export_as(self, ext, label, write, *extra):
+        """«Exportar como ▸»: pide el archivo y lo escribe write en el proceso de trabajo."""
         if not self.book:
             return
-        chosen = filedialog.asksaveasfilename(filetypes=[("Word", "*.docx")], initialdir=self.pdf.parent,
-                                              initialfile=f"{self.out_name()}.docx")
+        chosen = filedialog.asksaveasfilename(filetypes=[(label, f"*{ext}")], initialdir=self.pdf.parent,
+                                              initialfile=f"{self.out_name()}{ext}")
         if not chosen:
             return
-        out = chosen if chosen.lower().endswith(".docx") else chosen + ".docx"
+        out = chosen if chosen.lower().endswith(ext) else chosen + ext
         if not qtk.confirm_name(chosen, out):
             return
         if Path(out).resolve() == Path(self.pdf).resolve():
-            messagebox.showerror("Exportar Word", "Ese es el archivo original: elige otro nombre.")
+            messagebox.showerror(f"Exportar {label}", "Ese es el archivo original: elige otro nombre.")
             return
         chapters, removed, breaks = self.prepare_output()
-        self.status.setText("Exportando a Word…")
-        self.run(_write_docx, (self.book, chapters, out, removed, self.write_options(breaks)),
-                 lambda problems: self.saved(out, problems), report=True, busy="Exportando a Word…",
+        self.status.setText(f"Exportando a {label}…")
+        self.run(write, (self.book, chapters, out, removed, self.write_options(breaks), *extra),
+                 lambda problems: self.saved(out, problems), report=True, busy=f"Exportando a {label}…",
                  partial=[convert.partial_path(out)])
 
     def review_summary(self):
@@ -447,27 +460,6 @@ class FilesMixin:
         self.run(_annotate, (self.book, str(self.pdf), out), done, report=True, busy="Anotando el PDF…",
                  partial=[convert.partial_path(out)])
 
-    def export_text(self, markdown=False):
-        """Exporta el libro actual a texto plano (.txt) o Markdown (.md)."""
-        if not self.book:
-            return
-        ext, label = (".md", "Markdown") if markdown else (".txt", "Texto plano")
-        chosen = filedialog.asksaveasfilename(filetypes=[(label, f"*{ext}")], initialdir=self.pdf.parent,
-                                              initialfile=f"{self.out_name()}{ext}")
-        if not chosen:
-            return
-        out = chosen if chosen.lower().endswith(ext) else chosen + ext
-        if not qtk.confirm_name(chosen, out):
-            return
-        if Path(out).resolve() == Path(self.pdf).resolve():
-            messagebox.showerror(f"Exportar {label}", "Ese es el archivo original: elige otro nombre.")
-            return
-        chapters, removed, breaks = self.prepare_output()
-        self.status.setText(f"Exportando a {label}…")
-        self.run(_write_text, (self.book, chapters, out, removed, self.write_options(breaks), markdown),
-                 lambda problems: self.saved(out, problems), report=True, busy=f"Exportando a {label}…",
-                 partial=[convert.partial_path(out)])
-
     def prepare_output(self):
         """Los datos de la ventana al libro y la revisión guardada antes de generar: (capítulos, quitados, separadores)."""
         for name in BOOK_FIELDS:
@@ -511,8 +503,8 @@ class FilesMixin:
         self.last_problems = list(problems)
         self.save_review()  # el panel de serie muestra los avisos del último EPUB
         low_out = str(out).lower()
-        kind = ("PDF" if low_out.endswith(".pdf") else "Word" if low_out.endswith(".docx")
-                else "Markdown" if low_out.endswith(".md") else "Texto" if low_out.endswith(".txt") else "EPUB")
+        kind = {".pdf": "PDF", ".docx": "Word", ".html": "Página web", ".md": "Markdown",
+                ".txt": "Texto"}.get(Path(low_out).suffix, "EPUB")
         self.add_version(f"{kind} generado · {Path(out).name}", auto=True)  # lo publicado, para compararlo luego
         self.result_dialog(out, problems, unused_total=unused_total)
 

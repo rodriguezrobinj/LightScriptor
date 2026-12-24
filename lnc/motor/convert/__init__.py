@@ -32,7 +32,7 @@ from lnc.util import registro
 
 from .document_io import PREVIEW_CHARS, PREVIEW_TABLE, _preview_epub, _svg_size, docx_preview, open_pdf
 from .docx_input import docx_cover, read_docx
-from .docx_output import write_docx, write_text
+from .docx_output import write_docx, write_html, write_text
 from .fb2_input import FB2_EXTS, read_fb2
 from .mobi_input import MOBI_EXTS, read_mobi
 from .text_input import TEXT_EXTS, create_blank_file, new_blank_book, read_text

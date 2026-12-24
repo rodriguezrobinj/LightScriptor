@@ -479,7 +479,7 @@ def test_reader_kind_and_size_text():
 
 
 def test_window_export_menu_writes_files_that_read_back():
-    """«Exportar como ▸» Word, Markdown, texto plano y PDF anotado: cada archivo sale completo, con lo corregido en la
+    """«Exportar como ▸» Word, Markdown, texto plano, página web y PDF anotado: cada archivo sale completo, con lo corregido en la
     ventana, y se vuelve a abrir. Elegir el PDF original no lo pisa."""
     from unittest.mock import patch
 
@@ -501,7 +501,7 @@ def test_window_export_menu_writes_files_that_read_back():
     try:
         with patch.object(app.messagebox, "showerror", lambda title, message, **_: refused.append(message)):
             for label, name in (("Word (.docx)…", "libro.docx"), ("Markdown (.md)…", "libro.md"),
-                                ("Texto plano (.txt)…", "libro.txt"),
+                                ("Texto plano (.txt)…", "libro.txt"), ("Página web (.html)…", "libro.html"),
                                 ("PDF anotado con las correcciones…", "anotado.pdf")):
                 out = folder / name
                 with patch.object(app.filedialog, "asksaveasfilename", lambda **_: str(out.with_suffix(""))):

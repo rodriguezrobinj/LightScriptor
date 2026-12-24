@@ -1,0 +1,214 @@
+"""Motor de exportación (lnc.motor.export): Word, Markdown, texto y página web con todo lo que lleva un libro."""
+
+import base64
+import io
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+from time import time_ns
+from unittest.mock import patch
+
+from PIL import Image
+
+from lnc.motor import convert, export
+from lnc.motor.convert.docx_styles import W
+from lnc.motor.convert.model import Block, Book
+
+TMP = None
+
+STYLE = {"id": "est-carta-del-rey", "name": "Carta del rey", "props": {
+    "font_family": "Georgia", "font_size": 1.2, "bold": True, "small_caps": True, "color": "#224466", "align": "center",
+    "indent": 1.0, "space_before": 1.0}}
+RAW_TABLE = ('<tr><th colspan="2" style="background-color: #112233; color: #ffffff">Unida</th></tr>'
+             '<tr><td rowspan="2">Alta</td><td>1</td></tr><tr><td>2</td></tr>')
+
+
+def _picture(color, kind="JPEG", size=(60, 90)):
+    data = io.BytesIO()
+    Image.new("RGB", size, color).save(data, kind)
+    return data.getvalue()
+
+
+PHOTO, COVER, ICON, ORNAMENT = _picture("navy"), _picture("darkred"), _picture("green", "PNG", (16, 16)), _picture("gray")
+
+
+def _rich_book():
+    """(libro, capítulos, descripciones) con cada cosa que admite el editor."""
+    def p(text, align="", opening=""):
+        return Block("p", 1, text, align=align, opening=opening)
+
+    icon = f'<img class="icono" src="data:image/png;base64,{base64.b64encode(ICON).decode()}" alt=""/>'
+    blocks = [
+        Block("heading", 1, "Capítulo 1: El <i>alba</i>"),
+        p('Va <b>negrita</b>, <i>cursiva</i>, <u>subraya</u>, <s>tacha</s>, <small class="sc">versal</small>, '
+          "x<sup>2</sup> y H<sub>2</sub>O."),
+        p('<code>x = 1</code> <span style="color: #cc0000">rojo</span> <a href="https://example.com/a?b=1&amp;c=2">web</a> '
+          f'y <a href="lnc:cap:Capítulo 2">salto</a> {icon}.'),
+        p('El <ruby>漢字<rt>かんじ</rt></ruby> se lee<span class="nota">Nota <i>una</i>, en '
+          '<a href="https://example.org/n">fuente</a>.</span> así.'),
+        p("Al centro", "center"),
+        p("Cita larga.", opening="<blockquote>"),
+        p("Con estilo", opening='<p class="est-carta-del-rey">'),
+        p("Nivel: 10", "frame:juego"), p("Fuerza: 5", "frame-center:juego"),
+        p("Aviso rojo", "frame:simple fondo-ffeeee borde-cc0000"),
+        p("manzana", "list-disc"), p("pera", "list-disc"), p("primero", "list-decimal"), p("segundo", "list-decimal"),
+        Block("break", 1, "* * *"), Block("break", 1, image=ORNAMENT),
+        Block("heading", 1, "Apartado", tag="h2"),
+        p("Clase | Nivel | Oro", "table-head:anchos-50-25-25 cebra"), p("Mago | 13", "table:unir-1-2 anchos-50-25-25 cebra"),
+        p("Texto entre tablas."),
+        Block("p", 1, RAW_TABLE, tag="table", opening='<table style="border-collapse: collapse; width: 60%">'),
+        Block("image", 1, image=PHOTO), Block("break", 1, tag="hr"),
+        Block("heading", 2, "Capítulo 2"),
+        p('Fin * con _marcas_, &lt;b&gt; y a | b<span class="nota">Segunda.</span>'), p("- Diálogo con guion."),
+        p("<i>Todo pensado, de principio a fin.</i>"),
+    ]
+    book = Book('Mi "Novela": parte #1', "Ána Ñu", COVER, blocks, [0, 23], series="Serie: X", volume="3",
+                description="Línea 1\nLínea 2 <b>&", named_styles=[STYLE])
+    return book, [(0, "Capítulo 1: El alba"), (23, "Capítulo 2")], {convert.image_key(PHOTO): 'Un "mapa" & su leyenda'}
+
+
+def _texts(node):
+    """Los párrafos de un nodo, con lo que lleve dentro."""
+    if isinstance(node, export.TableNode):
+        return [p for row in node.rows for cell in row for p in cell.paragraphs]
+    return getattr(node, "paragraphs", None) or getattr(node, "items", None) or ([node] if hasattr(node, "runs") else [])
+
+
+def test_export_document_keeps_every_part_of_the_book():
+    """El documento intermedio agrupa recuadros, listas y tablas, aplica los reemplazos y no pierde texto."""
+    book, chapters, alts = _rich_book()
+    doc = export.build_document(book, chapters, replacements=[("Mago", "Bruja")], alts=alts)
+    kinds = [type(n).__name__.removesuffix("Node") for n in doc.nodes]
+    assert kinds == ["Heading", *["Paragraph"] * 6, "Frame", "Frame", "List", "List", "Break", "Break", "Heading",
+                     "Table", "Paragraph", "Table", "Image", "Break", "Heading", *["Paragraph"] * 3], kinds
+    read = " ".join(export.plain_text(p.runs) for n in doc.nodes for p in _texts(n)).split()
+    read += " ".join(export.plain_text(note.runs) for note in doc.notes).split()
+    wanted = re.sub(r"<rt>.*?</rt>|<[^>]+>", " ", " ".join(b.html for b in book.blocks).replace("Mago", "Bruja"))
+    letters = [sorted(re.sub(r"[\W\d]|lt|gt", "", "".join(words))) for words in (read, wanted.split())]
+    assert letters[0] == letters[1], "se perdió texto"
+    runs = {r.text: r for n in doc.nodes for p in _texts(n) for r in p.runs}
+    assert runs["negrita"].bold and runs["cursiva"].italic and runs["subraya"].underline and runs["tacha"].strike
+    assert runs["versal"].small_caps and runs["x = 1"].mono and runs["rojo"].color == "#cc0000"
+    assert runs["漢字"].ruby == ("漢字", "かんじ") and runs["salto"].href == f"#{doc.nodes[-4].anchor}"
+    frame, native, raw = doc.nodes[7], doc.nodes[14], doc.nodes[16]
+    assert frame.kind == "juego" and [p.align for p in frame.paragraphs] == ["", "center"]
+    assert native.rows[1][1].colspan == 2 and native.col_widths == [50, 25, 25] and native.table_style == "cebra"
+    assert raw.rows[0][0].colspan == 2 and raw.rows[0][0].background == "#112233" and raw.rows[1][0].rowspan == 2
+    assert doc.styles[0].name == "Carta del rey" and doc.nodes[6].style_id == doc.styles[0].id
+
+
+def test_docx_is_rich_and_comes_back_whole():
+    """El Word lleva estilos, notas, furigana, tablas y descripciones de verdad; al reabrirlo el libro sigue entero."""
+    book, chapters, alts = _rich_book()
+    book.blocks[-1].html += " \x0b\x00"  # un carácter de control haría que Word rechazara el archivo
+    out = TMP / f"rico-{time_ns()}.docx"
+    convert.write_docx(book, chapters, out, alts=alts, include_cover=True)
+    with zipfile.ZipFile(out) as z:
+        parts = {n: ET.fromstring(z.read(n)) for n in z.namelist() if n.endswith((".xml", ".rels"))}
+        media = {n for n in z.namelist() if n.startswith("word/media/")}
+    document, notes = parts["word/document.xml"], parts["word/footnotes.xml"]
+    style = next(s for s in parts["word/styles.xml"] if s.find(f"{W}name") is not None
+                 and s.find(f"{W}name").get(f"{W}val") == "Carta del rey")
+    look = {el.tag.removeprefix(W) for el in style.iter()}
+    assert {"b", "smallCaps", "color", "sz", "rFonts", "jc", "ind", "spacing"} <= look, look
+    assert style.get(f"{W}styleId") in {el.get(f"{W}val") for el in document.iter(f"{W}pStyle")}
+    calls = [el.get(f"{W}id") for el in document.iter(f"{W}footnoteReference")]
+    assert len(calls) == 2 and set(calls) < {el.get(f"{W}id") for el in notes}, calls
+    for name in ("document", "footnotes"):  # cada r:id lleva a algo
+        targets = {rel.get("Id"): rel.get("Target") for rel in parts[f"word/_rels/{name}.xml.rels"]}
+        used = {v for el in parts[f"word/{name}.xml"].iter() for k, v in el.attrib.items()
+                if k.endswith(("relationships}id", "relationships}embed"))}
+        assert used and used <= set(targets), (name, used)
+        assert all(f"word/{t}" in media for t in targets.values() if t.startswith("media/"))
+    tags = [el.tag.removeprefix(W) for el in document.iter()]
+    assert tags.count("tbl") == 2 and "gridSpan" in tags and tags.count("vMerge") == 2 and "ruby" in tags
+    assert any(el.get("descr") == 'Un "mapa" & su leyenda' for el in document.iter() if el.tag.endswith("docPr"))
+
+    back = convert.analyze(out)
+    assert (back.title, back.author, back.series, back.volume) == (book.title, book.author, "Serie: X", "3")
+    assert back.cover and [convert._plain(back.blocks[k]) for k in back.candidates] == [t for _, t in chapters]
+    lines = [(b.kind, b.align, b.html) for b in back.blocks]
+    for k in (1, 3, 4, 7, 8, 9, 10, 11, 12, 13, 19):  # vuelven letra por letra
+        assert ("p", book.blocks[k].align, book.blocks[k].html) in lines, (book.blocks[k], lines)
+    linked = next(text for _, _, text in lines if "x = 1" in text)
+    assert "<code>x = 1</code>" in linked and "lnc:cap:Cap%C3%ADtulo%202" in linked and 'class="icono"' in linked, linked
+    assert next(b for b in back.blocks if "Cita larga" in b.html).opening == "<blockquote>"
+    assert ("p", "table-head:anchos-50-25-25 cebra", "Clase | Nivel | Oro") in lines
+    assert ("p", "table:unir-1-2 anchos-50-25-25 cebra", "Mago | 13") in lines, lines
+    raw = next(b for b in back.blocks if b.opening.startswith("<table"))
+    assert 'colspan="2"' in raw.html and 'rowspan="2"' in raw.html and "#112233" in raw.html
+    kinds = [(b.kind, bool(b.image)) for b in back.blocks if b.kind in ("break", "image")]
+    assert kinds == [("break", False), ("break", True), ("image", True), ("break", False)], kinds
+
+
+def test_markdown_and_text_keep_structure():
+    """Markdown: cabecera YAML segura, tablas, citas, listas, notas e ilustraciones, y se reabre igual. Texto: notas al
+    final de su capítulo."""
+    book, chapters, alts = _rich_book()
+    out = TMP / f"rico {time_ns()}.md"
+    convert.write_text(book, chapters, out, markdown=True, alts=alts, export_images=True)
+    text = out.read_text(encoding="utf-8")
+    for piece in ('title: "Mi \\"Novela\\": parte #1"\n', "author: Ána Ñu\n", 'volume: "3"\n',
+                  'description: "Línea 1\\nLínea 2 <b>&"\n', "# Capítulo 1: El *alba*\n",
+                  "Va **negrita**, *cursiva*, <u>subraya</u>, ~~tacha~~, versal,", "se lee[^1] así",
+                  "\n[^1]: Nota *una*, en [fuente](https://example.org/n).\n", "[salto](#capítulo-2)", "> Cita larga.\n",
+                  "> Nivel: 10\n>\n> Fuerza: 5\n", "- manzana\n- pera\n\n1. primero\n2. segundo\n",
+                  "| Clase | Nivel | Oro |\n| --- | --- | --- |\n| Mago | 13 |  |\n", '![Un "mapa" & su leyenda]('):
+        assert piece in text, (piece, text)
+    assert (out.parent / f"{out.stem}_imagenes" / "ilustracion-001.jpg").read_bytes() == PHOTO
+    back = convert.analyze(out)
+    assert (back.title, back.author, back.description) == (book.title, book.author, book.description)
+    lines = [(b.align, b.html) for b in back.blocks]
+    # nota y furigana, caracteres de formato, diálogo con guion, un párrafo entero en cursiva (se perdía) y listas
+    for k in (3, 24, 25, 26, 10, 12):
+        assert (book.blocks[k].align, book.blocks[k].html) in lines, (book.blocks[k].html, lines)
+    assert ("table-head", "Clase | Nivel | Oro") in lines and any(b.kind == "image" for b in back.blocks)
+
+    plain = TMP / f"rico-{time_ns()}.txt"
+    convert.write_text(book, chapters, plain)
+    text = plain.read_text(encoding="utf-8")
+    assert "漢字(かんじ) se lee[1] así." in text and "Mago | 13" in text and "web (https://example.com/a?b=1&c=2)" in text
+    assert text.index("[1] Nota una") < text.index("Capítulo 2\n\nFin") < text.index("[2] Segunda."), text
+
+
+def test_html_page_is_self_contained():
+    """La página web: bien formada, con índice y notas que llevan a su sitio, el CSS del libro y las imágenes dentro."""
+    book, chapters, alts = _rich_book()
+    out = TMP / f"rico-{time_ns()}.html"
+    convert.write_html(book, chapters, out, alts=alts, include_cover=True)
+    source = out.read_text(encoding="utf-8")
+    page = ET.fromstring(source)
+    ids = [el.get("id") for el in page.iter() if el.get("id")]
+    links = [el.get("href") for el in page.iter("a") if el.get("href").startswith("#")]
+    assert len(ids) == len(set(ids)) and {link[1:] for link in links} <= set(ids), (ids, links)
+    index = [" ".join(a.itertext()) for a in page.find(".//nav").iter("a")]
+    assert index == ["Capítulo 1: El alba", "Apartado", "Capítulo 2"], index
+    images = [el for el in page.iter("img")]
+    assert len(images) == 4 and all(el.get("src").startswith("data:image/") for el in images)
+    assert any(el.get("alt") == 'Un "mapa" & su leyenda' for el in images)
+    assert ".est-carta-del-rey" in page.find(".//style").text and "http" not in page.find(".//style").text
+    classes = {el.get("class") for el in page.iter() if el.get("class")}
+    assert {"est-carta-del-rey", "marco juego", "tabla cebra", "lista", "nref"} <= classes, classes
+    assert page.find(".//ruby/rt").text == "かんじ" and page.find(".//td[@rowspan='2']").text == "Alta"
+    convert.write_html(book, chapters, out, embed_images=False, theme_toggle=False)
+    page = ET.fromstring(out.read_text(encoding="utf-8"))
+    assert all((out.parent / el.get("src")).is_file() for el in page.iter("img")) and page.find(".//label") is None
+
+
+def test_failed_export_keeps_the_previous_file():
+    """Si la exportación falla a medias, el archivo de antes sigue intacto y no queda ningún temporal."""
+    book, chapters, _ = _rich_book()
+    folder = TMP / f"fallo-{time_ns()}"
+    folder.mkdir()
+    for name, write in (("a.docx", convert.write_docx), ("a.html", convert.write_html), ("a.txt", convert.write_text)):
+        out = folder / name
+        out.write_bytes(b"antes")
+        with patch("os.replace", side_effect=PermissionError("abierto en otro programa")):
+            try:
+                write(book, chapters, out)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError(f"{name}: no avisó del fallo")
+        assert out.read_bytes() == b"antes"
+    assert sorted(p.name for p in folder.iterdir()) == ["a.docx", "a.html", "a.txt"], list(folder.iterdir())
