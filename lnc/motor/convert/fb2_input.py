@@ -10,8 +10,9 @@ from itertools import groupby
 from pathlib import Path
 
 from .images import to_jpeg, to_picture
+from .language import source_language
 from .markup import _plain
-from .model import Block, Book, BookError, _series_volume, _source_language
+from .model import Block, Book, BookError, _series_volume
 from .storage import MAX_ZIP_ENTRY_BYTES
 
 FB2_EXTS = (".fb2", ".fb2.zip")
@@ -161,4 +162,4 @@ def read_fb2(path, progress=None):
     if progress:
         progress(1, 1)
     return Book(title, " & ".join(filter(None, authors)), cover, blocks, candidates, series=series, volume=volume,
-                description=description, language=_source_language(_text(meta.find(NS + "lang"))))
+                description=description, language=source_language(_text(meta.find(NS + "lang")), blocks))

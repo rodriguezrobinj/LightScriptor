@@ -15,6 +15,7 @@ from lnc.util import registro
 from .document_io import open_pdf
 from .fb2_input import FB2_EXTS, read_fb2
 from .images import _image_uses, _jpeg
+from .language import source_language
 from .markup import BULLETS, SCENE_BREAK, _letters, _plain
 from .mobi_input import MOBI_EXTS, read_mobi
 from .model import Block, Book, BookError, _series_volume
@@ -80,8 +81,16 @@ def _repeats_card(text, title, expected_num=None):
 
 
 @registro.timed
-def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
-    """Lee un libro compatible y lo devuelve como bloques, con los títulos de capítulo candidatos.
+def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE):
+    """Lee un libro compatible y lo devuelve como bloques, con los títulos de capítulo candidatos."""
+    book = _read_book(pdf_path, progress, threshold)
+    if not book.language and (found := source_language("", book.blocks)) != "es":
+        book.language = found  # un PDF no lo dice; si es español, queda el de las opciones, con su región
+    return book
+
+
+def _read_book(pdf_path, progress, threshold, scanned=False):
+    """El libro de analyze, aún sin el idioma de su texto.
     threshold: puntos para abrir párrafo en un PDF (el perfil del grupo de traducción, aprendido de sus correcciones).
     scanned: pdf_path es la copia con OCR de un escaneado (no se vuelve a leer con OCR)."""
     lower = str(pdf_path).lower()
@@ -145,7 +154,7 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE, scanned=False):
                 copy = Path(folder) / Path(pdf_path).name  # el mismo nombre: serie y volumen salen de él
                 copy.write_bytes(text)
                 try:
-                    return analyze(copy, stage(9, 1), threshold, scanned=True)
+                    return _read_book(copy, stage(9, 1), threshold, scanned=True)
                 except BookError:  # el OCR leyó manchas o cuatro palabras: el aviso debe decir que fue el OCR
                     raise BookError(f"El {kind} parece escaneado y el OCR no sacó texto de novela.") from None
 

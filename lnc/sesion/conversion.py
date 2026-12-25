@@ -16,7 +16,7 @@ from pathlib import Path
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
 from .fields import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, TOC_TITLES
 from .profiles import _threshold
-from .review import _fit_review, _inherited, _read_review, _replay, _review_for, _review_path, unused_entries
+from .review import _fit_review, _read_review, _replay, _review_for, _review_path, inherited_for, unused_entries
 from .rows import _block_title, _new_row_kinds, plan as _plan
 
 LOG = logging.getLogger("app")  # el mismo nombre que la ventana: registro.log no cambia
@@ -359,7 +359,7 @@ def _prepare(pdf, options):
     else:
         # como la ventana: el idioma que declara el libro (EPUB, MOBI, FB2) antes que el de las opciones
         state = {**options, **(EPUB_DEFAULTS if book.origin else {}),
-                 **({"lang": book.language} if book.language else {}), **_inherited(pdf, book.series, book.volume)}
+                 **({"lang": book.language} if book.language else {}), **inherited_for(pdf, book)}
         state["author"] = book.author or state.get("author", "")
         book.named_styles = convert.clean_named_styles(state.get("named_styles"))
         chapters = [(k, _block_title(book.blocks[k])) for k in book.candidates]

@@ -125,10 +125,6 @@ class Book:
 VOLUME = re.compile(r"\b(?:vol(?:umen|ume)?\.?|tomo)\s*0*(\d+(?:[.,]\d+)?)", re.I)
 
 
-def _source_language(lang):
-    return lang if re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*", lang) else ""
-
-
 def _series_volume(stem, meta_title):
     """Serie y volumen desde el nombre del archivo ("Serie - Volumen 01 [WP]" -> "Serie", "1").
     Si el nombre no dice la serie ("Volumen 1 World Project"), se usa el título del PDF."""
