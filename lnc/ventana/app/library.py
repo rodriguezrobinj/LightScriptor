@@ -2,6 +2,8 @@
 nota de calidad, EPUB al día) y lo que se hace con toda la serie: ver qué tomos tienen otro diseño y copiar el de uno a
 los demás. Lo hace lnc.motor.series; aquí, lo que la ventana (files.py, home.py) le pide. Sin Qt."""
 
+from collections import Counter
+
 from lnc.motor import series
 from lnc.motor.series import DESIGN, STALE  # noqa: F401
 from lnc.motor.series.files import path_key as _key  # noqa: F401
@@ -38,6 +40,13 @@ def differences(volumes):
         or max(revised, key=lambda v: v["stamp"])["design"]
     found = {vol["path"]: series.design_differences(master, vol["design"]) for vol in revised}
     return {path: names for path, names in found.items() if names}
+
+
+def own_outputs(pdfs, memo):
+    """Los de pdfs cuyo EPUB no es también el de otro tomo conocido (dos guardados con el mismo nombre en la misma
+    carpeta): «Regenerar desfasados» solo escribe encima de esos; lo que hay en el otro puede ser ya del otro tomo."""
+    owners = Counter(_key(series.volume_epub(path, info["output"])) for path, info in memo.items() if isinstance(path, str))
+    return [str(pdf) for pdf in pdfs if owners[_key(series.volume_epub(pdf))] < 2]
 
 
 def align(source, targets, *, lock=None):

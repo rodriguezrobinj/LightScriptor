@@ -573,15 +573,23 @@ def test_volume_status_in_progress_and_not_started():
     window.epub_output = str(away)
     window.save_review()
     elsewhere = app._volume_status(pdf), app._volume_epub(pdf), series.read_volume(pdf, {})["status"]
-    (_, failed, _), = app._batch([str(pdf)], {}, True)  # «Regenerar desfasados»: encima de ese, no uno nuevo al lado
+    # «Regenerar desfasados»: encima de ese, no uno nuevo al lado
+    (_, failed, _), = app._batch([str(pdf)], {}, [str(pdf)])
     rewritten = failed, away.stat().st_size > 1000, epub.exists()
+    # Pasado a Kobo, el nuevo va junto al libro: seguía contando el de antes, y el tomo desfasado para siempre
+    kobo = pdf.with_name(pdf.stem + ".kepub.epub")
+    kobo.write_bytes(b"x")
+    os.utime(kobo, (away.stat().st_mtime + 100,) * 2)
+    newest = app._volume_epub(pdf)
+    kobo.unlink()
     away.unlink()
     gone = app._volume_status(pdf)
-    with patch("os.path.isfile", side_effect=AssertionError("miró la red")):  # una revisión de otro
+    with patch("os.path.isfile", return_value=False) as looked:  # una revisión de otro: no se mira la red
         remote = series.volume_epub(pdf, r"\\servidor\libro.epub")
+    assert not any("servidor" in str(call) for call in looked.call_args_list), looked.call_args_list
     window.close()
     app._review_path(pdf).unlink()
-    assert rewritten == ("", True, False), rewritten
+    assert rewritten == ("", True, False) and newest == kobo, (rewritten, newest)
     assert elsewhere == ("EPUB generado", away.resolve(), "EPUB generado"), elsewhere
     assert gone == "En curso, sin EPUB" and remote.parent == pdf.parent, (gone, remote)
     assert fresh == "Sin empezar" and reviewed == 0 and started == "En curso, sin EPUB", (fresh, reviewed, started)
@@ -962,7 +970,20 @@ def test_start_screen_library_groups_series_and_acts_on_it():
         ran = []
         with patch.object(window, "run", lambda work, args, done, **kw: ran.append((work, args[0], args[2]))):
             window.regenerate_stale("Mi Serie", [vols[0]])
-        assert ran == [(app.conversion._batch, [str(vols[0])], True)], ran
+            # dos tomos guardados en el mismo EPUB: no se escribe encima, que es ya el del otro
+            shared = TMP / f"mismo-{time_ns()}.epub"
+            shared.write_bytes(b"epub")
+            before = [app._review_path(vols[n]).read_text(encoding="utf-8") for n in (0, 1)]
+            for n, text in enumerate(before):
+                app._review_path(vols[n]).write_text(json.dumps({**json.loads(text), "epub_output": str(shared)}),
+                                                     encoding="utf-8")
+            os.utime(shared, (now + 1000, now + 1000))
+            window.fill_recent()
+            window.regenerate_stale("Mi Serie", [vols[0]])
+            for n, text in enumerate(before):
+                app._review_path(vols[n]).write_text(text, encoding="utf-8")
+            window.fill_recent()
+        assert ran == [(app.conversion._batch, [str(vols[0])], saved) for saved in ([str(vols[0])], [])], ran
 
         shelf, _ = library.shelves(window.settings["recent"], window.library_memo)
         first = json.loads(app._review_path(vols[0]).read_text(encoding="utf-8"))
