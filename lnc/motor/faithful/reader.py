@@ -364,11 +364,11 @@ def read_epub(path, progress=None):
             book.series, book.volume = convert._series_volume(convert.Path(path).stem, book.title)
         book.title = book.title or convert.Path(path).stem
         cover = _cover_path(opf, items)
-        # Sin portada (un libro sin ella sale con cover.jpg vacío) o con la portada dañada, el libro se abre igual:
-        # con la primera ilustración que se pueda leer
-        pictures = [_member(z, cover)] if cover and cover in names else []
-        book.cover = next((data for data in map(_readable, pictures + [b.image for b in blocks if b.kind == "image"])
-                           if data), b"")
+        # Sin portada o con la portada vacía o dañada, el libro se abre igual: con la primera ilustración que se pueda leer
+        pictures = [(cover, _member(z, cover))] if cover and cover in names else []
+        book.cover_src, book.cover = next(
+            ((ref, data) for ref, raw in pictures + [(b.ref, b.image) for b in blocks if b.kind == "image"]
+             if (data := _readable(raw))), ("", b""))
         return book
 
 

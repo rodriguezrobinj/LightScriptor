@@ -847,8 +847,9 @@ def test_check_epub_reports_problems():
     broken = TMP / "roto.epub"
     with zipfile.ZipFile(out) as src, zipfile.ZipFile(broken, "w") as dst:
         for name in src.namelist():
-            data = PAGE_MARK.sub("", src.read(name).decode()).encode()
+            data = src.read(name)
             if name == "OEBPS/sec001.xhtml":
+                data = PAGE_MARK.sub("", data.decode()).encode()
                 data = data.replace(b"<p>Uno.</p>", b'<p>Uno &amp; <img src="img/no.jpg" alt=""/></p><p>sin cerrar')
             if name == "OEBPS/sec002.xhtml":
                 data = re.sub(rb"<p>.*?</p>", b"", data)

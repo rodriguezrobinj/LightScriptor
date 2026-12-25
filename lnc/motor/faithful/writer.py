@@ -11,7 +11,9 @@ from lnc.motor.design.compile_css import degrade
 from lnc.util import registro
 
 from .markup import HEADINGS, OPENING_TAG, _attr, _descendants, _resolve, _start_tag, _tree, parse, shell_span
-from .reader import DC, HORIZONTAL_CSS, OPF_NS, _book_meta, _member, _turned, decode_xml, package, xml_to_utf8
+from .reader import (
+    DC, HORIZONTAL_CSS, OPF_NS, _book_meta, _cover_path, _member, _readable, _turned, decode_xml, package, xml_to_utf8,
+)
 
 # ---------------------------------------------------------------- escritura
 
@@ -206,7 +208,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                    toc_sub_layout="Según el diseño", toc_sub_style="Según el diseño",
                    toc_reading_format="Junto al título", toc_reading_total=False,
                    toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
-                   full_page=False, template=None, subset_fonts=None, target="epub3", size_budget_mb=0):
+                   full_page=False, template=None, subset_fonts=None, target="epub3", size_budget_mb=0,
+                   title_cover=True):
     """Escribe el libro leído por read_epub copiando su EPUB original (book.origin) y parcheando solo lo que cambió:
     un XHTML sin cambios sale con los mismos bytes. Mismas opciones que convert.write_epub; style, font y separator
     con ORIGINAL (o vacíos) dejan el aspecto del original; indent_all no: su CSS es suyo. full_page no se usa
@@ -675,11 +678,14 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 f'<li id="lnc-nota{n}"><p><a href="{_rel(f"{lnc}/notas.xhtml", base)}#lnc-ref{n}" role="doc-backlink">'
                 f'{note_mark(n)}</a> {body}</p></li>' for n, body, base in all_notes) + "\n</ol>", lang,
                 kind=("backmatter", "endnotes", "doc-endnotes"), css="lnc.css"))
-        cover_page = None
-        if spine and spine[0] in gone:  # sin la portada del original (o en la vista previa de una sección): la de la app
+        cover = book.cover or (convert.text_cover(book) if title_cover and not preview else b"")
+        cover_item, cover_page = _cover_path(opf, items), None
+        chosen = not (preview or cover_item) and cover != _readable(book.cover_src and _member(z, book.cover_src))
+        # sin la primera página del original (o en la vista previa de una sección), o sin portada donde poner la elegida
+        if spine and spine[0] in gone or chosen:
             cover_page = (f"{lnc}/portada.xhtml", convert._xhtml(book.title, '<div class="img"><img src="portada.jpg" alt="Portada"/></div>',
                                                                  lang, kind=("frontmatter", "cover", ""), css="lnc.css"))
-            add(f"{lnc}/portada.jpg", book.cover, "image/jpeg")
+            add(f"{lnc}/portada.jpg", cover and convert.to_jpeg(cover), "image/jpeg")
         app_pages = ([cover_page] if cover_page else []) + pages + ([notes_page] if notes_page else [])
         if app_pages:
             add(f"{lnc}/lnc.css", degrade(page_css, target).encode(), "text/css")
@@ -737,6 +743,12 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                                  lambda m: (re.sub(r'properties=(["\'])([^"\']*)\1', r'properties="\2 svg"', m[1])
                                             if "properties=" in m[1] else m[1] + ' properties="svg"') + m[2],
                                  new_opf, count=1)
+        if cover_page and not cover_item:  # el original no declara portada: esta, para la biblioteca del lector
+            ident = next(i for i, path, _ in new_items if path == f"{lnc}/portada.jpg")
+            new_opf = re.sub(r"</(\w+:)?metadata>", lambda m: f'<{m[1] or ""}meta name="cover" content="{ident}"/>{m[0]}',
+                             new_opf, count=1)
+            if opf.get("version", "").startswith("3"):
+                new_opf = new_opf.replace(f'id="{ident}"', f'id="{ident}" properties="cover-image"', 1)
         nav_id = next((i for i, (p, *_) in items.items() if p == nav_path), None) if nav_path else None
         if preview and nav_id:  # el índice del libro en el spine (linear="no"): MuPDF lo dibujaba tras la sección
             new_opf = re.sub(rf'\s*<(?:\w+:)?itemref\b[^>]*\bidref=[\"\']{re.escape(nav_id)}[\"\'][^>]*/>', "", new_opf)
@@ -744,9 +756,6 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             new_opf = new_opf.replace('page-progression-direction="rtl"', 'page-progression-direction="ltr"')
             new_opf = re.sub(r'(<meta\b[^>]*name="primary-writing-mode"[^>]*content=")[^"]*', r"\1horizontal-lr", new_opf)
 
-        cover_item = next((p for p, kind, props in items.values() if "cover-image" in props.split()), None)
-        meta_cover = next((m.get("content") for m in opf.iter(OPF_NS + "meta") if m.get("name") == "cover"), None)
-        cover_item = cover_item or (items[meta_cover][0] if meta_cover in items else None)
         images = {p for p, kind, _ in items.values() if kind in ("image/jpeg", "image/png") and p in names}
         unused = set()
         if preview:  # la sección empieza a mitad de archivo: sin las líneas en blanco de lo que se quitó delante
@@ -792,8 +801,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     elif name in images and (gray or trim or limit or size_budget_mb or name == cover_item):
                         data = _member(z, name)  # dañada en el zip: b"", y la portada toma la del libro
                         new = data
-                        if name == cover_item and book.cover and (not data or convert.to_jpeg(data) != book.cover):
-                            new = book.cover  # portada cambiada en la ventana
+                        if name == cover_item and cover and _readable(data) != cover:
+                            new = cover  # cambiada en la ventana, o la del original no se puede leer
                         if trim and name != cover_item and new:
                             new = convert._trim(new)
                         if gray and name != cover_item and new:

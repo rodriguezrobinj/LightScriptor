@@ -58,9 +58,9 @@ def docx_preview(book):
     chapters = [(k, _plain(book.blocks[k])) for k in book.candidates]
     with tempfile.TemporaryDirectory(prefix="lnc-docx-") as tmp:
         out = Path(tmp) / "word.epub"
-        firsts = write_epub(book, chapters, out, style="Moderno", contents=False, shrink=False, trim=False) or {}
+        firsts = write_epub(book, chapters, out, style="Moderno", contents=False, preview=True) or {}
         data = out.read_bytes()
-        if not book.cover:  # el EPUB lleva una dibujada; el original no tenía: su vista empieza en el texto
+        if not book.cover:  # el original no tenía: su vista empieza en el texto
             data = _without_cover_page(data)
         return data, [k for _, k in sorted(firsts.items())], bool(book.cover)
 

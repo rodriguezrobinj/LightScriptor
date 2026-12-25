@@ -196,7 +196,7 @@ def test_ebook_input_mobi_size_limit():
 
 def test_ebook_input_mobi_without_cover_view_and_epub():
     """Un MOBI sin imagen de portada: su vista del original empieza en el texto (no en «[image]») y cada capítulo
-    en su página; su EPUB, sin portada, sigue siendo válido."""
+    en su página; su EPUB, con la portada del título, es válido."""
     with patch.object(sidefiles, "data_dir", return_value=TMP / "sin-portada"):
         book = convert.analyze(DATA / "demo.mobi")
         doc = convert.open_pdf(DATA / "demo.mobi")

@@ -410,9 +410,9 @@ def check_epub(path):
                         manifest[href] = kind
                         if href not in names:
                             problems.append(f"Falta {item.get('href')}, declarado en content.opf")
-                        # vacía (libro sin portada) no es de otro tipo
-                        elif kind in IMAGE_MAGIC and (head := z.open(href).read(4)) and not head.startswith(IMAGE_MAGIC[kind]):
-                            problems.append(f"{item.get('href')} no es una imagen {kind[6:].upper()}, aunque así se declara")
+                        elif kind in IMAGE_MAGIC and not (head := z.open(href).read(4)).startswith(IMAGE_MAGIC[kind]):
+                            problems.append(f"{item.get('href')} no es una imagen {kind[6:].upper()}, aunque así se declara"
+                                            if head else f"{item.get('href')} está vacío: la imagen no se verá")
             except ET.ParseError as e:
                 problems.append(f"{opf_path}: XML no válido ({e})")
 

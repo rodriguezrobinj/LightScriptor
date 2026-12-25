@@ -115,6 +115,7 @@ class Book:
     links: str = ""              # «Texto = https://…», uno por línea: enlaces de la página de título
     revised: str = ""            # fecha de la última corrección del texto
     origin: str = ""             # EPUB de entrada leído por read_epub: write_epub lo parchea en vez de rehacerlo
+    cover_src: str = ""          # y la imagen suya que se leyó como portada, la declarada o la primera ilustración
     vertical: bool = False       # EPUB japonés escrito en vertical (de derecha a izquierda)
     css_overrides: dict = field(default_factory=dict)  # {ruta_epub: texto_css} editado por el usuario en el editor
     language: str = ""   # idioma declarado por el libro de entrada

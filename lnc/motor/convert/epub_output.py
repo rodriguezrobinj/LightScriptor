@@ -118,7 +118,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                toc_heading_align="Según el diseño", toc_sub_layout="Según el diseño",
                toc_sub_style="Según el diseño", toc_reading_format="Junto al título", toc_reading_total=False,
                toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
-               full_page=False, before=(), template=None, subset_fonts=None, target="epub3", size_budget_mb=0):
+               full_page=False, before=(), template=None, subset_fonts=None, target="epub3", size_budget_mb=0,
+               title_cover=True):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     before: los bloques del libro de antes de book, cuando book es un capítulo suelto (la vista del editor): sus
     imágenes, anclas, notas y marcas de página siguen la numeración del libro entero, como en su EPUB.
@@ -127,6 +128,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     parte: la ilustración es un bloque del tamaño de la vista (_full_page_block).
     horizontal: un EPUB japonés en vertical sale de izquierda a derecha (faithful.HORIZONTAL_CSS).
     preview: para la vista previa de una sección: un EPUB de entrada se copia sin las imágenes que no usa.
+    title_cover: un libro sin portada lleva una con su título (artwork.text_cover); en la vista previa no se dibuja.
     removed: índices de títulos cuya sección se quita (agradecimientos, enlaces del grupo…).
     Un capítulo se lleva todo hasta el siguiente capítulo, subtítulos incluidos; un subtítulo,
     hasta el siguiente título.
@@ -706,7 +708,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             z.writestr("OEBPS/toc.ncx", mine("OEBPS/toc.ncx", BAD_XML.sub("", ncx)))
             z.writestr("OEBPS/style.css", css)
             z.writestr("OEBPS/cover.xhtml", mine("OEBPS/cover.xhtml", cover))
-            cover_data = book.cover
+            cover_data = book.cover or (artwork.text_cover(book) if title_cover and not preview else b"")
             if cover_data[:4] == b"\x89PNG":  # ilustración con transparencia como portada: cover.jpg es JPEG
                 cover_data = _jpeg(_rgb(pymupdf.Pixmap(cover_data), alpha=False), 90)
             if not size_budget_mb:

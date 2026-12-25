@@ -733,7 +733,8 @@ def test_epub_file_groups_like_calibre():
 def test_editor_file_explorer():
     """Vista → «Archivos» abre el explorador de archivos, como el de Calibre: con un EPUB, sus archivos en grupos; un
     clic en el de un capítulo lo abre en la hoja y uno en la hoja de estilo la muestra de solo lectura. Con un PDF,
-    los del EPUB que se generará (sec00N.xhtml, cada uno su capítulo). Se recuerda abierto."""
+    los del EPUB que se generará (sec00N.xhtml, cada uno su capítulo; la portada dibujada, si el libro no trae una). Se
+    recuerda abierto."""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from lnc.ventana import app
@@ -771,6 +772,8 @@ def test_editor_file_explorer():
     pdf_ed.toggle_files()
     group = pdf_ed.files.topLevelItem(0)
     names = [group.child(n).text(0) for n in range(group.childCount())]
+    cover, = pdf_ed.files.findItems("cover.jpg", Qt.MatchFlag.MatchExactly | Qt.MatchFlag.MatchRecursive)
+    cover_size = cover.text(1)
     pdf_ed.files_go(next(group.child(n) for n in range(group.childCount()) if group.child(n).text(0) == "sec002.xhtml"))
     pdf_opened = pdf_ed.current
     pdf_ed.win.done(0)
@@ -788,6 +791,7 @@ def test_editor_file_explorer():
     assert remembered is True and shown_again and window2.settings["editor_files"] is False
     assert group.text(0) == "Texto" and "sec001.xhtml" in names and "cover.xhtml" in names, names
     assert pdf_opened == (2, 4), pdf_opened
+    assert cover_size.endswith(" KB"), cover_size  # salía con 0 B y sin poder verse
 
 
 def test_editor_file_explorer_opens_one_window():
