@@ -310,6 +310,9 @@ def stop(proc):
     with contextlib.suppress(OSError, subprocess.TimeoutExpired):  # la ventana se cierra igual
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=20,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if proc.poll() is None:  # taskkill no pudo (bloqueado en el equipo): al menos el proceso abierto aquí
+        with contextlib.suppress(OSError):
+            proc.terminate()
 
 
 def _start_problem(log):

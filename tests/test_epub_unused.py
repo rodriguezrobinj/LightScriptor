@@ -208,6 +208,12 @@ def test_epub_unused_window_remembers_selection():
         generate(path)
         assert any("4 archivos o reglas sin uso" in label.text()
                    for label in window.result_window.findChildren(QLabel))
+        # con una regla de la app cambiada se guarda la hoja entera: las demás siguen siendo de la app
+        rule = convert.unused_files(path)["rules"][0][1]
+        window.book.css_overrides = {"OEBPS/style.css": f"{convert.FULL_CSS}{rule} {{ color: red }}"}
+        generate(path)
+        assert any("3 archivos o reglas sin uso" in label.text()
+                   for label in window.result_window.findChildren(QLabel))
         works = []
 
         def sync(work, args, done, **_):  # el proceso de trabajo, aquí mismo: la ventana no lee el EPUB
