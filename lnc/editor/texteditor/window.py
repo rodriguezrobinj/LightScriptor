@@ -34,7 +34,7 @@ from lnc.util import sidefiles
 from lnc.qt import theme
 from lnc.qt.qtk import Dialog, StatusLabel, messagebox
 from lnc.qt.qtk import button as _button, label as _label, row as _row
-from lnc.ventana.pages import DEVICES
+from lnc.ventana.pages import DEVICES, is_flow as _is_flow
 from lnc.ventana.report import issue_key as _issue_key
 from lnc.util.sidefiles import images as _images
 
@@ -924,7 +924,7 @@ class TextEditor(
     def update_status(self):
         """«Página 34 del PDF · párrafo 12 de 80 · 3.412 palabras»."""
         page = self.app.book.blocks[self.source_block()].page
-        starts = self.page_starts()
+        flow = _is_flow(self.app.book, self.app.pdf_doc)
         if self.text_tab_shown():
             row = next((n for n, s in enumerate(self.sections) if s[1:3] == self.current), None)
             here = self.sheet.textCursor().block().blockNumber()
@@ -934,14 +934,21 @@ class TextEditor(
         elif self.page_by_page():  # todas las páginas del PDF, también las que no son del libro
             self.prev_page.setEnabled(self.page > 0)
             self.next_page.setEnabled(self.page + 1 < self.app.pdf_doc.page_count)
+        elif self.web_shown() or self.web_tab():  # bajan una pantalla, también en el último capítulo
+            self.prev_page.setEnabled(True)
+            self.next_page.setEnabled(True)
+        elif flow and self.app.pdf_doc is not None:
+            here, first = self.source_page(self.source_block()), next((s for _, s, e, _ in self.sections if 0 <= s < e), None)
+            self.prev_page.setEnabled(first is not None and here > self.source_page(first))
+            self.next_page.setEnabled(first is not None and here + 1 < self.app.pdf_doc.page_count)
         else:
+            starts = self.page_starts()
             self.prev_page.setEnabled(any(p < page for p in starts))
             self.next_page.setEnabled(any(p > page for p in starts))
         if self.update_code_position():
             return
         count, current, words = self.sheet.paragraphs()
         where = f"párrafo {current} de {count}" if current else f"{count} párrafo{'' if count == 1 else 's'}"
-        flow = self.app.book.origin or getattr(self.app.pdf_doc, "docx_pages", None) is not None
         source = "del original" if flow else "del PDF"
         if flow:  # la página en la que está, no la primera de su archivo ni los saltos de página del Word
             page = self.source_page(self.source_block()) + 1

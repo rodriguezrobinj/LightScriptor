@@ -373,7 +373,9 @@ class ImageMixin:
         kind, value = choice
         if kind == "image":
             block = cover_block(value, self.book.blocks, self.pristine[0])
-            value, self.cover_from = convert.image_key(block.image), block.page
+            k = next((k for k, b in enumerate(self.book.blocks) if b is block), None)  # None: ya no está en el libro
+            value = convert.image_key(block.image)
+            self.cover_from = block.page if k is None else self.original_page(k) + 1
         self.book.cover = _cover_image(self.pdf_doc, (kind, value), self.book, self.pristine[0])
         self.cover_choice = [kind, value]
         self.autosave()

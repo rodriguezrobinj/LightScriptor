@@ -19,6 +19,7 @@ from lnc.ventana.pages import (
     docx_block_page as _docx_block_page,
     epub_block_page as _epub_block_page,
     first_page as _first_page,
+    is_flow as _is_flow,
     match_key as _match_key,
     page_pixmap as _page_pixmap,
     source_plain as _source_plain,
@@ -541,8 +542,7 @@ class PreviewMixin:
             return None
         start, end = self.section_of(shown)
         blocks = self.book.blocks
-        flow = self.book.origin or getattr(self.pdf_doc, "docx_pages", None) is not None
-        if flow and self.pdf_doc:  # un EPUB o un Word: del bloque solo se sabe la primera página de su archivo o sección
+        if self.pdf_doc and _is_flow(self.book, self.pdf_doc):  # un EPUB o un Word: del bloque solo se sabe la primera página de su archivo o sección
             text = _match_key(self.pdf_doc[page].get_text())
             # Solo los del archivo de esa página (su page es la primera del archivo): una frase del capítulo 1 que
             # también está en el prólogo dejaba la fila en el capítulo y el EPUB en su final

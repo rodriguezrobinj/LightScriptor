@@ -1,5 +1,6 @@
 """Páginas del original (PDF o EPUB dibujado por MuPDF): en cuál está un bloque, el recuadro de un párrafo
 japonés y la página dibujada, también en modo oscuro."""
+import bisect
 import functools
 import re
 
@@ -43,11 +44,17 @@ def epub_block_page(book, doc, k):
     return next((i for i in range(start, min(end + 1, doc.page_count)) if doc[i].search_for(words)), start)
 
 
+def is_flow(book, doc):
+    """¿El original no tiene páginas fijas (EPUB o Word)? Las reparte MuPDF, y Block.page no es la de cada bloque."""
+    return bool(book.origin) or getattr(doc, "docx_pages", None) is not None
+
+
 def first_page(book, doc, k):
     """Página del original (desde 0) donde empieza lo del bloque k, sin buscar su texto: la suya en un PDF, la primera
     de su archivo en un EPUB y la de su sección en un Word (Block.page solo cuenta sus saltos de página)."""
     if pages := getattr(doc, "docx_pages", None):
-        return max((page for first, page in pages if first <= k), default=0)
+        n = bisect.bisect_right(pages, k, key=lambda section: section[0])
+        return pages[n - 1][1] if n else 0
     return book.blocks[k].page - 1
 
 
@@ -67,7 +74,8 @@ def docx_block_page(book, doc, k):
     end = max(start + 1, min(end, doc.page_count))
     block = book.blocks[k]
     if block.kind == "image":
-        before = sum(b.kind == "image" for b in book.blocks[opens:k])  # la 2.ª de la sección, no otra vez la 1.ª
+        # la 2.ª de la sección, no otra vez la 1.ª; los iconos de dentro del texto también se dibujan
+        before = sum(bool(b.image) + len(convert.ICON.findall(b.html)) for b in book.blocks[opens:k])
         for i in range(start, end):
             before -= len(doc[i].get_image_info())
             if before < 0:
