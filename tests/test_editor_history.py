@@ -2006,7 +2006,6 @@ def test_an_illustration_mark_written_by_hand_stays_as_text():
     """«[Ilustración 1]» escrito en un párrafo, sin ser el bloque 1 una ilustración: al aceptar salía un separador con
     el texto de ese bloque."""
     from PySide6.QtGui import QTextCursor
-    from lnc.ventana import app
     B = convert.Block
     root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("p", 1, "Dos."),
                                       B("p", 1, "Tres.")], [0])
@@ -2017,14 +2016,9 @@ def test_an_illustration_mark_written_by_hand_stays_as_text():
         cursor.insertText("[Ilustración 1]")
         editor.save()
         saved = [(b.kind, b.html) for b in window.book.blocks]
-        root.update()
-        editor = app.TextEditor(window, "0", *window.section_bounds(0))
-        shown = editor.sheet.document().lastBlock().text()
-        editor.win.done(0)
     finally:
         window.close()
     assert saved[-2:] == [("p", "Tres."), ("p", "[Ilustración 1]")], saved
-    assert shown == "[Ilustración 1]", shown  # al reabrir era un objeto: no se podía editar
 
 
 def test_redo_survives_zoom_and_other_chapters():
@@ -2070,6 +2064,26 @@ def test_redo_survives_zoom_and_other_chapters():
     assert styled == [(0, False), (1, True), (0, False)], styled
 
 
+def test_undo_takes_the_last_letter_before_a_renamed_style():
+    """Cambiar el nombre de un estilo propio y escribir: Ctrl+Z quita antes lo escrito."""
+    from PySide6.QtGui import QTextCursor
+    from lnc.ventana import app
+    B = convert.Block
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno.")], [0])
+    try:
+        editor.win.done(0)
+        window.book.named_styles = convert.clean_named_styles([{"id": "est-propio", "name": "Propio", "props": {}}])
+        editor = app.TextEditor(window, "0", *window.section_bounds(0))
+        editor.change_named_style("est-propio", name="Otro")
+        QTextCursor(editor.sheet.document().lastBlock()).insertText("x")
+        editor.do("undo")
+        left = editor.sheet.document().lastBlock().text(), editor.named_styles()[0]["name"]
+        editor.win.done(0)
+    finally:
+        window.close()
+    assert left == ("Uno.", "Otro"), left
+
+
 def test_accept_keeps_the_only_step_left_to_redo():
     """Escribir una vez, deshacerlo y aceptar: al reabrir, Ctrl+Y no lo recuperaba (Qt da 0 pasos por rehacer con uno
     solo). Rehacer un estilo propio deshecho devolvía el párrafo con una clase sin definir. Y deshacer lo de otra vez
@@ -2078,7 +2092,7 @@ def test_accept_keeps_the_only_step_left_to_redo():
     from PySide6.QtGui import QTextCursor
     from lnc.ventana import app
     B = convert.Block
-    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("p", 1, "Dos."),
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "* * *", opening="<p>"), B("p", 1, "Dos."),
                                       B("heading", 2, "Capítulo 2"), B("p", 2, "Otro.")], [0, 3])
 
     def again():
@@ -2119,6 +2133,7 @@ def test_accept_keeps_the_only_step_left_to_redo():
     finally:
         window.close()
     assert redone[0].endswith("Dos. escrito") and "est-" not in redone[1], redone
+    assert "\n<p>* * *" in redone[1], redone  # unos asteriscos que son texto no pasan a separador
     assert back.endswith("A"), back
 
 

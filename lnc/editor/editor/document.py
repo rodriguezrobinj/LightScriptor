@@ -298,8 +298,6 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
         img_align, img_tok, img_pic = ("", None, None) if raw or not objects or sep_match else convert.split_image_token(bare)
         token = None if raw or not objects else (img_tok or img_pic or convert.TOKEN.fullmatch(sep_rest)
                                                  or convert.PICTURE.fullmatch(sep_rest))
-        if token and remember and k is not None and token[2].isdigit() and int(token[2]) != k:
-            token = None  # la marca de otro bloque, escrita a mano en este párrafo: texto que se puede editar
         opened = None if raw or token else convert.OPENING.match(line)  # <p class="no-indent">, <h3>: su etiqueta
         heading = not raw and not token and (line.startswith("# ") or bool(opened and opened[1].lower() in convert.HEADING_TAGS))
         para, shape = paragraph_look(opened[0]) if opened else ({}, {})
