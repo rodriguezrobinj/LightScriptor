@@ -681,6 +681,31 @@ def test_text_editor_underlines_issues_like_word():
     assert bars == ["Un párrafo sin nada raro que avisar aquí."], bars
 
 
+def test_text_editor_change_bar_sits_beside_its_paragraph():
+    """La barrita de un título cambiado salía como un punto debajo de él (su margen se sumaba dos veces): va a su lado,
+    de su alto."""
+    from PySide6.QtGui import QTextCursor
+    B = convert.Block
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("p", 1, "Dos.")], [0])
+    editor.win.show()
+    sheet = editor.sheet
+    doc = sheet.document()
+    for n in (0, 1):
+        QTextCursor(doc.findBlockByNumber(n)).insertText("X")
+    root.update()
+    editor.refresh_marks()
+    shot = sheet.viewport().grab().toImage()
+    x = round(doc.documentMargin() / 2)
+    seen = []
+    for n in range(3):
+        box = doc.documentLayout().blockBoundingRect(doc.findBlockByNumber(n))
+        seen.append([shot.pixelColor(x, round(y)) == sheet.bar_color
+                     for y in (box.top() + 2, box.center().y(), box.bottom() - 2)])
+    editor.win.done(0)
+    window.close()
+    assert seen == [[True] * 3, [True] * 3, [False] * 3], seen
+
+
 class FakeSpellProcess:
     alive = True
 
