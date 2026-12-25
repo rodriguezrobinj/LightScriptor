@@ -187,7 +187,8 @@ def _ornaments(page, rows, infos, before=()):
         top = (first and not first.heading and not any(r.y < y0 for r in rows) and x1 - x0 <= 1.5 * (y1 - y0)
                # (el sombreado del texto, dibujado detrás de su primera línea, no está entre los dos: Nageki 6, pág. 386)
                and not any(other is not info and y1 - 1 <= other["bbox"][1] < first.y
-                           and not (other.get("drawn") and other["bbox"][3] >= first.y) for other in infos)
+                           and not (other.get("drawn") and other["bbox"][3] >= first.y
+                                    and other["bbox"][0] < first.x1 and first.x0 < other["bbox"][2]) for other in infos)
                and not any(all(abs(a - b) < 1 for a, b in zip(info["bbox"], box)) for box in before))
         above = max((r for r in rows if r.y < y0), key=lambda r: r.y, default=None)
         # Eminence 7: el adorno puede cerrar la página (la escena sigue en la siguiente, pág. 58); la raya justo
