@@ -725,6 +725,10 @@ def test_ranobedb_parse_and_translate_synopsis():
     assert found[0]["date"] == "2023-06-20" and found[0]["isbn"] == "9780000000002"
     assert found[0]["author"] == "Autor A" and found[0]["illustrator"] == "Ilustrador B"
     assert found[0]["description"] == "Second\nvolume." and found[0]["source"] == "RanobeDB"
+    volumes = {"books": [{"title": "Saga 1.5"}, {"title": "Saga 1"}, {"title": "Saga", "c_release_date": 20230101},
+                         {"title": "Saga 2023"}]}
+    for volume, title in [("01", "Saga 1"), ("1,50", "Saga 1.5"), ("2023", "Saga 2023")]:
+        assert online_metadata._parse_ranobedb_books(volumes, volume=volume)[0]["title"] == title
 
     # Forma real de /api/v0/book/{id}: el ISBN va en releases[].isbn13 y la búsqueda solo trae id y títulos
     detail = {"id": 7, "lang": "en", "title": "Serie Vol. 3", "c_release_date": 20240101, "description": "Third.",

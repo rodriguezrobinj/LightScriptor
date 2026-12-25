@@ -3,7 +3,7 @@
 import functools
 import re
 
-from lnc.motor.convert.markup import ICON_TAG, _inline
+from lnc.motor.convert.markup import ICON_TAG, TAGS, _inline
 from lnc.motor.convert.memo import _memo
 from lnc.motor.convert.sections import LINKS
 from lnc.motor.convert.typography import (
@@ -171,6 +171,29 @@ def _table(table, names=()):
 def _words(s):
     """Las palabras de una línea, en minúscula; las miran varias reglas seguidas."""
     return frozenset(re.findall(r"[^\W\d_]+", s.lower()))
+
+
+_CLAUSE_END = re.compile(r"[,.;:!?…—―–─]|\b(?:que|cuando|mientras|aunque|porque|si|pero)\b", re.I)
+_HABER = {"habían": "había", "hubieron": "hubo", "habrán": "habrá", "habrían": "habría",
+          "hayan": "haya", "hubiesen": "hubiese", "hubieran": "hubiera"}
+_IRREGULAR_PARTICIPLES = frozenset(
+    "abierto cubierto descubierto dicho escrito inscrito frito hecho deshecho rehecho muerto puesto compuesto "
+    "dispuesto expuesto impuesto opuesto propuesto repuesto supuesto roto visto previsto vuelto devuelto envuelto "
+    "resuelto absuelto".split()
+)
+
+
+def _impersonal_haber(match):
+    """Conserva el auxiliar aunque su sujeto esté entre «haber» y el participio."""
+    from .usage import _is_participle
+
+    tail = TAGS.sub("", match.string[match.end():])
+    clause = _CLAUSE_END.split(tail, maxsplit=1)[0].lower()
+    words = re.findall(r"[^\W\d_]+", clause)
+    lex = _lexicon_words()
+    if any(word in _IRREGULAR_PARTICIPLES or _is_participle(word, lex) for word in words):
+        return match[0]
+    return _case(_HABER[match[0].lower()], match[0])
 
 
 def _after(words, new, n=1):
@@ -453,8 +476,7 @@ TYPOS = (  # (tipo, título, arreglo de la línea, por qué, solución): erratas
         (r"\b(?i:habían|hubieron|habrán|habrían|hayan|hubiesen|hubieran)(?= (?i:muchos|muchas|varios|varias|"
          r"algunos|algunas|unos|unas|pocos|pocas|tantos|tantas|demasiados|demasiadas|dos|tres|cuatro|cinco|seis|"
          r"siete|ocho|nueve|diez|cientos|miles|decenas|docenas|más)\b)",
-         lambda m: _case({"habían": "había", "hubieron": "hubo", "habrán": "habrá", "habrían": "habría",
-                           "hayan": "haya", "hubiesen": "hubiese", "hubieran": "hubiera"}[m[0].lower()], m[0]),
+         _impersonal_haber,
          ("abían", "ubieron", "abrán", "abrían", "ayan", "ubiesen", "ubieran"))),
      "«Haber» con el sentido de «existir» no tiene plural: «había muchos soldados», «hubo dos ataques».",
      "Corregirlo."),

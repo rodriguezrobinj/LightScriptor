@@ -2,6 +2,7 @@
 
 import csv
 import re
+import socket
 import threading
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -44,13 +45,17 @@ def set_usage_sink(callback):
     _TLS.on_usage = callback
 
 
+def _cancel_event():
+    return getattr(_TLS, "stop", None)
+
+
 def is_cancelled():
-    stop = getattr(_TLS, "stop", None)
+    stop = _cancel_event()
     return bool(stop is not None and stop.is_set())
 
 
 def register_response(resp):
-    stop = getattr(_TLS, "stop", None)
+    stop = _cancel_event()
     if stop is None or resp is None:
         return
     with _LOCK:
@@ -58,7 +63,7 @@ def register_response(resp):
 
 
 def unregister_response(resp):
-    stop = getattr(_TLS, "stop", None)
+    stop = _cancel_event()
     if stop is None or resp is None:
         return
     with _LOCK:
@@ -80,11 +85,13 @@ def abort_requests(stop):
             fp = getattr(resp, "fp", None)
             raw = getattr(fp, "raw", None)
             sock = getattr(raw, "_sock", None)
-            if sock is not None:
-                sock.close()
-            resp.close()
-        except Exception:
-            pass
+            # El cierre de la respuesta puede esperar el bloqueo de read(); shutdown despierta al lector.
+            if sock is None:
+                resp.close()
+            else:
+                sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, ValueError):
+            continue  # la petición pudo terminar mientras se pausaba
 
 
 def report_usage(data):

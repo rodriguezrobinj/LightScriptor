@@ -381,6 +381,10 @@ def test_translate_doubts_and_second_pass():
     assert doubts("彼は静かにドアを開けて、ゆっくりと部屋の中に入っていった。", "Abrió la puerta en silencio y entró "
                   "despacio en la habitación.", "es") == []
     assert "cursivas" in doubts("He <i>ran</i>.", "Corrió.", "es")[0] and doubts("He <i>ran</i>.", "<i>Corrió</i>.", "es") == []
+    original = "<i>How are you today?</i>"
+    for broken in ("<i>¿Cómo estás hoy?</b>", "<b>¿Cómo estás hoy?</b>", "</i>¿Cómo estás hoy?<i>"):
+        assert any("cursivas" in reason for reason in doubts(original, broken, "es")), broken
+    assert doubts("<i><b>How are you today?</b></i>", "<i><b>¿Cómo estás hoy?</i></b>", "es")
     assert "Nota" in doubts("Hi.[Nota: a]", "Hola.", "es")[0]
     found = doubts("The Witch Cult came.", "La Secta de la Bruja llegó.", "es", [["Witch Cult", "Culto de la Bruja"]])
     assert found == ["el glosario pide «Culto de la Bruja» para «Witch Cult»"], found
@@ -430,6 +434,32 @@ def test_translate_doubts_and_second_pass():
         translate.transport._post = original
 
 
+def test_translate_glossary_matches_common_source_case():
+    from lnc.motor.translate.checks import unused
+
+    wolf = [("Wolf", "Lobo")]
+    assert unused("The wolf ran.", "El animal corrió.", wolf) == wolf
+    assert unused("The wolf ran.", "El lobo corrió.", wolf) == []
+    assert unused("The wolf ran.", "Las lobas corrieron.", wolf) == []
+    assert unused("The wolfhound ran.", "El perro corrió.", wolf) == []
+    rose = [("Rose", "Rosa")]
+    assert unused("The sun rose.", "Salió el sol.", rose) == []
+    assert unused("I saw Rose.", "La vi.", rose) == rose
+    assert unused("The sun rose.", "Salió el sol.", [], names=("Rose",)) == []
+
+
+def test_translate_glossary_matches_inflected_whole_words():
+    from lnc.motor.translate.checks import unused
+
+    flower = [("flower", "flor")]
+    assert unused("A flower grew.", "Empezó la floración.", flower) == flower
+    assert unused("A flower grew.", "Crecieron flores.", flower) == []
+    assert unused("The pencil broke.", "Se rompieron los lápices.", [("pencil", "lápiz")]) == []
+    assert unused("Guarda la caja.", "Put the boxes away.", [("caja", "box")]) == []
+    enchanted = [("Enchanted", "Encantado")]
+    assert unused("Enchanted wings.", "Alas encantadas.", enchanted) == []
+
+
 def test_translate_inconsistent_terms():
     """Un término del original traducido de dos formas sale con cada forma y sus párrafos; un nombre que no se
     traduce, un plural o una mayúscula distinta y un término dentro de otro más largo no son incoherencias."""
@@ -455,6 +485,9 @@ def test_translate_inconsistent_terms():
            for n, end in enumerate(ends)]  # frases distintas, como en un libro: solo el término se repite
     assert translate.inconsistent(low) == []
     assert [t for t, _ in translate.inconsistent(low, [["mana", "maná"]])] == ["mana"]
+    moon = [(n, f"I saw Luna near gate {n}.", f"Vi a Luna {'del Norte' if n < 8 else 'Escarlata'} junto a la puerta {n}.")
+            for n in range(10)]
+    assert translate.inconsistent(moon, [["Luna", "Luna"]]) == []
 
 
 def test_translate_quality_of_translations():
@@ -470,6 +503,21 @@ def test_translate_quality_of_translations():
     assert found["b"][0][0] == "Signo sin pareja" and found["e"][0][0] == "Texto sin traducir", found
     assert "e" not in translate.quality(pairs, lang="en")
     assert translate.quality([]) == {}
+
+
+def test_translate_series_glossary_uses_target_language():
+    from lnc.motor import series, translate
+
+    french = series.VolumeRef(str(TMP / "Saga 1.pdf"), volume="1")
+    spanish = series.VolumeRef(str(TMP / "Saga 2.pdf"), volume="2")
+    record = series.SeriesRecord("saga", "Saga", volumes=(french, spanish), digests={
+        series.path_key(french.path): series.digest(
+            {"lang": "fr", "tr_glossary": [["Knight", "Chevalier"], ["Castle", "Château"]]}),
+        series.path_key(spanish.path): series.digest({"lang": "es-MX", "tr_glossary": [["Knight", "Caballero"]]}),
+    })
+    text = "The Knight arrived at the Castle."
+    assert translate.from_series(record, TMP / "Saga 3.pdf", "3", text, "es").pairs == (
+        ("Knight", "Caballero", "2"),)
 
 
 def test_translate_review():
@@ -639,6 +687,63 @@ def wait_translation(root, win, seconds=10):
         root.update()
         time.sleep(0.02)
     assert win.parts["work"]["thread"] is None, "la traducción no terminó"
+
+
+def test_translate_google_cancels_read_and_retry():
+    from socket import SHUT_RDWR
+    from threading import Event
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+    from urllib.error import HTTPError
+    from lnc.motor import translate
+
+    engine = "Google (gratis, sin clave)"
+    waits = []
+    socket = Mock()
+
+    class Stop(Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            self.set()
+            return True
+
+    class Response:
+        fp = SimpleNamespace(raw=SimpleNamespace(_sock=socket))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.fp = None
+
+        def read(self):
+            stop.set()
+            translate.abort_requests(stop)
+            socket.shutdown.assert_called_once_with(SHUT_RDWR)
+            raise OSError("Lectura interrumpida")
+
+    def paused():
+        try:
+            translate.translate(engine, ["Hello"], "en", "es")
+        except translate.TranslateCancelled:
+            return
+        raise AssertionError("La traducción siguió tras la pausa.")
+
+    stop = Stop()
+    translate.set_cancel_event(stop)
+    try:
+        with patch.object(translate.transport.urllib.request, "urlopen", return_value=Response()):
+            paused()
+        busy = HTTPError("https://example.invalid", 429, "", {"Retry-After": "60"}, None)
+        for error in (busy, OSError("Corte de conexión")):
+            stop.clear()
+            with (patch.object(translate.transport.urllib.request, "urlopen", side_effect=error) as open_url,
+                  patch.object(translate.transport.time, "sleep", side_effect=AssertionError("Espera sin cancelación"))):
+                paused()
+                assert open_url.call_count == 1
+        assert waits == [60, 2], waits
+    finally:
+        translate.set_cancel_event(None)
 
 
 def test_window_translate_apply_and_undo():

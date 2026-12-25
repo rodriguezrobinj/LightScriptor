@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 
 from lnc.motor import convert
+from lnc.motor.convert.markup import LITERAL_LT, TAGS
 
 LT_VERSION = "6.6"
 LT_URL = f"https://languagetool.org/download/LanguageTool-{LT_VERSION}.zip"
@@ -63,10 +64,11 @@ def batches(texts, limit):
     """[(primero, fin)] de los textos que caben juntos en una petición de limit letras."""
     out, start, size = [], 0, 0
     for n, text in enumerate(texts):
-        if n > start and size + len(text) + 2 > limit:
+        length = _units(text)
+        if n > start and size + 2 + length > limit:
             out.append((start, n))
             start, size = n, 0
-        size += len(text) + 2
+        size += (2 if n > start else 0) + length
     if start < len(texts):
         out.append((start, len(texts)))
     return out
@@ -104,8 +106,7 @@ def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, d
     found = [[] for _ in texts]
     for first, end in batches(texts, limit):
         chunk = texts[first:end]
-        # shortcut: un párrafo más largo que el límite de la petición se queda sin revisar; el informe ya lo avisa
-        if len(chunk) == 1 and len(chunk[0]) > limit:
+        if len(chunk) == 1 and _units(chunk[0]) > limit:
             continue
         fields = {"text": "\n\n".join(chunk), "language": lang, "disabledRules": ",".join(DISABLED)}
         if user and api_key:
@@ -132,6 +133,20 @@ def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, d
     return found
 
 
+def _replace_visible(line, start, wrong, replacement):
+    """Cambia un solo nodo de texto para conservar las etiquetas y sus atributos."""
+    raw = visible = 0
+    gaps = [(tag.start(), tag.end()) for tag in TAGS.finditer(line)] + [(len(line), len(line))]
+    for end, next_raw in gaps:
+        at = raw + start - visible
+        stop = at + len(wrong)
+        if raw <= at and stop <= end and line[at:stop] == wrong:
+            return line[:at] + LITERAL_LT.sub("&lt;", replacement) + line[stop:]
+        visible += end - raw
+        raw = next_raw
+    return None
+
+
 def issues(blocks, found):
     """Avisos del informe para los párrafos de blocks ya revisados (found: {key(texto): fallos})."""
     out = []
@@ -143,6 +158,7 @@ def issues(blocks, found):
         # el trozo exacto, como el editor muestra el párrafo: si no coincide (notas dentro), todo el párrafo
         shown = convert.shown_text(b, k) if matches else ""
         lead = len(shown) - len(shown.lstrip()) if shown.strip() == text else None
+        line = convert._line(b, k) if matches else ""
         for start, length, message, options, rule, category in matches:
             wrong = text[start:start + length]
             if not wrong:
@@ -151,15 +167,13 @@ def issues(blocks, found):
             head, tail = max(0, start - 50), start + length + 50
             dots = ("…" if head else "", "…" if tail < len(text) else "")
             before = dots[0] + text[head:tail].strip() + dots[1]
-            line, edit, after = convert._line(b, k), None, ""
-            if options and line.count(wrong) == 1:  # una sola vez y sin etiquetas dentro: se cambia sin dudar
-                edit = (k, k + 1, line.replace(wrong, options[0]))
-                after = dots[0] + (text[head:start] + options[0] + text[start + length:tail]).strip() + dots[1]
+            fixed = _replace_visible(line, lead + start, wrong, options[0]) if options and lead is not None else None
+            edit, after = (k, k + 1, fixed) if fixed is not None else None, ""
             if edit:
+                after = dots[0] + (text[head:start] + options[0] + text[start + length:tail]).strip() + dots[1]
                 solution = f"Cambiar «{wrong}» por «{options[0]}»."
             elif options:
-                solution = (f"Cambia «{wrong}» por «{options[0]}» con «Editar texto…» (tecla E): está en una "
-                            "cursiva o más de una vez en el párrafo.")
+                solution = f"Cambia «{wrong}» por «{options[0]}» con «Editar texto…» (tecla E)."
             else:
                 solution = "Revisa la frase con «Editar texto…» (tecla E)."
             if len(options) > 1:
@@ -198,11 +212,13 @@ def _save(path, lang, found):
 def review(path, base, texts, lang, user="", api_key="", limit=50_000, wait=0, log="", progress=None):
     """Revisa los textos que la caché de path aún no tiene y la guarda lote a lote: si se corta (sin red, el límite
     de languagetool.org), lo ya revisado queda. wait: segundos para que el servidor local arranque. Proceso de
-    trabajo. Devuelve (párrafos revisados, fallos encontrados)."""
+    trabajo. Devuelve (párrafos revisados, fallos encontrados, párrafos omitidos por tamaño)."""
     found = load(path, lang)
-    todo = list(dict.fromkeys(t for t in texts if t.strip() and key(t) not in found))
+    pending = dict.fromkeys(t for t in texts if t.strip() and key(t) not in found)
+    todo = [text for text in pending if _units(text) <= limit]
+    skipped = len(pending) - len(todo)
     if not todo:
-        return 0, 0
+        return 0, 0, skipped
     if wait:
         ready(base, wait, log)
     count = [0]
@@ -214,7 +230,7 @@ def review(path, base, texts, lang, user="", api_key="", limit=50_000, wait=0, l
         _save(path, lang, found)
 
     check(todo, base, lang, user, api_key, limit, progress, keep)
-    return len(todo), count[0]
+    return len(todo), count[0], skipped
 
 
 # --- servidor local

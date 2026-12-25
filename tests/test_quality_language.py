@@ -481,6 +481,22 @@ def test_quality_fixes_keep_attributes_emojis_and_valid_spanish():
     assert [i.block for i in convert.quality_report(book, chapters=[0]) if i.kind == "scene-break"] == []
 
 
+def test_quality_haber_with_delayed_participle():
+    blocks = [convert.Block("p", 1, text) for text in (
+        "Cuando llegué, habían dos personas salido ya.",
+        "Cuando llegué, habían dos personas <i>salido</i> ya.",
+        "Cuando llegué, habían dos personas; había llegado tarde.",
+        "Para entonces habían dos personas vuelto del viaje.",
+        "Habían dos personas que habían salido antes.",
+    )]
+    book = convert.Book("Libro", "", b"", blocks, [])
+    issues = [issue for issue in convert.quality_report(book) if issue.kind == "haber"]
+    assert [(i.block, i.edit[2]) for i in issues] == [
+        (2, "Cuando llegué, había dos personas; había llegado tarde."),
+        (4, "Había dos personas que habían salido antes."),
+    ], issues
+
+
 def test_quality_dictionary_change_typos_and_ocr_span():
     """Cambiar de diccionario vacía las cachés del informe; erratas de distancia 1 en palabras largas y erratas
     repetidas se avisan; el aviso de OCR sin arreglo subraya su fragmento; una palabra dos veces en el párrafo

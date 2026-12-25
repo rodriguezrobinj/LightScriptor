@@ -100,11 +100,11 @@ def test_grammar_check_refused_key_says_so():
 
 
 def test_grammar_issues_fix_only_when_safe():
-    """El arreglo cambia solo el fragmento si está una vez y sin etiquetas dentro; si no, el aviso es a mano. Las
+    """El arreglo cambia solo el fragmento marcado si no cruza etiquetas; si no, el aviso es a mano. Las
     sugerencias de puntuación son «Estilo y puntuación» (Menor). Un párrafo editado ya no tiene sus avisos."""
     from lnc.motor import grammar
 
-    blocks = [convert.Block("p", 3, "Ellos fue a la casa."), convert.Block("p", 4, "el señor y el <i>niño</i> el"),
+    blocks = [convert.Block("p", 3, "Ellos fue a la casa."), convert.Block("p", 4, "el llegó y vio el <i>jardín</i>"),
               convert.Block("p", 5, "Es <i>tu</i> casa hoy."),convert.Block("p", 6, "Lo siento pero no.")]
     texts = [convert._plain(b).strip() for b in blocks]
     found = {grammar.key(texts[0]): [[6, 3, "Concordancia.", ["fueron"], "AGREEMENT", "GRAMMAR"]],
@@ -118,7 +118,7 @@ def test_grammar_issues_fix_only_when_safe():
     first = issues[0]
     assert first.edit == (0, 1, "Ellos fueron a la casa.") and first.title == "Gramática: «fue»", first
     assert convert._issue_span(first, blocks) == (6, 9), convert._issue_span(first, blocks)
-    assert issues[1].edit is None and "Editar texto" in issues[1].solution, issues[1]  # «el» está tres veces
+    assert issues[1].edit == (1, 2, "él llegó y vio el <i>jardín</i>"), issues[1]
     assert issues[2].edit is None, issues[2]  # cruza la cursiva
     assert issues[3].edit == (3, 4, "Lo siento, pero no.") and "« pero,»" in issues[3].solution, issues[3]
     edited = [convert.Block("p", 3, "Ellos fueron a la casa.")] + blocks[1:]
@@ -128,19 +128,25 @@ def test_grammar_issues_fix_only_when_safe():
 def test_grammar_review_saves_each_batch_and_resumes():
     """review manda solo lo que la caché no tiene y la guarda lote a lote: si el segundo lote falla, el primero ya
     está guardado y no se vuelve a mandar. Una caché de otras reglas u otro idioma no vale."""
+    import io
+    from unittest.mock import patch
     from lnc.motor import grammar
 
     texts = ["a" * 30, "b" * 30, "c" * 30]
     fail = [False]
 
-    def answer(fields):
-        if fail[0] and fields["text"].startswith("b"):
-            return 401, {}, {}
-        return 200, {}, {"matches": [_lt_match(fields["text"], fields["text"][:2], "x")]}
+    posts = []
 
-    base, posts, server = _fake_lt(answer)
+    def answer(request, timeout):
+        text = grammar.urllib.parse.parse_qs(request.data.decode())["text"][0]
+        posts.append(text)
+        if fail[0] and text.startswith("b"):
+            raise grammar.urllib.error.HTTPError(request.full_url, 401, "", {}, None)
+        return io.BytesIO(json.dumps({"matches": [_lt_match(text, text[:2], "x")]}).encode())
+
+    base = "https://example.invalid"
     path = TMP / "libro.lnepub.gramatica.json"
-    try:
+    with patch.object(grammar.urllib.request, "urlopen", side_effect=answer):
         fail[0] = True
         try:
             grammar.review(path, base, texts, "es", limit=40)
@@ -150,16 +156,38 @@ def test_grammar_review_saves_each_batch_and_resumes():
         fail[0] = False
         done = grammar.review(path, base, texts, "es", limit=40)
         again = grammar.review(path, base, texts, "es", limit=40)
-    finally:
-        server.shutdown()
     assert list(kept) == [grammar.key(texts[0])], kept
-    assert done == (2, 2) and again == (0, 0), (done, again)
-    assert [p["text"][0] for p in posts] == ["a", "b", "b", "c"], [p["text"][:3] for p in posts]
+    assert done == (2, 2, 0) and again == (0, 0, 0), (done, again)
+    assert [text[0] for text in posts] == ["a", "b", "b", "c"], posts
     assert len(grammar.load(path, "es")) == 3 and grammar.load(path, "en") == {}
     data = json.loads(path.read_text(encoding="utf-8"))
     data["rules"] = "otra"
     path.write_text(json.dumps(data), encoding="utf-8")
     assert grammar.load(path, "es") == {}
+
+
+def test_grammar_fix_maps_visible_text():
+    from lnc.motor import grammar
+
+    blocks = [convert.Block("p", 1, "El er<i>ror</i> persiste.", opening='<p id="error">'),
+              convert.Block("p", 1, "El <i>error</i> persiste.", opening='<p id="error">')]
+    found = {grammar.key("El error persiste."): [[3, 5, "Revisa la palabra.", ["fallo"], "TEST", "GRAMMAR"]]}
+    manual, automatic = grammar.issues(blocks, found)
+    assert manual.edit is None and "Editar texto" in manual.solution, manual
+    assert automatic.edit == (1, 2, '<p id="error">El <i>fallo</i> persiste.'), automatic
+
+
+def test_grammar_review_counts_oversize_paragraphs():
+    from unittest.mock import patch
+    from lnc.motor import grammar
+
+    path = TMP / "limite.gramatica.json"
+    too_long = "a" * 41
+    with patch.object(grammar, "_post", return_value={"matches": []}) as post:
+        result = grammar.review(path, "fake", ["Primero.", too_long, "😀" * 21, "Último."], "es", limit=40)
+    assert result == (2, 0, 2), result
+    assert [call.args[1]["text"] for call in post.call_args_list] == ["Primero.\n\nÚltimo."]
+    assert grammar.load(path, "es") == {grammar.key(text): [] for text in ("Primero.", "Último.")}
 
 
 def test_grammar_server_start_problems_stop_waiting():
@@ -237,14 +265,23 @@ def test_window_grammar_check_fills_the_report():
     """«Revisar gramática» con un servidor propio: los avisos entran en el informe con su arreglo, y el párrafo
     arreglado los pierde. Sin Java, el motor local lo dice y no ejecuta nada; sin párrafos nuevos, no manda nada;
     lo que sigue en inglés no se manda."""
+    from unittest.mock import patch
+    from lnc.motor import grammar
     from lnc.ventana import app
 
-    base, posts, server = _fake_lt(lambda fields: (200, {}, {"matches": [
-        _lt_match(fields["text"], "fue", "fueron")] if "fue" in fields["text"] else []}))
+    base, posts = "https://example.invalid", []
+
+    def post(url, fields):
+        assert url == base
+        posts.append(fields)
+        text = fields["text"]
+        return {"matches": [_lt_match(text, "fue", "fueron")] if "fue" in text else []}
+
     root, window = visible_window()
     told, ran = [], []
-    saved = app.shutil.which, app.messagebox.showinfo, window.run
+    saved = app.shutil.which, app.messagebox.showinfo, window.run, grammar._post
     app.messagebox.showinfo = lambda title, message, **_: told.append(message)
+    grammar._post = post
     try:
         window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capítulo 1"),
                                                          convert.Block("p", 1, "Ellos fue a la casa."),
@@ -261,6 +298,7 @@ def test_window_grammar_check_fills_the_report():
         window.run = lambda work, args, done, report=False, **options: done(
             work(*args, progress=lambda *_: None) if report else work(*args)) or True
         window.check_grammar()
+        reviewed = window.status.text()
         found = [i for i in window.quality_report() if i.kind.startswith("grammar")]
         window.apply_edits([found[0].edit], "0")
         after = [i for i in window.quality_report() if i.kind.startswith("grammar")]
@@ -268,14 +306,19 @@ def test_window_grammar_check_fills_the_report():
         told.clear()
         window.undo()
         window.check_grammar()  # lo de antes de arreglar ya estaba revisado
+        window.book.blocks.append(convert.Block("p", 1, "Este párrafo supera el límite reducido de la revisión."))
+        with patch.dict(grammar.LIMITS, custom=40):
+            window.check_grammar()
+        skipped = window.status.text()
     finally:
-        app.shutil.which, app.messagebox.showinfo, window.run = saved
-        server.shutdown()
+        app.shutil.which, app.messagebox.showinfo, window.run, grammar._post = saved
         window.close()
     assert ran == [] and "Java" in no_java[0], (ran, no_java)
     assert [(i.title, i.edit) for i in found] == [("Gramática: «fue»", (1, 2, "Ellos fueron a la casa."))], found
     assert after == [] and sent == 1 and "Ya está revisado" in told[0], (after, sent, told)
     assert "never" not in posts[0]["text"], posts  # sin traducir: revisarlo como español no sirve
+    assert reviewed.startswith("Gramática: 2 párrafos revisados, 1 aviso"), reviewed
+    assert "0 párrafos revisados" in skipped and "1 sin revisar por tamaño" in skipped, skipped
     assert ("grammar", "Gramática", "Revisar") in window.quality_kinds()
 
 

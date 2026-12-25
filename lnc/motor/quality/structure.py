@@ -7,7 +7,9 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 
 from lnc.motor.convert.language import CJK, counted
-from lnc.motor.convert.markup import ICON, NOTE, TAGS, _inline, _letters, _line, _plain, _unhtml, cut_before
+from lnc.motor.convert.markup import (
+    ICON, NOTE, TAGS, _inline, _letters, _line, _plain, _unhtml, cut_before, split_html, split_prefix,
+)
 from lnc.motor.convert.pdf_paragraphs import PARAGRAPH_SCORE
 from lnc.motor.convert.sections import CARD_TITLE, END_PUNCT, PART_TITLE, TOC_SKIPPED
 from lnc.motor.convert.structure import number_gaps
@@ -252,13 +254,17 @@ def check_joined(ctx, k, b, text, has_merged):
     """Aviso por unión dudosa de línea corta detectada en el análisis del PDF."""
     if not (b.doubtful and not has_merged):
         return []
-    line, cuts = _line(b, k), []
+    prefix, line = split_prefix(_line(b, k))
+    cuts = set()
     for start in b.doubtful:
         at = cut_before(line, start)
         if at is not None:  # dos sitios iguales o el texto cambió: que lo decida una persona
-            cuts.append(at + 1)
-    cuts.sort()
-    split = "\n\n".join(line[a:end].strip() for a, end in zip([0] + cuts, cuts + [len(line)])) if cuts else ""
+            cuts.add(at)
+    parts = []
+    for at in sorted(cuts, reverse=True):
+        line, tail = split_html(line, at)
+        parts.append(tail)
+    split = "\n\n".join([prefix + line.lstrip(), *reversed(parts)]) if parts else ""
     first = b.doubtful[0][:24]
     at = text.find(" " + first)
     return [Issue("joined", k, b.page, "Revisar", "Posible párrafo unido (línea corta)",
