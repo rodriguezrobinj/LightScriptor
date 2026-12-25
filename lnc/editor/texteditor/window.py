@@ -517,7 +517,7 @@ class TextEditor(
         self.source_edits = ([], 0)  # palabras del PDF que la hoja cambió [(página, Rect)] y cuántas añadió
         self.source_changes = []  # «Mostrar cambios»: párrafos cambiados de la página y sus palabras [(página, Rect)]
         self.drawn = None  # source_key() del dibujo actual del panel
-        self.page_cache, self.file_starts = {}, None  # source_page: página de cada bloque de un EPUB
+        self.picked_pages = {}  # source_page: la página pulsada en el panel, por bloque
         self.pending = {}  # trabajo diferido: nombre -> temporizador
         self.forwarding, self.spell, self.dirty_toc = False, None, False
         self.resume_at, self.find_in = None, None

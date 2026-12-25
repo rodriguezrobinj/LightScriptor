@@ -69,6 +69,9 @@ class Block:
     # PDF: señales puntuadas (código, peso) que justifican un título candidato o recuperado; solo vive en memoria
     # y no se guarda en la revisión (.lnepub.json)
     evidence: tuple = ()
+    # Su número en el análisis (-1, un bloque nuevo): en qué parte del original está aunque el libro cambie. Lo pone la
+    # ventana al abrirlo (pages.number_source) y solo vive en memoria
+    at: int = field(default=-1, compare=False, repr=False)
 
 
 @dataclass

@@ -743,8 +743,8 @@ def edit_section(book, start, end, text, folder=None, exact=False):
     page = old[start - 1].page if start else 1
     # Un párrafo o título sin cambios sigue igual (página, recuadro, centrado); lo cambiado o nuevo toma
     # la página del anterior
-    # Línea -> sus bloques en orden: una repetida («「────ッ」») toma cada vez el siguiente, no siempre el primero
-    # (en un EPUB eso la escribía en el elemento de la otra)
+    # Línea -> sus bloques en orden: una repetida («「────ッ」») toma el que tenía (equal) o el siguiente, no siempre el
+    # primero (en un EPUB eso la escribía en el elemento de la otra)
     same = {}
     for k in range(start, end):
         if old[k].kind in ("p", "heading"):
@@ -768,10 +768,12 @@ def edit_section(book, start, end, text, folder=None, exact=False):
                         break
     # Párrafo cambiado en su sitio, uno por uno (errata, traducción): sigue siendo el mismo del PDF y conserva
     # su página y su recuadro. Unir o partir párrafos no cuadra uno a uno y toma la página del anterior.
-    origin, break_origin = {}, {}
+    origin, break_origin, equal = {}, {}, {}
     baseline = [_strip_section_line(_line(old[k], k)) for k in range(start, end)]
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, baseline, lines, autojunk=False).get_opcodes():
-        if op == "replace" and i2 - i1 == j2 - j1:
+        if op == "equal":
+            equal |= {j1 + n: old[start + i1 + n] for n in range(i2 - i1)}
+        elif op == "replace" and i2 - i1 == j2 - j1:
             origin |= {j1 + n: (start + i1 + n, old[start + i1 + n]) for n in range(i2 - i1)
                        if old[start + i1 + n].kind in ("p", "heading")}
             break_origin |= {j1 + n: old[start + i1 + n] for n in range(i2 - i1)
@@ -810,7 +812,9 @@ def edit_section(book, start, end, text, folder=None, exact=False):
         elif sep_match:
             new.append(Block("break", page, _inline(bare_sep) if bare_sep else "* * *", title=sep_title))
         elif line in same:
-            was = same[line].pop(0) if len(same[line]) > 1 else same[line][0]  # el último sirve a las copias de más
+            was = next((b for b in same[line] if b is equal.get(j)), same[line][0])
+            if len(same[line]) > 1:  # el último sirve a las copias de más
+                same[line] = [b for b in same[line] if b is not was]
             _drop_plain(was)
             new.append(replace(was))  # copia: la línea puede estar dos veces
             exact[id(new[-1])] = was
@@ -837,7 +841,8 @@ def edit_section(book, start, end, text, folder=None, exact=False):
         if j in origin and new[-1].kind in ("p", "heading") and not (m or line in same):
             old_k, was = origin[j]
             _drop_plain(was)
-            page = new[-1].page = was.page
+            page, new[-1].at = was.page, was.at
+            new[-1].page = page
             new[-1].rect, new[-1].lines, new[-1].why, new[-1].joins = was.rect, was.lines, was.why, was.joins
             new[-1].span = was.span
             now = new[-1]
@@ -857,13 +862,15 @@ def edit_section(book, start, end, text, folder=None, exact=False):
                     now.html = f"{bullet} {now.html}"
         elif j in break_origin and not (m or line in same) and new[-1].kind != break_origin[j].kind:
             was = break_origin[j]
-            page = new[-1].page = was.page
+            page, new[-1].at = was.page, was.at
+            new[-1].page = page
             if not new[-1].rect and was.rect:
                 new[-1].rect = was.rect
         elif (new[-1].kind in ("p", "heading") and not (m or line in same)
               and (twins := plains.get(" ".join(_plain(new[-1]).split())))):
             was, now = twins.pop(0), new[-1]
             page = now.page = was.page
+            now.at = was.at
             now.rect, now.lines, now.why, now.joins, now.span = was.rect, was.lines, was.why, was.joins, was.span
             if was.src:  # EPUB de entrada: el mismo elemento, como el cambiado en su sitio
                 now.src, now.orig, now.title, now.tag = was.src, was.orig, was.title, now.tag or was.tag

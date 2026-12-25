@@ -14,9 +14,6 @@ from lnc.qt import qtk, theme
 from lnc.qt.theme import MARK_COLORS
 from lnc.ventana.pages import (
     cjk_box as _cjk_box,
-    docx_block_page as _docx_block_page,
-    epub_block_page as _epub_block_page,
-    first_page as _first_page,
     is_flow as _is_flow,
     page_pixmap as _page_pixmap,
 )
@@ -244,28 +241,12 @@ class SideSourceMixin:
         return convert.piece_lines(blocks, wholes, at, at + len(part))[0]
 
     def source_page(self, k):
-        """Página (desde 0) del original en la que está el bloque k. En un PDF, la suya. De un bloque de un EPUB o de un
-        Word solo se sabe la primera página de su archivo o sección (pages.first_page): su texto se busca en las de
-        ese archivo."""
-        book, doc = self.app.book, self.app.pdf_doc
-        block, start = book.blocks[k], _first_page(book, doc, k)
-        if doc is None:
-            return start
-        if not _is_flow(book, doc):
-            return max(0, min(start, doc.page_count - 1)) if doc.page_count else 0
-        if block.kind not in ("p", "heading"):  # ilustración o separador: la página del párrafo que le sigue
-            if k not in self.page_cache:
-                self.page_cache[k] = (_epub_block_page if book.origin else _docx_block_page)(book, doc, k)
-            return self.page_cache[k]
-        if k not in self.page_cache:
-            if self.file_starts is None:  # primera página de cada archivo, en orden
-                self.file_starts = sorted({_first_page(book, doc, j) for j in range(len(book.blocks))})
-            after = next((p for p in self.file_starts if p > start), doc.page_count)
-            # desde la del párrafo anterior del mismo archivo: van en orden
-            near = self.page_cache.get(k - 1, start) if k and _first_page(book, doc, k - 1) == start else start
-            self.page_cache[k] = next((i for i in range(near, min(after, doc.page_count))
-                                       if self.find_box(doc[i], block)), start)
-        return self.page_cache[k]
+        """Página (desde 0) del original en la que está el bloque k: la que se pulsó en el panel (un párrafo que viene de
+        la anterior) o aquella donde empieza."""
+        if k in self.picked_pages:
+            return self.picked_pages[k]
+        page, doc = self.app.original_page(k), self.app.pdf_doc
+        return max(0, min(page, doc.page_count - 1)) if doc is not None and doc.page_count else page
 
     def continuation(self, block):
         """Recuadro de lo que el párrafo block sigue en la página siguiente, o None si acaba en la suya."""
@@ -419,7 +400,7 @@ class SideSourceMixin:
                 k = next((k for k in found if (box := self.find_box(page, blocks[k]))
                           and (box + (-4, -4, 4, 4)).contains(point)), found[0] if found else None)
                 if k is not None:
-                    self.page_cache[k] = index
+                    self.picked_pages[k] = index
                     self.go_block(k)
             return
         # Con las líneas del PDF (Block.lines): la hoja va a la línea pulsada, no solo a su párrafo

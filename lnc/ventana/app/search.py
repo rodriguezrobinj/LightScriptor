@@ -6,7 +6,7 @@ from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem, QStyledItemDelegate
 from lnc.motor import convert
-from lnc.ventana.pages import is_flow as _is_flow
+from lnc.ventana.pages import Section as _Section, is_flow as _is_flow, match_key as _match_key
 
 
 class _FindHits(QStyledItemDelegate):
@@ -113,9 +113,13 @@ class SearchMixin:
         self.draw_pdf()
         try:
             epub, pages = self.preview_epub()
-            firsts = self.epub_firsts() if k is not None else []
-            at = max((n for n, first in enumerate(firsts) if first <= k), default=0)
-            self.epub_page = next((n for n in (*range(at, pages), *range(at)) if self.epub_load(n).search_for(term)), 0)
+            found = None
+            if k is not None and (key := _match_key(term)):
+                before = self.book.blocks[self.section_of(self.shown_row())[0]:k]
+                section = _Section(self.epub_load, range(pages), map(convert._plain, before))
+                found = section.find(key, section.text.count(key))
+            self.epub_page = found if found is not None else next(
+                (n for n in range(pages) if self.epub_load(n).search_for(term)), 0)
         except Exception:
             pass  # sin vista previa del EPUB: se queda en su primera página
         self.draw_epub()
@@ -150,7 +154,7 @@ class SearchMixin:
             page = self.original_page(k) + 1
         self.find_target = (page, term, k)
         if item is None:
-            self.show_found(page, term)
+            self.show_found(page, term, k)
         elif self.tree.selection() == (item,):
             self.update_preview()
         else:  # al cambiar la selección, Tk llama a update_preview, que aplica find_target
