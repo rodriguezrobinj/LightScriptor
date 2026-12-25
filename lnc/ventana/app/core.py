@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from lnc.motor import convert
+from lnc.motor import convert, grammar
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import (
     Dialog,
@@ -694,8 +694,8 @@ class App(
             self.stop_work()
         if self.standby and self.standby[0].is_alive():
             self.standby[0].terminate()
-        if self.lt_server and self.lt_server[0].poll() is None:  # Java con ~1 GB: no se queda tras la ventana
-            self.lt_server[0].terminate()
+        if self.lt_server:  # Java con ~1 GB: no se queda tras la ventana
+            grammar.stop(self.lt_server[0])
         self.thumb_job += 1  # cancela las miniaturas pendientes
         if self.pdf_doc:
             self.pdf_doc.close()

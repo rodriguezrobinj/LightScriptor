@@ -2,6 +2,7 @@
 (languagetool.org, uno propio o Premium). Sin interfaz: la ventana llama a review en el proceso de trabajo y a
 issues para el informe de calidad."""
 import bisect
+import contextlib
 import hashlib
 import json
 import os
@@ -299,6 +300,16 @@ def start(base, java):
                                 cwd=folder(base), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return proc, f"http://127.0.0.1:{port}", str(log)
+
+
+def stop(proc):
+    """Cierra el servidor de start con sus procesos: el java del PATH de Oracle es un lanzador que abre otro, y al
+    cerrar la ventana solo moría el lanzador (quedaba un Java de 1 GB por sesión)."""
+    if proc.poll() is not None:
+        return
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):  # la ventana se cierra igual
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=20,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def _start_problem(log):

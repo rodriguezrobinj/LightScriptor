@@ -231,6 +231,33 @@ def _download_server(data):
     return urlopen
 
 
+def test_grammar_server_stops_with_the_process_it_launched():
+    """El java de Oracle del PATH abre otro java y espera: al cerrar la app moría el primero y quedaba el servidor, con
+    1 GB de memoria, en cada sesión que revisó la gramática. Aquí, un Python que abre otro."""
+    import subprocess
+    import sys
+
+    from lnc.motor import grammar
+
+    held = TMP / f"servidor-{time_ns()}.txt"
+    server = "import sys, time; f = open(sys.argv[1], 'w'); time.sleep(60)"
+    launcher = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {server!r}, sys.argv[1]])"
+    proc = subprocess.Popen([sys.executable, "-c", launcher, str(held)])
+    try:
+        assert wait_for(held.exists)
+        grammar.stop(proc)
+
+        def released():  # Windows no deja borrar un archivo que un proceso vivo tiene abierto
+            try:
+                held.unlink(missing_ok=True)
+            except PermissionError:
+                return False
+            return True
+        assert wait_for(released, 5)
+    finally:
+        proc.kill()
+
+
 def test_grammar_download_is_checked_and_replaced_whole():
     """La descarga se compara con el SHA256 oficial antes de descomprimirla y reemplaza la carpeta entera."""
     import hashlib
