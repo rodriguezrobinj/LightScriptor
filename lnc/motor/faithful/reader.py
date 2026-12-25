@@ -8,7 +8,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 
-from lnc.motor import convert
+from lnc.motor import artwork, convert
 from lnc.util import registro
 
 from .markup import (
@@ -328,8 +328,9 @@ def read_epub(path, progress=None):
                     html_ = _normal(inner)
                     plain = _plain(inner)
                     heading = node.tag in HEADINGS
-                    # «※ ・ ※ ・ ※», «* * *»: solo símbolos de separador; «—…» o «— ¡…!» son diálogo
-                    if not heading and plain and convert.SCENE_BREAK.fullmatch(plain.replace("・", "")):
+                    # «※ ・ ※ ・ ※», «* * *»: solo símbolos de separador, aunque vaya en un <h2> (ocho «capítulos»
+                    # «※» en un libro real); «—…» o «— ¡…!» son diálogo
+                    if plain and convert.SCENE_BREAK.fullmatch(plain.replace("・", "")):
                         found.append(convert.Block("break", page, html_, tag=node.tag, src=spot, orig=html_,
                                                    title=named(node)))
                     else:
@@ -342,8 +343,10 @@ def read_epub(path, progress=None):
             if not found:
                 continue
             label = labels.get(name) or (found[0].title if found[0].kind == "heading" else "")
+            scene = convert.SCENE_BREAK.fullmatch(label or "-")  # «※» en el índice: un corte de escena en su propio archivo
+            label = "" if scene else label
             # fuera del índice, sin título y con el <title> de todas las páginas: sigue el capítulo de antes
-            if not label and labels and candidates and _file_title(text) in generic | {""}:
+            if not label and labels and candidates and (scene or _file_title(text) in generic | {""}):
                 blocks += found
                 if progress:
                     progress(n + 1, len(order))
@@ -385,9 +388,13 @@ def _says_more(heading, label):
     """¿Tiene el título de la página palabras que su nombre en el índice no dice? «Frase Final» y la cita entera en
     un <h2>: con el nombre en su lugar, la cita no llegaba a Word ni a un EPUB 2. Las cifras no cuentan («Part Six»),
     y una palabra partida por sus etiquetas («C<small>APÍTULO</small>») sigue siendo la del índice."""
-    known = convert._fold(unicodedata.normalize("NFKC", label))
-    return any(convert._fold(word) not in known
-               for word in re.findall(r"[^\W\d_]+", unicodedata.normalize("NFKC", _plain(heading))))
+    words = lambda text: {convert._fold(w) for w in re.findall(r"[^\W\d_]+", unicodedata.normalize("NFKC", text))}
+    letters = lambda text: convert._fold(re.sub(r"[\W\d_]+", "", unicodedata.normalize("NFKC", text)))
+    if letters(_plain(heading)) == letters(label):  # «Ａ Ω» y «ＡΩ»: solo cambian los espacios
+        return False
+    known = words(label)
+    joined = html.unescape(convert.TAGS.sub("", re.sub(r"<br\b[^>]*>", " ", heading)))
+    return bool(words(_plain(heading)) - known and words(joined) - known)
 
 
 def _cover_path(opf, items):
@@ -421,7 +428,7 @@ def _member(z, name):
 def _readable(data):
     """La imagen en JPEG, o b"" si está vacía o no se puede leer."""
     try:
-        return convert.to_jpeg(data) if data else b""
+        return convert.to_jpeg(artwork.portable(data)) if data else b""  # una portada en SVG o WebP también
     except convert.BookError:
         return b""
 

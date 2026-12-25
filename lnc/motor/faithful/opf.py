@@ -15,6 +15,7 @@ FIELDS = {"title": ("title", "original_title", "romaji_title"),
           "type": ("book_type",), "identifier": ("isbn", "asin", "source_url"),
           "series": ("series", "volume", "franchise"), "rating": ("rating",)}
 FIRST_ONLY = ("title", "description", "date", "type")  # del segundo en adelante (subtítulo, otra fecha) no se leen
+ROLES = ("aut", "trl", "ill", "pfr", "edt", "mrk", "dst")  # los que el libro guarda; el narrador o el fotógrafo se quedan
 OURS = re.compile(r'<(?:dc:(\w+)|meta (?:refines="#([a-z]+)\d*"|property="([^"]+)"|name="([^"]+)"))')
 
 
@@ -96,12 +97,17 @@ def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, c
     source = opf.find(OPF_NS + "metadata")
     elements = list(zip(meta.children, source))
     first = {tag: source.find(DC + tag) for tag in (*FIRST_ONLY, "language")}
+    refined = {m.get("refines", "").removeprefix("#"): (m.text or "").strip() for m in source.iter(OPF_NS + "meta")
+               if m.get("property") == "role"}
 
     def managed(element):
         if element.tag.startswith(DC):
             tag = element.tag.removeprefix(DC)
             if _field(tag) not in changed or first.get(tag, element) is not element:
                 return False
+            if _field(tag) == "people":
+                role = refined.get(element.get("id")) or element.get(OPF_NS + "role") or element.get("role")
+                return role in ROLES if role else tag == "creator"
             value = (element.text or "").strip().lower()
             return tag != "identifier" or element.get("id") != unique and (  # el de Calibre y otros no se leen: se quedan
                 value.startswith(("urn:isbn:", "urn:amazon:", "http://", "https://"))
@@ -123,10 +129,14 @@ def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, c
     ours = [f'<dc:title id="title">{html.escape(book.title)}</dc:title>',
             f"<dc:language>{html.escape(lang)}</dc:language>", *convert._metadata(book, epub2)]
     ours = [line for line in ours if _field(next(filter(None, OURS.match(line).groups()))) in changed]
+    taken = set(re.findall(r"\bid=[\"']([^\"']+)", text[:meta.inner] + inner + text[meta.inner_end:]))
     for ident in re.findall(r'<dc:\w+ id="([^"]+)"|property="belongs-to-collection" id="([^"]+)"', "\n".join(ours)):
-        ident = "".join(ident)
-        if re.search(rf"\bid=[\"']{ident}[\"']", text[:meta.inner] + inner + text[meta.inner_end:]):  # ya es de otro elemento
-            ours = [re.sub(rf'(id="|refines="#){ident}"', rf'\1lnc-{ident}"', line) for line in ours]
+        ident = free = "".join(ident)
+        while free in taken:  # ya es de otro elemento
+            free = "lnc-" + free
+        taken.add(free)
+        if free != ident:
+            ours = [re.sub(rf'(id="|refines="#){ident}"', rf'\1{free}"', line) for line in ours]
     if not epub2:
         ours.append(f'<meta property="dcterms:modified">{convert.datetime.now(convert.timezone.utc):%Y-%m-%dT%H:%M:%SZ}</meta>')
     opening = text[meta.start:meta.inner]
@@ -144,5 +154,6 @@ def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, c
                               else m[0], line, count=1) for line in ours]
     if prefix:
         ours = [re.sub(r"(<\/?)meta\b", rf"\1{prefix}meta", line) for line in ours]
-    new_inner = inner.rstrip() + "\n    " + "\n    ".join(ours) + "\n  "
+    # Al principio: de varios títulos, sinopsis o fechas, el del libro es el primero; detrás, el subtítulo ocupaba su sitio
+    new_inner = "\n    " + "\n    ".join(ours) + inner.rstrip() + "\n  "
     return text[:meta.inner] + new_inner + text[meta.inner_end:]

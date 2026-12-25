@@ -110,6 +110,9 @@ def test_faithful_reads_and_patches_prefixed_xhtml():
     out = write_minimal_faithful(book, TMP / "x-editado.epub")
     page = ET.fromstring(epub_file(out, "c.xhtml"))
     assert page.findtext(".//{http://www.w3.org/1999/xhtml}p") == "Texto editado."
+    convert.write_epub(book, faithful_chapters(book), out, style="Moderno")  # el estilo elegido también llega
+    page = ET.fromstring(epub_file(out, "c.xhtml"))
+    assert page.find("{http://www.w3.org/1999/xhtml}head/{http://www.w3.org/1999/xhtml}link") is not None
 
 
 def test_faithful_preserves_inline_svg_between_paragraphs():
@@ -1240,6 +1243,58 @@ def test_faithful_parse_redos_linear_time():
     assert dt < 0.5, f"faithful.parse tardó demasiado ({dt:.3f} s)"
 
 
+def test_epub_rebuilt_keeps_pictures_in_the_text_and_its_links():
+    """EPUB 2 y Word de un EPUB: el icono de «♥ Vida» sigue en su línea (salía «image Vida» o nada), la lámina que Google
+    Docs deja junto a un carácter invisible no se pierde, y la llamada a una nota sigue llevando a ella."""
+    def drawing(width, height):
+        out = io.BytesIO()
+        Image.new("RGB", (width, height), "navy").save(out, "PNG")
+        return out.getvalue()
+    src = minimal_faithful_epub(TMP / "iconos.epub",
+                                '<h1>Uno</h1><p><img src="icono.png" alt="image"/> Vida<a href="#n1">1</a></p>'
+                                '<p><span>\ufffc</span><span><img src="lamina.png" alt="Image 1"/></span></p>'
+                                '<p>Mapa <img src="mapa.png" alt=""/></p><div id="n1"><p>La nota.</p></div>'
+                                '<p><a href="#nada">Perdida</a></p>')
+    with zipfile.ZipFile(src, "a") as z:
+        for name, size in (("icono", (30, 32)), ("lamina", (300, 400)), ("mapa", (301, 400))):
+            z.writestr(f"{name}.png", drawing(*size))
+    book = convert.analyze(src)
+    assert [b.kind for b in book.blocks] == ["heading", "p", "image", "p", "p", "p"]
+    out, word = TMP / "iconos-2.epub", TMP / "iconos.docx"
+    write_minimal_faithful(book, out, epub2=True)
+    problems = convert.check_epub(out)
+    assert not problems, problems
+    with zipfile.ZipFile(out) as z:
+        text = "".join(z.read(n).decode() for n in z.namelist() if "/sec" in n)
+        sizes = {Image.open(io.BytesIO(z.read(f"OEBPS/{name}"))).size for name in re.findall(r'src="(img/[^"]+)"', text)}
+    assert sizes == {(30, 32), (300, 400), (301, 400)}, sizes
+    call, note = re.search(r'class="icono"[^>]*/> Vida<a href="#([^"]+)">1</a>', text), text.index("La nota.")
+    assert call and 0 < note - text.index(f'id="{call[1]}"') < 80, text
+    assert "<a >Perdida</a>" in text or "<p>Perdida</p>" in text, text
+    convert.write_docx(book, faithful_chapters(book), word)
+    with zipfile.ZipFile(word) as z:
+        body = re.sub(r"<[^>]+>", "", z.read("word/document.xml").decode())
+        assert "image" not in body and sum("/media/" in n for n in z.namelist()) == 3, body
+
+
+def test_scene_break_in_a_heading_or_in_the_index_is_not_a_chapter():
+    """Un «※» en un <h2>, o en su propio archivo y con ese nombre en el índice, es un corte de escena: salían ocho
+    capítulos llamados «※»."""
+    src = minimal_faithful_epub(TMP / "asteriscos.epub", "<h1>Uno</h1><p>A.</p><h2>※</h2><p>B.</p>",
+                                nav='<li><a href="c.xhtml">Uno</a></li><li><a href="d.xhtml">※</a></li>')
+    with zipfile.ZipFile(src) as z:
+        files = {n: z.read(n).decode() for n in z.namelist()}
+    files["d.xhtml"] = files["c.xhtml"].replace("<h1>Uno</h1><p>A.</p>", "")
+    files["book.opf"] = files["book.opf"].replace("</manifest>", '<item id="d" href="d.xhtml" media-type="application/xhtml+xml"/></manifest>').replace(
+        "</spine>", '<itemref idref="d"/></spine>')
+    with zipfile.ZipFile(src, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    book = convert.analyze(src)
+    assert [book.blocks[k].title for k in book.candidates] == ["Uno"]
+    assert [b.kind for b in book.blocks] == ["heading", "p", "break", "p", "break", "p"]
+
+
 def test_heading_that_is_not_its_index_name_reaches_every_format():
     """La cita de «Frase Final», entera en un <h2>, no se pierde en Word, texto ni EPUB 2; el EPUB fiel no cambia."""
     src = minimal_faithful_epub(TMP / "cita.epub", "<h2>Todo llega.<br/>ANÓNIMO</h2>",
@@ -1258,6 +1313,10 @@ def test_heading_that_is_not_its_index_name_reaches_every_format():
     src = minimal_faithful_epub(TMP / "versalitas.epub", "<h2>C<small>APÍTULO</small> 1</h2><p>Texto.</p>",
                                 nav='<li><a href="c.xhtml">Capítulo 1</a></li>')
     assert [b.kind for b in convert.analyze(src).blocks] == ["heading", "p"]
+    # «Arco» no está dicho en «Marco»
+    src = minimal_faithful_epub(TMP / "parecidos.epub", "<h2>Arco</h2><p>Texto.</p>",
+                                nav='<li><a href="c.xhtml">Marco</a></li>')
+    assert [b.html for b in convert.analyze(src).blocks] == ["Marco", "Arco", "Texto."]
 
 
 def test_additions_to_an_epub2_are_valid_epub2():
@@ -1281,6 +1340,7 @@ def test_additions_to_an_epub2_are_valid_epub2():
             pages = epub_text(out)
             assert "Una nota." in pages and "Una sinopsis." in pages and "Contenido" in pages
             assert not re.search(r'epub:type|role=|aria-|<section|<aside|<p class="o">\s*<(?:p|hr)\b', pages), pages
+            assert endnotes or '<div id="lnc-nota1" class="nota">' in pages  # así va al pie en el PDF
 
 
 def test_faithful_rewrites_only_the_data_that_changed():
@@ -1314,6 +1374,51 @@ def test_faithful_rewrites_only_the_data_that_changed():
         opf = z.read("book.opf").decode()
     assert [line for line in kept if line not in opf] == []
     assert 'content="2"' in opf and opf.count("calibre:series_index") == 1
+
+
+def test_faithful_new_title_and_author_keep_the_other_ones():
+    """Al cambiar el título, el subtítulo ocupaba su sitio al reabrir el EPUB; al cambiar el autor se iba el narrador, y
+    un id de la app ya usado por otro elemento se repetía."""
+    src = minimal_faithful_epub(TMP / "creditos.epub", "<p>Texto.</p>")
+    data = ('<dc:title id="title">Libro</dc:title><dc:title id="lnc-title">Subtítulo</dc:title>'
+            '<dc:language>es</dc:language><dc:creator id="a">Ana</dc:creator>'
+            '<meta refines="#a" property="role" scheme="marc:relators">aut</meta>'
+            '<dc:contributor id="n">Narradora</dc:contributor>'
+            '<meta refines="#n" property="role" scheme="marc:relators">nrt</meta><dc:source id="title2">x</dc:source>')
+    with zipfile.ZipFile(src) as z:
+        files = {n: z.read(n).decode() for n in z.namelist()}
+    files["book.opf"] = files["book.opf"].replace("<dc:title>Libro</dc:title><dc:language>es</dc:language>", data)
+    with zipfile.ZipFile(src, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    book = convert.analyze(src)
+    book.title, book.author, book.original_title = "Libro nuevo", "Eva", "本"
+    out = write_minimal_faithful(book, TMP / "creditos-nuevos.epub")
+    opf = epub_file(out, "book.opf")
+    opf = opf.decode() if isinstance(opf, bytes) else opf
+    again = convert.analyze(out)
+    assert (again.title, again.author, again.original_title) == ("Libro nuevo", "Eva", "本"), opf
+    assert "Subtítulo" in opf and "Narradora" in opf and ">nrt<" in opf and "Ana" not in opf, opf
+    ids = re.findall(r'\bid="([^"]+)"', opf)
+    assert len(ids) == len(set(ids)), ids
+
+
+def test_cover_in_a_format_word_does_not_read_is_still_the_cover():
+    """Una portada declarada en WebP: el libro tomaba otra lámina."""
+    webp, plate = io.BytesIO(), io.BytesIO()
+    Image.new("RGB", (60, 90), "red").save(webp, "WEBP")
+    Image.new("RGB", (60, 90), "blue").save(plate, "PNG")
+    src = minimal_faithful_epub(TMP / "portada-webp.epub", '<h1>Uno</h1><p><img src="l.png" alt=""/></p><p>Texto.</p>')
+    with zipfile.ZipFile(src) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    files["book.opf"] = files["book.opf"].replace(
+        b"</manifest>", b'<item id="p" href="p.webp" media-type="image/webp" properties="cover-image"/></manifest>')
+    with zipfile.ZipFile(src, "w") as z:
+        for name, data in {**files, "p.webp": webp.getvalue(), "l.png": plate.getvalue()}.items():
+            z.writestr(name, data)
+    book = convert.analyze(src)
+    red, _, blue = Image.open(io.BytesIO(book.cover)).convert("RGB").getpixel((30, 45))
+    assert book.cover_src == "p.webp" and red > 200 > blue
 
 
 def test_faithful_opf_namespace_prefix_and_single_quotes():

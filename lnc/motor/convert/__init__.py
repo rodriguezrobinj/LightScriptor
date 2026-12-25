@@ -259,6 +259,7 @@ from .markup import (
     TABLE_WIDTH,
     TAGS,
     TOKEN,
+    WORD_BOOKMARK,
     VOID_ELEMENTS,
     _AHEAD,
     _LINE_NAMES,
