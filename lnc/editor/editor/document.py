@@ -298,6 +298,8 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
         img_align, img_tok, img_pic = ("", None, None) if raw or not objects or sep_match else convert.split_image_token(bare)
         token = None if raw or not objects else (img_tok or img_pic or convert.TOKEN.fullmatch(sep_rest)
                                                  or convert.PICTURE.fullmatch(sep_rest))
+        if token and remember and k is not None and token[2].isdigit() and int(token[2]) != k:
+            token = None  # la marca de otro bloque, escrita a mano en este párrafo: texto que se puede editar
         opened = None if raw or token else convert.OPENING.match(line)  # <p class="no-indent">, <h3>: su etiqueta
         heading = not raw and not token and (line.startswith("# ") or bool(opened and opened[1].lower() in convert.HEADING_TAGS))
         para, shape = paragraph_look(opened[0]) if opened else ({}, {})
@@ -898,13 +900,34 @@ class DocumentMixin:
     def joined(self, document):
         """Un cambio que va con el último paso de deshacer. Qt no lo une a lo recién tecleado y queda como otro paso,
         que Ctrl+Z gastaba sin que se viera nada: se apunta dónde empieza y _step no se para ahí."""
-        self.halfway.setdefault(document, set()).add(document.availableUndoSteps())
-        cursor = QTextCursor(document)
+        start, cursor = document.availableUndoSteps(), QTextCursor(document)
         cursor.joinPreviousEditBlock()
         try:
             yield cursor
         finally:
             cursor.endEditBlock()
+            if document.availableUndoSteps() != start:
+                self.halfway.setdefault(document, {})[start] = document.availableUndoSteps()
+
+    def rests_at(self, document, steps):
+        """¿Está el deshacer de document en steps, sin contar lo que se le unió después (joined)?"""
+        ends = {end: start for start, end in self.halfway.get(document, {}).items()}
+        now = document.availableUndoSteps()
+        while now != steps and now in ends:
+            now = ends[now]
+        return now == steps
+
+    def whole_step(self, document, run):
+        """run (el undo o el redo de document) sin pararse a medias de un paso (joined). Cada párrafo vuelve ya con
+        su bloque y su sangría: rehacerlos sería un paso nuevo (relink)."""
+        self.relinking = True
+        try:
+            at = None
+            while at is None or at != document.availableUndoSteps() in self.halfway.get(document, ()):
+                at = document.availableUndoSteps()
+                run()
+        finally:
+            self.relinking = False
 
     def relink(self, document, loaded, pos, added):
         """Al partir un párrafo, el nuevo copia el formato del de arriba y con él su origen. Si el trozo nuevo

@@ -244,22 +244,18 @@ class NamedStylesMixin:
         elif available:
             # el paso global va primero si está arriba en esta hoja: en la que se hizo o en otra que cambió con él
             here = next(((a, b) for d, a, b in edges if d is doc), None)
-            on_top = ((doc == original_doc and doc.availableUndoSteps() == steps)
-                      or (here is not None and doc.availableUndoSteps() == here[0 if redo else 1]))
+            on_top = ((doc == original_doc and self.sheet.rests_at(doc, steps))
+                      or (here is not None and self.sheet.rests_at(doc, here[0 if redo else 1])))
             if not on_top:
                 return False
-        if any(d.availableUndoSteps() != (a if redo else b) or not (d.isRedoAvailable() if redo else d.isUndoAvailable())
-               for d, a, b in edges):
+        if any(not self.sheet.rests_at(d, a if redo else b)
+               or not (d.isRedoAvailable() if redo else d.isUndoAvailable()) for d, a, b in edges):
             return False
         stack.pop()
         self.app.book.named_styles = after if redo else before
         editor.use_named_styles(self.app.book.named_styles)
-        self.sheet.relinking = True  # como Sheet._step
-        try:
-            for d, _, _ in edges:
-                (d.redo if redo else d.undo)()
-        finally:
-            self.sheet.relinking = False
+        for d, _, _ in edges:
+            self.sheet.whole_step(d, d.redo if redo else d.undo)
         other.append((before, after, edges, doc, doc.availableUndoSteps(), len(self.book_undo)))
         self.refresh_named_styles()
         self.sync_undo()
@@ -270,6 +266,7 @@ class NamedStylesMixin:
         styles = convert.clean_named_styles(styles)
         old = {s["id"]: s["props"] for s in self.named_styles()}
         new = {s["id"]: s["props"] for s in styles}
+        self.styles_seen |= {*old, *new}
         if styles == self.named_styles():
             return
         changed = {key for key in old if old[key] != new.get(key)}
@@ -301,10 +298,7 @@ class NamedStylesMixin:
     def without_gone_styles(self, text):
         """Para el historial: text sin las clases de los estilos creados o borrados aquí que el libro ya no tiene. Al
         reabrir y rehacer (o deshacer) volvía la clase sin su definición."""
-        had = [self.opened_named_styles]
-        for before, after, *_ in self.named_style_undo + self.named_style_redo:
-            had += [before, after]
-        gone = {s["id"] for styles in had for s in styles} - {s["id"] for s in self.named_styles()}
+        gone = self.styles_seen - {s["id"] for s in self.named_styles()}
         if not any(key in text for key in gone):
             return text
 
