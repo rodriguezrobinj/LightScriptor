@@ -492,6 +492,10 @@ class _StyleBook:
     def name(self, sid):
         return self.styles.get(sid, {}).get("name", "")
 
+    def ours(self):
+        """¿Lo escribió la app? Entonces todos sus títulos llevan estilo y lo demás es texto, aunque lo parezca."""
+        return "Marco Juego" in {st["name"] for st in self.styles.values()}
+
     def run_props(self, rpr_el, base_rpr):
         out = dict(base_rpr)
         local = _parse_rpr(rpr_el, self.theme)

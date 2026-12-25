@@ -2502,6 +2502,29 @@ def test_scanned_comic_keeps_its_pages_as_pictures():
     with pymupdf.open(scanned("novela-escaneada.pdf", ["Ella camino despacio hacia la casa de su tia"] * 4)) as novel:
         assert not convert.is_comic(novel)
 
+    # una novela con una lámina en cada página par: solo se miraban las láminas
+    mixed = pymupdf.open()
+    for n in range(24):
+        with pymupdf.open(TMP / ("Vinetas - Volumen 03.pdf" if n % 2 == 0 else "novela-escaneada.pdf")) as part:
+            mixed.insert_pdf(part, from_page=0, to_page=0)
+    assert not convert.is_comic(mixed)
+    assert convert.duplicate_images(comic) == []  # dos páginas iguales de un cómic son dos páginas
+
+
+def test_chapters_named_after_the_book_are_chapters():
+    """The Greatest Estate Developer, 1652 páginas: «Novel The Greatest Estate Developer Chapter 101» no empezaba por
+    «Chapter» y el libro salía sin capítulos."""
+    doc = pymupdf.open()
+    # el título del libro en un marcador de nivel 1: los de los capítulos apuntan todos a la primera página
+    titles = [f"Novel The Estate Chapter {n}" for n in range(101, 105)]
+    for title in titles:
+        add_page(doc, 1, [(72, 180, title, 22, "hebo")]
+                 + [(72, 220 + 16 * i, "The king walked slowly to the old castle that night.", 12, "helv") for i in range(20)])
+    doc.set_toc([[1, "The_Estate_c101-104", 1], *([2, t, 1] for t in titles)])
+    doc.save(TMP / "obra-capitulo.pdf")
+    book = convert.analyze(TMP / "obra-capitulo.pdf")
+    assert [convert._plain(book.blocks[k]) for k in book.candidates][-4:] == titles
+
 
 def test_scanned_pdf_with_too_little_text_names_ocr():
     """Un escaneado donde el OCR solo lee el número de página: el aviso dice que fue el OCR, no «¿solo tiene el

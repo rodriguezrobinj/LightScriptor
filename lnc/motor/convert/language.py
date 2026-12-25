@@ -375,8 +375,8 @@ CJK = re.compile(f"[{CJK_CHARS}]")
 COMMON_WORDS = {code: frozenset(words.split()) for code, words in {
     "es": "el los las una y con por pero más muy había que del",
     "en": "the and of to was that with his her you for it is not",
-    "pt": "os as uma e com por mas mais não ele ela você do da",
-    "fr": "le les une et avec pour mais plus des est dans pas il elle",
+    "pt": "os as uma e com por mas mais não ele ela você do da que",
+    "fr": "le les une et avec pour mais plus des est dans pas il elle que",
     "it": "il gli una e con per ma più non che della sono lei lui",
     "de": "der die das und mit für aber nicht ist ich ein eine zu sie"}.items()}
 LANGUAGE_3 = {"spa": "es", "eng": "en", "por": "pt", "fra": "fr", "fre": "fr", "ita": "it", "deu": "de", "ger": "de",

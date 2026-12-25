@@ -17,6 +17,7 @@ from .pdf_headings import (
     _rect,
     _title_prefix,
     _toc_match,
+    named_after_the_book,
     repeated_subparts,
     starts_numbered_chapter,
 )
@@ -297,6 +298,9 @@ def finalize_structure(doc, blocks, plan, contents, heading_size, inferred_subti
         keys.ambiguous(_key(_plain(b)) for b in blocks if b.kind == "heading")
         candidates = sorted(set(candidates) | {k for k, b in enumerate(blocks)
                                                if b.kind == "heading" and keys.find(_key(_plain(b)))})
+    if named := named_after_the_book(_plain(b) for b in blocks if b.kind == "heading"):
+        candidates = sorted(set(candidates) | {k for k, b in enumerate(blocks)
+                                               if b.kind == "heading" and _plain(b).strip(LABEL_DECOR) in named})
     candidates = [k for k in candidates if id(blocks[k]) not in inferred_subtitles]
     # "Parte 1", "Parte 2"… sin nombre y con la numeración que vuelve a empezar en cada capítulo
     # (Re Zero) son apartados del capítulo: subtítulos. "Parte uno: Stifled Shadow" sí es una parte.

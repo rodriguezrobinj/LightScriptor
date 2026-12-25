@@ -158,6 +158,16 @@ def test_pdf_page_footnotes_keep_unreferenced_note_in_flow():
     assert "\n".join(pages).count("Nota suelta.") == 1
 
 
+def test_note_of_a_hidden_call_stays_in_the_text():
+    """Una nota cuya única llamada no se ve (un título oculto) salía del texto y no llegaba al pie de ninguna página."""
+    from lnc.motor.faithful import parse
+    from lnc.motor.typeset.footnotes import extract_notes
+
+    text = ('<body><h1 style="display: none">Uno<a href="#n1">1</a></h1><p>Hola<a href="#n2">2</a>.</p>'
+            '<aside class="nota" id="n1">Primera.</aside><aside class="nota" id="n2">Segunda.</aside></body>')
+    assert extract_notes(text, parse(text))[1] == {"#n2"}
+
+
 def test_subtitles_and_paragraph_lines_do_not_hang_and_contents_is_exact():
     """Ningún subtítulo queda al pie sin texto debajo, ni una línea suelta de un párrafo arriba o abajo de la página.
     «Contenido» da la página de cada título, también con dos iguales, y su enlace lleva a él."""

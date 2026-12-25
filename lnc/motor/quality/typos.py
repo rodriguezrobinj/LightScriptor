@@ -182,6 +182,9 @@ _IRREGULAR_PARTICIPLES = frozenset(
     "resuelto absuelto".split()
 )
 
+# Delante de un nombre: en «habían dos policías en el puesto», «puesto» no es el participio de «haber»
+_BEFORE_NOUN = frozenset("el un del al su mi tu este ese aquel cada otro ningún algún nuestro vuestro primer".split())
+
 
 def _impersonal_haber(match):
     """Conserva el auxiliar aunque su sujeto esté entre «haber» y el participio."""
@@ -191,7 +194,8 @@ def _impersonal_haber(match):
     clause = _CLAUSE_END.split(tail, maxsplit=1)[0].lower()
     words = re.findall(r"[^\W\d_]+", clause)
     lex = _lexicon_words()
-    if any(word in _IRREGULAR_PARTICIPLES or _is_participle(word, lex) for word in words):
+    if any((word in _IRREGULAR_PARTICIPLES or _is_participle(word, lex)) and before not in _BEFORE_NOUN
+           for before, word in zip(["", *words], words)):
         return match[0]
     return _case(_HABER[match[0].lower()], match[0])
 

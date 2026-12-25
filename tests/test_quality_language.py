@@ -488,12 +488,14 @@ def test_quality_haber_with_delayed_participle():
         "Cuando llegué, habían dos personas; había llegado tarde.",
         "Para entonces habían dos personas vuelto del viaje.",
         "Habían dos personas que habían salido antes.",
+        "Habían dos policías en el puesto.",
     )]
     book = convert.Book("Libro", "", b"", blocks, [])
     issues = [issue for issue in convert.quality_report(book) if issue.kind == "haber"]
     assert [(i.block, i.edit[2]) for i in issues] == [
         (2, "Cuando llegué, había dos personas; había llegado tarde."),
         (4, "Había dos personas que habían salido antes."),
+        (5, "Había dos policías en el puesto."),
     ], issues
 
 

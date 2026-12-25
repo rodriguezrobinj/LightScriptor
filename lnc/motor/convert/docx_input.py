@@ -23,6 +23,7 @@ from .markup import (
     TABLE_BORDERS,
     WORD_BOOKMARK,
     _inline,
+    _letters,
     _plain,
     align_options,
     frame_align,
@@ -707,7 +708,7 @@ def read_docx(docx_path, progress=None):
         elements = _flatten_body(body)
         total = max(1, len(elements))
         blocks, heading_levels = [], {}  # block_index -> nivel (1..6)
-        has_explicit_headings = False
+        has_explicit_headings = ours = styles.ours()
         page = 1
         after_break = True  # principio del documento
 
@@ -753,7 +754,7 @@ def read_docx(docx_path, progress=None):
                 if level is not None:
                     has_explicit_headings = True
                 visual_subtitle = False
-                if inferred is None and len(plain) <= 120 and not plain.endswith((".", ",", ";")):
+                if inferred is None and not ours and len(plain) <= 120 and not plain.endswith((".", ",", ";")):
                     runs = [styles.run_props(r.find(W + "rPr"), base_rpr) for r in el.findall(W + "r")
                             if any(t.text and t.text.strip() for t in r.findall(W + "t"))]
                     max_sz = max((r.get("size", body_size) for r in runs), default=body_size)
@@ -853,6 +854,8 @@ def read_docx(docx_path, progress=None):
         times = collections.Counter(map(label_of, candidates))
         demoted = {k for k in candidates if first_kw is not None and times[label_of(k)] > 2
                    and label_of(k) == label_of(candidates[0]) and candidates[0] < first_kw}
+        if any(blocks[k + 1].kind == "p" and _letters(_plain(blocks[k + 1])) > 200 for k in demoted):
+            demoted = set()  # con prosa debajo son capítulos de verdad con el mismo nombre
         # Sin estilos Heading: fuera los preliminares antes del primer capítulo y los apartados repetitivos
         # («Parte 1», «Parte 2»)
         if not has_explicit_headings:

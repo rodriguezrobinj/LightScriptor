@@ -16,6 +16,7 @@ NOTE_CSS = (f"div.lnc-nota {{ font-size: {NOTE_SCALE}em; line-height: 1.35; marg
 _NOTE_KIND = re.compile(r"""epub:type\s*=\s*["'][^"']*\b(?:footnote|endnote|rearnote)\b|role\s*=\s*["']doc-(?:footnote|endnote)""")
 _NOTE_CLASS = re.compile(r"""\bclass\s*=\s*["']nota["']""")
 _NOTE_ID = re.compile(r"""(?:^|\s)id\s*=\s*["']([^"']+)["']""")
+HIDDEN = re.compile(r"display\s*:\s*none")
 
 
 def is_note(node):
@@ -34,7 +35,7 @@ def extract_notes(text, root):
         if is_note(node):
             body = f'<div class="lnc-nota">{text[node.inner:node.inner_end]}</div>'
             notes[_NOTE_ID.search(node.attrs)[1]] = (node.start, node.end, body)
-        else:
+        elif not HIDDEN.search(_attr(node.attrs, "style")):  # la de un título oculto no se maqueta: su nota, en el texto
             if node.tag == "a" and (href := _attr(node.attrs, "href")):
                 links.add(href)
             stack += node.children

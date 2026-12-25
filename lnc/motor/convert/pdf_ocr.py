@@ -298,16 +298,18 @@ def _card_boxes(page, preview_cache=None):
         lines = {y: [(m.start() - y * w, m.end() - y * w, m[1][0]) for m in run.finditer(steps, y * w, (y + 1) * w)]
                  for y in range(h)}
         boxes = []  # [x0, x1, y0, y1, escalón]
+        alive = []  # los que aún pueden crecer: una ilustración con ruido abre miles, y se miraban todos en cada racha
         for y, runs in lines.items():
+            alive = [b for b in alive if y - b[3] <= 0.03 * h]
             for s, e, step in runs:
                 if s == 0 or e == w or e - s > 0.6 * w:  # el fondo liso de toda la página no es una etiqueta
                     continue
-                box = next((b for b in boxes if abs(b[0] - s) <= near and abs(b[1] - e) <= near and b[4] == step
-                            and y - b[3] <= 0.03 * h), None)
+                box = next((b for b in alive if b[4] == step and abs(b[0] - s) <= near and abs(b[1] - e) <= near), None)
                 if box:  # la fila más ancha da el borde: el ruido del JPEG acorta alguna racha
                     box[0], box[1], box[3] = min(box[0], s), max(box[1], e), y
                 else:
                     boxes.append([s, e, y, y, step])
+                    alive.append(boxes[-1])
         for x0, x1, y0, y1, step in boxes:
             # Hacia arriba y abajo, sus filas de letra: con los dos bordes del gris del recuadro y sin racha propia
             # (la de otra etiqueta pegada). La tilde de la Ñ corta la única fila lisa sobre «COMPAÑEROS DE»
@@ -441,12 +443,14 @@ SCAN_TEXT = 200  # letras: una página escaneada con más es de texto (se quita 
 
 
 def is_comic(doc):
-    """¿Es un escaneado de viñetas? Se leen hasta 12 páginas repartidas y se para en la tercera con prosa: un renglón
-    de novela pasa de 25 letras y un bocadillo no (los créditos del grupo, sí). Con menos de 8 páginas no se decide."""
+    """¿Es un escaneado de viñetas? Se leen hasta 12 páginas, de dos en dos (una novela con una lámina cada dos páginas
+    enseñaba solo las láminas), y se para en la tercera con prosa: un renglón de novela pasa de 25 letras y un bocadillo
+    no (los créditos del grupo, sí). Con menos de 8 páginas no se decide."""
     if doc.page_count < 8 or not has_ocr_data():
         return False
     prose = 0
-    for n in range(0, doc.page_count, max(1, -(-doc.page_count // 12))):
+    step = max(2, -(-doc.page_count // 6))
+    for n in (n for n in range(doc.page_count) if n % step < 2):
         try:
             with ocr_scan(doc[n].get_pixmap(dpi=SCAN_DPI, alpha=False)) as scan:
                 lines = [sum(c.isalpha() for c in line) for line in scan[0].get_text().splitlines()]

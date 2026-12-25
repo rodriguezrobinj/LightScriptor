@@ -418,3 +418,5 @@ def test_book_language_is_the_one_of_its_text():
     book = convert.analyze(spanish_text)
     convert.write_epub(book, [(k, "Capítulo") for k in book.candidates], epub, lang="en")
     assert language(epub) == "es"
+    portuguese = "Acho que era o que ela queria que eu fizesse, por isso que fui. "
+    assert convert.source_language("pt-BR", [convert.Block("p", 1, portuguese)] * 30) == "pt-BR"
