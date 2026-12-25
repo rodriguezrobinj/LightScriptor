@@ -170,33 +170,38 @@ def _covered_width(row, boxes):
     return width
 
 
-def _picture(info):
-    """Identidad de una imagen sin decodificarla, la misma en todas las páginas. Un dibujo de trazos no tiene."""
-    return info.get("width"), info.get("height"), info.get("size")
-
-
 def _scene_pictures(doc, pages, page_infos, digests):
-    """Las imágenes que separan escenas en medio de alguna página: también lo hacen al pie o arriba (Kage 6, pág. 42;
-    Strange Grief 2, pág. 183). No la que va en el mismo sitio en una de cada cuatro páginas: cabecera o pie."""
-    known, places = set(), collections.Counter()
-    for i, (rows, infos) in enumerate(zip(pages, page_infos)):
-        places.update({(_picture(info), *map(round, info["bbox"][:2])) for info in infos})
-        if rows and any(info["bbox"][3] - info["bbox"][1] < 0.1 * doc[i].rect.height for info in infos):
-            page = doc[i]
-            height, first = page.rect.height, min(r.y for r in rows)
-            known |= {_picture(info) for y, info in _ornaments(page, rows, _image_info(page, digests, infos))
-                      if y > first and BAND * height < y < (1 - BAND) * height}
-    return known - {picture for (picture, *_), n in places.items() if n >= len(pages) / 4}
+    """Las xref de las imágenes que separan escenas en medio de alguna página: también lo hacen al pie o arriba (Kage 6,
+    pág. 42; Strange Grief 2, pág. 183). No la que va en el mismo sitio en una de cada cuatro páginas: cabecera o pie."""
+    streams, known, places, count = {}, set(), collections.Counter(), 0
+    for page, rows, infos in zip(doc, pages, page_infos):
+        if not rows:
+            continue
+        count += 1
+        height, first = page.rect.height, min(r.y for r in rows)
+        if not any(info["bbox"][3] - info["bbox"][1] < 0.1 * height for info in infos):
+            continue
+        infos = _image_info(page, digests, infos)
+        small = [info for info in infos if info["xref"] and info["bbox"][3] - info["bbox"][1] < 0.1 * height]
+        for info in small:  # la misma imagen puede ir incrustada en cada página con otra xref
+            if info["xref"] not in streams:
+                streams[info["xref"]] = doc.xref_stream_raw(info["xref"])
+        places.update({(streams[info["xref"]], *map(round, info["bbox"][:2])) for info in small})
+        known |= {streams[info["xref"]] for y, info in _ornaments(page, rows, infos)
+                  if info["xref"] and y > first and BAND * height < y < (1 - BAND) * height}
+    known -= {stream for (stream, *_), n in places.items() if n >= max(2, count / 4)}
+    return {xref for xref, stream in streams.items() if stream in known}
 
 
 def _ornaments(page, rows, infos, before=(), known=()):
     """Posición vertical de los adornos que hacen de separador de escena (Kage, Nageki): imágenes
     pequeñas, centradas, con texto debajo y solas en su altura; con texto encima, fuera de los márgenes. before:
-    los bbox de las imágenes de la página anterior. known: las de _scene_pictures, que valen también en los márgenes."""
+    los bbox de las imágenes de la página anterior. known: _scene_pictures, que valen también en los márgenes."""
     width, height = page.rect.width, page.rect.height
     found = []
     for info in infos:
         x0, y0, x1, y1 = info["bbox"]
+        scene = info["xref"] in known
         below = [r for r in rows if r.y > y1]
         # The World's Strongest Witch 86 y 144, Nageki, Megami, Kage: la escena cambia con la página y el adorno la
         # abre, sin texto encima. No lo es: lo que sigue a un título (decoración del capítulo), la misma imagen en
@@ -208,18 +213,17 @@ def _ornaments(page, rows, infos, before=(), known=()):
                and not any(other is not info and y1 - 1 <= other["bbox"][1] < first.y
                            and not (other.get("drawn") and other["bbox"][3] >= first.y
                                     and other["bbox"][0] < first.x1 and first.x0 < other["bbox"][2]) for other in infos)
-               and not any(all(abs(a - b) < 1 for a, b in zip(info["bbox"], box)) for box in before))
+               and (scene or not any(all(abs(a - b) < 1 for a, b in zip(info["bbox"], box)) for box in before)))
         above = max((r for r in rows if r.y < y0), key=lambda r: r.y, default=None)
         # Eminence 7: el adorno puede cerrar la página (la escena sigue en la siguiente, pág. 58); la raya justo
         # bajo un título («Afterword», pág. 246) o pegada bajo su línea (el enlace de los créditos de Re Zero 6)
         # es su subrayado. Una calavera de 23 pt pegada a la línea de arriba no lo es (The Dirty Way 1 y 2: 35 perdidas)
         underline = above and (above.heading or y0 - above.y < 0.5 * above.size and y1 - y0 < above.size)
-        edge = _picture(info) in known and (above and not underline or not above and first and not first.heading)
         # Mitsuha 4, pág. 190: «Ilustrador», título dorado hecho imagen, ancho. Los adornos son grises o negros
         title = x1 - x0 >= 2.5 * (y1 - y0) and info["xref"] and _colorful(page.parent, info["xref"])
         if (x1 - x0 < 0.3 * width and y1 - y0 < 0.1 * height and abs((x0 + x1) / 2 - width / 2) < 0.15 * width
                 and not title
-                and (top or edge or BAND * height < (y0 + y1) / 2 < (1 - BAND) * height and above and not underline)
+                and (top or above and not underline and (scene or BAND * height < (y0 + y1) / 2 < (1 - BAND) * height))
                 # The World's Strongest Witch: la flecha de «Lv. 2 → Lv. 3» y el ♡ o ♪ al final de una línea corta son
                 # imágenes en la línea (una línea base cruza su altura); la línea que empieza justo debajo de un adorno
                 # (Kage 5, pág. 99) no cuenta
