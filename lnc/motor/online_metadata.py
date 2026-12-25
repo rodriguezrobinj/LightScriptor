@@ -9,8 +9,10 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from lnc.motor import convert, translate
+from lnc.motor.series import volume_number
 
 RANOBEDB_API = "https://ranobedb.org/api/v0"
+_VOLUME = re.compile(r"\b(?:vol(?:ume[n]?)?\.?|tomo)\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)", re.I)
 
 
 def _get_json(url, timeout=15):
@@ -34,12 +36,18 @@ def _format_date(raw):
     return m.group(1) if m else ""
 
 
+def _title_volume(title):
+    """Prefiere la mención explícita del tomo a los demás números del título."""
+    numbers = _VOLUME.findall(title)
+    return volume_number(next((named for named, _ in numbers if named), numbers[-1][1])) if numbers else None
+
+
 def _parse_ranobedb_books(data, volume=""):
     """Convierte la respuesta /api/v0/books de RanobeDB en resultados compatibles con pick_online/apply_online."""
     books = data.get("books") if isinstance(data, dict) else []
     if not isinstance(books, list):
         return []
-    wanted_vol = str(volume or "").strip().lstrip("0")
+    wanted_vol = volume_number(volume)
     out = []
     for b in books[:12]:
         if not isinstance(b, dict):
@@ -88,7 +96,7 @@ def _parse_ranobedb_books(data, volume=""):
             "source": "RanobeDB",
         }
         # Si coincide el número de volumen buscado, sube al principio
-        score = 1 if wanted_vol and re.search(rf"(?<!\d)0*{re.escape(wanted_vol)}(?!\d)", label) else 0
+        score = wanted_vol is not None and any(_title_volume(name) == wanted_vol for name in (title, romaji, orig))
         out.append((score, item))
     out.sort(key=lambda pair: -pair[0])
     return [item for _, item in out]

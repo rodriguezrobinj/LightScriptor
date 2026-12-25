@@ -6,13 +6,12 @@ import re
 from lnc.motor.quality import _opening_marks, known
 
 from . import services
-from .checks import alike, places, unused
+from .checks import _name_like, _term_cases, alike, places, unused
 from .segments import CJK, _fix
 from .services import CLOSE, OPEN
-from .transport import TranslateError
+from .transport import TranslateCancelled, TranslateError
 
 SEVERAL = re.compile(r"[/|()\[\];,]")  # «Ama / Señora» o «Rey (título)» guían a una IA, pero no se pueden poner tal cual
-KATAKANA = re.compile("[ァ-ヺー・]+")
 
 _forms = {}  # (motor, origen, destino, nombre) -> cómo lo escribe él a veces: «Jorge» por «George». Se aprende una vez
 
@@ -20,7 +19,7 @@ _forms = {}  # (motor, origen, destino, nombre) -> cómo lo escribe él a veces:
 def _common(a, b, dst):
     """b en minúscula, para que el motor lo tome por un nombre común y le dé su artículo y su género: con «Espada Santa»,
     Google pone «El Espada Santa era pesado». Una palabra sola puede ser el nombre de alguien («Leon», «León»)."""
-    if dst != "es" or " " not in b and (alike(a, b) or KATAKANA.fullmatch(a)):
+    if dst != "es" or _name_like(a, b):
         return b
     return " ".join(w.lower() if known(w.lower()) else w for w in b.split())
 
@@ -29,9 +28,8 @@ def _put(text, terms, forms, protect):
     """text con los términos de forms ({original: cómo queda}) ya traducidos; terms: todos, para no tocar «Witch» dentro de
     «Witch Cult». Entre marcas, lo que el motor no debe cambiar: lo que se queda igual y, con protect, todo."""
     out, last = [], 0
-    for start, end in places(text, terms):
-        term = text[start:end]
-        form = forms.get(term, term)
+    for start, end, term in places(text, terms):
+        form = forms.get(term, text[start:end])
         out += [text[last:start], OPEN + form + CLOSE if term in forms and (protect or form == term) else form]
         last = end
     return "".join(out) + text[last:]
@@ -55,7 +53,7 @@ def machine(kind, texts, src, dst, api_key="", context=(), glossary=(), names=()
     pairs = [(a, b) for a, b in glossary if a and b and a != b and not SEVERAL.search(b)]
     taken = {a for a, _ in glossary}
     same = list(dict.fromkeys([*(a for a, b in glossary if a and a == b), *(n for n in names if n not in taken)]))
-    terms = [*(a for a, _ in pairs), *same]
+    terms = _term_cases(pairs, same)
 
     def lost(n, text):
         return unused(texts[n], _fix(texts[n], text), pairs, same)
@@ -92,6 +90,8 @@ def machine(kind, texts, src, dst, api_key="", context=(), glossary=(), names=()
         sent = [_put(texts[n], terms, {a: b if protect else _common(a, b, dst) for a, b in wanted[n]}, protect) for n in todo]
         try:  # con el idioma ya oído: una frase corta con el término en español pasaría por español y volvería tal cual
             again, _ = services.ask(kind, sent, heard, dst, api_key, context)
+        except TranslateCancelled:
+            raise
         except TranslateError:
             break
         again = {n: cased(n, text) for n, text in zip(todo, again)}

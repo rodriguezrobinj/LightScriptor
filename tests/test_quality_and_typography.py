@@ -1602,15 +1602,19 @@ def test_quality_report_flags_doubtful_joins_in_justified_text():
     blocks = [convert.Block("heading", 1, "Capítulo 1"),
               convert.Block("p", 1, "Corta lejos del margen. <i>Naturalmente</i>, otra frase sigue.",
                             doubtful=("Naturalmente, otra frase sigue.",)),
-              convert.Block("p", 2, "Ya. Sí. Otra vez. Sí. Otra vez.", doubtful=("Sí. Otra vez.",))]
+              convert.Block("p", 2, "Ya. Sí. Otra vez. Sí. Otra vez.", doubtful=("Sí. Otra vez.",)),
+              convert.Block("p", 3, "<i>Se fue. <b>Volvió tarde. Salió.</b></i>",
+                            doubtful=("Volvió tarde.", "Salió."))]
     book = convert.Book("Libro", "", b"", blocks, [0])
     report = [i for i in convert.quality_report(book) if i.kind == "joined"]
-    assert [(i.block, i.level) for i in report] == [(1, "Revisar"), (2, "Revisar")], report
-    first, second = report
+    assert [(i.block, i.level) for i in report] == [(1, "Revisar"), (2, "Revisar"), (3, "Revisar")], report
+    first, second, formatted = report
     assert second.edit is None and "Editar texto" in second.solution, second
+    convert.edit_section(book, *formatted.edit, exact=True)
     convert.edit_section(book, *first.edit, exact=True)
     paras = [b.html for b in book.blocks if b.kind == "p"]
     assert paras[:2] == ["Corta lejos del margen.", "<i>Naturalmente</i>, otra frase sigue."], paras
+    assert paras[-3:] == ["<i>Se fue.</i>", "<i><b>Volvió tarde.</b></i>", "<i><b>Salió.</b></i>"], paras
 
 
 def test_quality_report_flags_chapters_with_doubtful_paragraph_cuts():

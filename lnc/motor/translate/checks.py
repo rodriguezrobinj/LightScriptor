@@ -6,8 +6,22 @@ import re
 
 from lnc.motor import convert
 from lnc.motor.convert.language import _fold
+from lnc.motor.quality.lemma import _plural
 
-from .segments import CJK
+from .segments import CJK, TAG
+
+
+def _formatting(text):
+    """Cuenta las marcas solo si se cierran en el orden en que se abrieron."""
+    stack, counts = [], collections.Counter()
+    for closing, name in TAG.findall(text):
+        name = name.lower()
+        if not closing:
+            stack.append(name)
+            counts[name] += 1
+        elif not stack or stack.pop() != name:
+            return None
+    return None if stack else counts
 
 
 def doubts(source, text, dst, glossary=()):
@@ -22,8 +36,8 @@ def doubts(source, text, dst, glossary=()):
         ratio, asian = len(text) / max(1, len(source)), len(CJK.findall(source)) > len(source) / 3
         if len(source) >= (30 if asian else 80) and not (0.9 if asian else 0.5) <= ratio <= (8 if asian else 2.2):
             out.append("es mucho más " + ("corta" if ratio < 1 else "larga") + " que el original: falta o sobra texto")
-    opened, closed = len(re.findall(r"<[ib]>", text)), len(re.findall(r"</[ib]>", text))
-    if opened != closed or (not opened and re.search(r"<[ib]>", source)):
+    expected = collections.Counter(name.lower() for closing, name in TAG.findall(source) if not closing)
+    if _formatting(text) != expected:
         out.append("las cursivas o negritas (<i>, <b>) del original se perdieron o no se cierran")
     if source.count("[Nota: ") != text.count("[Nota: "):
         out.append("las marcas [Nota: …] no coinciden con las del original")
@@ -46,6 +60,8 @@ def _stem(word):
 
 
 KANA = re.compile("[぀-ヿ]")
+KATAKANA = re.compile("[ァ-ヺー・]+")
+WORD = re.compile(r"[^\W_]+")
 # Lo que en coreano va pegado a un nombre sin ser parte de él: partículas, tratamientos y el verbo ser
 KOREAN = tuple("은 는 이 가 을 를 의 에 와 과 도 로 으로 만 들 께 야 아 랑 한테 처럼 보다 부터 까지 님 씨 다 였 입 인".split())
 
@@ -77,16 +93,13 @@ def _inside(source, start, end):
 
 
 def places(source, terms):
-    """[(inicio, fin)] de los términos de terms en source, como palabras enteras y en orden. Manda el más largo: en «Witch
-    Cult» no está «Witch»."""
+    """Tramos (inicio, fin, término) sin solaparse. terms indica qué términos exigen mayúsculas exactas."""
     found = []
-    for term in sorted({t for t in terms if t and t in source}, key=len, reverse=True):
-        start = source.find(term)
-        while start >= 0:
-            end = start + len(term)
-            if not _inside(source, start, end) and all(end <= a or start >= b for a, b in found):
-                found.append((start, end))
-            start = source.find(term, start + 1)
+    for term in sorted((t for t in terms if t), key=lambda t: (len(t), terms[t]), reverse=True):
+        for match in re.finditer(re.escape(term), source, 0 if terms[term] else re.I):
+            start, end = match.span()
+            if not _inside(source, start, end) and all(end <= a or start >= b for a, b, _ in found):
+                found.append((start, end, term))
     return sorted(found)
 
 
@@ -95,17 +108,39 @@ def alike(a, b):
     return difflib.SequenceMatcher(None, _fold(a), _fold(b), autojunk=False).ratio() >= 0.5
 
 
+def _name_like(a, b):
+    """El motor conserva la forma de nombres adaptados como «George → Jorge»."""
+    return " " not in b and (alike(a, b) or bool(KATAKANA.fullmatch(a)))
+
+
+def _term_cases(glossary, names):
+    return {a: a == b or (a[:1].isupper() and _name_like(a, b)) for a, b in glossary} | dict.fromkeys(names, True)
+
+
+def _inflections(word):
+    """Raíces de palabras completas, con plurales como «lápices» y género como «loba»."""
+    roots = {_stem(word), _stem(_plural(word))}
+    if len(word) > 4 and word.endswith("es") and word[-3] not in "aeiouáéíóú":
+        roots.add(_stem(word[:-2]))  # «boxes» conserva la raíz «box»
+    return roots | {root[:-1] for root in roots if len(root) == 4 and root.endswith(("a", "o"))}
+
+
 def unused(source, text, glossary, names=()):
     """Lo que source pide y text no trae: [(original, cómo debe quedar)]. De glossary cuenta la raíz («Encantadas» vale por
     «Encantado») y que no quede el original. De names, los nombres que se quedan como están, el nombre exacto cada vez:
     «Violeta» no es «Violet»."""
-    there = collections.Counter(source[a:b] for a, b in places(source, [*(a for a, _ in glossary), *names]))
+    cases = _term_cases(glossary, names)
+    there = collections.Counter(term for _, _, term in places(TAG.sub("", source), cases))
     if not there:
         return []
-    low = text.lower()
+    text = TAG.sub("", text)
+    roots = {root for word in WORD.findall(text.lower()) for root in _inflections(word)}
 
     def times(word):
-        return len(re.findall(rf"(?<!\w){re.escape(word)}(?!\w)", text)) if word in text else 0
+        return len(places(text, {word: cases[word]}))
+
+    def translated(word):
+        return bool(roots & _inflections(word) or CJK.search(word) and places(text, {word: False}))
 
     def changed(name):
         written = times(name)
@@ -113,8 +148,8 @@ def unused(source, text, glossary, names=()):
         return not written or written < there[name] and any(
             w[0].isupper() and w not in source and alike(name, w) for w in re.findall(r"[^\W\d_]{2,}", text))
 
-    return ([(a, b) for a, b in glossary if b and there[a] and (a not in b and times(a) or
-             not all(_stem(w) in low for w in b.lower().split() if w not in ARTICLES))]
+    return ([(a, b) for a, b in glossary if b and there[a] and (a.casefold() not in b.casefold() and times(a) or
+             not all(translated(w) for w in WORD.findall(b.lower()) if w not in ARTICLES))]
             + [(n, n) for n in names if there[n] and changed(n)])
 
 

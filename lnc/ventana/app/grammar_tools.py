@@ -412,9 +412,10 @@ class GrammarMixin:
             wait = 90  # al arrancar tarda unos segundos; si ya responde, no espera
 
         def done(result):
-            count, matches = result
+            count, matches, skipped = result
             self.update_quality()
-            self.status.setText(f"Gramática: {count} párrafos revisados, {matches} avisos")
+            omitted = f", {skipped} sin revisar por tamaño" if skipped else ""
+            self.status.setText(f"Gramática: {count} párrafos revisados, {matches} avisos{omitted}")
             if then:
                 then()
 

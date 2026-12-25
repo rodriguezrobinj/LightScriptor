@@ -3,7 +3,7 @@ import collections
 import difflib
 import re
 
-from .checks import ARTICLES, _stem
+from .checks import ARTICLES, _stem, places
 from .segments import TAG
 
 WORD = re.compile(r"[^\W\d_][\w'’-]*")
@@ -66,7 +66,8 @@ def inconsistent(pairs, glossary=()):
     el grupo de palabras que más coincide con él (Dice) en las traducciones de los párrafos donde sale."""
     pairs = [p for p in pairs if p[2].strip()]
     seen = collections.Counter(t for _, source, _ in pairs for t in _terms(source))
-    terms = {t for t, n in seen.items() if n >= 3} | {a.strip() for a, b in glossary if a.strip() and b.strip()}
+    equivalents = {a.strip(): b.strip() for a, b in glossary if a.strip() and b.strip()}
+    terms = {t for t, n in seen.items() if n >= 3} | equivalents.keys()
     grams = [_grams(text) for _, _, text in pairs]
     total = collections.Counter(g for found in grams for g in found)
     out = []
@@ -79,6 +80,12 @@ def inconsistent(pairs, glossary=()):
         if len(left) < 3:
             continue
         forms, proper = [], term[:1].isupper()
+        if equivalent := equivalents.get(term):
+            # Los párrafos conformes ya tienen una forma conocida y no alimentan la inferencia.
+            approved = sorted(n for n in left if places(TAG.sub("", pairs[n][2]), {equivalent: False}))
+            if approved:
+                forms.append((equivalent, [pairs[n][0] for n in approved]))
+                left.difference_update(approved)
         while len(left) >= 2:
             here = collections.Counter(g for n in left for g in grams[n])
             scored = {g: 2 * n / (len(left) + total[g]) for g, n in here.items() if n >= 2}

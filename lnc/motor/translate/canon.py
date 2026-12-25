@@ -51,7 +51,8 @@ def from_series(record, path, volume, text, dst):
 
     # sin este tomo: lo suyo lo tiene la ventana, al día
     others = {k: d for k, d in record.digests.items() if k != series.path_key(path)}
-    ready = {k: d for k, d in others.items() if (d["meta"]["lang"] or "es").split("-")[0].lower() == dst}
+    target = dst.split("-")[0].lower()
+    ready = {k: d for k, d in others.items() if (d["meta"]["lang"] or "es").split("-")[0].lower() == target}
 
     def entries(digests):
         """El canon de digests hasta este tomo, o el de toda la serie si no tiene número."""
@@ -62,8 +63,8 @@ def from_series(record, path, volume, text, dst):
         return any(word in text for form in forms for word in (form, *form.split()) if len(word) > 2 or word == form)
 
     known = entries(others)
-    shared = known if ready == others else entries(ready)  # los nombres, solo de los tomos que ya están en el idioma de destino
-    pairs = tuple((e.term, e.canonical, e.first_volume) for e in known if e.source == "traduccion" and e.term in text)
+    shared = known if ready == others else entries(ready)
+    pairs = tuple((e.term, e.canonical, e.first_volume) for e in shared if e.source == "traduccion" and e.term in text)
     lower = set(re.findall(r"(?<![^\W\d_])[a-zà-ÿ]+(?![^\W\d_])", text))
 
     def stays(form):

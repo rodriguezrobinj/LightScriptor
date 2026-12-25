@@ -1,11 +1,12 @@
 """Peticiones HTTP a los motores: reintentos, pausa y los fallos en español."""
+import http.client
 import json
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from .extras import is_cancelled, register_response, unregister_response
+from .extras import _cancel_event, is_cancelled, register_response, unregister_response
 
 RETRIES = 3
 
@@ -20,30 +21,40 @@ class TranslateCancelled(TranslateError):
 
 
 def _sleep(seconds):
-    time.sleep(seconds)
+    stop = _cancel_event()
+    if stop is None:
+        time.sleep(seconds)
+    else:
+        stop.wait(seconds)
+
+
+def _read_json(response):
+    register_response(response)
+    try:
+        if is_cancelled():
+            raise TranslateCancelled("Traducción pausada.")
+        return json.loads(response.read().decode("utf-8"))
+    finally:
+        unregister_response(response)
 
 
 def _post(url, headers, body):
     request = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"} | headers)
     with urllib.request.urlopen(request, timeout=180) as response:
-        register_response(response)
-        try:
-            return json.loads(response.read().decode("utf-8"))
-        finally:
-            unregister_response(response)
+        return _read_json(response)
 
 
 def _get(url, headers=None):
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"} | (headers or {}))
     with urllib.request.urlopen(request, timeout=60) as response:
-        return json.loads(response.read().decode("utf-8"))
+        return _read_json(response)
 
 
 def _form(url, fields):
     """POST de formulario: el texto de Google gratis no cabe siempre en la URL de un GET."""
     request = urllib.request.Request(url, urllib.parse.urlencode(fields).encode(), {"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(request, timeout=60) as response:
-        return json.loads(response.read().decode("utf-8"))
+        return _read_json(response)
 
 
 def _request(name, call, tip="", model=""):
@@ -53,8 +64,10 @@ def _request(name, call, tip="", model=""):
         if is_cancelled():
             raise TranslateCancelled("Traducción pausada.")
         try:
-            return call()
+            return call()  # lo ya contestado se guarda aunque se pausara mientras tanto
         except urllib.error.HTTPError as e:
+            if is_cancelled():
+                raise TranslateCancelled("Traducción pausada.") from e
             if e.code in (401, 403):
                 # 401 es solo la clave: el consejo (arrancar la pasarela) confunde; 403 puede ser Google que bloquea
                 raise TranslateError(f"{name}: la clave no es válida o no tiene permiso."
@@ -77,7 +90,7 @@ def _request(name, call, tip="", model=""):
             if wait.isdigit() and attempt < RETRIES:  # el servidor dice cuánto: ni antes (otro 429) ni mucho después
                 _sleep(min(int(wait), 60))
                 continue
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+        except (OSError, http.client.HTTPException) as e:
             if is_cancelled():
                 raise TranslateCancelled("Traducción pausada.") from e
             reason = str(getattr(e, "reason", e) or type(e).__name__)
