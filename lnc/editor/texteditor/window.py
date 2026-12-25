@@ -354,7 +354,8 @@ class TextEditor(
         self.writing_status = _label("", "muted")
         for label in (self.status, self.note):
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.text_zoom_bar = _zoom_bar("de la hoja", 50, 200, 10, self.option("editor_zoom"), self.set_text_zoom)
+        self.text_zoom_bar = _zoom_bar("de la hoja", 50, 200, 10, self.option("editor_zoom"), self.set_text_zoom,
+                                       min_width=60)
         self.text_zoom, self.text_zoom_label = self.text_zoom_bar.slider, self.text_zoom_bar.label
         status_bar = self.status_bar = QFrame(objectName="bottomBar")
         status_row = self.status_row = _row(self.status, self.writing_status, self.note, _label("Hoja:", "muted"),

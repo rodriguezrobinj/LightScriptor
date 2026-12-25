@@ -47,6 +47,8 @@ class ViewTogglesMixin:
         row = self.status_row if self.focused else self.tabs_row
         for n, widget in enumerate((self.back_btn, self.forward_btn, self.chapter_btn, self.review_btn), 2):
             row.insertWidget(n, widget)
+        # Con esos cuatro botones, en una pantalla estrecha (zoom de Windows al 150 %) la barra se montaba
+        self.status.setVisible(not self.focused or self.win.screen().availableGeometry().width() >= 1100)
 
     def reset_view(self):
         """Devuelve los controles a la vista de entrada con las preferencias de esta apertura."""
@@ -112,7 +114,7 @@ class ViewTogglesMixin:
         for n in range(self.ribbon_pages.count()):
             if self.ribbon_tabs.tabText(n) in ("Vista", "Diseño"):  # Vista y Diseño siguen activas con el código
                 continue
-            page = self.ribbon_pages.widget(n)
+            page = self.ribbon_pages.widget(n).widget()
             page.setEnabled(True)
             for child in page.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
                 if child not in keep:
