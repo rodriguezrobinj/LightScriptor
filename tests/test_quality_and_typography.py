@@ -300,6 +300,13 @@ def test_quality_report_explains_previews_and_fixes():
     [garbled] = convert.quality_report(convert.Book("Libro", "", b"", status, [0]))
     assert garbled.after.startswith("<Estado> La canción acaba."), garbled
     assert "canciÃ³n" in convert.shown_text(status[4], 4)[slice(*garbled.span)], garbled
+    # el encabezado que quedó sobra; el rótulo «Perspectiva de Nord», que «Arreglar todos» quitaba, es de la novela
+    at = lambda n, y, text: B("p", n, text, lines=((n, 72, y, 300, y + 12, len(text)),))
+    pages = [b for n in range(1, 6) for b in (
+        at(n, 110, "DONCELLAS"), at(n, 200, f"Nord cerró la puerta {n} y salió."), at(n, 300, "Perspectiva de Nord"),
+        at(n, 320, f"Yo no dije nada aquel día {n}."))]
+    left = convert.quality_report(convert.Book("Libro", "", b"", [B("heading", 1, "Capítulo 1")] + pages, [0]))
+    assert [i.text for i in left if i.kind == "repeated"] == ["DONCELLAS"] * 5, left
     # Se aplican de atrás adelante, como «Arreglar todos»: los índices de delante no cambian
     for issue in sorted((i for i in report if i.edit), key=lambda i: -i.edit[0]):
         convert.edit_section(book, *issue.edit)

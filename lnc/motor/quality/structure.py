@@ -3,6 +3,7 @@
 import collections
 import os
 import re
+import statistics
 import unicodedata
 from dataclasses import dataclass, field, replace
 
@@ -12,7 +13,7 @@ from lnc.motor.convert.markup import (
 )
 from lnc.motor.convert.pdf_headings import TOC_TITLE
 from lnc.motor.convert.pdf_paragraphs import PARAGRAPH_SCORE
-from lnc.motor.convert.sections import CARD_TITLE, END_PUNCT, PART_TITLE, TOC_SKIPPED
+from lnc.motor.convert.sections import CARD_TITLE, CREDIT, END_PUNCT, PART_TITLE, TOC_SKIPPED
 from lnc.motor.convert.structure import ART_SECTION, ART_SHEET, number_gaps
 
 from .lemma import synonyms
@@ -125,6 +126,7 @@ class ReportContext:
     prev_text: str | None = None
     prev_crutch: str | None = None
     unpaired_signs: dict = field(default_factory=dict)
+    leftovers: dict = field(default_factory=dict)
 
 
 def build_context(book, glossary, lang, active_layers, known=()):
@@ -140,8 +142,9 @@ def build_context(book, glossary, lang, active_layers, known=()):
             for token in re.findall(r"[^\W\d_]+", item):
                 extra_known.add(token)
     if "core" in active_layers:
-        # Los recuadros («HP: 10/10») se repiten por la historia: no son encabezados del PDF
-        lines = collections.Counter(_plain(b).strip() for b in blocks if b.kind == "p" and b.align != "frame")
+        # Los recuadros y tablas («HP: 10/10») se repiten por la historia: no son encabezados del PDF
+        lines = collections.Counter(_plain(b).strip() for b in blocks
+                                    if b.kind == "p" and not b.align.startswith(("frame", "table")))
         heads = [k for k, b in enumerate(blocks) if b.kind == "heading"] + [len(blocks)]
         # línea del PDF (página, rectángulo y letras) -> [(párrafo, letras que ocupa en ella)]. Solo los del análisis
         # (why o joins). Partido a mano a media línea, esa línea va en los dos trozos, cada uno con su parte
@@ -278,6 +281,33 @@ def check_joined(ctx, k, b, text, has_merged):
                   else "", (k, k + 1, split) if split else None, text)]
 
 
+IMAGE_MARK = re.compile(r"\W*(?:imagen|image|ilustraci[oó]n|illustration)\W*", re.I)  # el hueco que dejó el grupo
+
+
+def _leftover(ctx, text):
+    """¿Sobra la línea repetida text? Un encabezado o un pie del PDF abre o cierra su página, casi siempre a la misma
+    altura. «Perspectiva de Nord» o una línea de la ventana de estado, no, y «Arreglar todos» las quitaba de la novela.
+    Sin posiciones (Word) no se sabe: se avisa."""
+    if text not in ctx.leftovers:
+        blocks = ctx.blocks
+        same = [k for k, b in enumerate(blocks) if b.kind == "p" and _plain(b).strip() == text]
+
+        def edge(k, step):
+            page, k = blocks[k].page, k + step
+            while 0 <= k < len(blocks) and blocks[k].page == page:
+                if ctx.lines[_plain(blocks[k]).strip()] < 3:  # salta las otras líneas de un encabezado de varias
+                    return False
+                k += step
+            return True
+        heights = [blocks[k].lines[0][2] for k in same if blocks[k].lines]
+        middle = statistics.median_low(heights) if heights else 0
+        ctx.leftovers[text] = bool(
+            CREDIT.match(text) or IMAGE_MARK.fullmatch(text) or not heights
+            or 2 * sum(abs(y - middle) <= 6 for y in heights) > len(heights)
+            and 2 * sum(edge(k, -1) or edge(k, 1) for k in same) > len(same))
+    return ctx.leftovers[text]
+
+
 def check_repeated_or_number(ctx, k, b, text, number):
     """Avisos mutuamente excluyentes de número suelto, línea repetida (encabezado/pie) o párrafo duplicado."""
     if number:
@@ -285,7 +315,7 @@ def check_repeated_or_number(ctx, k, b, text, number):
                       "Un párrafo que solo es un número suele ser el número de página del PDF.",
                       "Quitarlo.", text, "", _drop(k), text)]
     if (len(text) < 60 and ctx.lines[text] >= 3 and text[:1].isalnum() and not text.endswith(END_PUNCT)
-            and not ctx.book.origin):
+            and not ctx.book.origin and _leftover(ctx, text)):
         # "Einherjar Project" sí; un diálogo repetido ("¿Eh?", "Ya veo.") empieza con signo o acaba en punto
         return [Issue("repeated", k, b.page, "Revisar", f"Línea repetida {ctx.lines[text]} veces",
                       "Una línea corta que se repite por todo el libro suele ser el encabezado o el "

@@ -265,6 +265,22 @@ def test_analyze():
     assert book.title == "novela" and book.cover[:3] == b"\xff\xd8\xff"
 
 
+def test_tall_running_header_leaves_nothing_in_the_text():
+    """Isekai Relaxed Island 1: el título del libro en cinco líneas encabeza cada página; la última caía fuera de la
+    franja, salía 279 veces en el texto y partía los párrafos que siguen en la página de al lado."""
+    doc = pymupdf.open()
+    header = [(60, 50 + 14 * n, text, 11, "helv") for n, text in enumerate(
+        ["UNA VIDA TRANQUILA:", "EN LA ISLA DESIERTA", "DEL MUNDO LEJANO", "CON LAS HERMOSAS", "DONCELLAS"])]
+    for n in range(1, 7):
+        opening = [(72, 124, "Capítulo", 20, "hebo"), (72, 150, f"{n}", 20, "hebo")] if n % 2 else []
+        add_page(doc, n, header + opening + [
+            (72, 180 + 16 * i, f"Era la tarde {n} de aquel largo verano y la viajera siguió", 12, "helv") for i in range(38)])
+    doc.save(TMP / "encabezado-alto.pdf")
+    book = convert.analyze(TMP / "encabezado-alto.pdf")
+    text = " ".join(convert._plain(b) for b in book.blocks)
+    assert "DONCELLAS" not in text and text.count("Capítulo") == 3, text[:300]
+
+
 def test_chapter_title_in_header_band_is_not_its_running_header():
     """El encabezado de cada página repite el nombre del capítulo en pequeño; el título grande de la
     primera página, también en la franja de arriba, no se quita con él."""
