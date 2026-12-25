@@ -1,6 +1,7 @@
 """Inicio de Qt, temporizadores, registro de acciones y diálogos."""
 import os
 from pathlib import Path
+import sys
 
 from PySide6.QtCore import QEvent, QObject, QTimer, Qt
 from PySide6.QtGui import QFont, QPixmap, QTextOption
@@ -18,6 +19,10 @@ def app():
         return QApplication.instance()
     from lnc.editor import webview
     webview.prepare()  # Chromium (la vista previa del EPUB) pide su esquema y OpenGL compartido antes que nada
+    # Cada evento de Qt que llega a Python espera el turno del intérprete. Con otro hilo calculando (el informe de
+    # calidad, la ortografía), Windows alarga los 5 ms de serie hasta 15 por evento, y pintar una lista paraba la
+    # ventana más de 3 s. Por debajo de 1 ms no espera: el informe tarda algo más y la ventana responde
+    sys.setswitchinterval(0.0005)
     return QApplication([])
 
 
