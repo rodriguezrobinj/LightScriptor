@@ -428,6 +428,18 @@ class Restored:
     inherited: dict = field(default_factory=dict)
 
 
+def inherited_for(pdf, book):
+    """Lo que un libro sin revisión toma de su serie, en la ventana y en el lote."""
+    inherited = _inherited(pdf, book.series, book.volume)
+    if book.origin:  # el EPUB trae sus datos y su aspecto: de la serie, solo su vocabulario
+        return {k: v for k, v in inherited.items() if k in SERIES_VOCAB + ("replacements",)}
+    if book.author:
+        inherited.pop("author", None)  # el del PDF manda
+    if book.language:
+        inherited.pop("lang", None)  # y el idioma en que está: el tomo de al lado puede estar ya traducido
+    return inherited
+
+
 def restore(pdf, book):
     """La revisión guardada de pdf para este análisis. Una trasladada se reescribe (la original, a .bak); una que ya
     no encaja se aparta a .bak antes de que se escriba la nueva encima."""
@@ -447,12 +459,7 @@ def restore(pdf, book):
     backup = _set_aside(pdf)
     if saved:
         return Restored(stale=saved, backup=backup)
-    inherited = _inherited(pdf, book.series, book.volume)
-    if book.origin:  # el EPUB trae sus datos y su aspecto: de la serie, solo su vocabulario
-        inherited = {k: v for k, v in inherited.items() if k in SERIES_VOCAB + ("replacements",)}
-    if book.author:
-        inherited.pop("author", None)  # el del PDF manda
-    return Restored(backup=backup, inherited=inherited)
+    return Restored(backup=backup, inherited=inherited_for(pdf, book))
 
 
 def replay_saved(pdf, book, state, moved):

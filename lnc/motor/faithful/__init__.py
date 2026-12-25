@@ -17,7 +17,7 @@ from .markup import (
     Node, _attr, _descendants, _drawn, _flat, _local, _normal, _plain, _rel, _resolve, _set_attr, _start_tag, _tree,
     _with_css, file_shell, flattened, leaves, parse, shell_span,
 )
-from .opf import MANAGED_DC, META_FIELDS, _patch_opf
+from .opf import FIELDS, _patch_opf
 from .reader import (
     CSS_RULE, DC, FILE_GROUPS, HORIZONTAL_CSS, MAX_IMAGE_PIXELS, MAX_ZIP_ENTRY_BYTES, MAX_ZIP_TOTAL_BYTES,
     OPF_NS, ORNAMENT_USES, SIMPLE_SELECTOR, VERTICAL, ZIP_ERRORS, BookStyle, _book_meta, _file_title,

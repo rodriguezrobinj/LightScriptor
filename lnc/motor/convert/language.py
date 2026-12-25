@@ -371,6 +371,44 @@ CJK_CHARS = "⺀-鿿豈-﫿＀-￯"  # chino y japonés (kana, kanji, signos de 
 CJK = re.compile(f"[{CJK_CHARS}]")
 
 
+# Palabras muy frecuentes de cada idioma, para saber en cuál está un libro
+COMMON_WORDS = {code: frozenset(words.split()) for code, words in {
+    "es": "el los las una y con por pero más muy había que del",
+    "en": "the and of to was that with his her you for it is not",
+    "pt": "os as uma e com por mas mais não ele ela você do da",
+    "fr": "le les une et avec pour mais plus des est dans pas il elle",
+    "it": "il gli una e con per ma più non che della sono lei lui",
+    "de": "der die das und mit für aber nicht ist ich ein eine zu sie"}.items()}
+LANGUAGE_3 = {"spa": "es", "eng": "en", "por": "pt", "fra": "fr", "fre": "fr", "ita": "it", "deu": "de", "ger": "de",
+              "jpn": "ja", "zho": "zh", "chi": "zh", "kor": "ko"}
+
+
+def text_language(text):
+    """Idioma de un texto por su escritura y sus palabras más frecuentes («es», «ja»…), o «» si no está claro."""
+    letters = sum(c.isalpha() for c in text) or 1
+    for code, chars in (("ja", "\u3041-\u30ff"), ("ko", "\uac00-\ud7a3"), ("zh", "\u4e00-\u9fff")):
+        if len(re.findall(f"[{chars}]", text)) > letters * 0.2:
+            return code
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    counts = collections.Counter(words)
+    ranking = sorted(((sum(counts[w] for w in common), code) for code, common in COMMON_WORDS.items()), reverse=True)
+    (best, code), (second, _) = ranking[:2]
+    return code if len(words) >= 200 and best > len(words) * 0.08 and best > second * 1.5 else ""
+
+
+def source_language(declared, blocks):
+    """Idioma de un libro de entrada: el que declara, con su región («es-VE»), si es el de su texto. Muchas
+    traducciones conservan el «en» o el «ja» del original y el lector las partía y las leía en ese idioma."""
+    declared = declared.strip()
+    if not re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*", declared):
+        declared = ""
+    paragraphs = [b for b in blocks if b.kind == "p"]
+    sample = paragraphs[::max(1, len(paragraphs) // 400)]  # repartida: los créditos pueden ir en otro idioma
+    found = text_language(" ".join(_plain(b) for b in sample))
+    base = declared.split("-")[0].lower()
+    return declared if not found or LANGUAGE_3.get(base, base) == found else found
+
+
 def word_count(text):
     """Palabras de text. El japonés no lleva espacios (un párrafo era una palabra y un capítulo, «1 min»): se lee
     a unas 500 letras por minuto, así que cada 2,2 letras cuentan como una de las 230 palabras por minuto."""

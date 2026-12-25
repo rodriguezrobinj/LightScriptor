@@ -2,6 +2,7 @@
 
 import base64
 import io
+import json
 import re
 import shutil
 import sys
@@ -386,3 +387,34 @@ def test_ebook_input_batch_collisions_and_existing_epub():
             assert word in sources(own, include_outputs=True)
     finally:
         root.destroy()
+
+
+def test_book_language_is_the_one_of_its_text():
+    """Una traducción que conserva el «en» del original sale como española, y un PDF inglés no sale como español
+    aunque el tomo de al lado, ya traducido, lo sea."""
+    from lnc.sesion.conversion import _prepare, _write_options
+    from lnc.sesion.review import _review_path
+
+    folder = TMP / "idiomas"
+    folder.mkdir()
+    spanish = "El rey y los suyos habían salido del castillo, pero la reina no estaba con ellos por una razón. "
+    english = "The king and the men that followed him were not in the castle, and it was dark for them. "
+
+    def text(name, line):
+        path = folder / f"{name}.txt"
+        path.write_text("Capítulo 1\n\n" + "\n\n".join(f"{line * 3}" for _ in range(20)), encoding="utf-8")
+        return path
+
+    def language(path):
+        return _write_options(_prepare(path, {"lang": "es-MX"})[3])["lang"]
+
+    english_text = text("Serie - Volumen 02", english)
+    _review_path(english_text.with_name("Serie - Volumen 01.txt")).write_text(
+        json.dumps({"series": "Serie", "volume": "1", "lang": "es"}), encoding="utf-8")
+    assert language(english_text) == "en"
+    spanish_text = text("Otra - Volumen 01", spanish)
+    assert language(spanish_text) == "es-MX"  # sin idioma propio: el de las opciones, con su región
+    epub = folder / "declara-en.epub"
+    book = convert.analyze(spanish_text)
+    convert.write_epub(book, [(k, "Capítulo") for k in book.candidates], epub, lang="en")
+    assert language(epub) == "es"

@@ -16,8 +16,9 @@ from urllib.parse import unquote
 
 from lnc.util import sidefiles
 
+from .language import source_language
 from .markup import _plain
-from .model import Block, Book, BookError, _series_volume, _source_language
+from .model import Block, Book, BookError, _series_volume
 from .pdf_headings import TOC_TITLE
 from .storage import MAX_ZIP_ENTRY_BYTES, MAX_ZIP_TOTAL_BYTES
 from .text_input import _HtmlBookParser, _is_txt_chapter, _try_image
@@ -140,7 +141,7 @@ def _read_html(path, source):
     book = Book("", "", b"", parser.blocks, parser.candidates)
     _meta(opf, book)
     book.title = book.title or parser.title.strip() or source.stem
-    book.language = _source_language(opf.findtext(f"{OPF_NS}metadata/{DC}language", "").strip())
+    book.language = source_language(opf.findtext(f"{OPF_NS}metadata/{DC}language", ""), book.blocks)
     cover = next((m.get("content") for m in opf.iter(OPF_NS + "meta") if m.get("name") == "cover"), None)
     if cover:
         href = next((item.get("href", "") for item in opf.iter(OPF_NS + "item") if item.get("id") == cover), "")
@@ -166,7 +167,6 @@ def _read_kf8(path, source, progress):
                        if book.blocks[k].src[0] not in contents or book.blocks[k].src[0] in labels]
     if not opf.findtext(f"{OPF_NS}metadata/{DC}title", "").strip():
         book.title = source.stem
-    book.language = _source_language(opf.findtext(f"{OPF_NS}metadata/{DC}language", "").strip())
     return book
 
 

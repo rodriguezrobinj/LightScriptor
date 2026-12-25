@@ -369,6 +369,7 @@ def read_epub(path, progress=None):
         if not book.series:
             book.series, book.volume = convert._series_volume(convert.Path(path).stem, book.title)
         book.title = book.title or convert.Path(path).stem
+        book.language = convert.source_language(opf.findtext(f"{OPF_NS}metadata/{DC}language") or "", blocks)
         cover = _cover_path(opf, items)
         # Sin portada o con la portada vacía o dañada, el libro se abre igual: con la primera ilustración que se pueda leer
         pictures = [(cover, _member(z, cover))] if cover and cover in names else []

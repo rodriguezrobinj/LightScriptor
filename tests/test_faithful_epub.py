@@ -1240,6 +1240,39 @@ def test_faithful_parse_redos_linear_time():
     assert dt < 0.5, f"faithful.parse tardó demasiado ({dt:.3f} s)"
 
 
+def test_faithful_rewrites_only_the_data_that_changed():
+    """Cambiar el volumen no quita la segunda sinopsis, las otras fechas, el subtítulo ni lo de Calibre."""
+    from lnc.sesion.conversion import _prepare, _write_checked, _write_options
+
+    src = minimal_faithful_epub(TMP / "datos-ajenos.epub", "<p>Texto.</p>", version="2.0")
+    kept = ("<dc:title>Libro</dc:title>", "<dc:title>Subtítulo</dc:title>", "<dc:language>es-VE</dc:language>",
+            '<dc:creator opf:file-as="Autora, Una" opf:role="aut">Una Autora</dc:creator>',
+            "<dc:description>Uno</dc:description>", "<dc:description>Dos</dc:description>",
+            '<dc:date opf:event="publication">2015-03-01</dc:date>', '<dc:date opf:event="modification">2016</dc:date>',
+            '<dc:identifier opf:scheme="calibre">0a1b</dc:identifier>',
+            '<meta name="calibre:timestamp" content="2016-01-01"/>')
+    data = ("\n    ".join(kept) + '\n    <meta name="calibre:series" content="Serie"/>'
+            '<meta name="calibre:series_index" content="1"/>')
+    with zipfile.ZipFile(src) as z:
+        files = {n: z.read(n).decode() for n in z.namelist()}
+    files["book.opf"] = (files["book.opf"].replace("<dc:title>Libro</dc:title><dc:language>es</dc:language>", data)
+                         .replace("<metadata ", '<metadata xmlns:opf="http://www.idpf.org/2007/opf" '))
+    with zipfile.ZipFile(src, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    book, chapters, removed, state = _prepare(src, {"lang": "es"})
+    same, moved = TMP / "datos-iguales.epub", TMP / "datos-volumen.epub"
+    _write_checked(book, chapters, same, removed, _write_options(state))
+    book.volume = "2"
+    _write_checked(book, chapters, moved, removed, _write_options(state))
+    with zipfile.ZipFile(same) as z:
+        assert data in z.read("book.opf").decode()  # sin tocar nada, ni la región del idioma
+    with zipfile.ZipFile(moved) as z:
+        opf = z.read("book.opf").decode()
+    assert [line for line in kept if line not in opf] == []
+    assert 'content="2"' in opf and opf.count("calibre:series_index") == 1
+
+
 def test_faithful_opf_namespace_prefix_and_single_quotes():
     """Un OPF con prefijos de namespace (<opf:package>, <opf:manifest>, <opf:item>, <opf:spine>,
     <opf:itemref>) y comillas simples se lee y parchea correctamente conservando el prefijo al

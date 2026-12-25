@@ -7,11 +7,23 @@ from lnc.motor import convert
 from .markup import OPENING_TAG, TOKEN, _attr, _rel, _set_attr, parse
 from .reader import DC, OPF_NS, _book_meta
 
-META_FIELDS = ("title", "author", "translator", "illustrator", "proofreader", "editor", "epub_by", "distributor",
-               "publisher", "description", "subjects", "date", "book_type", "isbn", "asin", "source_url", "series",
-               "volume", "franchise", "rating", "original_title", "romaji_title", "author_native", "illustrator_native")
-# Elementos del OPF que salen de los datos del libro: si alguno cambió, se escriben de nuevo; el resto se copia
-MANAGED_DC = ("title", "creator", "contributor", "publisher", "description", "subject", "date", "type", "identifier")
+# Dato del OPF -> campos del libro que salen de él: solo se escribe de nuevo el dato que cambió; el resto se copia
+FIELDS = {"title": ("title", "original_title", "romaji_title"),
+          "people": ("author", "translator", "illustrator", "proofreader", "editor", "epub_by", "distributor",
+                     "author_native", "illustrator_native"),
+          "publisher": ("publisher",), "description": ("description",), "subject": ("subjects",), "date": ("date",),
+          "type": ("book_type",), "identifier": ("isbn", "asin", "source_url"),
+          "series": ("series", "volume", "franchise"), "rating": ("rating",)}
+FIRST_ONLY = ("title", "description", "date", "type")  # del segundo en adelante (subtítulo, otra fecha) no se leen
+OURS = re.compile(r'<(?:dc:(\w+)|meta (?:refines="#([a-z]+)\d*"|property="([^"]+)"|name="([^"]+)"))')
+
+
+def _field(name):
+    """Dato de FIELDS al que pertenece un elemento del OPF por su nombre, propiedad o el id que le da _metadata."""
+    return {"creator": "people", "contributor": "people", "dcterms:alternative": "title", "calibre:title_sort": "title",
+            "belongs-to-collection": "series", "calibre:series": "series", "calibre:series_index": "series",
+            "calibre:rating": "rating", "serie": "series", "coleccion": "series", "aut": "people", "trl": "people",
+            "ill": "people", "pfr": "people", "edt": "people", "mrk": "people", "dst": "people"}.get(name, name)
 
 
 def _own_opf(own, name, patched):
@@ -72,22 +84,30 @@ def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, c
     fresh = _book_meta(opf, book.origin)
     language = opf.find(f"{OPF_NS}metadata/{DC}language")
     old_lang = (language.text or "").strip() if language is not None else ""
-    if all(getattr(book, f) == getattr(fresh, f) for f in META_FIELDS) and lang == old_lang:
+    changed = {name for name, fields in FIELDS.items() if any(getattr(book, f) != getattr(fresh, f) for f in fields)}
+    if lang != old_lang:
+        changed.add("language")
+    if not changed:
         return text
     meta = parse(text, "metadata")
     if meta is None:
         return text
     unique = opf.get("unique-identifier", "")
-    elements = list(zip(meta.children, opf.find(OPF_NS + "metadata")))
+    source = opf.find(OPF_NS + "metadata")
+    elements = list(zip(meta.children, source))
+    first = {tag: source.find(DC + tag) for tag in (*FIRST_ONLY, "language")}
 
     def managed(element):
         if element.tag.startswith(DC):
             tag = element.tag.removeprefix(DC)
-            return tag == "language" or (tag in MANAGED_DC
-                                        and not (tag == "identifier" and element.get("id") == unique))
-        return element.tag == OPF_NS + "meta" and (
-            element.get("property") in ("belongs-to-collection", "dcterms:modified", "dcterms:alternative")
-            or element.get("name", "").startswith("calibre:"))
+            if _field(tag) not in changed or first.get(tag, element) is not element:
+                return False
+            value = (element.text or "").strip().lower()
+            return tag != "identifier" or element.get("id") != unique and (  # el de Calibre y otros no se leen: se quedan
+                value.startswith(("urn:isbn:", "urn:amazon:", "http://", "https://"))
+                or element.get(OPF_NS + "scheme", "").upper() == "ISBN")
+        name = element.get("property") or element.get("name", "")
+        return element.tag == OPF_NS + "meta" and (name == "dcterms:modified" or _field(name) in changed)
 
     managed_ids = {e.get("id") for _, e in elements if e.get("id") and managed(e)}
     inner = text[meta.inner:meta.inner_end]
@@ -102,6 +122,11 @@ def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, c
     epub2 = opf.get("version", "").startswith("2")
     ours = [f'<dc:title id="title">{html.escape(book.title)}</dc:title>',
             f"<dc:language>{html.escape(lang)}</dc:language>", *convert._metadata(book, epub2)]
+    ours = [line for line in ours if _field(next(filter(None, OURS.match(line).groups()))) in changed]
+    for ident in re.findall(r'<dc:\w+ id="([^"]+)"|property="belongs-to-collection" id="([^"]+)"', "\n".join(ours)):
+        ident = "".join(ident)
+        if re.search(rf"\bid=[\"']{ident}[\"']", text[:meta.inner] + inner + text[meta.inner_end:]):  # ya es de otro elemento
+            ours = [re.sub(rf'(id="|refines="#){ident}"', rf'\1lnc-{ident}"', line) for line in ours]
     if not epub2:
         ours.append(f'<meta property="dcterms:modified">{convert.datetime.now(convert.timezone.utc):%Y-%m-%dT%H:%M:%SZ}</meta>')
     opening = text[meta.start:meta.inner]
