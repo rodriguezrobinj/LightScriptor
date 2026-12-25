@@ -158,6 +158,16 @@ def test_pdf_prose_starts_in_white_margin_of_illustration():
         blocks = [b for b in convert.analyze(path).blocks if b.page == 2]
         assert [b.kind for b in blocks if b.kind != "p"] == ["image"], (angle, blocks)
         assert "Mapa del reino, dibujado por su hermana." in [plain(b.html) for b in blocks], (angle, blocks)
+        doc = pymupdf.open()  # una nota que empieza sobre la lámina y sigue fuera: se cortaba con ella
+        _figure_page(doc)
+        page = doc.new_page(width=600, height=800)
+        page.insert_image(pymupdf.Rect(0, 0, 400, 800), pixmap=painted(80, 40, (90, 40, 70)), keep_proportion=False)
+        page.insert_text((340, 600), "El faro, visto desde el puerto.", fontsize=11)
+        page.set_rotation(angle)
+        path = TMP / f"lamina-cruzada-{angle}.pdf"
+        doc.save(path)
+        blocks = [b for b in convert.analyze(path).blocks if b.page == 2]
+        assert "El faro, visto desde el puerto." in [plain(b.html) for b in blocks], (angle, blocks)
 
 
 def test_pdf_full_page_plate_with_illustration_section_label_is_kept():
