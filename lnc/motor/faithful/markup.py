@@ -234,9 +234,10 @@ def _stacked(plates):
     return lighter_jpeg(png(out if clear else out.convert("RGB")))
 
 
-def with_emphasis(book):
-    """Copia de un libro de EPUB con <i> y <b> donde el CSS de su original ponía la cursiva y la negrita, para sacarlo sin
-    ese CSS (EPUB 2, Word…): un libro entero con sus pensamientos en <span class="calibre4"> salía sin una cursiva."""
+def with_css(book):
+    """Copia de un libro de EPUB con lo que decía el CSS de su original (cursiva, negrita y párrafos centrados o a la
+    derecha), para sacarlo sin ese CSS (EPUB 2, Word…): un libro entero con sus pensamientos en
+    <span class="calibre4"> salía sin una cursiva, y las fichas de estado, a la izquierda."""
     from .reader import book_style  # reader importa este módulo
 
     out = copy.copy(book)
@@ -246,12 +247,14 @@ def with_emphasis(book):
         return out
     props = book_style(book.origin, (stat.st_mtime_ns, stat.st_size)).props
 
-    def marks(name, attrs):
-        """[«i», «b»] que faltan en una etiqueta para que se vea como en el original."""
+    def look(name, attrs):
+        """([«i», «b»] que faltan en una etiqueta, «center» o «right») para que se vea como en el original."""
         own = (d.partition(":") for d in _attr(attrs, "style").split(";"))
         css = props(name, tuple(_attr(attrs, "class").split())) | {k.strip().lower(): v.strip() for k, _, v in own}
-        return ["i"] * (name not in ("i", "em") and bool(re.match("italic|oblique", css.get("font-style", ""), re.I))) \
-            + ["b"] * (name not in ("b", "strong") and bool(re.match("bold|[6-9]00", css.get("font-weight", ""), re.I)))
+        says = lambda prop, values: re.match(values, css.get(prop, "").lower())
+        align = name != "li" and says("text-align", "center|right")  # una lista con alineación dejaría de serlo
+        return (["i"] * bool(name not in ("i", "em") and says("font-style", "italic|oblique"))
+                + ["b"] * bool(name not in ("b", "strong") and says("font-weight", "bold|[6-9]00")), align[0] if align else "")
 
     def marked(inner):
         opened = []  # (etiqueta, marcas puestas dentro)
@@ -261,7 +264,7 @@ def with_emphasis(book):
             if name not in INLINE_TAGS or m[4] or name in convert.VOID_ELEMENTS:
                 return m[0]
             if not m[1]:
-                opened.append((name, marks(name, m[3])))
+                opened.append((name, look(name, m[3])[0]))
                 return m[0] + "".join(f"<{mark}>" for mark in opened[-1][1])
             closing = ""
             while any(name == other for other, _ in opened):
@@ -279,9 +282,9 @@ def with_emphasis(book):
         if b.kind == "p":  # un título lleva el aspecto que le da el libro nuevo
             source = marked(b.html) if "<" in b.html else b.html
             m = TOKEN.match(b.opening or "<p>") if source and not convert.is_raw_table(b) else None
-            whole = marks(m[2].lower(), m[3]) if m and m[2] else []
+            whole, align = look(m[2].lower(), m[3]) if m and m[2] else ([], "")
             source = "".join(f"<{mark}>" for mark in whole) + source + "".join(f"</{mark}>" for mark in reversed(whole))
-            b = b if source == b.html else replace(b, html=source)
+            b = replace(b, html=source, align=b.align or align)
         out.blocks.append(b)
     return out
 
@@ -358,7 +361,7 @@ def _anchored(book):
 def flattened(book):
     """Copia del libro para rehacerlo con el escritor normal (EPUB 2, recopilatorio): sin el original, con solo el HTML
     y las imágenes que admiten todos los lectores; el furigana pasa a «base (lectura)»."""
-    out = with_pictures(with_emphasis(book))
+    out = with_pictures(with_css(book))
     link, marks = _anchored(book)
     out.origin, out.cover = "", book.cover and artwork.portable(book.cover)
     styles = {s["id"] for s in convert.clean_named_styles(book.named_styles)}
