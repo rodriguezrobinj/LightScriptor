@@ -10,27 +10,21 @@ from lnc.motor import artwork, convert
 from lnc.motor.design.compile_css import degrade
 from lnc.util import registro
 
-from .markup import HEADINGS, OPENING_TAG, _attr, _descendants, _resolve, _start_tag, _tree, parse, shell_span
+from .markup import (
+    HEADINGS, OPENING_TAG, TOKEN, _add_class, _anchor_ids, _attr, _descendants, _fragment, _rel, _resolve, _set_attr,
+    _start_tag, _tree, _with_css, _without_attr, _without_ids, parse, shell_span,
+)
+from .opf import _own_opf, _patch_opf
 from .reader import (
-    DC, HORIZONTAL_CSS, OPF_NS, _book_meta, _cover_path, _member, _readable, _turned, decode_xml, package, xml_to_utf8,
+    HORIZONTAL_CSS, _cover_path, _image_ref, _member, _readable, _turned, decode_xml, package, xml_to_utf8,
 )
 
 # ---------------------------------------------------------------- escritura
 
 ORIGINAL = convert.ORIGINAL  # estilo y separador: el aspecto del EPUB de entrada, sin tocar su CSS
 LNC = "lnc"  # carpeta junto al OPF con lo que añade la app: páginas, hoja de estilo, imágenes y fuentes
-META_FIELDS = ("title", "author", "translator", "illustrator", "proofreader", "editor", "epub_by", "distributor",
-               "publisher", "description", "subjects", "date", "book_type", "isbn", "asin", "source_url", "series",
-               "volume", "franchise", "rating", "original_title", "romaji_title", "author_native", "illustrator_native")
-# Elementos del OPF que salen de los datos del libro: si alguno cambió, se escriben de nuevo; el resto se copia
-MANAGED_DC = ("title", "creator", "contributor", "publisher", "description", "subject", "date", "type", "identifier")
-METADATA_ITEM = re.compile(r"<(dc:\w+|meta)\b(?:[^>]*?/>|[^>]*>.*?</\1>)", re.S)
+NOTE_NS = 'xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"'
 XMLNS = re.compile(r"""\sxmlns:[\w.-]+\s*=\s*(?:"[^"]*"|'[^']*')""")
-
-
-def _rel(base, target):
-    """href de target (ruta del zip) desde el archivo base."""
-    return urllib.parse.quote(posixpath.relpath(target, posixpath.dirname(base) or "."))
 
 
 def _retitle(inner, title):
@@ -58,34 +52,6 @@ def _swap_text(fragment, text):
 # mismo estilo se juntan en una (la numeración sigue) y las marcas que quedan se quitan
 LIST_JOIN = re.compile(r'</(ul|ol)><!--lnc-lista ([\w-]+)-->\s*<\1 class="lista" style="list-style-type: \2">')
 LIST_MARK = re.compile(r"<!--lnc-lista [\w-]+-->")
-
-
-def _with_css(tag, css):
-    """Etiqueta de apertura con css añadido al final de su style (lo pone la cinta: gana a lo que ya tenía)."""
-    m = re.search(r'\sstyle\s*=\s*"([^"]*)"', tag)
-    if m:
-        old = m[1].strip().rstrip(";")
-        return tag[:m.start(1)] + (old + "; " if old else "") + css + tag[m.end(1):]
-    return _set_attr(tag, "style", css)
-
-
-def _set_attr(tag, name, value):
-    """Etiqueta de apertura con el atributo name cambiado (o añadido)."""
-    value = html.escape(value)
-    if re.search(rf"\s{name}\s*=\s*\"[^\"]*\"", tag):
-        return re.sub(rf"(\s{name}\s*=\s*)\"[^\"]*\"", lambda m: f'{m[1]}"{value}"', tag, count=1)
-    return re.sub(r"\s*(/?)>$", lambda m: f' {name}="{value}"{m[1]}>', tag, count=1)
-
-
-def _add_class(tag, name):
-    """Etiqueta de apertura con la clase name añadida si no la tenía ya."""
-    m = re.search(r'\sclass\s*=\s*"([^"]*)"', tag)
-    if m:
-        classes = m[1].split()
-        if name in classes:
-            return tag
-        return tag[:m.start(1)] + " ".join(classes + [name]) + tag[m.end(1):]
-    return _set_attr(tag, "class", name)
 
 
 def _cut_tree(text, container, remove, rename, missing=lambda href: False):
@@ -147,7 +113,7 @@ def _inject_subtitles(text, is_nav, toc_path, sep_subtitles):
             yield from entries(child)
 
     for child, href in entries(root):  # las que ya están: con el nombre de ahora
-        key = (_resolve(toc_path, href), html.unescape(href.partition("#")[2])) if "#" in href else None
+        key = (_resolve(toc_path, href), _fragment(href)) if "#" in href else None
         if key in titles and key not in have:
             have.add(key)
             label = next((n for n in _descendants(child) if n.tag in ("a", "text")), None)
@@ -184,19 +150,6 @@ def _inject_subtitles(text, is_nav, toc_path, sep_subtitles):
 
 
 @registro.timed
-def _own_opf(own, name, patched):
-    """El OPF editado a mano en el explorador del editor (own[name]), con lo que la app parchea ahora (patched: datos,
-    portada, secciones quitadas) llevado encima; si eso ya no casa con lo editado, va lo editado tal cual."""
-    mine = own.get(name)
-    if mine is None:
-        return patched
-    base = own.get(name + "#base")
-    if base is None or re.fullmatch(r"[0-9a-f]{16}", base):  # revisión de antes: solo su huella
-        return mine
-    merged = convert.merge_edits(base.split("\n"), mine.split("\n"), patched.split("\n"))
-    return mine if merged is None else "\n".join(merged)
-
-
 def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=False, style=ORIGINAL, contents=False,
                    separator=ORIGINAL, shrink=False, replacements=(), credits=False, gray=False, breaks=(), trim=False,
                    font="", reading=False, kepub=False, hyphenate=False, alts=None, progress=None, fit=None,
@@ -234,7 +187,16 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
         names = list(dict.fromkeys(z.namelist()))
         opf_path, opf, items, order, ncx_id = package(z)
         root_dir = posixpath.dirname(opf_path)
-        lnc = posixpath.join(root_dir, LNC) if root_dir else LNC
+        # La numeración identifica las entradas añadidas en exportaciones anteriores.
+        own_paths = {path for ident, (path, _, _) in items.items() if re.fullmatch(r"lnc-\d+", ident)}
+        foreign_dirs = {posixpath.relpath(path, root_dir or ".").split("/", 1)[0]
+                        for path in set(names) | {p for p, _, _ in items.values()}
+                        if path not in own_paths and not path.endswith("/")}
+        folder, suffix = LNC, 1
+        while folder in foreign_dirs:
+            suffix += 1
+            folder = f"{LNC}-{suffix}"
+        lnc = posixpath.join(root_dir, folder)
         kinds = {path: kind for path, kind, _ in items.values()}
         nav_path = next((p for p, kind, props in items.values() if "nav" in props.split()), None)
         spine = [items[i][0] for i in order]
@@ -249,9 +211,11 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
         spans = {}
         for name in spine:
             if "html" in kinds.get(name, "") and name in names and name != nav_path:
-                root, found = _tree(source(name))
-                if found:
-                    spans[name] = (root, found)
+                _, found = _tree(source(name))
+                # Los SVG que el lector no puede representar quedan entre los bloques editables.
+                editable = [node for node in found if node.tag != "svg" or _image_ref(name, node) in names]
+                if editable:
+                    spans[name] = editable
         first = next(iter(spans), None)
         # Bloque nuevo (sin elemento) al principio de una sección: va a su archivo, no al de la anterior. Unir el
         # título con su primer párrafo lo mandaba al final del prólogo, y con él el ancla de la nota
@@ -278,11 +242,16 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
 
         added, new_items = {}, []  # ruta del zip -> bytes; (id, ruta, media-type) que van al manifiesto
         all_notes, counter = [], [0]
+        item_ids, next_id = {element.get("id") for element in opf.iter()}, 1
 
         def add(path, data, media):
-            if path not in added:
-                added[path] = data
-                new_items.append((f"lnc-{len(new_items) + 1}", path, media))
+            nonlocal next_id
+            if path not in added and path not in kinds:
+                while f"lnc-{next_id}" in item_ids:
+                    next_id += 1
+                new_items.append((f"lnc-{next_id}", path, media))
+                next_id += 1
+            added[path] = data
             return path
 
         def picture(data, base, alt):
@@ -297,7 +266,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 n = counter[0]
                 (all_notes if endnotes else notes).append((n, m[1], base))
                 target = _rel(base, f"{lnc}/notas.xhtml") if endnotes else ""
-                return (f'<a epub:type="noteref" role="doc-noteref" href="{target}#lnc-nota{n}" id="lnc-ref{n}">'
+                return (f'<a epub:type="noteref" role="doc-noteref" href="{target}#lnc-nota{n}" id="lnc-ref{n}" {NOTE_NS}>'
                         f'<sup>{note_mark(n)}</sup></a>')
             return convert.NOTE.sub(ref, new)
 
@@ -325,13 +294,13 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             return (f'<p{cls} style="text-align: center; text-indent: 0; margin: 1em 0; '
                     f'white-space: nowrap; overflow: hidden; overflow-wrap: normal; word-wrap: normal{font}{color_decl}">{symbol}</p>')
 
-        def render(k, b, base, notes, own, table):
-            """XHTML del bloque en el archivo base; own: ocupa su propio elemento del original."""
+        def render(k, b, base, notes, original, duplicate, table):
+            """XHTML del bloque; la primera aparición conserva sus anclas aunque se mueva."""
             if k in table:
                 return table[k]
             alt = (alts or {}).get(convert.image_key(b.image)) if b.kind == "image" and b.image else None
             if b.kind == "image":
-                if own:
+                if original:
                     raw = source(base)[b.src[3]:b.src[4]]
                     if b.layout:
                         return "".join(f'<div style="text-align: center; page-break-before: always">'
@@ -357,7 +326,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                                f'{picture(part, base, alt or "")}</div>'
                                for part in (convert._spread(b.image, b.layout) if b.layout else [b.image]) if part)
             if b.kind == "break" or k in breaks:
-                if own and b.kind == "break" and (convert.is_rule(b)
+                if original and b.kind == "break" and (convert.is_rule(b)
                                                   or separator in (ORIGINAL, "Imagen del original", "Según el estilo", "")
                                                   or separator == "Icono del original" and not b.image):
                     piece = source(base)[b.src[3]:b.src[4]]
@@ -372,7 +341,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     piece = rebreak(b, k)
                 m_open = re.match(r"<[a-zA-Z][\w:.-]*\b[^>]*>", piece)
                 existing = _attr(m_open[0], "id") if m_open else ""
-                if m_open and not existing and own and b.kind == "break":  # rehecho: con el id del original, que
+                if m_open and not existing and original and b.kind == "break":  # rehecho: con el id del original, que
                     first = re.match(r"<[a-zA-Z][\w:.-]*\b[^>]*>", source(base)[b.src[3]:b.src[4]])  # el índice
                     if existing := (_attr(first[0], "id") if first else ""):  # o un enlace pueden llevar a él
                         piece = _set_attr(m_open[0], "id", existing) + piece[m_open.end():]
@@ -389,26 +358,30 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             new = fix(b.html)
             if b.kind == "heading" and k in titles and b.title and titles[k] != b.title:
                 new = _retitle(new, titles[k])
+            if duplicate:
+                new = _without_ids(new)
             new = notes_in(new, base, notes)
             if b.src and b.src[3] >= 0:
                 text = source(b.src[0])
                 name, i0, i1, o0, o1 = b.src
-                start = text[o0:text.index(">", o0) + 1]  # etiqueta de apertura del original
+                start = TOKEN.match(text, o0)[0]
                 retag = b.opening and _start_tag(b.opening) != _start_tag(start)  # estilo cambiado en el editor
                 shaped = b.kind == "p" and bool(b.align)  # lista, recuadro o alineación puestos con la cinta
-                if own and new == b.orig and not retag and not shaped:
-                    return text[o0:o1]
+                if new == b.orig and not retag and not shaped:
+                    raw = text[o0:o1]
+                    return _without_ids(raw) if duplicate else raw
                 opening, closing = (b.opening if retag else start), text[i1:o1]
+                prefix = text[o0 + len(start):i0]
+                if duplicate:
+                    opening, prefix, closing = map(_without_ids, (opening, prefix, closing))
                 if retag:  # otra etiqueta (p -> h3): también el cierre
                     closing = re.sub(r"</[\w:.-]+>\s*$", f"</{OPENING_TAG.match(b.opening)[1]}>", closing)
-                if not own:  # copia de un párrafo que ya está en su sitio: el id no puede repetirse
-                    opening = re.sub(r"\sid\s*=\s*\"[^\"]*\"", "", opening)
                 if b.kind == "heading" and k in titles and titles[k] != b.title and re.search(r"\stitle=", opening):
                     opening = _set_attr(opening, "title", titles[k])
                 if shaped:  # antes se escribía el elemento de siempre: la lista o el recuadro no llegaban al EPUB
                     opening, closing, before, after = shape(b, opening, closing)
-                    return before + opening + text[o0 + len(start):i0] + new + closing + after
-                return opening + text[o0 + len(start):i0] + new + closing
+                    return before + opening + prefix + new + closing + after
+                return opening + prefix + new + closing
             if b.opening:  # párrafo nuevo con el estilo que le dio el editor
                 return f"{b.opening}{new}</{OPENING_TAG.match(b.opening)[1]}>"
             if b.kind == "heading":
@@ -464,30 +437,36 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             if name is None or name in gone:
                 continue
             text = source(name)
-            root, found = spans[name]
+            found = spans[name]
             nodes = {n.start: n for n in found}
-            placed, inserts, last, notes = {}, {}, None, []
+            placed, inserts, last, notes, seen = {}, {}, None, [], set()
             blocks = ((k, b) for k, b in per_file[name] if b.src[3:4] != (-1,))  # sin títulos sintéticos
             for is_table, group in convert.group_table_blocks(blocks, breaks):
                 entries, last_pos = [], last
                 for k, b in group:
-                    own = (bool(b.src) and b.src[0] == name and b.src[3] in nodes
-                           and (last_pos is None or b.src[3] > last_pos))
-                    entries.append((k, b, own))
+                    pos = b.src[3] if b.src and b.src[0] == name else None
+                    original = pos in nodes and pos not in seen
+                    duplicate = pos in seen
+                    own = original and (last_pos is None or pos > last_pos)
+                    entries.append((k, b, own, original, duplicate))
+                    if original:
+                        seen.add(pos)
                     if own:
                         last_pos = b.src[3]
                 table = {}
                 if is_table:
-                    rows = [(notes_in(fix(b.html), name, notes), *convert.table_options(b.align)) for _, b, _ in entries]
-                    marks = [row_marks(text, b, nodes[b.src[3]]) if own else "" for _, b, own in entries]
-                    table = dict(zip((k for k, _, _ in entries), convert.table_parts(rows, marks)))
+                    rows = [(notes_in(_without_ids(fix(b.html)) if duplicate else fix(b.html), name, notes),
+                             *convert.table_options(b.align)) for _, b, _, _, duplicate in entries]
+                    marks = [row_marks(text, b, nodes[b.src[3]]) if original else ""
+                             for _, b, _, original, _ in entries]
+                    table = dict(zip((k for k, *_ in entries), convert.table_parts(rows, marks)))
                 pieces = []
-                for k, b, own in entries:
-                    piece = render(k, b, name, notes, own, table)
+                for k, b, _, original, duplicate in entries:
+                    piece = render(k, b, name, notes, original, duplicate, table)
                     pieces.append(convert._stamp(piece, k) if stamp else piece)
                 # Los elementos de origen pueden tener envoltorios distintos: la tabla entera va en el primer hueco.
                 piece = "".join(pieces)
-                _, first_block, first_own = entries[0]
+                _, first_block, first_own, *_ = entries[0]
                 if is_table and in_list(first_block.src[3] if first_own else last):
                     piece = f'<li style="list-style-type: none">{piece}</li>'  # <ul> solo admite <li>
                 if first_own:
@@ -505,18 +484,18 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 cursor = n.end
             out.append(text[cursor:])
             if name in shells:  # cabecera editada en «Código HTML»: en lugar de lo de antes y después de los bloques
-                a, b = shell_span(text, root, found)
+                a, b = shell_span(text)
                 pre, post = text[:a], text[b:]
                 body = "".join(out)
                 out = [shells[name][1], body[len(pre):len(body) - len(post)], shells[name][2]]
             # enlaces internos del editor (lnc:cap:Título): el archivo del capítulo con ese título, desde este
             new = convert.link_targets("".join(out), lambda title, base=name: _rel(base, chapter_src[title])
                                        if title in chapter_src else "#")
-            if notes:
+            if notes and (body_node := parse(new)):
                 back = '<p><a href="#lnc-ref{}" role="doc-backlink">{}</a> {}</p>'
-                asides = "".join(f'\n<aside epub:type="footnote" id="lnc-nota{n}">{back.format(n, note_mark(n), body)}</aside>'
-                                 for n, body, _ in notes)
-                cut = new.rfind("</body>")
+                asides = "".join(f'\n<aside epub:type="footnote" id="lnc-nota{n}" {NOTE_NS}>'
+                                 f'{back.format(n, note_mark(n), body)}</aside>' for n, body, _ in notes)
+                cut = body_node.inner_end
                 new = new[:cut] + asides + "\n" + new[cut:]
             new = LIST_MARK.sub("", LIST_JOIN.sub("", new))
             if new != text:
@@ -602,7 +581,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 if "html" in kinds.get(name, "") and name in names and name not in gone:
                     text = texts.get(name) or source(name)
                     link = f'<link href="{_rel(name, sheet)}" rel="stylesheet" type="text/css"/>'
-                    texts[name] = text.replace("</head>", link + "</head>", 1)
+                    if link not in text:
+                        texts[name] = text.replace("</head>", link + "</head>", 1)
 
         # Páginas de la app: van en lnc/ con su propia hoja
         page_css = (convert.BASE_CSS + (convert.STYLES.get(style) or convert.STYLES["Clásico"])
@@ -649,6 +629,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 if not (book.blocks[k].src and book.blocks[k].src[0] in keep_files):
                     continue
                 src_file = book.blocks[k].src[0]
+                if src_file == f"{lnc}/contenido.xhtml":
+                    continue
                 nxt = next((j for j in chap_indices if j > k), len(book.blocks))
                 # los del capítulo, aunque compartan archivo con otro o el capítulo siga en otro archivo
                 subs = [(f'{_rel(f"{lnc}/contenido.xhtml", base)}#{anchor}', sub_text)
@@ -691,41 +673,54 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             add(f"{lnc}/lnc.css", degrade(page_css, target).encode(), "text/css")
         for path, text in app_pages:
             add(path, (convert._kepub(text) if kepub else text).encode(), "application/xhtml+xml")
+        gone.difference_update(added)
         if kepub:
             texts = {name: convert._kepub(text) for name, text in texts.items()}
             for name in spine:
                 if "html" in kinds.get(name, "") and name not in texts and name in names and name not in gone:
                     texts[name] = convert._kepub(source(name))
 
-        # Enlaces a un archivo quitado (las llamadas de nota si se quitó «Notas»): el texto queda, sin enlace
-        if gone:
-            def unlink(m, base):
-                return m[2] if _resolve(base, _attr(m[1], "href")) in gone else m[0]
+        # Se quitan solo los destinos perdidos durante esta exportación.
+        ids = {name: _anchor_ids(text) for name, text in texts.items()}
+        lost = {name: _anchor_ids(source(name)) - anchors for name, anchors in ids.items()}
+        lost = {name: anchors for name, anchors in lost.items() if anchors}
+        if gone or lost:
             for name in spine:
-                if "html" in kinds.get(name, "") and name in names and name not in gone and name != nav_path:
-                    text = texts.get(name) or source(name)
-                    new = re.sub(r"<a\b([^>]*\bhref=\"(?![a-z][\w+.-]*:)[^\"#][^\"]*\"[^>]*)>(.*?)</a>",
-                                 lambda m, base=name: unlink(m, base), text, flags=re.S)
-                    if new != text:
-                        texts[name] = new
+                if "html" not in kinds.get(name, "") or name not in names or name in gone or name == nav_path:
+                    continue
+                text = texts.get(name, source(name))
+                root = parse(text)
+                if root is None:
+                    continue
+                edits = []
+                for node in _descendants(root):
+                    href = _attr(node.attrs, "href") if node.tag == "a" else ""
+                    if not href or re.match(r"(?:[a-z][\w+.-]*:|//)", href, re.I):
+                        continue
+                    target = _resolve(name, href)
+                    if target in gone or _fragment(href) in lost.get(target, ()):
+                        if _attr(node.attrs, "id"):
+                            edits.append((node.start, node.inner, _without_attr(text[node.start:node.inner], "href")))
+                        else:
+                            edits += [(node.start, node.inner, ""), (node.inner_end, node.end, "")]
+                if edits:
+                    for start, end, replacement in sorted(edits, reverse=True):
+                        text = text[:start] + replacement + text[end:]
+                    texts[name] = text
 
         # Índices: sin los archivos quitados y con los títulos renombrados
         retitle = {book.blocks[k].src[0]: title for k, title in chapters
                    if book.blocks[k].src and title != book.blocks[k].title and book.blocks[k].title}
-        def missing(href, base):
-            target, anchor = _resolve(base, href.partition("#")[0]), href.partition("#")[2]
-            if target not in texts or target in gone:  # sin cambios: sus anclas siguen
-                return False
-            if target not in ids:
-                ids[target] = set(re.findall(r"""\sid\s*=\s*["']([^"']+)["']""", texts[target]))
-            return html.unescape(anchor) not in ids[target]
 
-        ids = {}  # archivo -> sus id, ya escrito
+        def missing(href, base):
+            target, anchor = _resolve(base, href), _fragment(href)
+            return bool(anchor and target in ids and target not in gone and anchor not in ids[target])
+
         for path in [p for p in (nav_path, items.get(ncx_id, ("",))[0]) if p and p in names]:
             text = texts.get(path) or source(path)
             new = _cut_tree(text, "body" if path == nav_path else "navMap",
                             lambda href, p=path: _resolve(p, href) in gone or (
-                                "#" in href and (_resolve(p, href), html.unescape(href.partition("#")[2])) in sep_plain),
+                                "#" in href and (_resolve(p, href), _fragment(href)) in sep_plain),
                             lambda href, p=path: retitle.get(_resolve(p, href)),
                             lambda href, p=path: missing(href, p))
             if convert.toc_nav_has_subtitles(toc_subtitles, toc_nav_subtitles) and sep_subtitles:
@@ -738,13 +733,17 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
         new_opf = _patch_opf(opf_text, opf, opf_path, items, order, gone, file_order, new_items,
                              cover_page and cover_page[0], [p for p, _ in pages], notes_page and notes_page[0], book, lang)
         for ident, (path, kind, props) in items.items():  # un separador hecho icono: SVG en el XHTML (EPUB 3)
-            if path in texts and "<svg" in texts[path] and "svg" not in props.split():
+            if (opf.get("version", "").startswith("3") and path in texts and "svg" not in props.split()
+                    and "<svg" in texts[path] and "<svg" not in source(path)):
                 new_opf = re.sub(rf'(<(?:\w+:)?item\b(?=[^>]*\bid=[\"\']{re.escape(ident)}[\"\'])[^>]*?)(\s*/?>)',
                                  lambda m: (re.sub(r'properties=(["\'])([^"\']*)\1', r'properties="\2 svg"', m[1])
                                             if "properties=" in m[1] else m[1] + ' properties="svg"') + m[2],
                                  new_opf, count=1)
         if cover_page and not cover_item:  # el original no declara portada: esta, para la biblioteca del lector
-            ident = next(i for i, path, _ in new_items if path == f"{lnc}/portada.jpg")
+            cover_path = f"{lnc}/portada.jpg"
+            ident = next((i for i, path, _ in new_items if path == cover_path), None)
+            if ident is None:
+                ident = next(i for i, (path, _, _) in items.items() if path == cover_path)
             new_opf = re.sub(r"</(\w+:)?metadata>", lambda m: f'<{m[1] or ""}meta name="cover" content="{ident}"/>{m[0]}',
                              new_opf, count=1)
             if opf.get("version", "").startswith("3"):
@@ -788,10 +787,12 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     done += 1
                     if progress:
                         progress(done, total)
-                    if name == "mimetype" or name in gone or name in unused:
+                    if name == "mimetype" or name in gone or name in unused or name in added:
                         continue
                     if name == opf_path:
-                        out.writestr(name, xml_to_utf8(_own_opf(book.css_overrides or {}, name, new_opf)))
+                        patched = _own_opf(book.css_overrides or {}, name, new_opf)
+                        data = z.read(name) if patched == opf_text else xml_to_utf8(patched)
+                        out.writestr(z.getinfo(name), data)
                     elif name in (book.css_overrides or {}):
                         out.writestr(name, book.css_overrides[name])
                     elif name in texts:
@@ -842,80 +843,3 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             if convert.os.path.exists(tmp):
                 convert.os.remove(tmp)
             raise
-
-
-def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, cover, front, notes, book, lang):
-    """content.opf con el spine en el orden de la lista y sin los archivos quitados, lo añadido en el manifiesto
-    (cover: portada de la app, la primera; front: páginas de la app, tras la portada; notes: al final) y los datos
-    del libro si cambiaron."""
-    by_path = {path: ident for ident, (path, _, _) in items.items()}
-    gone_ids = {by_path[p] for p in gone if p in by_path}
-    # manifiesto
-    # una pasada para todos: en la vista previa de una sección se quitan casi todos (era una por archivo)
-    text = re.sub(r"\s*<(?:\w+:)?item\b[^>]*\bid=[\"']([^\"']+)[\"'][^>]*/>", lambda m: "" if m[1] in gone_ids else m[0], text)
-    man_match = re.search(r"</((\w+:)?manifest)>", text)
-    pfx = man_match.group(2) if man_match and man_match.group(2) else ""
-    lines = "".join(f'\n    <{pfx}item id="{ident}" href="{_rel(opf_path, path)}" media-type="{media}"/>'
-                    for ident, path, media in new_items)
-    if man_match and lines:
-        text = text.replace(man_match.group(0), lines + f"\n  {man_match.group(0)}", 1)
-    elif lines:
-        text = text.replace("</manifest>", lines + "\n  </manifest>", 1)
-    # spine: los archivos con secciones en el orden de la lista; los demás en su sitio
-    refs = {m.group(1): m.group(0) for m in re.finditer(r"<(?:\w+:)?itemref\b[^>]*\bidref=[\"']([^\"']+)[\"'][^>]*/>", text)}
-    moving = [by_path[p] for p in file_order if p in by_path and p not in gone]
-    queue = iter(moving)
-    new_order = []
-    for ident in order:
-        if ident in gone_ids:
-            continue
-        new_order.append(next(queue) if ident in moving else ident)
-    by_new = {path: ident for ident, path, _ in new_items}
-    ref = lambda path: f'<{pfx}itemref idref="{by_new[path]}"/>'
-    body = [refs.get(i, f'<{pfx}itemref idref="{i}"/>') for i in new_order]
-    body = ([ref(cover)] if cover else []) + body
-    body = body[:1] + [ref(p) for p in front] + body[1:] + ([ref(notes)] if notes else [])
-    if new_order != order or cover or front or notes:
-        text = re.sub(r"(<(?:\w+:)?spine\b[^>]*>).*?(</(?:\w+:)?spine>)",
-                      lambda m: m[1] + "\n    " + "\n    ".join(body) + "\n  " + m[2],
-                      text, count=1, flags=re.S)
-    # guía: sin referencias a archivos quitados
-    gone_refs = {_rel(opf_path, path) for path in gone}
-    text = re.sub(r"\s*<(?:\w+:)?reference\b[^>]*href=[\"']([^\"'#]*)(?:#[^\"']*)?[\"'][^>]*/>",
-                  lambda m: "" if m[1] in gone_refs else m[0], text)
-    # datos: si alguno cambió, los suyos se escriben de nuevo; lo demás (accesibilidad, Sigil…) se queda
-    fresh = _book_meta(opf, book.origin)
-    language = opf.find(f"{OPF_NS}metadata/{DC}language")
-    old_lang = (language.text or "").strip() if language is not None else ""
-    if all(getattr(book, f) == getattr(fresh, f) for f in META_FIELDS) and lang == old_lang:
-        return text
-    unique = opf.get("unique-identifier", "")
-    meta_match = re.search(r"(<metadata\b[^>]*>)(.*?)(</metadata>)", text, re.S)
-    inner = meta_match.group(2)
-    managed_ids, kept = set(), []
-    for m in METADATA_ITEM.finditer(inner):
-        raw, tag = m.group(0), m.group(1)
-        ident = _attr(raw.split(">", 1)[0], "id")
-        if tag.startswith("dc:") and tag[3:] in MANAGED_DC and not (tag == "dc:identifier" and ident == unique):
-            managed_ids.add(ident)
-        elif tag == "dc:language" or (tag == "meta" and re.search(
-                r"property=\"(?:belongs-to-collection|dcterms:modified|dcterms:alternative)\"|name=\"calibre:", raw)):
-            managed_ids.add(ident)
-    for m in METADATA_ITEM.finditer(inner):
-        raw, tag = m.group(0), m.group(1)
-        opening = raw.split(">", 1)[0]
-        ident = _attr(opening, "id")
-        refines = _attr(opening, "refines").lstrip("#")
-        if ident and ident in managed_ids or (refines and refines in managed_ids):
-            continue
-        if tag == "dc:language" or (tag == "meta" and re.search(
-                r"property=\"(?:belongs-to-collection|dcterms:modified|dcterms:alternative)\"|name=\"calibre:", raw)):
-            continue
-        if tag.startswith("dc:") and tag[3:] in MANAGED_DC and not (tag == "dc:identifier" and ident == unique):
-            continue
-        kept.append(raw)
-    ours = ([f'<dc:title id="title">{html.escape(book.title)}</dc:title>', f"<dc:language>{html.escape(lang)}</dc:language>"]
-            + convert._metadata(book)
-            + [f'<meta property="dcterms:modified">{convert.datetime.now(convert.timezone.utc):%Y-%m-%dT%H:%M:%SZ}</meta>'])
-    new_inner = "\n    " + "\n    ".join(kept + ours) + "\n  "
-    return text[:meta_match.start(2)] + new_inner + text[meta_match.end(2):]

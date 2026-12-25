@@ -11,7 +11,8 @@ from lnc.motor import convert
 from lnc.util import registro
 
 from .markup import (
-    EMPTY_MARK, HEADINGS, TRAILING_MARKS, _attr, _descendants, _normal, _plain, _resolve, _start_tag, leaves, parse,
+    EMPTY_MARK, HEADINGS, TRAILING_MARKS, _attr, _descendants, _fragment, _normal, _plain, _resolve, _start_tag,
+    leaves, parse,
 )
 
 MAX_ZIP_ENTRY_BYTES = convert.MAX_ZIP_ENTRY_BYTES
@@ -69,9 +70,10 @@ def toc_labels(z, items, ncx_id):
             text = decode_xml(z.read(nav))
             toc = re.search(r"<nav\b[^>]*epub:type=\"[^\"]*\btoc\b[^\"]*\"[^>]*>(.*?)</nav>", text, re.S)
             for href, label in re.findall(r"<a\b[^>]*href=\"([^\"]*)\"[^>]*>(.*?)</a>", toc.group(1) if toc else "", re.S):
+                href = html.unescape(href)
                 labels.setdefault(_resolve(nav, href), _plain(label))
-                if anchor := href.partition("#")[2]:
-                    labels.setdefault(f"{_resolve(nav, href)}#{html.unescape(anchor)}", _plain(label))
+                if anchor := _fragment(href):
+                    labels.setdefault(f"{_resolve(nav, href)}#{anchor}", _plain(label))
         except (KeyError, *ZIP_ERRORS):
             pass  # nav ausente o roto: el libro se abre sin sus nombres
     if not labels and ncx_id in items:
@@ -83,7 +85,7 @@ def toc_labels(z, items, ncx_id):
                     content = next((c.get("src") for c in point if c.tag.endswith("content")), "")
                     if content:
                         labels.setdefault(_resolve(ncx, content), " ".join(text.split()))
-                        if anchor := content.partition("#")[2]:
+                        if anchor := _fragment(content):
                             labels.setdefault(f"{_resolve(ncx, content)}#{anchor}", " ".join(text.split()))
         except (KeyError, ET.ParseError, ValueError, *ZIP_ERRORS):
             pass  # NCX ausente o roto (KeyError «There is no item named…»): el libro se abre sin sus nombres
@@ -241,6 +243,12 @@ def _file_title(text):
     return _plain(m.group(1)) if m else ""
 
 
+def _image_ref(name, node):
+    href = _attr(node.attrs, "src") or next(
+        (_attr(c.attrs, "href") for c in _descendants(node) if c.tag == "image"), "")
+    return _resolve(name, href) if href and not href.startswith("data:") else ""
+
+
 @registro.timed
 def read_epub(path, progress=None):
     """Libro de un EPUB: cada párrafo, título, ilustración y separador del spine como un bloque que recuerda su
@@ -305,9 +313,7 @@ def read_epub(path, progress=None):
                 inner = text[i0:i1]
                 spot = (name, i0, i1, node.start, node.end)
                 if what == "image":
-                    href = _attr(node.attrs, "src") or next(
-                        (_attr(c.attrs, "href") for c in _descendants(node) if c.tag == "image"), "")
-                    ref = _resolve(name, href) if href and not href.startswith("data:") else ""
+                    ref = _image_ref(name, node)
                     if ref in ornaments:  # el mismo dibujo entre escenas: separador, con su imagen
                         found.append(convert.Block("break", page, "", image=_member(z, ref), tag=node.tag, src=spot,
                                                    orig="", ref=ref, title=named(node)))
