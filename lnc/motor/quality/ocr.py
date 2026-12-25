@@ -7,7 +7,7 @@ import re
 import unicodedata
 
 from lnc.motor.convert.language import HONORIFICS, proper_names
-from lnc.motor.convert.markup import _line, line_text
+from lnc.motor.convert.markup import _line, _plain, line_text
 from lnc.motor.convert.memo import _memo
 
 from .lexicon import LOANWORDS, _accents, known, words
@@ -52,6 +52,7 @@ _SPLIT_PREFIXES = frozenset(
     "tele vice".split()
 )
 _SPLIT_SKIP = HONORIFICS | LOANWORDS | _SPLIT_PREFIXES | frozenset(w for w in INTERJECTIONS if len(w) >= 3)
+LONE_WORDS = frozenset("es era en de del se este tan me".split())
 _OCR_SKIP = HONORIFICS | ENGLISH | LOANWORDS | INTERJECTIONS | ACCENTS.keys() | SPELLING.keys()
 
 # Caracteres invisibles de copia/OCR (nunca U+00AD, que usa la partición de palabras de la app)
@@ -400,6 +401,18 @@ def _ctx_proper(ctx):
     return ctx.ocr_proper
 
 
+def _book_word(ctx, pair):
+    """«lich era», «esper es»: junto a una palabra que va sola en cualquier frase, el otro trozo es una palabra del libro
+    si sale también en otro sitio. «vec es» no: «vec» solo sale ahí."""
+    a, b = pair.split()
+    if a not in LONE_WORDS and b not in LONE_WORDS:
+        return False
+    if ctx.ocr_text is None:
+        ctx.ocr_text = "\n".join(_plain(block) for block in ctx.blocks).lower()
+    other = rf"\b{a}\b(?! {b}\b)" if b in LONE_WORDS else rf"(?<!\b{a} )\b{b}\b"
+    return bool(re.search(other, ctx.ocr_text))
+
+
 def _preview_pair(line, fixed, old, new):
     """(antes, después) alrededor del primer punto en que difieren line y fixed sin etiquetas."""
     before_plain, after_plain = line_text(line), line_text(fixed)
@@ -464,6 +477,8 @@ def check_ocr(ctx, k, b, text, line=None, link=None, broken=None, english=None, 
             proper = _ctx_proper(ctx)
             if not proper.isdisjoint((raw, raw.lower(), raw.capitalize())):  # «soy lorna», en un chat
                 continue
+        if kind == "split-word" and _book_word(ctx, raw):
+            continue
         fixed = _replace_fragment(line, raw, fixed_word)
         edit = (k, k + 1, fixed) if fixed != line else None
         if edit:
