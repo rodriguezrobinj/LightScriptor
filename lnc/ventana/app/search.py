@@ -152,6 +152,8 @@ class SearchMixin:
             self.tree.see(item)
 
     def search_book(self):
+        if not self.book:  # se está analizando otro
+            return
         term = self.find_entry.text().strip()
         self.find_results.clear()
         self.matches = []

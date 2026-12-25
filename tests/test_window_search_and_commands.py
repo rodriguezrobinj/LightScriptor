@@ -1,7 +1,7 @@
 import json
 from lnc.motor import convert
 
-from tests.helpers import JPEG, editor_book, make_group_pdf, make_novel, time_ns, visible_window
+from tests.helpers import JPEG, editor_book, make_covers, make_group_pdf, make_novel, time_ns, visible_window
 
 TMP = None
 
@@ -1023,3 +1023,106 @@ def test_every_dialog_shows_all_the_widgets_it_creates():
     assert not lost, lost
     assert opened >= {"Opciones", "Versiones", "Traducir", "Ilustraciones", "Reemplazar ilustración", "Tabla", "Recuadro",
                       "Configurar índice de contenido", "Diseñar plantilla", "Separadores y párrafos"}, opened
+
+
+def test_quality_window_does_not_fix_the_wrong_paragraph():
+    """El informe no es modal: si el libro cambia con él abierto, sus avisos señalaban otros párrafos y «Arreglar» escribía
+    encima de uno sano. La lista se pone al día sola; un arreglo que llega antes no se aplica."""
+    from unittest.mock import patch
+
+    blocks = [convert.Block("heading", 1, "Capítulo 1"), *(convert.Block("p", 1, f"Párrafo {n} del capítulo.") for n in range(4)),
+              convert.Block("p", 1, "Ella dijo que que no volvería."), convert.Block("p", 1, "Y se fue de allí.")]
+    root, window = visible_window()
+    try:
+        window.pdf = make_novel()
+        window.show_book(convert.Book("Libro", "", b"", blocks, [0]))
+        window.quality()
+        parts = window.quality_window.parts
+        table = parts["table"]
+        texts = lambda: [b.html for b in window.book.blocks]
+
+        def choose():
+            row = next(i for g in table.get_children() for i in table.get_children(g) if "repetida" in table.set(i, "title").lower())
+            table.selection_set(row)
+
+        choose()
+        with patch.object(window, "update_quality"), patch("lnc.ventana.app.quality.messagebox.showinfo") as told:
+            window.apply_edits([[1, 4, "Párrafo 0 del capítulo."]], "0")  # el informe nuevo aún se está calculando
+            before = texts()
+            parts["fix"].click()
+        kept, warned = texts() == before, told.called
+        window.undo()
+        window.apply_edits([[1, 3, "Párrafo 0 del capítulo."]], "0")
+        choose()
+        parts["fix"].click()
+        fixed = texts()
+    finally:
+        window.close()
+    assert kept and warned
+    assert fixed == ["Capítulo 1", "Párrafo 0 del capítulo.", "Párrafo 2 del capítulo.", "Párrafo 3 del capítulo.",
+                     "Ella dijo que no volvería.", "Y se fue de allí."], fixed
+
+
+def test_tools_follow_the_book_when_it_changes():
+    """La búsqueda e «Ilustraciones…» van por número de bloque: tras editar el libro seguían las filas de antes, y
+    «Reemplazar» cambiaba otro párrafo. Al abrir otro libro no queda nada del anterior: ni resultados, ni Ctrl+Z, ni
+    el separador al que vuelve «Icono propio» si se cancela."""
+    from unittest.mock import patch
+
+    blocks = [convert.Block("heading", 1, "Capítulo 1"), convert.Block("p", 1, "Uno."), convert.Block("p", 1, "Dos."),
+              convert.Block("p", 1, "El gato negro."), convert.Block("p", 1, "Otro gato."), convert.Block("image", 2, image=JPEG)]
+    root, window = visible_window()
+    try:
+        window.pdf = make_novel()
+        window.show_book(convert.Book("Libro", "", b"", blocks, [0]))
+        window.separator_var.set("❖")
+        window.separator_changed()
+        window.images_dialog()
+        window.find()
+        window.find_entry.setText("gato")
+        window.search_book()
+        window.apply_edits([[1, 3, "Todo."]], "0")
+        window.find_results.setCurrentRow(1)
+        window.replace_entry.setText("perro")
+        window.replace_found()
+        texts = [b.html for b in window.book.blocks if b.kind == "p"]
+        window.images_window.parts["list"].setCurrentRow(0)
+        shown = window.images_window.parts["list"].item(0).text()
+        with patch.object(window, "run"):
+            window.open_path(str(window.pdf))
+        window.undo()
+        window.search_book()
+        left = window.matches, window.find_results.isVisible(), window.find_bar.isVisible(), window.status.text()
+        window.pdf = make_covers()
+        window.show_book(convert.Book("Otro", "", b"", blocks[:2], [0]))
+        own = window.separator_var.get()
+        window.separator_var.set("Icono propio")
+        with patch("lnc.ventana.app.settings.filedialog.askopenfilename", return_value=""):
+            window.separator_changed()
+        back = window.separator_var.get()
+    finally:
+        window.close()
+    assert texts == ["Todo.", "El gato negro.", "Otro perro."], texts
+    assert "pág. 2" in shown, shown
+    assert left == ([], False, False, "Analizando…"), left
+    assert back == own != "❖", (own, back)
+
+
+def test_window_replacements_open_does_not_lose_a_new_rule():
+    """«Guardar como regla» con «Reemplazos» abierta: al aceptarla, su lista de antes borraba la regla nueva."""
+    from unittest.mock import patch
+
+    root, window = visible_window()
+    try:
+        editor_book(window)
+        window.edit_replacements()
+        window.find_entry.setText("Uno")
+        window.replace_entry.setText("Dos")
+        with patch("lnc.ventana.app.editing.messagebox.showinfo") as told:
+            window.save_rule()
+        window.replacements_window[2]()  # «Aceptar»
+        window.save_rule()
+        rules = window.replacements
+    finally:
+        window.close()
+    assert "Reemplazos" in told.call_args[0][1] and rules == [["Uno", "Dos"]], (told.call_args, rules)

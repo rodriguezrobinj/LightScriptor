@@ -440,9 +440,10 @@ def test_window_omnibus_result_stays_out_of_the_open_book():
     root, window = versioned_window()
     out = str(TMP / "Recopilatorio.epub")
     saved = app.filedialog.askopenfilenames, app.filedialog.asksaveasfilename, window.run
-    app.filedialog.askopenfilenames = lambda **_: (str(TMP / "a.pdf"), str(TMP / "b.pdf"))
+    app.filedialog.askopenfilenames = lambda **_: [str(TMP / f"Saga {n}.pdf") for n in ("1", "1.5", "10", "2")]
     app.filedialog.asksaveasfilename = lambda **_: out
-    window.run = lambda work, args, done, **_: done(["un aviso"]) or True
+    joined = []
+    window.run = lambda work, args, done, **_: joined.extend(args[0]) or done(["un aviso"]) or True
     try:
         window.omnibus()
         root.update()
@@ -453,6 +454,7 @@ def test_window_omnibus_result_stays_out_of_the_open_book():
     window.close()
     assert kept[:2] == (None, []) and "Recopilatorio.epub" in kept[2], kept
     assert result, "sin el diálogo del EPUB generado"
+    assert [Path(p).stem for p in joined] == ["Saga 1", "Saga 1.5", "Saga 2", "Saga 10"], joined
 
 
 def test_missing_volumes_text():

@@ -218,17 +218,20 @@ def word_diff(before, after):
 
 
 def _text_changes(old_blocks, new_blocks):
-    """Líneas [(texto, tag)] de los párrafos que cambian, con su página."""
-    a, b, lines = _plain_lines(old_blocks), _plain_lines(new_blocks), []
+    """Líneas [(texto, tag)] de los COMPARE_LIMIT primeros párrafos que cambian, con su página, y cuántos más hay."""
+    a, b, lines, more = _plain_lines(old_blocks), _plain_lines(new_blocks), [], 0
     ops = difflib.SequenceMatcher(None, [t for _, t in a], [t for _, t in b], autojunk=False).get_opcodes()
     for op, i1, i2, j1, j2 in ops:
         if op == "equal":
             continue
         olds, news = a[i1:i2], b[j1:j2]
-        for n in range(max(len(olds), len(news))):
+        count = max(len(olds), len(news))
+        shown = min(count, COMPARE_LIMIT - len(lines))  # comparar palabra a palabra es lo caro: un libro, un minuto
+        more += count - shown
+        for n in range(shown):
             o, w = olds[n] if n < len(olds) else None, news[n] if n < len(news) else None
             lines.append([(f"pág. {(w or o)[0]} · ", "note")] + word_diff(o[1] if o else "", w[1] if w else ""))
-    return lines
+    return lines, more
 
 
 def compare(old, new, old_blocks=None, new_blocks=None):
@@ -238,10 +241,9 @@ def compare(old, new, old_blocks=None, new_blocks=None):
     if old_blocks is None or new_blocks is None:
         parts.append(("Texto", [[("No se compara el texto: la versión es de otro análisis del PDF.", "note")]]))
     else:
-        lines = _text_changes(old_blocks, new_blocks)
-        if len(lines) > COMPARE_LIMIT:
-            more = convert.counted(len(lines) - COMPARE_LIMIT, "párrafo cambiado más", "párrafos cambiados más")
-            lines = lines[:COMPARE_LIMIT] + [[(f"… y {more}", "note")]]
+        lines, more = _text_changes(old_blocks, new_blocks)
+        if more:
+            lines.append([(f"… y {convert.counted(more, 'párrafo cambiado más', 'párrafos cambiados más')}", "note")])
         parts.append(("Texto", lines))
     out = []
     for title, lines in parts:
@@ -340,9 +342,10 @@ def show(owner):
                 v["name"] + (" (automática)" if v.get("auto") else ""), _date_text(v.get("date")),
                 changes(versions[n - 1]["state"] if n else None, v["state"])))
         win.setWindowTitle("Versiones")
-        if versions:
+        if versions:  # elegir la fila ya llama a pick: comparar dos veces eran segundos
             table.selection_set(str(len(versions) - 1 if select is None else min(select, len(versions) - 1)))
-        pick()
+        else:
+            pick()
 
     def chosen():
         return sorted(int(i) for i in table.selection())
@@ -383,13 +386,16 @@ def show(owner):
         fill()
 
     def change(edit):
-        """Cambia la lista de versiones con edit(versions) y la vuelve a escribir."""
-        versions = state["versions"]
-        edit(versions)
+        """Cambia las versiones elegidas con edit(versions, sus sitios) y las vuelve a escribir. Sobre el archivo de
+        ahora: generar el EPUB o traducir añaden otra con esta ventana abierta, y la lista de antes la borraba."""
         try:
+            versions, _ = load(owner.pdf)
+            edit(versions, [versions.index(state["versions"][n]) for n in chosen()])
             write(owner.pdf, versions)
         except OSError as e:
             messagebox.showerror("Versiones", f"No se pudieron guardar las versiones: {e.strerror or e}", parent=win)
+        except ValueError:  # la borró otra ventana, o el archivo se dañó y load lo apartó
+            messagebox.showerror("Versiones", "Esa versión ya no está en el archivo.", parent=win)
 
     def rename(new_name=None):
         picked = chosen()
@@ -398,7 +404,7 @@ def show(owner):
         if new_name is None:
             new_name = qtk.ask_line(win, "Renombrar versión", "Nuevo nombre:", state["versions"][picked[0]]["name"])
         if new_name and new_name.strip():
-            change(lambda versions: versions[picked[0]].update(name=new_name.strip()))
+            change(lambda versions, at: versions[at[0]].update(name=new_name.strip()))
             fill(picked[0])
 
     def recolor(dark):
@@ -412,7 +418,7 @@ def show(owner):
         picked = chosen()
         names = ", ".join(f"«{state['versions'][n]['name']}»" for n in picked)
         if messagebox.askyesno("Borrar versiones", f"¿Borrar {names}? No se puede deshacer.", parent=win):
-            change(lambda versions: [versions.pop(n) for n in reversed(picked)])
+            change(lambda versions, at: [versions.pop(n) for n in sorted(at, reverse=True)])
             fill(picked[0] - 1 if picked[0] else 0)
 
     def restore():

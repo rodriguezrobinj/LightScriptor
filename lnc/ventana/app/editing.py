@@ -53,6 +53,7 @@ class EditingMixin:
                 return
             self.replacements = rules
             win.close()
+            self.autosave()
             self.update_preview()
 
         def count():
@@ -121,6 +122,7 @@ class EditingMixin:
         def save():
             self.glossary = terms()
             win.close()
+            self.autosave()
             self.update_quality()
 
         column.addLayout(_row(_button("Añadir nombres de este tomo", add_names), 1,
@@ -219,6 +221,7 @@ class EditingMixin:
         if item is not None:  # None: libro sin títulos ni ilustraciones, la lista está vacía
             self.tree.selection_set(item)
             self.tree.see(item)
+        self.refresh_tools()
         self.update_preview()
 
     def apply_fixes(self, edits, message):
@@ -234,7 +237,11 @@ class EditingMixin:
         """Lo buscado y su reemplazo como regla de «Reemplazos»: vale para todos los tomos de la serie."""
         rule = [self.find_entry.text().strip(), self.replace_entry.text().strip()]
         if rule[0] and rule not in self.replacements:
+            if self.raise_tool("replacements_window"):  # al aceptarla, escribiría encima lo que tenía al abrirse
+                messagebox.showinfo("Guardar como regla", "Cierra antes la ventana «Reemplazos».", parent=self.root)
+                return
             self.replacements.append(rule)
+            self.autosave()
             self.status.setText(f"Regla «{rule[0]} -> {rule[1]}» guardada en Reemplazos: vale para toda la serie")
             self.update_preview()
 
@@ -271,6 +278,7 @@ class EditingMixin:
             return None
         selected = self.tree.selection()
         self.apply_edits(edits, selected[0] if selected else next(iter(self.tree.get_children()), None), kinds=kinds)
+        self.history[-1]["fields"] = {"lang": self.lang_var.get()}  # Ctrl+Z: el texto de antes, con su idioma
         self.lang_var.set(dst)
         self.save_review()
         return changed

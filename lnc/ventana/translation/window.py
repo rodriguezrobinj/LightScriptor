@@ -3,7 +3,7 @@ import collections
 import re
 
 import shiboken6
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QLabel, QLineEdit,
                                QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QVBoxLayout, QWidget)
@@ -35,7 +35,12 @@ def show(owner):
         old.activateWindow()
         return old
     pdf = owner.pdf  # la ventana guarda siempre en su libro, aunque mientras tanto se abra otro
-    saved = read(pdf)
+    try:
+        saved = read(pdf)
+    except OSError as e:  # sin abrirla: lo que se guardara borraría lo que hay en el archivo
+        messagebox.showerror("Traducir", f"No se pudo leer la traducción guardada: {e.strerror or e}.\n\nPuede tenerla "
+                             "abierta OneDrive u otro programa. Prueba otra vez en un momento.")
+        return None
     done = saved["done"]
     series = owner.series_var.get()
     memory = series_memory(pdf, series)  # lo ya traducido en los otros tomos de la serie
@@ -224,7 +229,7 @@ def show(owner):
     # only: claves que se dejan a la vista (las de «Coherencia…»), hasta que se pulsa un filtro
     work = {"thread": None, "stop": None, "queue": None, "shown": None, "again": set(), "engine": "", "count": 0,
             "total": 0, "closing": False, "langs": None, "only": None, "check": 0, "quality": {},
-            "series": translate.SeriesTerms()}
+            "series": translate.SeriesTerms(), "blocks": None}
     warnings = {}  # clave -> avisos de español de su traducción (informe de calidad y ortografía)
     # Proceso de ortografía (arranca con la primera traducción al español), lo que ya dijo y lo que se le pidió
     spell = {"proc": None, "unknown": set(), "checked": set(), "suggestions": {}}
@@ -322,9 +327,23 @@ def show(owner):
             return "Revisado" if found else "De la serie" if done[k].get("memory") else "Traducido"
         return "Aplicado" if " ".join(text.split()) in texts else "Pendiente"
 
+    def renew(event):
+        """Al volver a esta ventana tras cambiar el libro en la principal (Ctrl+Z): las filas y los tramos eran de antes."""
+        if (event.type() == QEvent.Type.WindowActivate and owner.book is win.parts["book"]
+                and work["blocks"] is not owner.book.blocks and not work["thread"]):
+            fill()
+
     def fill():
         keep()
-        work["shown"] = None
+        work["shown"], work["blocks"] = None, owner.book.blocks
+        now = owner.translation_sections()
+        if now != sections:
+            sections[:], chosen = now, scope.currentIndex()
+            scope.clear()
+            scope.addItem("Todo el libro", None)
+            for n, (_, _, title) in enumerate(sections):
+                scope.addItem(title, n)
+            scope.setCurrentIndex(chosen if chosen < scope.count() else 0)
         table.delete(*table.get_children())
         rows.clear()
         index.clear()
@@ -559,7 +578,7 @@ def show(owner):
         count, faulty, keep, refresh, remember, reviewed, save)
     coherence, edit_glossary = bind_views(
         win, owner, work, done, prefs, src, dst, engine, model, base, api_key,
-        scope, chips, lang_filter, search, table, status, fill, keep, refresh, show_rows)
+        scope, chips, lang_filter, search, table, status, fill, keep, refresh, show_rows, save)
 
     def close():
         keep()
@@ -597,5 +616,8 @@ def show(owner):
                  "similar": similar_label, "similar_row": similar_row, "use_similar": use_similar,
                  "review": review, "accept": lambda: settle(True), "discard": lambda: settle(False),
                  "accept_btn": accept_btn, "fix": fix_box, "accept_all": settle_all, "accept_all_btn": accept_all_btn}
+    qtk.watch(win, renew)
+    if "backup" in saved:
+        status.setText(f"La traducción guardada estaba dañada: copia en {saved['backup'].name}")
     win.show()
     return win

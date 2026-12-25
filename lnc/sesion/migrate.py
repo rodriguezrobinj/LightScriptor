@@ -570,7 +570,13 @@ def migrate_by_anchors(state, book):
     new_at = _match_row(anchors.get("editor_at")) if anchors.get("editor_at") else None
     cover = state.get("cover")
     if isinstance(cover, (list, tuple)) and len(cover) == 2 and cover[0] == "image":
-        k = positions.get(str(cover[1]))
-        state = {**state, "cover": ["image", k] if k is not None and work.blocks[k].kind == "image" else None}
+        # por la image_key de la lámina, o por su sitio en las revisiones de antes
+        item = str(cover[1]) if isinstance(cover[1], int) else next(
+            (item for item, a in row_anchors.items() if cover[1] in (a.get("key"), a.get("orig"))), None)
+        k = positions.get(item)
+        if k is not None and work.blocks[k].kind == "image" and work.blocks[k].image:
+            state = {**state, "cover": ["image", convert.image_key(work.blocks[k].image)]}
+        elif isinstance(cover[1], int):
+            state = {**state, "cover": None}
     return {**state, "blocks": len(book.blocks), "edits": new_edits, "rows": new_rows, "editor_at": new_at,
             "anchors": build_anchors(work, book.blocks, new_rows, new_edits, new_at)}

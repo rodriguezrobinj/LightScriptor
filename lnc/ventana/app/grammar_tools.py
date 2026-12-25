@@ -293,6 +293,7 @@ class GrammarMixin:
         def add():
             word = chosen()[0]
             self.words.append(word)
+            self.autosave()
             done(word, f"«{word}» añadida al diccionario de la serie")
 
         table.selected.connect(pick)

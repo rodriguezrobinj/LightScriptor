@@ -22,6 +22,7 @@ from lnc.ventana.series_check import failed_text
 from pathlib import Path
 from .constants import BLOCK_TOOLS, BOOK_FIELDS, BOOK_TOOLS, EPUB_DEFAULTS, LOG, OUT_NAMES, RECENT, SERIES_VOCAB
 from .conversion import (
+    COVER_LOST,
     _all_caps,
     _annotate,
     _review_summary,
@@ -172,13 +173,17 @@ class FilesMixin:
         keep = self.settings.get("recent_max", RECENT)
         self.settings["recent"] = [path] + [p for p in self.settings.get("recent", []) if p != path][:max(1, keep) - 1]
         self.fill_recent()
-        self.pdf, self.book = Path(path), None
+        self.pdf, self.book, self.history = Path(path), None, []  # Ctrl+Z mientras se analiza deshacía en el anterior
         self.root.setWindowTitle(f"{self.pdf.name} — {APP_NAME}")  # ya mientras se analiza
         self.tabs.setTabText(0, self.source_name())
         self.tabs.updateGeometry()
         self.pdf_caption.setText(self.source_name())
         self.tree.delete(*self.tree.get_children())
         # Nada del libro anterior bajo el esqueleto: sus miniaturas, sus leyendas y su recuento de revisados
+        self.find_bar.hide()  # sus resultados van por número de bloque: «Reemplazar» cambiaba el libro nuevo
+        self.find_results.clear()
+        self.find_results.hide()
+        self.matches = []
         self.thumb_job += 1
         self.strip.clear()
         self.thumbs = {}
@@ -242,7 +247,7 @@ class FilesMixin:
         self.last_problems = self.book_score = None  # avisos del último EPUB generado (para el panel de serie)
         self.replacements, self.template = [], {}  # son de la serie: llegan con la revisión o heredados de otro tomo
         self.words, self.ignored, self.unknown = [], [], set()
-        self.cover_choice = None
+        self.cover_choice, self.cover_lost = None, False
         self.cover_label.setText(f"Portada: la del {self.source_kind()}")
         if self.pdf_doc is None and self.tabs.currentIndex() in (0, 2):
             self.tabs.setCurrentIndex(1)  # la vista previa del Word falló: abrir directamente en la del EPUB
@@ -327,11 +332,7 @@ class FilesMixin:
             elif stale:
                 self.apply_state(stale)
                 self.description = stale.get("description", "")
-                if stale.get("cover"):
-                    try:
-                        self.set_cover(stale["cover"])
-                    except Exception:
-                        pass  # la imagen de portada ya no existe: se queda la del PDF
+                self.restore_cover(stale.get("cover"))
                 text = ("La revisión guardada no coincide con este análisis: se conservan los datos del libro"
                         + (f"; los cambios de texto y de la lista quedan en {backup.name}" if backup else ""))
             elif restored.inherited:
@@ -340,7 +341,7 @@ class FilesMixin:
                 book.named_styles = convert.clean_named_styles(restored.inherited.get("named_styles"))
                 text += " · datos de la serie tomados de otro tomo"
         self.history = []  # lo recuperado no se deshace
-        self.status.setText(text)
+        self.status.setText(text + (f" · {COVER_LOST}" if self.cover_lost else ""))
         self.update_header()
         self.update_cover()
         start = self.first_row()
@@ -539,7 +540,7 @@ class FilesMixin:
             infos.update((library._key(v["path"]), v) for v in volumes)
             groups.append((series.lower(), series, [(v["path"], v) for v in volumes], library.differences(volumes)))
         for path in loose:
-            info = library.volume(path, self.library_memo) if Path(path).is_file() else None
+            info = library.volume(path, self.library_memo) if Path(path).exists() else None  # o una carpeta de capítulos
             if info:
                 infos[library._key(path)] = info
             groups.append((path, info and info["series"] or Path(path).stem, [(path, info)], {}))
@@ -738,7 +739,7 @@ class FilesMixin:
             if paths:
                 messagebox.showinfo("Volumen recopilatorio", "Elige al menos dos tomos.")
             return
-        pdfs = sorted(paths)
+        pdfs = sorted(paths, key=lambda p: convert._natural_key(Path(p)))  # el tomo 2 antes que el 10
         chosen = filedialog.asksaveasfilename(filetypes=[("EPUB", "*.epub")], initialdir=Path(pdfs[0]).parent,
                                               initialfile=_epub_name("Recopilatorio", self.kepub_var.get()))
         out = _epub_name(chosen, self.kepub_var.get())

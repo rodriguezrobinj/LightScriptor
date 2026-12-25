@@ -141,7 +141,7 @@ def _propose_glossary(found, samples, name, args, known, known_names):
 
 
 def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api_key,
-               scope, chips, lang_filter, search, table, status, fill, keep, refresh, show_rows):
+               scope, chips, lang_filter, search, table, status, fill, keep, refresh, show_rows, save):
     """Enlaza los diálogos secundarios con esta ventana."""
     def coherence():
         """Términos del original que la traducción escribe de varias formas: se elige una, entra en el glosario de
@@ -382,6 +382,7 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
                     added += 1
             if added:
                 fill()
+                save()
             status.setText(f"Memoria TMX: {convert.counted(added, 'párrafo importado', 'párrafos importados')}.")
 
         others = ""

@@ -114,7 +114,7 @@ class PreviewMixin:
         if kind == "page":
             return int(value)
         if kind == "image" and self.book:
-            return self.book.blocks[int(value)].page - 1
+            return self.cover_from - 1
         if self.pdf_doc is None:
             return None
         return None if kind in ("file", "text") else 0

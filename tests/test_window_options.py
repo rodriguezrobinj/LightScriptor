@@ -1538,3 +1538,39 @@ def test_window_design_gallery_shows_previews_and_applies_a_preset():
         dlg.cancel()
     finally:
         window.close()
+
+
+def test_options_reset_leaves_the_profile_that_matches():
+    """«Restablecer» una página que cambia algo del perfil dejaba «E-reader de tinta gris» con los grises apagados."""
+    from unittest.mock import patch
+
+    root, window = versioned_window()
+    try:
+        dialog = window.open_options("Ilustraciones")
+        name = next(n for n, fixed in dialog.profiles.items() if fixed.get("gray"))
+        dialog.put("profile", name)
+        with patch("lnc.qt.qtk.messagebox.askyesno", return_value=True):
+            dialog.reset_page()
+        after = window.gray_var.get(), window.profile_var.get()
+        dialog.cancel()
+    finally:
+        window.close()
+    assert after == (False, "Personalizado"), after
+
+
+def test_home_shows_a_folder_of_chapters():
+    """Una carpeta de capítulos se abre como libro, pero en el inicio salía «No se encuentra»."""
+    from PySide6.QtWidgets import QLabel
+
+    folder = TMP / f"Novela web {time_ns()}"
+    folder.mkdir()
+    (folder / "1.txt").write_text("Capítulo 1\n\nHola.", "utf-8")
+    settings = TMP / f"ajustes-carpeta-{time_ns()}.json"
+    settings.write_text(json.dumps({"recent": [str(folder)]}), "utf-8")
+    root, window = visible_window(settings)
+    try:
+        root.update()
+        texts = [label.text() for label in window.root.findChildren(QLabel)]
+    finally:
+        window.close()
+    assert any(folder.name in t for t in texts) and not any("No se encuentra" in t for t in texts), texts

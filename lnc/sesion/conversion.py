@@ -301,9 +301,22 @@ def _write_book_epub(book, chapters, out, removed, options, unused_removed, prog
     return problems, total
 
 
-def _cover_image(doc, choice, book=None):
-    """Portada elegida: ("page", n) es una página del PDF (desde 0); ("file", ruta), una imagen;
-    ("image", k), la ilustración del bloque k; ("text", ""), la dibujada con los datos del libro."""
+def cover_block(choice, blocks, before=()):
+    """El bloque de la ilustración elegida como portada, por su image_key: el sitio cambia al editar. before: los del
+    análisis, por si la lámina se quitó del texto. Un número es su sitio en blocks (revisiones de antes, o la ventana)."""
+    if isinstance(choice, int):
+        found = blocks[choice:choice + 1]
+    else:
+        found = (b for b in (*blocks, *before) if b.kind == "image" and b.image and convert.image_key(b.image) == choice)
+    block = next(iter(found), None)
+    if block is None or block.kind != "image" or not block.image:
+        raise convert.BookError("La ilustración elegida como portada ya no está en el libro.")
+    return block
+
+
+def _cover_image(doc, choice, book=None, before=()):
+    """Portada elegida: ("page", n) es una página del PDF (desde 0); ("file", ruta), una imagen; ("image", clave), una
+    ilustración (cover_block, con before); ("text", ""), la dibujada con los datos del libro."""
     kind, value = choice
     if kind == "text":
         return convert.text_cover(book, style=value or "Clásico")
@@ -312,7 +325,7 @@ def _cover_image(doc, choice, book=None):
             raise convert.BookError("Este formato no tiene páginas fijas para tomar como portada.")
         return convert._render(doc[value], crop=True)
     if kind == "image":
-        return book.blocks[int(value)].image
+        return cover_block(value, book.blocks, before).image
     if _network_path(value):
         raise convert.BookError("La imagen está en una carpeta de red: cópiala al equipo y elígela desde ahí.")
     return convert.load_cover(value)
@@ -331,7 +344,7 @@ def _prepare(pdf, options):
     ya no encaja con el libro (es de otra versión del archivo) y no se ha aplicado."""
     book = convert.analyze(pdf, threshold=_threshold(pdf, _read_review(pdf)))
     _fit_review(pdf, book)
-    state = _review_for(pdf, book)
+    state, original = _review_for(pdf, book), list(book.blocks)
     stale = not state and _review_path(pdf).exists()
     if state:
         _replay(book, state)
@@ -358,33 +371,34 @@ def _prepare(pdf, options):
     for name in BOOK_FIELDS:
         if name in state:
             setattr(book, name, str(state[name]).strip())
+    state["_cover_lost"] = False
     if state.get("cover"):
         try:
             doc = convert.open_pdf(pdf)
-            if doc is not None:
-                with contextlib.closing(doc):
-                    book.cover = _cover_image(doc, state["cover"], book)
-            else:
-                book.cover = _cover_image(None, state["cover"], book)
-        except Exception:
-            pass  # la imagen de portada ya no existe: se queda la del original
+            with contextlib.closing(doc) if doc is not None else contextlib.nullcontext():
+                book.cover = _cover_image(doc, state["cover"], book, original)
+        except Exception as error:  # el archivo ya no existe o no se lee: se queda la del original, y se dice
+            LOG.warning("Portada elegida de «%s»: %s", Path(pdf).name, error)
+            state["_cover_lost"] = True
     state["_breaks"], state["_stale"] = breaks, stale
     return book, chapters, removed, state
 
 
 STALE = "Su revisión guardada ya no encaja con el libro: sale sin tus correcciones."
+COVER_LOST = "No se encontró la portada elegida: sale con la del libro."
 
 
 def stale_notes(state, out):
-    """Los avisos de un libro de _prepare cuya revisión ya no encaja. Si out ya existe, BookError: puede ser el que
-    llevaba las correcciones, y el nuevo saldría sin ellas."""
+    """Los avisos de un libro de _prepare al que le falta algo de su revisión. Si ya no encaja y out existe, BookError:
+    puede ser el que llevaba las correcciones, y el nuevo saldría sin ellas."""
+    lost = [COVER_LOST] if state["_cover_lost"] else []
     if not state["_stale"]:
-        return []
+        return lost
     if Path(out).exists():
         raise convert.BookError(
             f"su revisión guardada ya no encaja con el libro y «{Path(out).name}» puede llevar tus correcciones: no se "
             "ha tocado. Abre el libro en la ventana para revisarlo, o cambia de nombre ese archivo.")
-    return [STALE]
+    return [STALE, *lost]
 
 
 def _batch_partials(pdfs):
@@ -474,6 +488,8 @@ def join(pdfs, options, title="", progress=None):
         states.append(state)
         if state["_stale"]:
             notes.append(f"{Path(pdf).name}: {STALE}")
+        if state["_cover_lost"] and n == 0:  # el recopilatorio lleva la del primer tomo
+            notes.append(f"{Path(pdf).name}: {COVER_LOST}")
         if progress:
             progress(n + 1, len(pdfs) + 1)
     first, last = parts[0][0], parts[-1][0]

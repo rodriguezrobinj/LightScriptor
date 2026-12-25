@@ -488,6 +488,9 @@ class OptionsDialog:
         for option in OPTIONS:
             if option.category == self.category and option.key in factory and option.kind not in ("translate", "secret"):
                 self.store(option.key, copy.deepcopy(factory[option.key]))
+        fixed = self.profiles.get(self.get("profile"), {})
+        if any(self.get(key) != value for key, value in fixed.items()):  # como put: el perfil ya no dice lo que hay
+            self.store("profile", "Personalizado")
         if self.category == "Traducción":  # motor e idiomas de fábrica; las claves guardadas no se pierden
             data = self.values.setdefault("translate", {})
             data.update(engine=next(iter(translate.ENGINES)), src="auto", dst="es", base="")
