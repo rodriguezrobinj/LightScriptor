@@ -155,6 +155,9 @@ SERIES_PARTICLES = set("no ni wa wo ga to de e mo ka na o del la el los las y en
 def combine(parts, title):
     """Une varios tomos en un recopilatorio. parts: [(book, chapters, removed, breaks)] ya revisados.
     Cada tomo empieza con un capítulo con su título y su portada. Devuelve (book, chapters, removed, breaks)."""
+    if any(book.origin for book, *_ in parts):  # un EPUB de entrada se escribe parcheando el suyo: aquí se rehace
+        from lnc.motor.faithful import flattened
+        parts = [(flattened(book) if book.origin else book, *rest) for book, *rest in parts]
     blocks, chapters, removed, breaks, candidates = [], [], [], [], []
     styles = [clean_named_styles(book.named_styles) for book, *_ in parts]
     used = {s["id"] for part in styles for s in part}
@@ -192,9 +195,11 @@ def combine(parts, title):
         removed += [k + offset for k in part_removed]
         breaks += [k + offset for k in part_breaks]
     first = parts[0][0]
-    # Los mapas de migración solo describen la revisión del PDF de cada tomo.
+    # Los mapas de migración solo describen la revisión del PDF de cada tomo. Un archivo editado a mano es de la
+    # sección que tenía ese nombre en su tomo; el CSS propio sí vale para todo el libro.
     merged = replace(first, title=title, blocks=blocks, candidates=candidates, volume="", skipped=[], toc=[],
-                     credit_pages=[], dropped_titles=[], named_styles=definitions)
+                     credit_pages=[], dropped_titles=[], named_styles=definitions,
+                     css_overrides={k: v for k, v in (first.css_overrides or {}).items() if k.lower().endswith(".css")})
     return merged, chapters, removed, breaks
 
 

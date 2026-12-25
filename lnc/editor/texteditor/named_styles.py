@@ -14,7 +14,7 @@ from lnc.editor import editor
 from lnc.motor import convert
 from lnc.qt import qtk
 
-from .ribbon import _FontPreviewDelegate
+from .ribbon_widgets import _FontPreviewDelegate
 from .settings import STYLES
 
 _GENERIC_STYLE_FONTS = (

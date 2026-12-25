@@ -292,6 +292,12 @@ def _remember_series(state):
         pass  # sin esto solo se hereda en la misma carpeta, como antes
 
 
+def _own_files(state):
+    """Los archivos del EPUB editados a mano que trae una revisión ({ruta: texto}), o None si no los trae."""
+    own = state.get("css_overrides")
+    return {str(k): str(v) for k, v in own.items() if isinstance(v, str)} if isinstance(own, dict) else None
+
+
 def _replay(book, state, samples=None):
     """Vuelve a aplicar al libro recién analizado los cambios de bloques de una revisión, en su orden
     (cada uno cuenta los bloques tal como los dejó el anterior): textos editados [inicio, fin, texto],
@@ -301,6 +307,9 @@ def _replay(book, state, samples=None):
     del motor de párrafos (convert.edit_samples), para el perfil del grupo."""
     # Las clases de los párrafos editados necesitan las definiciones de esa misma revisión.
     book.named_styles = convert.clean_named_styles(state.get("named_styles"))
+    own = _own_files(state)
+    if own is not None:  # aquí y no solo en la ventana: «Convertir carpeta…» escribía el EPUB sin ellos
+        book.css_overrides = own
     done = []
     for edit in state.get("edits", []):
         try:
@@ -389,8 +398,7 @@ def book_data(state):
         "art_recipes": {str(k): {"source": r["source"], "recipe": r["recipe"]} for k, r in recipes.items()
                         if isinstance(r, dict) and isinstance(r.get("source"), str) and _stored_image(r["source"])
                         and isinstance(r.get("recipe"), list)} if isinstance(recipes, dict) else {},
-        "css_overrides": ({str(k): str(v) for k, v in state["css_overrides"].items() if isinstance(v, str)}
-                          if isinstance(state.get("css_overrides"), dict) else None),
+        "css_overrides": _own_files(state),
         "comments": [c for c in state.get("comments", []) if isinstance(c, dict)
                      and isinstance(c.get("note"), str) and isinstance(c.get("text"), str)],
         "marks": [{"k": m["k"] if isinstance(m.get("k"), int) else -1, "text": m["text"],

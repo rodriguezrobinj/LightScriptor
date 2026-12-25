@@ -97,6 +97,7 @@ AREAS = [
     ("lnc/editor/webview", "test_web_*"),
     ("lnc/editor/", "test_editor_*,test_web_*"),
     ("lnc/ventana/translation/", "test_translation"),
+    ("lnc/sesion/cli", "test_text_and_export,test_design_engine,test_series_engine,test_architecture"),
     ("lnc/sesion/", "test_sesion,test_window_*,test_export_and_delivery,test_logging_and_workers,test_architecture"),
     ("lnc/ventana/unused.py", "test_epub_unused,test_architecture"),
     ("lnc/ventana/app/epubcheck.py", "test_epub_unused,test_export_and_delivery"),

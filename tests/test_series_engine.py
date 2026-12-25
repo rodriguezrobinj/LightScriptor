@@ -27,11 +27,12 @@ def own_index():
         yield
 
 
-def review(folder, volume, name="Saga", stem=None, **state):
-    """Un tomo con su revisión, sin analizar nada: devuelve su ruta."""
+def review(folder, volume, name="Saga", stem=None, source=None, **state):
+    """Un tomo con su revisión, sin analizar nada: devuelve su ruta. source: un libro de verdad que ya existe."""
     folder.mkdir(parents=True, exist_ok=True)
-    pdf = folder / f"{stem or f'{name} {volume}'}.pdf"
-    pdf.write_bytes(f"%PDF {pdf}".encode())
+    pdf = source or folder / f"{stem or f'{name} {volume}'}.pdf"
+    if not source:
+        pdf.write_bytes(f"%PDF {pdf}".encode())
     state = {"pdf": _fingerprint(pdf), "blocks": 1, "rows": {"0": ["Capítulo", "Uno", "✓"]}, "edits": [],
              "series": name, "volume": volume, "title": f"{name} {volume}", **state}
     series.review_path(pdf).write_text(json.dumps(state), encoding="utf-8")
@@ -167,6 +168,35 @@ def test_characters_up_to_a_volume_never_spoil_later_ones():
         late = {e.canonical: e.notes for e in series.characters(record, "3")}
         assert "Rengoku" not in early and early["Kaito"] == "el héroe", early
         assert late["Rengoku"] == "el traidor", late
+
+
+def test_cli_batch_says_what_does_not_match_between_volumes():
+    """lote --check-series avisa, antes de convertir, de los tomos revisados que no cuadran, y convierte igual. Una
+    carpeta sin revisiones lo dice en vez de callar."""
+    import io
+    from contextlib import redirect_stdout
+
+    from lnc.sesion import cli
+
+    def run(folder):
+        said = io.StringIO()
+        with redirect_stdout(said):
+            assert cli.main(["lote", str(folder), "-o", str(out), "--formato", "txt", "--check-series"]) == 0
+        return said.getvalue()
+
+    with own_index():
+        folder, plain, out = (TMP / f"{n}-{time_ns()}" for n in ("cli-serie", "cli-suelto", "cli-salida"))
+        for each in (folder, plain, out):
+            each.mkdir()
+        for volume, sword in (("1", "Espada Santa"), ("2", "Espada Santa"), ("3", "Espada Sagrada")):
+            source = folder / f"Saga {volume}.md"
+            convert.create_blank_file(source, title=f"Saga {volume}", author="Ana")
+            review(folder, volume, source=source, tr_glossary=[["Holy Sword", sword]])
+        said = run(folder)
+        assert "Serie «Saga» (3 tomos)" in said and "[" in said.split("OK:")[0], said
+        assert "tomo 3" in said and "Espada Sagrada" in said and said.count("OK:") == 3, said
+        convert.create_blank_file(plain / "Suelto.md", title="Suelto", author="Ana")
+        assert "ningún tomo" in run(plain)
 
 
 def test_sync_design_copies_styles_with_backup():

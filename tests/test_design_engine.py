@@ -618,7 +618,7 @@ def test_cli_profiles_adapt_the_css():
     """convertir --perfil kindle adapta el CSS como la ventana."""
     from unittest.mock import patch
 
-    from lnc.motor import cli
+    from lnc.sesion import cli
 
     seen = {}
     for name in cli.PROFILES:

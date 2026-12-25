@@ -218,7 +218,9 @@ from .heading_style import book_heading_style, parse_heading_css, register_book_
 from .objects import PICTURE_FILES, _insert_object, _insert_title, _symbol, object_image
 from .paste_tables import html_paste_lines, tsv_paste_lines
 from .raw_table import build_raw_table, is_raw_table, parse_raw_table, raw_table_line
-from .sheet import Look, REPAINT_BATCH, Sheet, paint_glow
+from .sheet import Sheet
+from .sheet_drawing import paint_glow
+from .sheet_look import Look, REPAINT_BATCH
 from .sheet_frames import FrameMixin
 from .sheet_tables import TableMixin
 from .table_doc import (build_table, cell_bg, cell_border, parse_box_shadow, row_cells, row_line, row_offset,
