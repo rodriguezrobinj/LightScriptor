@@ -423,12 +423,16 @@ def make_ornament_pdf():
 
 def test_ornament_image_between_paragraphs_is_a_scene_break():
     """Un adorno pequeño y centrado entre dos párrafos (Kage, Nageki) es un separador de escena;
-    una imagen pequeña pegada al margen, no."""
-    blocks = convert.analyze(make_ornament_pdf()).blocks
-    page1 = [b.kind for b in blocks if b.page == 1]
-    page2 = [b.kind for b in blocks if b.page == 2]
-    assert page1 == ["heading", "p", "break", "p"], page1
-    assert "break" not in page2, page2
+    una imagen pequeña pegada al margen, no. En la página 3 va pegado a la línea de arriba (The Dirty Way)."""
+    doc = pymupdf.open(make_ornament_pdf())
+    add_page(doc, 3, [(92, 150, line("Tercer parrafo de la escena", 57), 11, "cour"), (72, 164, "fin tres.", 11, "cour"),
+                      (92, 240, line("Cuarto parrafo de la escena", 57), 11, "cour"), (72, 254, "fin cuatro.", 11, "cour")])
+    doc[2].insert_image(pymupdf.Rect(290, 167, 305, 191), xref=doc[0].get_images()[0][0])
+    path = TMP / "adorno-pegado.pdf"
+    doc.save(path)
+    blocks = convert.analyze(path).blocks
+    kinds = [[b.kind for b in blocks if b.page == n] for n in (1, 2, 3)]
+    assert kinds == [["heading", "p", "break", "p"], ["p", "p"], ["p", "break", "p"]], kinds
 
 
 def test_page_full_of_strokes_is_analyzed_quickly():
