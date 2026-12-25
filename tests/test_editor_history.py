@@ -2002,6 +2002,92 @@ def test_undo_next_to_a_moved_paragraph_keeps_the_redo():
     assert more and again == written, (more, again)
 
 
+def test_an_illustration_mark_written_by_hand_stays_as_text():
+    """«[Ilustración 1]» escrito en un párrafo, sin ser el bloque 1 una ilustración: al aceptar salía un separador con
+    el texto de ese bloque."""
+    from PySide6.QtGui import QTextCursor
+    B = convert.Block
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("p", 1, "Dos."),
+                                      B("p", 1, "Tres.")], [0])
+    try:
+        cursor = QTextCursor(editor.sheet.document().lastBlock())
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+        cursor.insertBlock()
+        cursor.insertText("[Ilustración 1]")
+        editor.save()
+        saved = [(b.kind, b.html) for b in window.book.blocks]
+    finally:
+        window.close()
+    assert saved[-2:] == [("p", "Tres."), ("p", "[Ilustración 1]")], saved
+
+
+def test_redo_survives_zoom_and_other_chapters():
+    """Deshacer y cambiar el tamaño de la letra, o pasar a un capítulo deshecho, ponía el margen de sus títulos como
+    un paso nuevo: Ctrl+Y ya no rehacía nada (ni lo de los otros capítulos, con «Todo el libro»), y tras escribir y
+    cambiar el tamaño, el primer Ctrl+Z no hacía nada a la vista."""
+    from PySide6.QtGui import QTextCursor
+    from lnc.ventana import app
+    B = convert.Block
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("heading", 2, "Capítulo 2"),
+                                      B("p", 2, "Dos.")], [0, 2])
+    try:
+        window.settings["editor_undo"] = app.UNDO_SCOPES[1]
+        for start, word in ((0, " a"), (2, " b"), (0, " c")):
+            editor.open_section(*window.section_bounds(start))
+            cursor = QTextCursor(editor.sheet.document().lastBlock())
+            cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+            cursor.insertText(word)
+            editor.sheet.set_zoom(100 if word == " b" else 170)
+        noted = len(editor.book_undo)
+        for name, zoom in (("undo", 130), ("redo", 100)):
+            for _ in range(3):
+                editor.do(name)
+            texts = [editor.sheet.dumped(page["doc"]) for _, page in sorted(editor.pages.items())]
+            if name == "undo":
+                undone = texts
+                editor.sheet.set_zoom(zoom)
+        editor.win.done(0)
+    finally:
+        window.close()
+    assert noted == 3, noted  # el margen va en el paso de la edición, no es otro
+    assert undone[0].endswith("Uno.") and undone[1].endswith("Dos."), undone
+    assert texts[0].endswith("Uno. a c") and texts[1].endswith("Dos. b"), texts
+
+
+def test_accept_keeps_the_only_step_left_to_redo():
+    """Escribir una vez, deshacerlo y aceptar: al reabrir, Ctrl+Y no lo recuperaba (Qt da 0 pasos por rehacer con uno
+    solo). Y rehacer un estilo propio deshecho devolvía el párrafo con una clase sin definir."""
+    from unittest.mock import patch
+    from PySide6.QtGui import QTextCursor
+    from lnc.ventana import app
+    B = convert.Block
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("p", 1, "Dos.")], [0])
+    redone = []
+    try:
+        for style in (False, True):
+            sheet = editor.sheet
+            cursor = QTextCursor(sheet.document().lastBlock())
+            cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+            if style:
+                sheet.setTextCursor(cursor)
+                with patch("lnc.qt.qtk.ask_line", return_value="Propio"):
+                    editor.new_named_style()
+                assert "est-propio" in sheet.dumped(sheet.document())
+            else:
+                cursor.insertText(" escrito")
+            editor.do("undo")
+            editor.save()
+            root.update()
+            editor = app.TextEditor(window, "0", *window.section_bounds(0))
+            assert style or editor.redo_btn.isEnabled()
+            editor.do("redo")
+            redone.append(editor.sheet.dumped(editor.sheet.document()))
+        editor.win.done(0)
+    finally:
+        window.close()
+    assert redone[0].endswith("Dos. escrito") and "est-" not in redone[1], redone
+
+
 def test_editor_draft_written_while_spelling_repaints():
     """La ortografía repinta la hoja y avisa de cambios sin parar mientras revisa el libro: el borrador se escribe
     igual a los 5 s del primer cambio, no espera a que la hoja se quede quieta (con ella, nunca se escribía)."""

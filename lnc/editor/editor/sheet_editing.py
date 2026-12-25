@@ -139,9 +139,14 @@ class EditingMixin:
         def seen(pos, removed, added):
             spans.append((pos, max(pos, pos + added - 1)))  # sin el salto de párrafo del final
         doc.contentsChange.connect(seen)
+        self.relinking = True  # cada párrafo vuelve ya con su bloque: rehacerlo sería un paso nuevo (relink)
         try:
-            run()
+            at = None
+            while at is None or at != doc.availableUndoSteps() in self.halfway.get(doc, ()):  # a medias: joined
+                at = doc.availableUndoSteps()
+                run()
         finally:
+            self.relinking = False
             doc.contentsChange.disconnect(seen)
         for a, b in spans:
             block = doc.findBlock(a)

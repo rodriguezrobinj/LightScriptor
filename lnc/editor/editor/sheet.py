@@ -86,6 +86,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         self.origins = {}  # documento -> [(bloque, línea)] tal como se cargó
         self.known = {}  # documento -> {párrafo: (revisión, ¿cambiado?)} de changed_blocks, hasta que cambie
         self.lines_known = {}  # documento -> {párrafo: (revisión, [líneas])} de all_lines, hasta que cambie
+        self.halfway = {}  # documento -> pasos de deshacer donde no se para (joined)
         self.trails, self.last_edit = {}, {}  # documento -> {párrafo: [cómo quedó en cada vuelta]} y el último tocado
         self.trail_hold = False  # lo de la hoja web: sus vueltas las apunta TextEditor.web_trail
         self.paints = collections.deque(maxlen=60)  # últimos repintados (zona, desplazamiento), para diagnose
@@ -95,6 +96,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         self.dark = None  # None: se deduce del fondo del tema; TextEditor lo fija al abrir o cambiar tema
         self.indent_rule = ("0", False)  # sangría del libro (document.first_line_indent): TextEditor la fija
         self.indenting = False  # refresh_indents en marcha: su propio paso de deshacer no lo vuelve a llamar
+        self.relinking = False  # deshacer, rehacer o relink en marcha: lo que cambia no es una edición
         self.heading_style = None  # aspecto EPUB de los títulos (heading_style.book_heading_style)
         self.heading_styling = False  # refresh_headings en marcha: evita reentrada en undoCommandAdded
         self.set_zoom(100)
@@ -117,7 +119,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
             self.refresh_separator_objects(document)
         # cada paso de deshacer nuevo (tecla, título, recuadro, pegar…) puede cambiar la sangría de su párrafo o del
         # siguiente y el aspecto de títulos nuevos: se rehace en ese mismo paso. Deshacer y rehacer vuelven con el suyo
-        document.undoCommandAdded.connect(lambda: (self.refresh_indents(document), self.refresh_headings(document)))
+        document.undoCommandAdded.connect(lambda: self.edited(document))
         self.origins[document] = list(lines)
         loaded = {}  # cómo se volcaba cada párrafo al cargar -> [(bloque, línea)], para reconocerlo si vuelve
         for k, line in lines:
@@ -181,11 +183,25 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
                     document.addResource(QTextDocument.ResourceType.ImageResource, QUrl(f"bloque:{arg}"), picture)
             block = block.next()
 
+    def edited(self, document):
+        """Un paso nuevo en el deshacer de document: con él van la sangría y el margen de sus títulos."""
+        if self.adjusting():
+            return
+        now = document.availableUndoSteps()
+        self.halfway[document] = {n for n in self.halfway.get(document, ()) if n < now}  # los demás: lo deshecho
+        self.refresh_indents(document)
+        self.refresh_headings(document)
+
+    def adjusting(self):
+        """¿Lo que cambia en la hoja es suyo (sangría, título, origen de un párrafo) y no una edición?"""
+        return self.indenting or self.heading_styling or self.relinking
+
     def refresh_indents(self, document=None):
         """La sangría de primera línea de cada párrafo como saldrá en el EPUB (document.first_line_indent), en el
         último paso de deshacer: con la regla del libro nueva (indent_rule) o tras un cambio."""
         document = document or self.document()
-        if self.indenting or getattr(self, "relinking", False):
+        # shortcut: con algo por rehacer no se pone (Qt lo borraría); la toma con la próxima edición
+        if self.adjusting() or document.isRedoAvailable():
             return
         changes = indent_changes(document, *self.indent_rule)
         if not changes:
@@ -193,10 +209,8 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         fresh = not document.isUndoAvailable() and not document.isRedoAvailable()
         self.indenting = True
         try:
-            cursor = QTextCursor(document)
-            cursor.joinPreviousEditBlock()
-            set_indents(cursor, changes)
-            cursor.endEditBlock()
+            with self.joined(document) as cursor:
+                set_indents(cursor, changes)
         finally:
             self.indenting = False
         if fresh:  # recién cargada: ponerla no es algo que deshacer
@@ -222,7 +236,8 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         """Alineación y márgenes/rellenos visuales de los títulos de la hoja según el estilo EPUB del libro
         (sin alterar lo que devuelve dump ni añadir pasos de deshacer)."""
         document = document or self.document()
-        if (not self.heading_style or self.heading_styling or getattr(self, "relinking", False)
+        # shortcut: con algo por rehacer no se pone, como la sangría (refresh_indents)
+        if (not self.heading_style or self.adjusting() or document.isRedoAvailable()
                 or document.property("toc_sheet")):
             return
         base_px = (self.font().pointSizeF() or FONT_SIZE) * 1.33
@@ -254,18 +269,16 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         fresh = not document.isUndoAvailable() and not document.isRedoAvailable()
         self.heading_styling = True
         try:
-            cursor = QTextCursor(document)
-            cursor.joinPreviousEditBlock()
-            for block, (align, top_m, bot_m, left_m, right_m) in changes:
-                f = block.blockFormat()
-                f.setAlignment(align)
-                f.setTopMargin(top_m)
-                f.setBottomMargin(bot_m)
-                f.setLeftMargin(left_m)
-                f.setRightMargin(right_m)
-                cursor.setPosition(block.position())
-                cursor.setBlockFormat(f)
-            cursor.endEditBlock()
+            with self.joined(document) as cursor:
+                for block, (align, top_m, bot_m, left_m, right_m) in changes:
+                    f = block.blockFormat()
+                    f.setAlignment(align)
+                    f.setTopMargin(top_m)
+                    f.setBottomMargin(bot_m)
+                    f.setLeftMargin(left_m)
+                    f.setRightMargin(right_m)
+                    cursor.setPosition(block.position())
+                    cursor.setBlockFormat(f)
         finally:
             self.heading_styling = False
         if fresh:

@@ -886,6 +886,7 @@ class TextEditor(
         sheet.origins.clear()
         sheet.known.clear()
         sheet.lines_known.clear()
+        sheet.halfway.clear()
         sheet.pictures.clear()
         sheet.paints.clear()
         sheet.bars = []
