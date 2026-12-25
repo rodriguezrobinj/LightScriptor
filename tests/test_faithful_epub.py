@@ -1221,6 +1221,21 @@ def test_faithful_epub_without_a_declared_cover_takes_the_chosen_one():
     book = convert.analyze(str(source))
     convert.write_epub(book, faithful_chapters(book), out, **plain)
     assert faithful.cover_data(out) == convert.text_cover(book)
+    # el PDF la pide sin la del título: quitada la primera página, no lleva una portada de 0 bytes
+    two = TMP / "dos-paginas.epub"
+    with zipfile.ZipFile(source) as a, zipfile.ZipFile(two, "w") as b:
+        for name in a.namelist():
+            data = a.read(name)
+            if name == "a.opf":
+                data = (data.replace(b"</manifest>", b'<item id="d" href="d.xhtml" media-type="application/xhtml+xml"/></manifest>')
+                        .replace(b"</spine>", b'<itemref idref="d"/></spine>'))
+            b.writestr(name, data)
+        b.writestr("d.xhtml", a.read("c.xhtml").replace(b"Uno", b"Dos"))
+    book = convert.analyze(str(two))
+    convert.write_epub(book, faithful_chapters(book)[1:], out, removed=[0], title_cover=False, **plain)
+    with zipfile.ZipFile(out) as z:
+        assert "d.xhtml" in z.namelist() and not [n for n in z.namelist() if "portada" in n], z.namelist()
+    assert convert.check_epub(out) == [], convert.check_epub(out)
 
 
 def test_faithful_separator_subtitle_round_trip_without_duplicates():

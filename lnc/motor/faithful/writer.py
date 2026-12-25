@@ -682,10 +682,10 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
         cover_item, cover_page = _cover_path(opf, items), None
         chosen = not (preview or cover_item) and cover != _readable(book.cover_src and _member(z, book.cover_src))
         # sin la primera página del original (o en la vista previa de una sección), o sin portada donde poner la elegida
-        if spine and spine[0] in gone or chosen:
+        if cover and (spine and spine[0] in gone or chosen):
             cover_page = (f"{lnc}/portada.xhtml", convert._xhtml(book.title, '<div class="img"><img src="portada.jpg" alt="Portada"/></div>',
                                                                  lang, kind=("frontmatter", "cover", ""), css="lnc.css"))
-            add(f"{lnc}/portada.jpg", cover and convert.to_jpeg(cover), "image/jpeg")
+            add(f"{lnc}/portada.jpg", convert.to_jpeg(cover), "image/jpeg")
         app_pages = ([cover_page] if cover_page else []) + pages + ([notes_page] if notes_page else [])
         if app_pages:
             add(f"{lnc}/lnc.css", degrade(page_css, target).encode(), "text/css")
