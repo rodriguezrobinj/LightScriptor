@@ -995,12 +995,16 @@ def test_start_screen_library_groups_series_and_acts_on_it():
             app._review_path(vols[0]).write_text(before[0], encoding="utf-8")
             window.fill_recent()
             window.regenerate_stale("Mi Serie", [vols[0]])
+            # con KEPUB en su revisión, que quizá no valga al analizar el libro: entonces saldría también sobre el otro
+            app._review_path(vols[0]).write_text(json.dumps({**json.loads(before[0]), "kepub": True}), encoding="utf-8")
+            window.fill_recent()
+            window.regenerate_stale("Mi Serie", [vols[0]])
             for n, text in enumerate(before):
                 app._review_path(vols[n]).write_text(text, encoding="utf-8")
             window.fill_recent()
         one = str(vols[0])
         assert ran == [(app.conversion._batch, *what) for what in (
-            ([one], [one]), ([one], []), ([one], []), ([one], [one]), ([], []))], ran
+            ([one], [one]), ([one], []), ([one], []), ([one], [one]), ([], []), ([], []))], ran
 
         shelf, _ = library.shelves(window.settings["recent"], window.library_memo)
         first = json.loads(app._review_path(vols[0]).read_text(encoding="utf-8"))

@@ -54,10 +54,11 @@ def own_outputs(pdfs, memo, options):
     for pdf in map(str, pdfs):
         own = beside(pdf)  # el PDF y su Word salen en el mismo EPUB: es el mismo libro (_batch_sources)
         others = set().union(*(names | made for names, made in owners if names != own))
-        kepub = bool((series.read_review(pdf) or options).get("kepub"))
-        if _key(_batch_out(pdf, kepub, [pdf])) not in others:
+        # si la revisión ya no cuadra con el libro (se sabe al analizarlo), sale con options: se miran los dos destinos
+        kepubs = {bool(state.get("kepub")) for state in (options, series.read_review(pdf) or options)}
+        if others.isdisjoint(_key(_batch_out(pdf, kepub, [pdf])) for kepub in kepubs):
             saved.append(pdf)
-        elif _key(_batch_out(pdf, kepub)) in others:
+        elif not others.isdisjoint(_key(_batch_out(pdf, kepub)) for kepub in kepubs):
             shared.append(pdf)
     return saved, shared
 
