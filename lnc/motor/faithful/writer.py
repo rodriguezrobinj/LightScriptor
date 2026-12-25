@@ -1,5 +1,6 @@
 """Escritura del EPUB con parches sobre el contenido original."""
 import copy
+import functools
 import html
 import posixpath
 import re
@@ -186,6 +187,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
     with zipfile.ZipFile(book.origin) as z:
         names = list(dict.fromkeys(z.namelist()))
         opf_path, opf, items, order, ncx_id = package(z)
+        old_opf = not opf.get("version", "").startswith("3")  # EPUB 2: su XHTML no conoce role, aria ni epub:type
+        backlink = "" if old_opf else ' role="doc-backlink"'
         root_dir = posixpath.dirname(opf_path)
         # La numeración identifica las entradas añadidas en exportaciones anteriores.
         own_paths = {path for ident, (path, _, _) in items.items() if re.fullmatch(r"lnc-\d+", ident)}
@@ -266,33 +269,40 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 n = counter[0]
                 (all_notes if endnotes else notes).append((n, m[1], base))
                 target = _rel(base, f"{lnc}/notas.xhtml") if endnotes else ""
-                return (f'<a epub:type="noteref" role="doc-noteref" href="{target}#lnc-nota{n}" id="lnc-ref{n}" {NOTE_NS}>'
+                kind = "" if old_opf else f' epub:type="noteref" role="doc-noteref" {NOTE_NS}'
+                return (f'<a href="{target}#lnc-nota{n}" id="lnc-ref{n}"{kind}>'
                         f'<sup>{note_mark(n)}</sup></a>')
             return convert.NOTE.sub(ref, new)
 
-        def rebreak(b, k):
+        def rebreak(b, original):
             if convert.is_rule(b):  # una raya <hr> no es un separador: ninguna opción la cambia
                 return "<hr/>"
+            # el dibujo solía ir dentro de un párrafo, y ahí no cabe otro: lo mismo con un <span>
+            tag, shown = ("span", "display: block; ") if original and b.tag in ("img", "svg") else ("p", "")
             cls = ' class="lnc-sep-color"' if sep_color else ""
             color_decl = f"; color: {sep_color}" if sep_color else ""
             icon = separator_icon if separator == "Icono propio" else (
                 convert.trace_svg(b.image) if separator == "Icono del original" and b.image else "")
             if icon:  # SVG en el texto, del color de la letra (o el elegido en sep_color)
-                return f'<p{cls} style="text-align: center; text-indent: 0; margin: 1em 0{color_decl}">{convert.icon_html(icon, color=sep_color)}</p>'
+                return (f'<{tag}{cls} style="{shown}text-align: center; text-indent: 0; margin: 1em 0{color_decl}">'
+                        f'{convert.icon_html(icon, color=sep_color, epub2=old_opf)}</{tag}>')
             if separator == "Línea":
+                if shown:
+                    return (f'<span{cls} style="{shown}border-top: 1px solid {sep_color or "currentColor"}; '
+                            'width: 33%; margin: 1.2em auto"></span>')
                 if sep_color:
                     return f'<hr{cls} style="border: 0; border-top: 1px solid {sep_color}; width: 33%; margin: 1.2em auto"/>'
                 return "<hr/>"
             if separator == "Espacio en blanco":
-                return '<p style="margin: 1.5em 0; text-indent: 0">&#160;</p>'
+                return f'<{tag} style="{shown}margin: 1.5em 0; text-indent: 0">&#160;</{tag}>'
             symbol = (html.escape(separator, quote=False)
                       if separator not in (ORIGINAL, "Imagen del original", "Según el estilo", "", "Icono propio",
                                            "Icono del original") else b.html or "* * *")
             symbol = convert._single_line_separator(symbol) or "* * *"
             size = convert._separator_font_size(symbol, style)
             font = f"; font-size: {size}" if size else ""
-            return (f'<p{cls} style="text-align: center; text-indent: 0; margin: 1em 0; '
-                    f'white-space: nowrap; overflow: hidden; overflow-wrap: normal; word-wrap: normal{font}{color_decl}">{symbol}</p>')
+            return (f'<{tag}{cls} style="{shown}text-align: center; text-indent: 0; margin: 1em 0; white-space: nowrap; '
+                    f'overflow: hidden; overflow-wrap: normal; word-wrap: normal{font}{color_decl}">{symbol}</{tag}>')
 
         def render(k, b, base, notes, original, duplicate, table):
             """XHTML del bloque; la primera aparición conserva sus anclas aunque se mueva."""
@@ -338,7 +348,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                         if 'fill="currentColor"' in piece:
                             piece = piece.replace('fill="currentColor"', f'fill="{sep_color}"')
                 else:
-                    piece = rebreak(b, k)
+                    piece = rebreak(b, original and b.kind == "break")
                 m_open = re.match(r"<[a-zA-Z][\w:.-]*\b[^>]*>", piece)
                 existing = _attr(m_open[0], "id") if m_open else ""
                 if m_open and not existing and original and b.kind == "break":  # rehecho: con el id del original, que
@@ -492,9 +502,9 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             new = convert.link_targets("".join(out), lambda title, base=name: _rel(base, chapter_src[title])
                                        if title in chapter_src else "#")
             if notes and (body_node := parse(new)):
-                back = '<p><a href="#lnc-ref{}" role="doc-backlink">{}</a> {}</p>'
-                asides = "".join(f'\n<aside epub:type="footnote" id="lnc-nota{n}" {NOTE_NS}>'
-                                 f'{back.format(n, note_mark(n), body)}</aside>' for n, body, _ in notes)
+                tag, kind = ("div", "") if old_opf else ("aside", f' epub:type="footnote" {NOTE_NS}')
+                asides = "".join(f'\n<{tag} id="lnc-nota{n}"{kind}><p><a href="#lnc-ref{n}"{backlink}>{note_mark(n)}</a> '
+                                 f'{body}</p></{tag}>' for n, body, _ in notes)
                 cut = body_node.inner_end
                 new = new[:cut] + asides + "\n" + new[cut:]
             new = LIST_MARK.sub("", LIST_JOIN.sub("", new))
@@ -584,7 +594,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     if link not in text:
                         texts[name] = text.replace("</head>", link + "</head>", 1)
 
-        # Páginas de la app: van en lnc/ con su propia hoja
+        # Páginas de la app: van en lnc/ con su propia hoja, en el XHTML de la versión del libro
+        page = functools.partial(convert._xhtml, lang=lang, epub2=old_opf, css="lnc.css")
         page_css = (convert.BASE_CSS + (convert.STYLES.get(style) or convert.STYLES["Clásico"])
                     + convert.TITLE_STYLES.get(title_style, "")
                     + convert.toc_css(toc_style, toc_heading_align, toc_sub_layout, toc_sub_style,
@@ -593,9 +604,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     + convert.separator_color_css(sep_color))
         pages = []  # (ruta, texto) en el orden en que van tras la portada
         if synopsis and convert._rich(book.description):
-            pages.append((f"{lnc}/sinopsis.xhtml", convert._xhtml("Sinopsis", '<h1 id="titulo">Sinopsis</h1>\n' + "\n".join(
-                f"<p>{line}</p>" for line in convert._rich(book.description)), lang, kind=("frontmatter", "abstract", "doc-abstract"),
-                css="lnc.css")))
+            pages.append((f"{lnc}/sinopsis.xhtml", page("Sinopsis", '<h1 id="titulo">Sinopsis</h1>\n' + "\n".join(
+                f"<p>{line}</p>" for line in convert._rich(book.description)), kind=("frontmatter", "abstract", "doc-abstract"))))
         if credits:
             image = next((b.image for b in book.blocks if title_image and b.kind == "image" and b.image
                           and convert.image_key(b.image) == title_image), b"")
@@ -603,7 +613,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             if image:
                 ext = convert.image_extension(image)
                 src = posixpath.basename(add(f"{lnc}/titulo.{ext}", image, convert.IMAGE_MEDIA[ext]))
-            pages.append((f"{lnc}/titulo.xhtml", convert._title_page(book, src, lang, False).replace(
+            pages.append((f"{lnc}/titulo.xhtml", convert._title_page(book, src, lang, old_opf).replace(
                 'href="style.css"', 'href="lnc.css"')))
         if logo:
             try:
@@ -613,8 +623,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             if data[:4] == b"\x89PNG" or data[:3] == b"\xff\xd8\xff":
                 ext = "png" if data[:4] == b"\x89PNG" else "jpg"
                 add(f"{lnc}/logo.{ext}", data, f"image/{'png' if ext == 'png' else 'jpeg'}")
-                pages.append((f"{lnc}/logo.xhtml", convert._xhtml("Logo", f'<div class="logo"><img src="logo.{ext}" alt="Logo"/></div>',
-                                                                lang, kind=("frontmatter", "colophon", "doc-colophon"), css="lnc.css")))
+                pages.append((f"{lnc}/logo.xhtml", page("Logo", f'<div class="logo"><img src="logo.{ext}" alt="Logo"/></div>',
+                                                      kind=("frontmatter", "colophon", "doc-colophon"))))
         keep_files = [n for n in file_order if n and n not in gone]
         if contents:
             toc_heading = (toc_title or "").strip() or "Contenido"
@@ -650,23 +660,23 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 rows.append(f'<li><a href="{_rel(f"{lnc}/contenido.xhtml", f"{lnc}/notas.xhtml")}">Notas</a></li>')
             total_html = (f'<p class="toc-total">{convert.toc_reading_total_text(total_minutes)}</p>\n'
                           if (toc_reading_total and total_minutes) else "")
-            pages.append((f"{lnc}/contenido.xhtml", convert._xhtml(
+            pages.append((f"{lnc}/contenido.xhtml", page(
                 toc_heading, f'<h1 class="toc" id="titulo">{toc_heading_html}</h1>\n{total_html}'
-                f'<ol class="toc">\n' + "\n".join(rows) + "\n</ol>", lang,
-                kind=("frontmatter", "", ""), css="lnc.css")))
+                f'<ol class="toc">\n' + "\n".join(rows) + "\n</ol>",
+                kind=("frontmatter", "", ""))))
         notes_page = None
         if all_notes:
-            notes_page = (f"{lnc}/notas.xhtml", convert._xhtml("Notas", '<h1 id="titulo">Notas</h1>\n<ol class="notes">\n' + "\n".join(
-                f'<li id="lnc-nota{n}"><p><a href="{_rel(f"{lnc}/notas.xhtml", base)}#lnc-ref{n}" role="doc-backlink">'
-                f'{note_mark(n)}</a> {body}</p></li>' for n, body, base in all_notes) + "\n</ol>", lang,
-                kind=("backmatter", "endnotes", "doc-endnotes"), css="lnc.css"))
+            notes_page = (f"{lnc}/notas.xhtml", page("Notas", '<h1 id="titulo">Notas</h1>\n<ol class="notes">\n' + "\n".join(
+                f'<li id="lnc-nota{n}"><p><a href="{_rel(f"{lnc}/notas.xhtml", base)}#lnc-ref{n}"{backlink}>'
+                f'{note_mark(n)}</a> {body}</p></li>' for n, body, base in all_notes) + "\n</ol>",
+                kind=("backmatter", "endnotes", "doc-endnotes")))
         cover = book.cover or (convert.text_cover(book) if title_cover and not preview else b"")
         cover_item, cover_page = _cover_path(opf, items), None
         chosen = not (preview or cover_item) and cover != _readable(book.cover_src and _member(z, book.cover_src))
         # sin la primera página del original (o en la vista previa de una sección), o sin portada donde poner la elegida
         if cover and (spine and spine[0] in gone or chosen):
-            cover_page = (f"{lnc}/portada.xhtml", convert._xhtml(book.title, '<div class="img"><img src="portada.jpg" alt="Portada"/></div>',
-                                                                 lang, kind=("frontmatter", "cover", ""), css="lnc.css"))
+            cover_page = (f"{lnc}/portada.xhtml", page(book.title, '<div class="img"><img src="portada.jpg" alt="Portada"/></div>',
+                                                       kind=("frontmatter", "cover", "")))
             add(f"{lnc}/portada.jpg", convert.to_jpeg(cover), "image/jpeg")
         app_pages = ([cover_page] if cover_page else []) + pages + ([notes_page] if notes_page else [])
         if app_pages:

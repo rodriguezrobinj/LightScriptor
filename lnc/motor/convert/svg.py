@@ -846,10 +846,10 @@ def _simplify(points, tolerance):
     return [points[i] for i in range(n) if keep[i]]
 
 
-def icon_html(svg, alt="* * *", color=""):
+def icon_html(svg, alt="* * *", color="", epub2=False):
     """El SVG de trace_svg dentro del texto, ICON_HEIGHT de alto y su ancho en proporción (limitado a ICON_MAX_WIDTH
     bajando el alto en proporción para que una raya muy ancha no desborde la página). Si color es un #rrggbb, sustituye
-    currentColor para que también salga coloreado en MuPDF y lectores que no heredan color dentro de SVG."""
+    currentColor para que también salga coloreado en MuPDF y lectores que no heredan color dentro de SVG. epub2: su XHTML no admite role ni aria; el texto va en <title>."""
     m = re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"', svg)
     height = ICON_HEIGHT
     width = height * float(m[1]) / max(float(m[2]), 1e-3) if m else height
@@ -861,7 +861,9 @@ def icon_html(svg, alt="* * *", color=""):
             height, stretch = 0.1, 'preserveAspectRatio="none" '
     h_str = f"{height:.2f}".rstrip("0").rstrip(".")
     out = svg.replace("<svg ", f'<svg class="brk-icono" width="{width:.2f}em" height="{h_str}em" {stretch}'
-                               f'role="img" aria-label="{html.escape(alt)}" ', 1)
+                               + ("" if epub2 else f'role="img" aria-label="{html.escape(alt)}" '), 1)
+    if epub2:
+        out = re.sub(r"<svg [^>]*>", lambda m: f"{m[0]}<title>{html.escape(alt)}</title>", out, count=1)
     if color:
         out = out.replace('fill="currentColor"', f'fill="{html.escape(color)}"')
     return out

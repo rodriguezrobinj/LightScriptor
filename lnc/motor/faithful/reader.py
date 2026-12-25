@@ -4,6 +4,7 @@ import logging
 import html
 import posixpath
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -347,7 +348,8 @@ def read_epub(path, progress=None):
                 if progress:
                     progress(n + 1, len(order))
                 continue
-            if found[0].kind != "heading":  # sin título al principio: uno sintético, que no se escribe
+            # sin título al principio, o con otro que no es el del índice: uno sintético, que no se escribe
+            if found[0].kind != "heading" or label and _says_more(found[0].html, label):
                 title = label or _plain(re.search(r"<title>(.*?)</title>", text, re.S).group(1)
                                         if re.search(r"<title>(.*?)</title>", text, re.S) else "") or posixpath.basename(name)
                 found.insert(0, convert.Block("heading", page, html.escape(title, quote=False), tag="h1",
@@ -377,6 +379,15 @@ def read_epub(path, progress=None):
             ((ref, data) for ref, raw in pictures + [(b.ref, b.image) for b in blocks if b.kind == "image"]
              if (data := _readable(raw))), ("", b""))
         return book
+
+
+def _says_more(heading, label):
+    """¿Tiene el título de la página palabras que su nombre en el índice no dice? «Frase Final» y la cita entera en
+    un <h2>: con el nombre en su lugar, la cita no llegaba a Word ni a un EPUB 2. Las cifras no cuentan («Part Six»),
+    y una palabra partida por sus etiquetas («C<small>APÍTULO</small>») sigue siendo la del índice."""
+    known = convert._fold(unicodedata.normalize("NFKC", label))
+    return any(convert._fold(word) not in known
+               for word in re.findall(r"[^\W\d_]+", unicodedata.normalize("NFKC", _plain(heading))))
 
 
 def _cover_path(opf, items):
