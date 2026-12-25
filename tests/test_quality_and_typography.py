@@ -261,6 +261,17 @@ def test_quality_report():
     # El párrafo anterior ya acaba en punto: unirlos podría mezclar texto desordenado, sin arreglo automático
     assert convert.quality_report(book)[1].edit is None
 
+    # una sección de láminas no es un título mal detectado; un cartel sobre una lámina de un PDF, sí puede serlo
+    B = convert.Block
+    blocks = [b for title in ("Ilustraciones", "Personajes", "¡Cuidado!", "Contenido", "Capítulo 1")
+              for b in (B("heading", 1, title), B("image", 1, image=b"x"))]
+    del blocks[7]  # el índice, sin nada
+    book = convert.Book("Libro", "", b"", blocks + [B("p", 2, "Texto normal. " * 40)], [0, 2, 4, 6, 7])
+    short = lambda: [i.text for i in convert.quality_report(book) if i.kind == "short"]
+    assert short() == ["¡Cuidado!", "Contenido"], short()
+    book.origin = "libro.epub"  # aquí los títulos son los del índice del EPUB
+    assert short() == [], short()
+
 
 def test_quality_report_explains_previews_and_fixes():
     """Cada aviso trae problema, solución y vista previa; los que se pueden arreglar solos traen el
