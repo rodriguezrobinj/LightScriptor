@@ -16,7 +16,7 @@ from .markup import (
     EMPTY_MARK, HEADINGS, IMAGES, INLINE_TAGS, OPENING_TAG, TEXT_LEAVES, TOKEN, TRAILING_MARKS,
     Node, _attr, _descendants, _drawn, _flat, _local, _normal, _plain, _rel, _resolve, _set_attr, _start_tag, _tree,
     _with_css, file_shell, flattened, leaves, parse, shell_span,
-    with_emphasis, with_pictures,
+    with_css, with_pictures,
 )
 from .opf import FIELDS, _patch_opf
 from .reader import (

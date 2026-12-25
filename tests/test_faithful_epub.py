@@ -967,7 +967,7 @@ def test_epub_rebuilt_keeps_italics_verses_and_foreign_images():
                     f'<item id="{file}" href="Images/{file}" media-type="{kind}"/>'
                     for file, (_, kind) in pictures.items()).encode() + b"</manifest>")
             elif name.endswith("style.css"):
-                data += b"\n.pensado { font-style: italic } span.fuerte { font-weight: 700; }"
+                data += b"\n.pensado { font-style: italic; text-align: center } span.fuerte { font-weight: 700; }"
             new.writestr(name, data)
         for file, (data, _) in pictures.items():
             new.writestr(f"OEBPS/Images/{file}", data)
@@ -983,7 +983,7 @@ def test_epub_rebuilt_keeps_italics_verses_and_foreign_images():
         with zipfile.ZipFile(out) as z:
             text = "".join(z.read(n).decode() for n in z.namelist() if "/sec" in n)
             assert "<i>La placa,</i> pensó Ana.<br/>Otro verso." in text, text
-            assert "<i>Un <b>gran día</b> hoy.</i>" in text, text
+            assert '<p class="center"><i>Un <b>gran día</b> hoy.</i></p>' in text, text
             for src_name in re.findall(r'<img src="(img/[^"]+)"', text):
                 data = z.read(f"OEBPS/{src_name}")
                 assert data.startswith(b"\x89PNG" if src_name.endswith("png") else b"\xff\xd8"), src_name
@@ -991,8 +991,9 @@ def test_epub_rebuilt_keeps_italics_verses_and_foreign_images():
     convert.write_docx(book, chapters, word)
     with zipfile.ZipFile(word) as z:
         assert not [n for n in z.namelist() if "/media/" in n and z.read(n)[:4] not in (b"\x89PNG", b"\xff\xd8\xff\xe0")]
-        run = next(run for run in re.findall(r"<w:r>.*?</w:r>", z.read("word/document.xml").decode()) if "gran " in run)
-        assert "<w:i/>" in run and "<w:b/>" in run, run
+        paragraph = next(p for p in re.findall(r"<w:p>.*?</w:p>", z.read("word/document.xml").decode()) if "gran " in p)
+        run = next(run for run in re.findall(r"<w:r>.*?</w:r>", paragraph) if "gran " in run)
+        assert "<w:i/>" in run and "<w:b/>" in run and '<w:jc w:val="center"/>' in paragraph, paragraph
 
 
 def test_faithful_epub_move_options_pages_and_epub2():

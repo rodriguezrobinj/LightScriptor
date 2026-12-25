@@ -213,7 +213,7 @@ def build_document(book, chapters, removed=(), breaks=(), replacements=(), typog
     títulos que pasan a separador, reemplazos, tipografía y descripciones de las ilustraciones ({image_key: texto})."""
     if book.origin:
         from lnc.motor import faithful
-        book = faithful.with_pictures(faithful.with_emphasis(book))
+        book = faithful.with_pictures(faithful.with_css(book))
     builder = _Builder(book, list(chapters or ()), removed or (), breaks or (), replacements or (), typography, alts)
     nodes = builder.build()
     return ExportDocument(
