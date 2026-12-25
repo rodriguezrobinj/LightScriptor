@@ -60,7 +60,7 @@ from .fonts import (
     restricted_font_options,
     screen_epub_fonts,
 )
-from .images import SHRINK, _gray, _shrink, _spread, _trim, image_extension, image_key, to_jpeg
+from .images import IMAGE_MEDIA, SHRINK, _gray, _shrink, _spread, _trim, image_extension, image_key, to_jpeg
 from .language import reading_minutes
 from .markup import (
     BAD_XML,
@@ -118,7 +118,6 @@ class _SectionStarts(dict):
 
 _WORD_ID = re.compile(rf'\bid="({WORD_BOOKMARK}[0-9a-f]+)"')
 _WORD_HREF = re.compile(rf'\bhref="#({WORD_BOOKMARK}[0-9a-f]+)"')
-_IMAGE_MEDIA = {"jpg": "image/jpeg", "png": "image/png", "gif": "image/gif", "svg": "image/svg+xml"}
 
 
 @registro.timed
@@ -257,7 +256,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
         if n in drawn:  # el dibujo del PDF en lugar del texto; el nombre queda para el índice y los lectores de voz
             k, data = drawn[n]
             data = title_picture(data, title)  # traducido o corregido: el dibujo dice el título de ahora
-            src = f"img/t{k + first:05d}.{image_extension(data, gif=epub2)}"
+            src = f"img/t{k + first:05d}.{image_extension(data)}"
             images[src] = data
             parts = [f'<h1 class="imagen" id="titulo"><img src="{src}" alt="{html.escape(title)}"/></h1>']
         if stamp and is_chapter:  # el título del capítulo es su primer bloque
@@ -343,7 +342,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                 for i, data in enumerate(_spread(b.image, b.layout) if b.layout else [b.image]):
                     if limit or gray or size_budget_mb:  # antes de darle nombre: el manifiesto dice el tipo por él
                         data = artwork.lighter_jpeg(data)
-                    ext = image_extension(data, gif=epub2)
+                    ext = image_extension(data)
                     src = f"img/b{k + first:05d}{'_' + str(i) if b.layout else ''}.{ext}"  # por bloque: una página puede tener varias
                     centered = b.align not in ("left", "right", "justify")
                     if full_page and stamp and centered and not epub2:  # la pestaña EPUB del editor: un archivo, sin partir
@@ -445,7 +444,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                  and image_key(b.image) == title_image), b"") if credits else b""
     if data:
         data = artwork.lighter_jpeg(data) if limit or gray or size_budget_mb else data
-        title_src = f"img/titulo.{image_extension(data, gif=epub2)}"
+        title_src = f"img/titulo.{image_extension(data)}"
         images[title_src] = data
     if logo:
         try:
@@ -481,7 +480,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     manifest += [f'<item id="{ids[name]}p{j}" href="{where}" media-type="application/xhtml+xml"'
                  f'{" properties=\"svg\"" if not epub2 and "<svg" in page else ""}/>'
                  for name in files for j, (where, page) in enumerate(more.get(name, ()), 1)]
-    manifest += [f'<item id="i{k}" href="{src}" media-type="{_IMAGE_MEDIA[src.rsplit(".", 1)[1]]}"/>'
+    manifest += [f'<item id="i{k}" href="{src}" media-type="{IMAGE_MEDIA[src.rsplit(".", 1)[1]]}"/>'
                  for k, src in enumerate((*images, *(svg_images or ())))]
     eff_target = "epub2" if epub2 else target
     faces, fonts = font_faces(font, heading_font)
@@ -733,7 +732,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             z.writestr("OEBPS/style.css", css)
             z.writestr("OEBPS/cover.xhtml", mine("OEBPS/cover.xhtml", cover))
             cover_data = book.cover or (artwork.text_cover(book) if title_cover and not preview else b"")
-            if cover_data.startswith(b"\x89PNG") or (epub2 and image_extension(cover_data, gif=True) == "gif"):
+            if cover_data and image_extension(cover_data) != "jpg":
                 cover_data = to_jpeg(cover_data)
             if not size_budget_mb:
                 z.writestr("OEBPS/cover.jpg", _shrink(cover_data, limit) if limit and cover_data else cover_data)

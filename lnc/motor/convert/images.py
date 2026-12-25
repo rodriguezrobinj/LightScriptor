@@ -87,12 +87,18 @@ def load_picture(path):
     return to_picture(data)
 
 
-def image_extension(data, gif=False):
+IMAGE_MEDIA = {"jpg": "image/jpeg", "png": "image/png", "gif": "image/gif", "svg": "image/svg+xml", "webp": "image/webp"}
+
+
+def image_extension(data):
+    """La extensión de una imagen por sus primeros bytes (su tipo, en IMAGE_MEDIA): con otra, el lector no la abre."""
     if data.startswith(b"\x89PNG"):
         return "png"
-    if gif and data.startswith((b"GIF87a", b"GIF89a")):
+    if data.startswith(b"GIF8"):
         return "gif"
-    return "jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return "svg" if b"<svg" in data[:4096] else "jpg"
 
 
 def to_picture(data):
@@ -139,14 +145,20 @@ GRAY_GAMMA = artwork.EINK_CURVE
 
 def _shrink(data, limit=SHRINK):
     """Imagen más ligera: lado mayor de limit píxeles como mucho, JPEG de calidad 75 y un solo canal si no tiene color
-    de verdad. Con transparencia sigue en PNG. Si no gana nada, devuelve la original."""
-    return artwork.shrink(data, limit)
+    de verdad. Con transparencia sigue en PNG. Si no gana nada o es ilegible, devuelve la original."""
+    try:
+        return artwork.shrink(data, limit)
+    except artwork.ArtworkError:  # una lámina dañada no puede dejar sin libro
+        return data
 
 
 def _gray(data):
     """Imagen en escala de grises con más contraste: en un e-reader de tinta pesa menos, y las ilustraciones
     escaneadas, que salen lavadas (grises en vez de negro y blanco), se ven nítidas."""
-    return artwork.optimize_for_eink(data)
+    try:
+        return artwork.optimize_for_eink(data)
+    except artwork.ArtworkError:
+        return data
 
 
 @functools.lru_cache(maxsize=256)  # la lista lo pregunta en cada edición: decodificar costaba 2 s (Kage 5)
@@ -221,7 +233,10 @@ def duplicate_images(book):
 def _trim(data):
     """Recorta el margen blanco uniforme de una ilustración escaneada; si el borde no es blanco o el
     recorte se comería más de la mitad, la deja como está."""
-    return artwork.auto_trim(data, trim_dark=False, max_loss=0.5)
+    try:
+        return artwork.auto_trim(data, trim_dark=False, max_loss=0.5)
+    except artwork.ArtworkError:
+        return data
 
 
 def image_key(data):

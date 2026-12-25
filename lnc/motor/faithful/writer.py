@@ -256,8 +256,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
 
         def picture(data, base, alt):
             """Ilustración nueva (añadida, cambiada o partida en dos): archivo en lnc/ y su <img>."""
-            ext, media = ("png", "image/png") if data[:4] == b"\x89PNG" else ("jpg", "image/jpeg")
-            path = add(f"{lnc}/img-{convert.image_key(data)}.{ext}", data, media)
+            ext = convert.image_extension(data)
+            path = add(f"{lnc}/img-{convert.image_key(data)}.{ext}", data, convert.IMAGE_MEDIA[ext])
             return f'<img src="{_rel(base, path)}" alt="{html.escape(alt)}"/>'
 
         def notes_in(new, base, notes):
@@ -306,8 +306,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                         return "".join(f'<div style="text-align: center; page-break-before: always">'
                                        f'{picture(part, base, alt or "")}</div>' for part in convert._spread(b.image, b.layout))
                     if b.ref and b.ref in names and b.image != _member(z, b.ref):  # «Cambiar ilustración»
-                        path = add(f"{lnc}/img-{convert.image_key(b.image)}.{'png' if b.image[:4] == b'\x89PNG' else 'jpg'}",
-                                   b.image, "image/png" if b.image[:4] == b"\x89PNG" else "image/jpeg")
+                        ext = convert.image_extension(b.image)
+                        path = add(f"{lnc}/img-{convert.image_key(b.image)}.{ext}", b.image, convert.IMAGE_MEDIA[ext])
                         raw = re.sub(r"((?:src|href)\s*=\s*\")[^\"]*(\")", lambda m: m[1] + _rel(base, path) + m[2], raw)
                     if alt:
                         raw = re.sub(r"<img\b[^>]*>", lambda m: _set_attr(m[0], "alt", alt), raw, count=1)
@@ -601,8 +601,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                           and convert.image_key(b.image) == title_image), b"")
             src = ""
             if image:
-                ext = "png" if image[:4] == b"\x89PNG" else "jpg"
-                src = posixpath.basename(add(f"{lnc}/titulo.{ext}", image, f"image/{'png' if ext == 'png' else 'jpeg'}"))
+                ext = convert.image_extension(image)
+                src = posixpath.basename(add(f"{lnc}/titulo.{ext}", image, convert.IMAGE_MEDIA[ext]))
             pages.append((f"{lnc}/titulo.xhtml", convert._title_page(book, src, lang, False).replace(
                 'href="style.css"', 'href="lnc.css"')))
         if logo:

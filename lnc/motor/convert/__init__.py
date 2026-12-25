@@ -127,6 +127,7 @@ from .fonts import (
 from .images import (
     COVER_STYLES,
     GRAY_GAMMA,
+    IMAGE_MEDIA,
     SHRINK,
     _gray,
     _hash,
@@ -139,6 +140,7 @@ from .images import (
     crop_cover_2_3,
     crop_image,
     duplicate_images,
+    image_extension,
     image_key,
     is_wide,
     load_cover,

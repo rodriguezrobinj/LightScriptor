@@ -7,7 +7,7 @@ import re
 import urllib.parse
 from dataclasses import replace
 
-from lnc.motor import convert
+from lnc.motor import artwork, convert
 
 # Etiqueta, comentario, CDATA o instrucción: el resto es texto
 TOKEN = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[?!][^>]*>|<(/?)([A-Za-z][\w:.-]*)((?:\s+[^\s=>/<]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'))?)*)\s*(/?)>",
@@ -205,28 +205,54 @@ def _start_tag(tag):
 
 
 def flattened(book):
-    """Copia del libro para rehacerlo con el escritor normal (EPUB 2): sin el original y con solo el HTML que EPUB 2
-    admite; el furigana pasa a «base (lectura)»."""
+    """Copia del libro para rehacerlo con el escritor normal (EPUB 2, recopilatorio): sin el original, con solo el HTML
+    y las imágenes que admiten todos los lectores; el furigana pasa a «base (lectura)»."""
     out = copy.copy(book)
-    out.origin = ""
+    out.origin, out.cover = "", book.cover and artwork.portable(book.cover)
     styles = {s["id"] for s in convert.clean_named_styles(book.named_styles)}
     out.blocks = []
     for block in book.blocks:
         if block.kind in ("p", "heading"):
             classes = " ".join(key for key in convert.named_style_ids(block.opening) if key in styles)
             opening = f'<p class="{classes}">' if classes and block.kind == "p" else ""
-            block = replace(block, html=_flat(block.html), opening=opening)
+            block = replace(block, html=_flat(block.html, "<br/>" if block.kind == "p" else " "), opening=opening)
+        elif block.image:
+            block = replace(block, image=artwork.portable(block.image))
         out.blocks.append(block)
     return out
 
 
-def _flat(inner):
+FLAT_TAGS = {"i", "b", "em", "strong", "u", "s", "small", "sup", "sub"}
+
+
+def _flat(inner, br=" "):
+    """inner con solo FLAT_TAGS, sin sus atributos, los enlaces a la web y br en cada salto de línea. Cada cierre va con
+    su apertura: quitar «<i class="x">» y dejar su «</i>» daba un capítulo que ningún lector abre."""
     inner = re.sub(r"<rt\b[^>]*>(.*?)</rt>", r" (\1)", inner, flags=re.S)
-    inner = re.sub(r"<rp\b.*?</rp>|<br\b[^>]*>", " ", inner, flags=re.S)
-    inner = re.sub(r"<a\b(?![^>]*href=\"https?://)[^>]*>(.*?)</a>", r"\1", inner, flags=re.S)  # notas, anclas
-    keep = re.compile(r"</?(?:i|b|sup|sub)>|<a href=\"https?://[^\"]*\">|</a>")
-    inner = re.sub(r"<a\b[^>]*(href=\"https?://[^\"]*\")[^>]*>", r"<a \1>", inner)
-    return " ".join(re.sub(r"<[^>]+>", lambda m: m[0] if keep.fullmatch(m[0]) else "", inner).split())
+    inner = re.sub(r"<rp\b.*?</rp>", " ", inner, flags=re.S)
+    opened = []  # (etiqueta, ¿se conserva?)
+
+    def tag(m):
+        name = (m[2] or "").rsplit(":", 1)[-1].lower()
+        if name == "br":
+            return br
+        if not name or m[4]:  # comentario o etiqueta vacía
+            return ""
+        if not m[1]:
+            href = _attr(m[3], "href") if name == "a" else ""
+            kept = name in FLAT_TAGS or href.lower().startswith(("http://", "https://"))  # los demás, notas y anclas
+            opened.append((name, kept))
+            return (f'<a href="{html.escape(href)}">' if href else f"<{name}>") if kept else ""
+        out = ""
+        while any(name == other for other, _ in opened):
+            other, kept = opened.pop()
+            out += f"</{other}>" * kept
+            if other == name:
+                break
+        return out
+
+    inner = TOKEN.sub(tag, inner)
+    return " ".join((inner + "".join(f"</{name}>" for name, kept in reversed(opened) if kept)).split())
 
 
 # ---------------------------------------------------------------- cambios en una etiqueta

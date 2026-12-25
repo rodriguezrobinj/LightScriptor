@@ -1,8 +1,10 @@
+import io
 import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
 import pymupdf
+from PIL import Image
 from lnc.motor import convert
 
 from tests.helpers import (
@@ -935,6 +937,53 @@ def test_faithful_epub_title_joined_with_its_first_paragraph_stays_in_its_chapte
     assert "leyendas" not in title, title
     assert chapter.index('id="rf1"') < chapter.index("Segundo párrafo"), chapter
     assert not convert.check_epub(out), convert.check_epub(out)
+
+
+def test_epub_rebuilt_keeps_italics_verses_and_foreign_images():
+    """EPUB 2 y el recopilatorio rehacen el libro: una cursiva con clase no deja un cierre suelto, un verso conserva su
+    salto y un adorno SVG, una lámina WebP o una dañada no detienen la conversión ni salen con otro formato."""
+    webp = io.BytesIO()
+    Image.new("RGB", (40, 60), "navy").save(webp, "WEBP")
+    svg = (b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="8" viewBox="0 0 40 8">'
+           b'<path d="M0 4 L40 4 L20 0 Z" fill="#c00"/></svg>')
+    pictures = {"adorno.svg": (svg, "image/svg+xml"), "lamina.webp": (webp.getvalue(), "image/webp"),
+                "rota.png": (b"\x89PNG\r\n\x1a\nrota", "image/png")}
+    separator = '<div class="sep"><img src="../Images/adorno.svg" alt=""/></div>'
+    body = ('<p><i class="calibre3">La placa,</i> pensó <span class="x">Ana</span>.<br/>Otro verso.</p>'
+            + "".join(f"{separator}<p>Escena {n}.</p>" for n in range(4))
+            + "".join(f'<p><img src="../Images/{name}" alt=""/></p>' for name in ("lamina.webp", "rota.png")))
+    base, src = sigil_epub(TMP / "imagenes ajenas base.epub"), TMP / "imagenes ajenas.epub"
+    with zipfile.ZipFile(base) as old, zipfile.ZipFile(src, "w") as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name.endswith("capitulo02.xhtml"):
+                data = re.sub(rb"</h1>.*?</section>", lambda m: b"</h1>" + body.encode() + b"</section>", data, flags=re.S)
+            elif name.endswith(".opf"):
+                data = data.replace(b"</manifest>", "".join(
+                    f'<item id="{file}" href="Images/{file}" media-type="{kind}"/>'
+                    for file, (_, kind) in pictures.items()).encode() + b"</manifest>")
+            new.writestr(name, data)
+        for file, (data, _) in pictures.items():
+            new.writestr(f"OEBPS/Images/{file}", data)
+    book = convert.analyze(src)
+    chapters = [(k, convert._plain(book.blocks[k])) for k in book.candidates]
+    assert sum(b.kind == "break" and b.image == svg for b in book.blocks) == 4
+    joined, marks, *_ = convert.combine([(book, chapters, (), ())] * 2, "Todo")
+    for rebuilt, starts, options in ((book, chapters, {"epub2": True, "shrink": True}), (joined, marks, {})):
+        out = TMP / "imagenes ajenas rehecho.epub"
+        convert.write_epub(rebuilt, starts, out, separator="Imagen del original", **options)
+        problems = [p for p in convert.check_epub(out) if "b000" not in p]
+        assert not problems, problems
+        with zipfile.ZipFile(out) as z:
+            text = "".join(z.read(n).decode() for n in z.namelist() if "/sec" in n)
+            assert "<i>La placa,</i> pensó Ana.<br/>Otro verso." in text, text
+            for src_name in re.findall(r'<img src="(img/[^"]+)"', text):
+                data = z.read(f"OEBPS/{src_name}")
+                assert data.startswith(b"\x89PNG" if src_name.endswith("png") else b"\xff\xd8"), src_name
+    word = TMP / "imagenes ajenas.docx"
+    convert.write_docx(book, chapters, word)
+    with zipfile.ZipFile(word) as z:
+        assert not [n for n in z.namelist() if "/media/" in n and z.read(n)[:4] not in (b"\x89PNG", b"\xff\xd8\xff\xe0")]
 
 
 def test_faithful_epub_move_options_pages_and_epub2():
