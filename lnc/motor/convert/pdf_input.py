@@ -259,7 +259,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             sheet_boxes = [box * page.derotation_matrix for box in boxes]  # las líneas van en la hoja sin girar
             outside = covered and any(not any(box.y0 <= r.y <= box.y1 and r.x0 < box.x1 and r.x1 > box.x0
                                               for box in sheet_boxes) for r in rows)
-            if covered and not page_tables and not headings and (coverage >= 0.85 or not outside):
+            if covered and not page_tables and not headings and not outside:
                 blocks.append(Block("image", num, image=_render(page, crop=True, images=images)))
                 para = None
                 continue

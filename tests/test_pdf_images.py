@@ -147,6 +147,17 @@ def test_pdf_prose_starts_in_white_margin_of_illustration():
         blocks = [b for b in convert.analyze(path).blocks if b.page == 2]
         assert sorted(b.kind for b in blocks) == ["image", "p"], (angle, blocks)
         assert "Llegaron a la aldea antes nadie salio" in "".join(plain(b.html) for b in blocks), (angle, blocks)
+        doc = pymupdf.open()  # la lámina de casi toda la página con una nota debajo: también se perdía
+        _figure_page(doc)
+        page = doc.new_page(width=600, height=800)
+        page.insert_image(pymupdf.Rect(0, 0, 600, 720), pixmap=painted(80, 40, (90, 40, 70)), keep_proportion=False)
+        page.insert_text((60, 750), "Mapa del reino, dibujado por su hermana.", fontsize=11)
+        page.set_rotation(angle)
+        path = TMP / f"lamina-con-nota-{angle}.pdf"
+        doc.save(path)
+        blocks = [b for b in convert.analyze(path).blocks if b.page == 2]
+        assert [b.kind for b in blocks if b.kind != "p"] == ["image"], (angle, blocks)
+        assert "Mapa del reino, dibujado por su hermana." in [plain(b.html) for b in blocks], (angle, blocks)
 
 
 def test_pdf_full_page_plate_with_illustration_section_label_is_kept():
