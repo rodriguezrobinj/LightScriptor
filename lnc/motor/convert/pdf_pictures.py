@@ -271,7 +271,8 @@ def _illustration(page, images, rows):
             break
         if picture.repeated:
             continue
-        box = picture.box
+        # las líneas van en la hoja sin girar; picture.box, en la página como se ve
+        box = picture.box * page.derotation_matrix if page.rotation else picture.box
         # Fichas de personajes de Leadale: el texto va al lado, no encima. Con una línea pegada debajo, el párrafo
         # rodea la imagen y ponerla ahí lo partiría
         wrapped = any(0.65 * r.size <= r.y - box.y1 < 2.5 * r.size for r in rows)
@@ -281,7 +282,7 @@ def _illustration(page, images, rows):
             # Re Zero 6: el margen blanco de la última tira llega hasta la prosa. El blanco separa la figura.
             top = overlap.y - overlap.size
             band = pymupdf.Rect(box.x0, top - 2, box.x1, top)
-            if top > box.y0 + box.height * 0.8 and min(page.get_pixmap(clip=band, colorspace=pymupdf.csGRAY).samples) >= 245:
+            if not page.rotation and top > box.y0 + box.height * 0.8 and min(page.get_pixmap(clip=band, colorspace=pymupdf.csGRAY).samples) >= 245:
                 picture.box = pymupdf.Rect(box.x0, box.y0, box.x1, top)
                 picture.raw_xref = 0
             else:
@@ -289,7 +290,7 @@ def _illustration(page, images, rows):
                     overlay = picture  # la prosa sigue abierta al cambiar de página
                 continue
         # Las piezas superpuestas de la sobrecubierta de Eminence 7 no son ilustraciones sueltas.
-        if any(other is not picture and not other.repeated and abs(other.box & box) > 0.1 * abs(box)
+        if any(other is not picture and not other.repeated and abs(other.box & picture.box) > 0.1 * abs(picture.box)
                for other in images):
             continue
         figures.append(picture)
@@ -298,10 +299,12 @@ def _illustration(page, images, rows):
 
 def _hidden(page, title):
     """La ilustración se dibuja encima del título (rectángulo title): en el PDF solo se ve ella. Debajo de la letra es
-    un fondo. El texto invisible cuenta como visto: es la capa de OCR de una página escaneada, que ya es su imagen."""
+    un fondo. Con texto invisible, no: es la capa de OCR de una página escaneada, que ya es su imagen."""
     title, seen = pymupdf.Rect(title), True
     for kind, box in page.get_bboxlog():
         shared = abs(pymupdf.Rect(box) & title)
+        if kind == "ignore-text" and shared:
+            return False
         if "text" in kind and shared:
             seen = True
         elif kind == "fill-image" and shared > 0.9 * abs(title):

@@ -308,6 +308,8 @@ def test_quality_report_explains_previews_and_fixes():
         at(n, 320, f"Yo no dije nada aquel día {n}."), replace(at(n, 400, "DONCELLAS"), align="frame"))]
     twice = "Ella se escondió detrás de la puerta."  # pegado dos veces, con una lámina en medio
     pages += [at(6, 100, twice), B("image", 6, image=b"x"), at(6, 400, twice)]
+    refrain = "Vuelve cuando termine el invierno."  # otra escena que empieza como acabó la anterior: del autor
+    pages += [at(7, 100, refrain), B("break", 7, "* * *"), at(7, 400, refrain)]
     left = convert.quality_report(convert.Book("Libro", "", b"", [B("heading", 1, "Capítulo 1")] + pages, [0]))
     assert [i.text for i in left if i.kind == "repeated"] == ["DONCELLAS"] * 5, left
     assert [i.text for i in left if i.kind == "duplicate"] == [twice], left
@@ -707,6 +709,7 @@ def test_quality_report_fixes_grammar_and_typography():
             "Subió al rango A el año pasado.", "Son 3,5 kilos.", "Re:Zero es genial.", "¿”amiga” es la palabra?",
             "Bueno...", "Trajo pan, leche, etc., y se fue.", "—¿Qué? —preguntó.", "—Ya veo —dijo—. Vamos.",
             "¿Cómo… No, da igual.", "—¿No sería lo mejor──", "“¿Eh~...”.", "Lo vio el Dr. ramírez.",
+            "Quedó bajo las colinas.<sup>1</sup>",  # etiqueta escrita en el PDF: salía «< sup>»
             "Un arma simple: un tubo que no parece robusto.",  # Mitsuha: «tubo» es el nombre
             # Mitsuha: la exclamación sigue tras el punto, o el punto es de un número o una sigla
             "¡Oh, wow. Esos son barcos, sin duda!", "Gracias por leer ¡Ahorrando 80.000 oros!", "¡G.I. Samurai ya existe!",
@@ -2166,6 +2169,11 @@ def test_quality_report_ocr_detectors_and_edit_preservation():
     assert ocr_issues[4].edit[2] == "Vio la casa al fondo del valle.", ocr_issues[4].edit
     convert.edit_section(ocr_book, *ocr_issues[0].edit)
     assert f"<i>clase</i> empezó muy tarde.{note}{icon}" in ocr_book.blocks[1].html, ocr_book.blocks[1].html
+
+    # Strongest Witch: por un «soy lorna» en un chat, «Arreglar todos» cambiaba el nombre 229 veces por «Loma»
+    lorna = [B("heading", 1, "Capítulo 1"), B("p", 1, "Pareces nueva, soy lorna.")] + [
+        B("p", 1, text) for n in range(60) for text in (f"Lorna abrió la puerta {n}.", f"Aquel día {n} vino Lorna sola.")]
+    assert not [i for i in convert.quality_report(convert.Book("OCR", "", b"", lorna, [0])) if i.kind == "ocr"]
 
     # 5. invisible
     inv_blocks = [

@@ -535,7 +535,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     # Orden de la referencia (Sigil): portada, sinopsis, láminas, página de título, logo, índice, lectura, notas
     front = [next(iter(files))] if sections and sections[0][0] == "Ilustraciones" else []
     # 86: tras las láminas del principio viene su capítulo «Ilustraciones»; el índice decía el nombre dos veces
-    doubled = bool(front) and len(sections) > 1 and bool(ART_SECTION.fullmatch(sections[1][0].strip()))
+    doubled = bool(front) and len(sections) > 1 and sections[1][0].strip().casefold() == "ilustraciones"
     extra = [("synopsis", "sinopsis.xhtml", synopsis)] + [(name, name, True) for name in front] + [
         ("credits", "credits.xhtml", credits), ("logo", "logo.xhtml", bool(logo_src)),
         ("contents", "contents.xhtml", contents)]

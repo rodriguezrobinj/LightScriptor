@@ -288,12 +288,13 @@ def _loose(b):
 
 
 def _run(ctx, k, text):
-    """Cuántos párrafos seguidos dicen text junto al bloque k, hasta tres; las ilustraciones de en medio no cuentan."""
+    """Cuántos párrafos seguidos dicen text junto al bloque k, hasta tres; las ilustraciones de en medio no cuentan.
+    Un separador corta: lo mismo dicho en otra escena es del autor."""
     run = 1
     for order in (range(k - 1, -1, -1), range(k + 1, len(ctx.blocks))):
         for n in order:
             b = ctx.blocks[n]
-            if b.kind == "heading" or b.kind == "p" and (run > 2 or _plain(b).strip() != text):
+            if b.kind in ("heading", "break") or b.kind == "p" and (run > 2 or _plain(b).strip() != text):
                 break
             run += b.kind == "p"
     return run

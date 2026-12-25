@@ -267,16 +267,20 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             plate = coverage >= 0.85 and (ART_SECTION.fullmatch(label)
                                           or ART_SHEET.match(label) and not KEYWORDS.match(label))
             # Leadale 6: la lámina de cada capítulo tapa su «Capítulo 1», y se descartaba como fondo del título
-            hidden = covered and headings and len(headings) == len(rows) and _hidden(page, _rect(headings))
+            hidden = (covered and headings and not page_tables and len(headings) == len(rows)
+                      and _hidden(page, _rect(headings)))
             if hidden and not i and not repeat_title and not KEYWORDS.match(label):  # «Portada» bajo la portada
                 blocks.append(Block("image", num, image=_render(page, crop=True, images=images)))
                 continue
             if covered and rows and not page_tables and len(headings) == len(rows) and (repeat_title or plate or hidden):
                 group = _first_group(rows)
-                blocks.append(Block("heading", num, html.escape(" ".join(r.text for r in group)), rect=_rect(group)))
-                if any(r.from_ocr for r in group):
-                    plan.ocr_blocks[id(blocks[-1])] = blocks[-1]
-                blocks.append(Block("image", num, image=_render(page, crop=True, images=images)))
+                if not pending or _title(rows) != pending:  # dos portadillas seguidas del mismo capítulo: un título
+                    blocks.append(Block("heading", num, html.escape(" ".join(r.text for r in group)), rect=_rect(group)))
+                    if any(r.from_ocr for r in group):
+                        plan.ocr_blocks[id(blocks[-1])] = blocks[-1]
+                # la de la página 1, ya es la portada; repetida en el capítulo solo si el PDF repite el título
+                blocks.append(Block("image", num, image=_render(page, crop=True, images=images),
+                                    keep=bool(i or repeat_title or plate)))
                 para, repeated = None, _title(rows) if repeat_title else ""
                 continue
             if not rows and not page_tables:
