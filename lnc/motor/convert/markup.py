@@ -813,8 +813,8 @@ def edit_section(book, start, end, text, folder=None, exact=False):
         elif sep_match:
             new.append(Block("break", page, _inline(bare_sep) if bare_sep else "* * *", title=sep_title))
         elif line in same:
-            # una copia pegada delante no toma el de otra que sigue en su sitio, si queda alguno libre
-            was = next((b for b in same[line] if b is equal.get(j)),
+            # el suyo; una copia, el de la que tiene al lado o uno libre, sin quitárselo a otra que sigue en su sitio
+            was = next((equal[i] for i in (j, j + 1, j - 1) if i in equal and lines[i] == line),
                        next((b for b in same[line] if id(b) not in held), same[line][0]))
             if len(same[line]) > 1 and (j in equal or id(was) not in held):  # el último sirve a las copias de más
                 same[line] = [b for b in same[line] if b is not was]
