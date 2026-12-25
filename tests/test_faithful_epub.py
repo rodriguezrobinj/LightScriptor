@@ -1240,6 +1240,49 @@ def test_faithful_parse_redos_linear_time():
     assert dt < 0.5, f"faithful.parse tardó demasiado ({dt:.3f} s)"
 
 
+def test_heading_that_is_not_its_index_name_reaches_every_format():
+    """La cita de «Frase Final», entera en un <h2>, no se pierde en Word, texto ni EPUB 2; el EPUB fiel no cambia."""
+    src = minimal_faithful_epub(TMP / "cita.epub", "<h2>Todo llega.<br/>ANÓNIMO</h2>",
+                                nav='<li><a href="c.xhtml">Frase Final</a></li>')
+    book = convert.analyze(src)
+    assert [(k, book.blocks[k].title) for k in book.candidates] == [(0, "Frase Final")]
+    text, second, same = TMP / "cita.txt", TMP / "cita-2.epub", TMP / "cita-fiel.epub"
+    convert.write_text(book, faithful_chapters(book), text)
+    write_minimal_faithful(book, second, epub2=True)
+    write_minimal_faithful(book, same)
+    for found in (text.read_text(encoding="utf-8"), epub_text(second)):
+        assert "Frase Final" in found and "Todo llega." in found and "ANÓNIMO" in found, found
+    with zipfile.ZipFile(src) as old, zipfile.ZipFile(same) as new:
+        assert new.read("c.xhtml") == old.read("c.xhtml")
+    # el mismo título, partido por sus etiquetas, no se duplica
+    src = minimal_faithful_epub(TMP / "versalitas.epub", "<h2>C<small>APÍTULO</small> 1</h2><p>Texto.</p>",
+                                nav='<li><a href="c.xhtml">Capítulo 1</a></li>')
+    assert [b.kind for b in convert.analyze(src).blocks] == ["heading", "p"]
+
+
+def test_additions_to_an_epub2_are_valid_epub2():
+    """Portada, sinopsis, índice, notas y separadores que se añaden a un EPUB 2 van sin lo que solo admite EPUB 3, y el
+    separador que reemplaza a un dibujo de dentro de un párrafo no mete otro párrafo ahí."""
+    drawing = io.BytesIO()
+    Image.new("L", (90, 30), 0).save(drawing, "PNG")
+    src = minimal_faithful_epub(TMP / "antiguo.epub", "<h1>Uno</h1>" + '<p>Escena.</p><p class="o"><img src="o.png" alt=""/></p>' * 3
+                                + "<p>Fin.</p>", version="2.0")
+    with zipfile.ZipFile(src, "a") as z:
+        z.writestr("o.png", drawing.getvalue())
+    for separator in ("Icono del original", "Línea", "* * *"):
+        for endnotes in (False, True):
+            book = convert.analyze(src)
+            assert sum(b.kind == "break" for b in book.blocks) == 3
+            book.description = "Una sinopsis."
+            book.blocks[-1].html += '<span class="nota">Una nota.</span>'
+            out = TMP / "antiguo-nuevo.epub"
+            convert.write_epub(book, faithful_chapters(book), out, style=convert.ORIGINAL, separator=separator,
+                               endnotes=endnotes, contents=True, synopsis=True, credits=True)
+            pages = epub_text(out)
+            assert "Una nota." in pages and "Una sinopsis." in pages and "Contenido" in pages
+            assert not re.search(r'epub:type|role=|aria-|<section|<aside|<p class="o">\s*<(?:p|hr)\b', pages), pages
+
+
 def test_faithful_rewrites_only_the_data_that_changed():
     """Cambiar el volumen no quita la segunda sinopsis, las otras fechas, el subtítulo ni lo de Calibre."""
     from lnc.sesion.conversion import _prepare, _write_checked, _write_options
