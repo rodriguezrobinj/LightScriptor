@@ -39,6 +39,13 @@ class FakeAI:
         return {"choices": [{"message": {"content": reply}}]}
 
 
+def test_glossary_term_is_not_looked_for_inside_a_tag():
+    """Con «B → Beatriz» en el glosario, el párrafo que Google repite iba con <Beatriz> en lugar de <b>."""
+    from lnc.motor.translate import machine
+
+    assert machine._put("B <b>walked</b> away.", {"B": False}, {"B": "Beatriz"}, False) == "Beatriz <b>walked</b> away."
+
+
 def test_translate_units_and_section():
     """Se traducen títulos y párrafos con letras, con su prefijo aparte; ilustraciones y separadores quedan igual."""
     from lnc.motor import translate
@@ -796,6 +803,14 @@ def test_window_translate_apply_and_undo():
         assert window.lang_var.get() == "es", "el EPUB saldría en español con el idioma en inglés"
         QApplication.sendEvent(win, QEvent(QEvent.Type.WindowActivate))  # al volver a «Traducir»: ya no está aplicado
         assert {table.set(i, "state") for i in table.get_children()} == {"Traducido", "A mano"}
+        # el capítulo elegido es el mismo aunque cambie de sitio en la lista: se traducía el que ocupaba el suyo
+        scope, sections = parts["scope"], window.translation_sections()
+        scope.setCurrentIndex(scope.count() - 1)
+        chosen = scope.currentText()
+        window.move_row(str(sections[-1][0]), sections[-2][0])
+        QApplication.sendEvent(win, QEvent(QEvent.Type.WindowActivate))
+        assert (scope.currentText(), scope.currentIndex()) == (chosen, scope.count() - 2)
+        window.undo()
         parts["close"]()
         secret = window.settings["translate"]["keys"]["DeepSeek"]
         assert "sk-prueba" not in secret and translate.unprotect(secret) == "sk-prueba", secret

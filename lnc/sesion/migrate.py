@@ -580,6 +580,9 @@ def migrate_by_anchors(state, book):
         if old_item not in old_rows:
             continue
         k = _match_row(anchor, used_set=used)
+        if k and k not in work.candidates and k - 1 in work.candidates and k - 1 not in used \
+                and work.blocks[k].src[:1] == work.blocks[k - 1].src[:1] and work.blocks[k - 1].src[1:2] == (-1,):
+            k -= 1  # EPUB: el capítulo lo abre ahora el nombre del índice, puesto delante del título de la página
         if k is not None:
             used.add(k)
             new_rows[str(k)] = old_rows[old_item]

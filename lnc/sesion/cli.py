@@ -62,13 +62,6 @@ def _default_output(src, fmt=None, kepub=False, out_dir=None):
     return (Path(out_dir) if out_dir else src.parent) / (stem + ext)
 
 
-def _same_file(a, b):
-    try:
-        return Path(a).resolve() == Path(b).resolve() or Path(a).samefile(b)
-    except OSError:
-        return False
-
-
 def _own_export(path):
     """¿Lo sacó la app y nadie lo ha revisado después? Lo llevan escrito el EPUB, el PDF y el Word; de un texto no se sabe."""
     if _review_path(path).exists() or series.files.in_cloud(path):  # abrirlo lo descargaría
@@ -93,13 +86,15 @@ def _own_export(path):
 def _output_path(src, fmt, kepub, out_dir, taken):
     """Dónde sale src sin pisar un original con su nombre. taken: los libros de entrada y lo ya escrito en este lote."""
     target = _default_output(src, fmt, kepub, out_dir)
-    if not target.exists() or _own_export(target) and not any(_same_file(target, p) for p in (src, *taken)):
+    if not target.exists() or _own_export(target) and not any(sidefiles.same_file(target, p) for p in (src, *taken)):
         return target
     ext = ".kepub.epub" if target.name.lower().endswith(".kepub.epub") else target.suffix
     stem = target.name.removesuffix(ext).removesuffix(" (LNC)")
     free, n = target.with_name(stem + " (LNC)" + ext), 1
-    # « (LNC)» es la marca de la app: lo que sacó otro día se renueva, salvo que se haya abierto y revisado
-    while _review_path(free).exists() or any(_same_file(free, p) for p in (src, *taken)):
+    # « (LNC)» es la marca de la app: lo que sacó otro día se renueva, salvo que se haya abierto y revisado o, donde se
+    # puede saber, que sea de otro
+    while (_review_path(free).exists() or any(sidefiles.same_file(free, p) for p in (src, *taken))
+           or free.exists() and free.suffix.lower() in (".epub", ".pdf", ".docx") and not _own_export(free)):
         n += 1
         free = target.with_name(f"{stem} {n} (LNC){ext}")
     return free
@@ -169,7 +164,7 @@ def _write(book, chapters, removed, state, target, options, fmt=None, pdf_size=N
 
 def _convert_one(src, out=None, fmt=None, profile=None, asked=None, pdf_size=None, out_dir=None, taken=()):
     """Convierte un libro con su revisión, si la tiene, como «Convertir carpeta…». Devuelve (archivo, avisos)."""
-    if out and _same_file(out, src):
+    if out and sidefiles.same_file(out, src):
         raise convert.BookError(f"La salida «{Path(out).name}» es el archivo original: elige otro nombre con -o.")
     book, chapters, removed, state = _prepare(src, UNREVIEWED)
     options = _options(state, fmt, profile, asked)
@@ -273,7 +268,7 @@ def _cmd_calidad(args):
 
 
 def _cmd_omnibus(args):
-    if any(_same_file(args.salida, src) for src in args.entradas):
+    if any(sidefiles.same_file(args.salida, src) for src in args.entradas):
         raise convert.BookError("La salida es uno de los tomos de entrada: elige otro nombre con -o.")
     common = _common(args)
     size = common.pop("pdf_size")

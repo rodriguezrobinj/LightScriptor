@@ -397,6 +397,8 @@ class ImageMixin:
         except Exception as error:  # MuPDF falla con clases propias
             LOG.warning("Portada elegida: %s", error)
             self.cover_lost = True
+            if choice[0] == "file":  # la carpeta puede volver (un USB, OneDrive): la revisión no olvida la elección
+                self.cover_choice = list(choice)
 
     def cover_from_page(self):
         if self.book and self.pdf_doc:

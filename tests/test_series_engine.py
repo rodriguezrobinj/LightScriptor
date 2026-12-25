@@ -116,6 +116,9 @@ def test_catalog_rereads_an_atomically_replaced_review_with_the_same_date_and_si
 
         with patch.object(Path, "read_text", need_no_read):
             assert series.read_volume(pdf, memo)["title"] == "Eva"
+        with patch.object(Path, "read_text", side_effect=PermissionError(13, "en uso")):  # OneDrive la tiene ocupada
+            assert series.read_volume(pdf, fresh := {})["title"] == ""
+        assert series.read_volume(pdf, fresh)["title"] == "Eva"  # y no se queda vacía
 
 
 def test_series_audit_accepts_an_index_with_an_old_digest():

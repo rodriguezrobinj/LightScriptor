@@ -375,6 +375,10 @@ def test_cli_outputs_preserve_originals_with_the_same_name():
     original_epub = epub.read_bytes()
     assert cli.main(["convertir", str(word), "--formato", "epub"]) == 0
     assert epub.read_bytes() == original_epub and (folder / "Saga (LNC).epub").is_file()
+    # el « (LNC)» de otro tampoco: con el primer nombre ocupado, iba encima del segundo
+    (folder / "Saga (LNC).epub").write_bytes(b"de otro")
+    assert cli.main(["convertir", str(word), "--formato", "epub"]) == 0
+    assert (folder / "Saga (LNC).epub").read_bytes() == b"de otro" and (folder / "Saga 2 (LNC).epub").is_file()
 
 
 def test_cli_quality_uses_the_saved_review():

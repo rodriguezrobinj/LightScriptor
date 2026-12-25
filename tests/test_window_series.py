@@ -3,6 +3,7 @@ import os
 import re
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 import pymupdf
 from lnc.motor import convert
 
@@ -429,6 +430,23 @@ def test_omnibus_joins_volumes():
     assert len(problems) == 1 and "se rehicieron" in problems[0], problems
     again = re.findall(r'<li><a href="sec\d+\.xhtml">([^<]+)</a>', epub_file(both, "OEBPS/nav.xhtml"))
     assert again.count("Capítulo 1: Inicio") == 4, again
+
+
+def test_window_omnibus_never_replaces_one_of_its_volumes():
+    """Elegir como salida uno de los tomos lo sobrescribía con el recopilatorio."""
+    from lnc.ventana import app
+
+    _, window = versioned_window()
+    volumes, ran = [str(TMP / f"Saga {n}.epub") for n in (1, 2)], []
+    window.run = lambda *a, **_: ran.append(a)
+    try:
+        with (patch.object(app.filedialog, "askopenfilenames", lambda **_: volumes),
+              patch.object(app.filedialog, "asksaveasfilename", lambda **_: volumes[1]),
+              patch.object(app.messagebox, "showerror") as told):
+            window.omnibus()
+    finally:
+        window.close()
+    assert not ran and "uno de los tomos" in told.call_args[0][1]
 
 
 def test_window_omnibus_result_stays_out_of_the_open_book():

@@ -42,6 +42,14 @@ def data_dir():
 SETTINGS = data_dir() / "ajustes.json"
 
 
+def same_file(a, b):
+    """¿Son el mismo archivo, aunque se escriban distinto?"""
+    try:
+        return Path(a).resolve() == Path(b).resolve() or Path(a).samefile(b)
+    except OSError:
+        return False
+
+
 def path(pdf, tail):
     """Archivo de datos junto al libro (revisión, borrador, traducción, gramática, versiones). El de un EPUB lleva su
     extensión: «Libro.epub», el generado de «Libro.pdf», compartía la revisión del PDF y al abrirlo se apartaba a

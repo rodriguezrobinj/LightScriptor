@@ -1227,6 +1227,32 @@ def test_review_migrates_by_content_anchors_when_block_count_changes():
 
 
 
+def test_review_of_an_epub_whose_chapter_now_opens_with_its_index_name():
+    """El nombre del índice va ahora delante de la cita que abre el archivo: el capítulo que la revisión renombró era la
+    cita, y salían dos capítulos donde había uno."""
+    from lnc.motor.faithful import reader
+    from lnc.sesion.conversion import _prepare
+    from tests.test_faithful_epub import minimal_faithful_epub
+
+    src = minimal_faithful_epub(TMP / "cita-revisada.epub", "<h2>Todo llega.</h2><p>Texto.</p>",
+                                nav='<li><a href="c.xhtml">Capítulo 1</a></li>')
+    root, window = visible_window()
+    try:
+        with patch.object(reader, "_says_more", lambda *_: False):  # como lo leía la versión anterior
+            before = convert.analyze(src)
+        window.pdf = src
+        window.show_book(before)
+        window.tree.set("0", "title", "Uno")
+        window.save_review()
+        window.show_book(convert.analyze(src))
+        rows = [(window.tree.set(i, "inc"), window.tree.set(i, "title")) for i in window.tree.get_children()
+                if window.is_title(i)]
+    finally:
+        window.close()
+    assert rows == [("Capítulo", "Uno"), ("Subtítulo", "Todo llega.")], rows
+    assert [title for _, title in _prepare(src, {})[1]] == ["Uno"]
+
+
 def test_review_anchors_refuse_ambiguous_short_lines_and_build_incrementally():
     """Una línea corta repetida («—¿Eh?») solo se traslada si lo de delante la distingue; si no, la migración se
     rechaza en vez de caer en su gemela. Las anclas del autoguardado se calculan solo para los cambios nuevos."""
@@ -1859,8 +1885,20 @@ def test_window_cover_follows_its_illustration():
         window.save_review()
         window.show_book(book())
         lost = window.status.text()
+        outside = TMP / "portada de fuera.jpg"  # en un USB que hoy no está: al volver, la elección sigue
+        outside.write_bytes(plates[0])
+        window.set_cover(("file", str(outside)))
+        outside.rename(aside := outside.with_suffix(".aparte"))
+        for _ in range(2):
+            window.save_review()
+            window.show_book(book())
+        aside.rename(outside)
+        window.save_review()
+        window.show_book(book())
+        back = window.cover_label.text(), window.book.cover == plates[0]
     finally:
         window.close()
+    assert back == ("Portada: portada de fuera.jpg", True), back
     label = "Portada: ilustración de la página 3"
     assert longer == shorter == (label, label, True, True), (longer, shorter)
     assert rows and "No se encontró la portada elegida" in lost, (rows, lost)
