@@ -67,10 +67,12 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 ## Características principales
 
 ### Conversión inteligente de PDF y edición fiel de EPUB
-- **Análisis automático de PDF**: detecta capítulos, subtítulos, ilustraciones, separadores de escena, cursivas, negritas, texto centrado y recuadros, eliminando encabezados, pies de página, números de página e índices impresos redundantes.
+- **Análisis automático de PDF**: detecta capítulos, subtítulos, ilustraciones, separadores de escena, cursivas, negritas, texto centrado y recuadros, eliminando encabezados, pies de página, números de página e índices impresos redundantes. Conserva las láminas de capítulo, los retratos de las fichas de personajes y las notas a pie de página.
+- **Novelas y cómics escaneados**: la novela sale como texto con sus láminas en su sitio, y el cómic conserva cada página como ilustración.
 - **OCR integrado en español**: reconoce automáticamente títulos de capítulo incrustados como imagen usando Tesseract (`tessdata_fast` en español) a través de PyMuPDF.
-- **Edición fiel de EPUB (sin pérdida)**: abre archivos `.epub` ya maquetados (por ejemplo, creados en Sigil o Calibre) y parchea únicamente el texto, los títulos, las secciones o los metadatos modificados, conservando intactos el CSS, las fuentes, el *furigana* y los recursos no editados.
+- **Edición fiel de EPUB (sin pérdida)**: abre archivos `.epub` ya maquetados (por ejemplo, creados en Sigil o Calibre) y parchea únicamente el texto, los títulos, las secciones o los metadatos modificados, conservando intactos el CSS, las fuentes, el *furigana* y los recursos no editados. Al pasarlo a EPUB 2, Word, Markdown o web se mantienen las láminas, los iconos, las notas y los enlaces internos.
 - **Soporte para EPUB japoneses**: convierte el texto vertical en lectura horizontal de izquierda a derecha y respeta capítulos e ilustraciones del original.
+- **Idioma del texto**: el EPUB declara el idioma en que está escrito el libro, aunque el archivo de origen diga otro; así el lector usa su diccionario y su voz.
 
 ### Editor visual tipo Word, Código HTML y Vista previa en Chromium
 - **Tres modos sincronizados**: edita en una hoja visual con cinta de formato (`Normal`, `Capítulo`, `Subtítulo`, `Título 3`, `Título 4`, `Cita`), en la **Hoja web** editable renderizada con el CSS real del libro o directamente en **Código HTML** con cabecera editable.
@@ -80,7 +82,7 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 
 ### Informe de calidad y validación oficial W3C
 - **Diagnóstico visual con nota sobre 100**: anillo de puntuación, barras filtrables por tipo de aviso y mapa por capítulo.
-- **19 comprobaciones editoriales**: detecta texto omitido, caracteres rotos, saltos de numeración de capítulos, párrafos partidos o duplicados, números sueltos, texto sin traducir, signos sin pareja, discrepancias con el glosario, variantes de nombres propios, honoríficos inconsistentes, ecos y enlaces residuales.
+- **Más de 70 tipos de aviso**: detecta texto omitido, caracteres rotos, saltos de numeración de capítulos, párrafos partidos o duplicados, números sueltos, texto sin traducir, signos sin pareja, discrepancias con el glosario, variantes de nombres propios, honoríficos inconsistentes, ecos y enlaces residuales.
 - **Corrección asistida y exportación**: botón **«Arreglar todos»** con selección por casillas y exportación del informe en **HTML** o **CSV**.
 - **Validación con EPUBCheck**: verifica el cumplimiento del estándar oficial del W3C directamente desde la app (descarga opcional bajo demanda; requiere Java).
 
@@ -96,7 +98,7 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 - **Tipografía y maquetación**: estilos *Clásico*, *Moderno*, *Novela ligera* y *Pantalla de juego*, fuentes integradas (**Literata**, **Bitter**, **Liberation Serif** y **Eagle Lake** para títulos) o tipografía propia (`.ttf` / `.otf`), **temas de diseño** de la galería o en archivos `.lnstyle` para compartir con otro tomo o con el equipo, limpieza tipográfica al estilo RAE, página de créditos, sinopsis, índice con tiempo estimado de lectura y envío directo al móvil por **código QR** en red local.
 - **Exportación a otros formatos**: Word (`.docx`), página web (`.html`), Markdown y TXT, con los reemplazos, la tipografía, las notas y las tablas del libro.
 - **Peso máximo del EPUB**: fija un tope en MB y las ilustraciones ceden lo justo para caber, primero las de blanco y negro.
-- **Interfaz moderna**: tema Fluent claro u oscuro (sincronizado con Windows), colores de acento configurables y ventana centralizada de **Opciones** (`Ctrl+,`) con buscador.
+- **Interfaz moderna**: tema Fluent claro u oscuro (sincronizado con Windows), colores de acento configurables y ventana centralizada de **Opciones** (`Ctrl+,`) con buscador. Cabe en pantallas pequeñas y con el zoom de Windows al 125 y al 150 %.
 
 ---
 
@@ -206,7 +208,7 @@ python -m venv .venv
 
 ### Pruebas automáticas
 
-La suite incluye más de 700 pruebas automatizadas en [`tests/`](tests/), un archivo por área (conversión con PDF sintéticos, edición fiel de EPUB, traducción, informe de calidad y pruebas de interfaz Qt *offscreen*):
+La suite incluye más de 1500 pruebas automatizadas en [`tests/`](tests/), un archivo por área (conversión con PDF sintéticos, edición fiel de EPUB, traducción, informe de calidad y pruebas de interfaz Qt *offscreen*):
 
 ```powershell
 # Ejecución en paralelo (4 procesos)
