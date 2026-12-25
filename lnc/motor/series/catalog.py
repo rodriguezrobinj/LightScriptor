@@ -18,7 +18,7 @@ from .files import epub_state, exported_volume, in_cloud, path_key, review_match
 from .model import DESIGN, SeriesRecord, VolumeRef, volume_number
 
 LOG = logging.getLogger("series")
-FORMAT = 2  # de digest: al cambiarlo, lo guardado por otra versión se vuelve a leer
+FORMAT = 3  # de digest: al cambiarlo, lo guardado por otra versión se vuelve a leer
 CHAPTER = "Capítulo"  # tipo de las filas que son capítulo en la revisión (sesion.rows.ON)
 META = ("author", "illustrator", "translator", "lang")  # lo que debe coincidir en toda la colección
 RESERVED = re.compile(r"(?:con|prn|aux|nul|com\d|lpt\d)", re.I)  # Windows no deja llamar así a un archivo
@@ -108,6 +108,7 @@ def digest(state):
             "score": score if isinstance(score, int) and not isinstance(score, bool) else None,
             "blocks": blocks if isinstance(blocks, int) else 0,
             "cover": bool(state.get("cover")),  # portada elegida a mano
+            "output": state["epub_output"] if isinstance(state.get("epub_output"), str) else "",
             "design": design, "meta": {k: str(state.get(k) or "").strip() for k in META},
             "vocab": {"words": _texts(state.get("words")), "glossary": _texts(state.get("glossary")),
                       "tr_glossary": _pairs(state.get("tr_glossary")), "replacements": _pairs(state.get("replacements")),
@@ -129,6 +130,11 @@ def _keep_names(new, old):
     return {**new, **{k: old[k] for k in ("names", "names_key") if k in old}} if old else new
 
 
+def _with_status(read, pdf, source):
+    return {**read, "path": pdf,
+            "status": epub_state(pdf, read["reviewed"], read["output"]) if source else "No se encuentra"}
+
+
 def read_volume(pdf, memo):
     """Lo leído de la revisión de un tomo, con su ruta y su estado. memo: lo de antes, por la clave de la ruta; solo se
     vuelve a leer la revisión que cambió: leerlas enteras en cada repintado paraba el arranque."""
@@ -144,10 +150,10 @@ def read_volume(pdf, memo):
                 state = {}
             except OSError:  # OneDrive la tiene ocupada: lo de antes, y la próxima vez se vuelve a leer
                 old = old or {"stamp": None, "reviewed": False, **digest({})}
-                return {**old, "path": pdf, "status": epub_state(pdf, old["reviewed"]) if source else "No se encuentra"}
+                return _with_status(old, pdf, source)
         reviewed = stamp is not None and (in_cloud(pdf) or review_matches(state, pdf))
         memo[key] = old = _keep_names({"stamp": stamp, "source_stamp": source, "reviewed": reviewed, **digest(state)}, old)
-    return {**old, "path": pdf, "status": epub_state(pdf, old["reviewed"]) if source else "No se encuentra"}
+    return _with_status(old, pdf, source)
 
 
 def _saved(key, memo):
@@ -275,7 +281,7 @@ def register_volume(book_path, review_state):
                              "reviewed": True, **fresh}, old)
         if old and {**old, "stamp": None} == {**json.loads(json.dumps(fresh)), "stamp": None}:
             return record
-        ref = _ref({**fresh, "path": book, "status": epub_state(book, True)})
+        ref = _ref({**fresh, "path": book, "status": epub_state(book, True, fresh["output"])})
         volumes = sorted([*(v for v in record.volumes if path_key(v.path) != key), ref], key=lambda v: v.order)
         digests = {**record.digests, key: fresh}
         name, aliases = _names([d["series"] for d in digests.values()], (record.name, *record.aliases))
