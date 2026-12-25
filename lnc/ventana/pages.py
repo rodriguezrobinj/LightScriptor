@@ -43,11 +43,16 @@ class Section:
             else:
                 return hit
 
-    def page(self, n):
-        """Página donde empieza el texto n (o lo que le sigue, si no tiene letras), o None."""
+    def page(self, n, key=""):
+        """Página donde empieza el texto n (o lo que le sigue, si no tiene letras) o, en él, key; None si no está. Las
+        veces que sale antes se cuentan también entre dos textos («…a Lu. Nadia…»), como en las páginas."""
         start = self.at[n]
-        for key in dict.fromkeys((self.text[start:start + 40], self.text[start:min(start + 24, self.at[n + 1])])):
-            if key and (page := self.find(key, self.text.count(key, 0, start))) is not None:
+        if key:
+            start = self.text.find(key, start)
+        tries = (key,) if key else (self.text[start:start + 40], self.text[start:min(start + 24, self.at[n + 1])])
+        for key in dict.fromkeys(tries if start >= 0 else ()):
+            nth = max(0, self.text.count(key, 0, start + len(key)) - 1)
+            if key and (page := self.find(key, nth)) is not None:
                 return page
         return None
 

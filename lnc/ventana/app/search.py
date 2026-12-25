@@ -115,9 +115,8 @@ class SearchMixin:
             epub, pages = self.preview_epub()
             found = None
             if k is not None and (key := _match_key(term)):
-                before = self.book.blocks[self.section_of(self.shown_row())[0]:k]
-                section = _Section(self.epub_load, range(pages), map(convert._plain, before))
-                found = section.find(key, section.text.count(key))
+                blocks = self.book.blocks[self.section_of(self.shown_row())[0]:k + 1]
+                found = _Section(self.epub_load, range(pages), map(convert._plain, blocks)).page(len(blocks) - 1, key)
             self.epub_page = found if found is not None else next(
                 (n for n in range(pages) if self.epub_load(n).search_for(term)), 0)
         except Exception:
