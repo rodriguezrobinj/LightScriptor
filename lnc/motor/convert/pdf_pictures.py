@@ -272,7 +272,11 @@ def _illustration(page, images, rows):
         if picture.repeated:
             continue
         box = picture.box
-        overlap = next((r for r in rows if box.y0 + 0.3 * r.size < r.y < box.y1 + 0.65 * r.size), None)
+        # Fichas de personajes de Leadale: el texto va al lado, no encima. Con una línea pegada debajo, el párrafo
+        # rodea la imagen y ponerla ahí lo partiría
+        wrapped = any(0.65 * r.size <= r.y - box.y1 < 2.5 * r.size for r in rows)
+        overlap = next((r for r in rows if box.y0 + 0.3 * r.size < r.y < box.y1 + 0.65 * r.size
+                        and (wrapped or r.x1 > box.x0 + r.size and r.x0 < box.x1 - r.size)), None)
         if overlap:
             # Re Zero 6: el margen blanco de la última tira llega hasta la prosa. El blanco separa la figura.
             top = overlap.y - overlap.size
@@ -290,6 +294,19 @@ def _illustration(page, images, rows):
             continue
         figures.append(picture)
     return sorted(figures, key=lambda p: p.box.y1), overlay
+
+
+def _hidden(page, title):
+    """La ilustración se dibuja encima del título (rectángulo title): en el PDF solo se ve ella. Debajo de la letra es
+    un fondo. El texto invisible cuenta como visto: es la capa de OCR de una página escaneada, que ya es su imagen."""
+    title, seen = pymupdf.Rect(title), True
+    for kind, box in page.get_bboxlog():
+        shared = abs(pymupdf.Rect(box) & title)
+        if "text" in kind and shared:
+            seen = True
+        elif kind == "fill-image" and shared > 0.9 * abs(title):
+            seen = False
+    return not seen
 
 
 def _caption(row, box, right):

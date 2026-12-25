@@ -411,6 +411,7 @@ from .pdf_pictures import (
     _colorful,
     _drawn,
     _extract,
+    _hidden,
     _illustration,
     _image_coverage,
     _image_info,
