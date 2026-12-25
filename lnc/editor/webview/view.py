@@ -4,7 +4,7 @@ import logging
 import posixpath
 from urllib.parse import quote, unquote, urlsplit
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -143,7 +143,9 @@ class EpubView(QWebEngineView):
         if runtime.draws is not None:
             return
         if (not self.isVisible() or self.window().isMinimized() or self.cover.isVisible()
-                or self.page().place is None or getattr(self, "dead", False)):
+                or self.page().place is None or getattr(self, "dead", False)
+                # panel plegado: fuera de la ventana y a 0 px, pero isVisible() sigue en True y grab() sale nula
+                or self.window().rect().intersected(QRect(self.mapTo(self.window(), QPoint()), self.size())).isEmpty()):
             return  # nada que mirar ahora: lo comprueba la próxima carga
         shot = self.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)  # viva: constBits() no la retiene
         pixels = bytes(shot.constBits())

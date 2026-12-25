@@ -81,6 +81,7 @@ def test_view_left_blank_by_the_graphics_card_says_so_and_changes_how_it_draws()
 
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QPixmap
+    from PySide6.QtWidgets import QSplitter, QWidget
 
     from lnc.qt import qtk
     from lnc.util import sidefiles
@@ -107,6 +108,17 @@ def test_view_left_blank_by_the_graphics_card_says_so_and_changes_how_it_draws()
             assert wait_for(lambda: runtime.draws is not None)
             assert runtime.draws and not late and not view.cover.isVisible()
             assert "web_software" not in settings.read_text(encoding="utf-8")
+            # con el panel plegado no hay nada dibujado que mirar: la captura es nula y no dice nada de la gráfica
+            runtime.draws, view.grab = None, real
+            split = QSplitter()
+            split.addWidget(QWidget())
+            split.addWidget(view)
+            split.resize(600, 400)
+            split.show()
+            split.setSizes([600, 0])
+            view.check_drawn()
+            assert view.isVisible() and runtime.draws is None
+            split.setSizes([300, 300])
             runtime.draws, view.grab = None, lambda: blank
             view.show_file(data.getvalue(), "a.xhtml", (300, 400))
             assert wait_for(lambda: runtime.draws is False)
