@@ -95,6 +95,34 @@ def test_log_notes_window_freezes_with_where_it_was():
     assert len(seen) == 1 and "no respondió" in seen[0] and "test_log_notes_window_freezes" in seen[0], seen
 
 
+def test_window_answers_while_a_thread_computes():
+    """Con el informe de calidad calculándose en su hilo, pintar una lista paraba la ventana 2–3 s: cada evento
+    esperaba 15 ms el turno del intérprete (registro.log: «no respondió» después de reemplazar o guardar)."""
+    import threading
+    import time
+    from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem
+    root, window = visible_window()
+    tree, stop = QTreeWidget(), threading.Event()
+    tree.addTopLevelItems([QTreeWidgetItem([str(k)] * 3) for k in range(200)])
+    tree.resize(700, 700)
+    tree.show()
+    root.update()
+    worker = threading.Thread(target=lambda: [sum(range(200)) for _ in iter(stop.is_set, True)])
+    worker.start()
+    try:
+        turns, end = 0, time.monotonic() + 1
+        while time.monotonic() < end:
+            tree.verticalScrollBar().setValue(turns * 7 % 100)
+            root.update()
+            turns += 1
+    finally:
+        stop.set()
+        worker.join()
+        tree.close()
+        window.close()
+    assert turns >= 5, turns
+
+
 def test_freeze_watcher_never_collects_garbage_in_its_thread():
     """registro.Freezes toma la pila de la ventana desde su propio hilo: si al tomarla saltaba ahí el recolector de
     ciclos, destruía objetos de Qt fuera de su hilo y el proceso caía (CI, código 3221225477, en sitios al azar).

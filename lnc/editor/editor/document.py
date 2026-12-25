@@ -461,12 +461,19 @@ def indent_changes(document, base="0", flat_after=False):
     """[(párrafo, píxeles)] de los párrafos cuya sangría en la hoja no es la de first_line_indent: la hoja la
     dibuja como saldrá en el EPUB, también la que pone el estilo del libro."""
     changes, after_break, block = [], False, document.firstBlock()
+    # Sin sangría en el libro solo cuenta la que diga la etiqueta del párrafo. Se recorre la hoja en cada paso de
+    # deshacer: mirar de cada párrafo si es título, separador o tabla tardaba 0,15 s en un capítulo de 800
+    plain = indent_px(base) == 0
     while block.isValid():
-        named = block.blockFormat().property(NAMED_PARA) or {}
-        px = indent_px(first_line_indent(block, base, flat_after, after_break), named.get("size", 1.0))
-        if block.blockFormat().textIndent() != px:
+        f = block.blockFormat()
+        opening = f.property(OPENING)
+        indent = paragraph_look(opening)[1].get("indent", "") if opening else ""
+        if not (indent or plain):
+            indent = first_line_indent(block, base, flat_after, after_break, indent)
+        px = indent_px(indent, (f.property(NAMED_PARA) or {}).get("size", 1.0))
+        if f.textIndent() != px:
             changes.append((block, px))
-        if block.text().strip():
+        if flat_after and not plain and block.text().strip():
             after_break = breaks_indent(block)
         block = block.next()
     return changes
