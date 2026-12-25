@@ -229,7 +229,8 @@ def _image_lines(page, rows, infos, body):
     """Dónde puede haber un título hecho imagen (Oukoku e Tsuzuku Michi 3 y 4: texto rojo pasado a imagen, en
     trozos de una franja sobre el texto, sin texto ni marcador): la línea de imágenes de alto de un renglón
     grande, ancha, centrada y por encima del texto; o a media página pegada al margen izquierdo del texto, como
-    un párrafo más (Farming Life 2). No ilustraciones ni adornos, que van centrados."""
+    un párrafo más (Farming Life 2). No ilustraciones ni adornos, que van centrados. Devuelve (caja, corta): una
+    palabra sola en la imagen (el «Epílogo» de Mitsuha 4, 5 y 6) no se distingue de un logo hasta leerla."""
     width = _ReadingSpace(page).rect.width
     text = [r for r in rows if abs(r.size - body) < 0.5]
     if not text:
@@ -245,14 +246,15 @@ def _image_lines(page, rows, infos, body):
             lines.append(pymupdf.Rect(b))
     found = []
     for b in lines:
-        if (body <= b.height <= 3 * body and b.width >= 3 * b.height
+        short = b.width < 3 * b.height
+        if (body <= b.height <= 3 * body and b.width >= 2 * b.height
                 and (b.y1 < first and abs((b.x0 + b.x1) / 2 - width / 2) < 0.15 * width or abs(b.x0 - left) < 0.5 * body)
                 and not any(b.y0 - r.size < r.y < b.y1 + r.size for r in rows)):  # el texto no la pisa
             # Mitsuha 5: título de dos o tres líneas; Farming Life 2 deja un renglón vacío entre ellas
-            if found and b.y0 - found[-1].y1 < 1.1 * b.height:
-                found[-1] |= b
+            if found and not short and not found[-1][1] and b.y0 - found[-1][0].y1 < 1.1 * b.height:
+                found[-1][0] |= b
             else:
-                found.append(b)
+                found.append([b, short])
     return found
 
 

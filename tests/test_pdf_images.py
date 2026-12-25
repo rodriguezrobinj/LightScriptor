@@ -665,13 +665,14 @@ def text_image(text, size=16):
 
 def test_title_made_of_images_is_read_with_ocr():
     """Oukoku e Tsuzuku Michi 3 y 4: el título del capítulo es texto rojo hecho imagen, en trozos en una franja
-    sobre el texto, sin texto ni marcador. Se lee con OCR y abre capítulo; un trozo no es un adorno-separador."""
+    sobre el texto, sin texto ni marcador. Se lee con OCR y abre capítulo; un trozo no es un adorno-separador. También
+    una palabra sola (el «Epílogo» de Mitsuha 4, 5 y 6), pero no un logo de su forma."""
     doc = pymupdf.open()
     text = [(92, 150, line("Un parrafo cualquiera de la escena", 57), 11, "cour"), (72, 164, "fin uno.", 11, "cour"),
             (92, 192, line("Otro parrafo de la misma escena", 57), 11, "cour"), (72, 206, "fin dos.", 11, "cour")]
     # Trozos de una línea; el tercero, título de dos líneas (Mitsuha 5)
     for n, lines in enumerate(([["Capítulo 1 -", "El nuevo reino"]], [["Capítulo 2 - Una batalla"], ["muy larga"]],
-                               [["Palabras del autor"]]), 1):
+                               [["Palabras del autor"]], [["Epílogo"]], [["Novel"]]), 1):
         add_page(doc, 2 * n - 1, [(x, y + 30, t, s, f) for x, y, t, s, f in text])
         for row, parts in enumerate(lines):
             widths = [text_image(t) for t in parts]
@@ -685,14 +686,15 @@ def test_title_made_of_images_is_read_with_ocr():
     book = convert.analyze(path)
     titles = [(book.blocks[k].page, book.blocks[k].html) for k in book.candidates]
     assert titles == [(1, "Capítulo 1 - El nuevo reino"), (3, "Capítulo 2 - Una batalla muy larga"),
-                      (5, "Palabras del autor")], titles
+                      (5, "Palabras del autor"), (7, "Epílogo")], titles
     assert not any(b.kind == "break" for b in book.blocks), [b.page for b in book.blocks if b.kind == "break"]
     # La página con marcador toma su título de él, sin OCR (Mitsuha 7); las que no tienen marcador se leen por OCR
     doc.set_toc([[1, "Uno", 1]])
     doc.save(TMP / "titulo-imagen-marcadores.pdf")
     book = convert.analyze(TMP / "titulo-imagen-marcadores.pdf")
     titles = [(book.blocks[k].page, book.blocks[k].html) for k in book.candidates]
-    assert titles == [(1, "Uno"), (3, "Capítulo 2 - Una batalla muy larga"), (5, "Palabras del autor")], titles
+    assert titles == [(1, "Uno"), (3, "Capítulo 2 - Una batalla muy larga"), (5, "Palabras del autor"),
+                      (7, "Epílogo")], titles
 
 
 def test_section_number_at_top_band_is_not_a_page_number():
