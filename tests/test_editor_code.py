@@ -1414,6 +1414,9 @@ def test_find_bar_searches_code_view_and_css_panel():
         root.update()
         ed.show_find_bar(False)
         in_code = (ed.find_entry.placeholderText(), ed.find_all_btn.isEnabled())
+        ed.win.resize(911, 600)  # 1366 px con el zoom de Windows al 150 %
+        root.update()
+        room = ed.find_entry.width(), ed.replace_entry.width()
         ed.find_entry.setText("<p")
         hits, lines = [], []
         for _ in range(2):
@@ -1446,6 +1449,7 @@ def test_find_bar_searches_code_view_and_css_panel():
     finally:
         window.close()
     assert in_code == ("Buscar en el código", False), in_code
+    assert min(room) >= 150, room  # caben unas palabras en los dos campos
     assert hits == ["<p", "<p"] and len(lines) > 1 and wrapped and sheet_untouched, (hits, lines, wrapped)
     assert in_css == "Buscar en el CSS" and found_css == "{", (in_css, found_css)
     assert replaced[0].endswith(("reemplazo", "reemplazos")) and replaced[1] == braces and undone, (replaced, braces)
