@@ -726,8 +726,8 @@ def test_editor_frame_kinds_reach_the_epub():
     book = convert.Book("Cartas", "", b"", blocks, [0])
     out = TMP / "Recuadros.epub"
     convert.write_epub(book, [(0, "Capítulo 1")], out, contents=False)
-    chapter = next(epub_file(out, n) for n in zipfile.ZipFile(out).namelist() if "Cap" in epub_file(out, n)
-                   and n.endswith(".xhtml") and "nav" not in n)
+    chapter = next(epub_file(out, n) for n in zipfile.ZipFile(out).namelist()
+                   if n.endswith(".xhtml") and "nav" not in n and "Cap" in epub_file(out, n))
     css = "".join(epub_file(out, n) for n in zipfile.ZipFile(out).namelist() if n.endswith(".css"))
     assert lines == ["<marco carta>Querida Teto:", "<marco carta>Te escribo.", "<marco juego>[Nivel 5]", "Fin."], lines
     assert chapter.count('<div class="marco carta">') == 1 and chapter.count('<div class="marco juego">') == 1, chapter
