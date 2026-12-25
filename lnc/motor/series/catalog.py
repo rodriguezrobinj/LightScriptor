@@ -14,7 +14,7 @@ from pathlib import Path
 from lnc.motor import convert
 from lnc.util import sidefiles
 
-from .files import epub_state, exported_volume, path_key, review_path, sources, volume_status
+from .files import epub_state, exported_volume, in_cloud, path_key, review_matches, review_path, sources
 from .model import DESIGN, SeriesRecord, VolumeRef, volume_number
 
 LOG = logging.getLogger("series")
@@ -121,7 +121,7 @@ def _stamp(review):
         info = review.stat()
     except OSError:
         return None
-    return info.st_mtime_ns, info.st_size
+    return info.st_mtime_ns, info.st_size, info.st_ino
 
 
 def _keep_names(new, old):
@@ -133,16 +133,18 @@ def read_volume(pdf, memo):
     """Lo leído de la revisión de un tomo, con su ruta y su estado. memo: lo de antes, por la clave de la ruta; solo se
     vuelve a leer la revisión que cambió: leerlas enteras en cada repintado paraba el arranque."""
     pdf, review = Path(pdf), review_path(pdf)
-    stamp, old = _stamp(review), memo.get(path_key(pdf))
-    if old is None or old["stamp"] != stamp:
+    stamp, source, key = _stamp(review), list(_stamp(pdf) or ()), path_key(pdf)
+    old = memo.get(key)
+    if old is None or old["stamp"] != stamp or old.get("source_stamp") != source:
         state = {}
         if stamp is not None:
             try:
                 state = json.loads(review.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 state = {}
-        memo[path_key(pdf)] = old = _keep_names({"stamp": stamp, **digest(state)}, old)
-    return {**old, "path": pdf, "status": volume_status(pdf) if pdf.exists() else "No se encuentra"}
+        reviewed = stamp is not None and (in_cloud(pdf) or review_matches(state, pdf))
+        memo[key] = old = _keep_names({"stamp": stamp, "source_stamp": source, "reviewed": reviewed, **digest(state)}, old)
+    return {**old, "path": pdf, "status": epub_state(pdf, old["reviewed"]) if source else "No se encuentra"}
 
 
 def _saved(key, memo):
@@ -266,7 +268,8 @@ def register_volume(book_path, review_state):
         old = record.digests.get(key)
         if old is None:
             _forget(key, series)
-        fresh = _keep_names({"stamp": _stamp(review_path(book)), **fresh}, old)
+        fresh = _keep_names({"stamp": _stamp(review_path(book)), "source_stamp": list(_stamp(book) or ()),
+                             "reviewed": True, **fresh}, old)
         if old and {**old, "stamp": None} == {**json.loads(json.dumps(fresh)), "stamp": None}:
             return record
         ref = _ref({**fresh, "path": book, "status": epub_state(book, True)})

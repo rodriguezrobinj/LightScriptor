@@ -1,7 +1,5 @@
 """Coordina la apertura y la exportación desde la ventana."""
 
-import contextlib
-import hashlib
 import html
 import multiprocessing
 import re
@@ -18,7 +16,7 @@ from lnc.qt.qtk import StatusLabel, filedialog, messagebox, row as _row
 from lnc.util import sidefiles
 from lnc.util.sidefiles import APP_NAME
 from lnc.ventana.rows import CUT, DROPPED, plan as _plan
-from lnc.ventana.series_check import failed_text
+from lnc.ventana.series_check import book_lock_key, failed_text, lock_revision, new_book_lock
 from pathlib import Path
 from .constants import BLOCK_TOOLS, BOOK_FIELDS, BOOK_TOOLS, EPUB_DEFAULTS, LOG, OUT_NAMES, RECENT, SERIES_VOCAB
 from .conversion import (
@@ -65,16 +63,12 @@ class FilesMixin:
     def lock_book(self, path):
         """Candado del libro path para esta ventana, en la carpeta de ajustes (None: suelta el que tenga). False si
         otra ventana lo tiene abierto: las dos guardarían su revisión una encima de la otra."""
-        key = hashlib.sha1(str(path).lower().encode()).hexdigest()[:16] if path else None
+        key = book_lock_key(path) if path else None
         if key == self.lock_key:
             return True
         lock = None
         if key:
-            folder = sidefiles.SETTINGS.parent / "abiertos"
-            with contextlib.suppress(OSError):
-                folder.mkdir(parents=True, exist_ok=True)
-            lock = QLockFile(str(folder / f"{key}.lock"))
-            lock.setStaleLockTime(0)  # vale mientras viva la otra ventana; si murió de golpe, Qt lo quita
+            lock = new_book_lock(key)
             if not lock.tryLock(0):
                 if lock.error() == QLockFile.LockError.LockFailedError:
                     return False
@@ -86,9 +80,8 @@ class FilesMixin:
 
     def open_elsewhere(self, path):
         """¿Otra ventana de la app tiene abierto ese libro? Guardaría su revisión encima de lo que se cambie aquí."""
-        key = hashlib.sha1(str(path).lower().encode()).hexdigest()[:16]
-        lock = QLockFile(str(sidefiles.SETTINGS.parent / "abiertos" / f"{key}.lock"))
-        lock.setStaleLockTime(0)
+        key = book_lock_key(path)
+        lock = new_book_lock(key)
         free = key == self.lock_key or lock.tryLock(0) or lock.error() != QLockFile.LockError.LockFailedError
         lock.unlock()
         return not free
@@ -581,7 +574,7 @@ class FilesMixin:
                 f"recuadros, notas, índice y CSS) a {convert.counted(len(targets), 'tomo')} más de «{series}».\n\n"
                 "Cada revisión se guarda antes en un .bak. ¿Seguir?"):
             return
-        changed, failed = library.align(source, targets)
+        changed, failed = library.align(source, targets, lock=lock_revision)
         self.fill_recent()
         lines = [f"{convert.counted(len(changed), 'tomo')} con el diseño de «{source.stem}». Sus EPUB quedan desfasados: "
                  "«Regenerar desfasados» los vuelve a escribir."] if changed else []

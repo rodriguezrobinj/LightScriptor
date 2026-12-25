@@ -629,6 +629,17 @@ def test_cli_profiles_adapt_the_css():
                     "antiguo": "epub2"}, seen
 
 
+def test_cli_explicit_epub_format_overrides_profile_flags():
+    """El perfil del lector ajusta el CSS sin cambiar el formato que pidió la orden."""
+    from lnc.sesion import cli
+
+    for fmt, profile, flags in (("epub", "kobo", (False, False)), ("epub2", "kobo", (True, False)),
+                                ("kepub", "antiguo", (False, True)), ("pdf", "kobo", (False, False)),
+                                (None, "kobo", (False, True))):
+        options = cli._options({"_breaks": []}, fmt, profile)
+        assert (options["epub2"], options["kepub"]) == flags, (fmt, profile, options)
+
+
 def test_window_gallery_offers_its_named_styles():
     """La casilla de la galería añade los estilos sugeridos sin cambiar uno que el libro ya tenga."""
     from tests.helpers import visible_window

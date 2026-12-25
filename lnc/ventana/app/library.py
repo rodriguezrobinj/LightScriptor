@@ -40,12 +40,12 @@ def differences(volumes):
     return {path: names for path, names in found.items() if names}
 
 
-def align(source, targets):
+def align(source, targets, *, lock=None):
     """Copia el diseño (DESIGN) de la revisión de source a las de targets, guardando antes cada una en .bak, y lo fija
     como el de la serie. Devuelve (tomos cambiados, los que no se pudo); uno sin revisión se salta (al abrirlo ya hereda
     de la serie)."""
     try:
-        result = series.sync_design(source, targets)
+        result = series.sync_design(source, targets, lock=lock)
     except (OSError, ValueError):
         return [], targets
     series.pin_design(source)

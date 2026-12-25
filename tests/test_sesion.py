@@ -173,6 +173,25 @@ def test_build_state_has_the_window_keys_in_order():
     assert list(state) == expected
 
 
+def test_prepare_never_inherits_the_translation_of_a_later_volume():
+    import json
+    from lnc.sesion.conversion import _prepare
+    from lnc.sesion.review import _review_path
+
+    folder = TMP / "orden-herencia"
+    folder.mkdir()
+    src = folder / "tomo.md"
+    vocab = {"tr_glossary": [["Traitor", "Traidor"]], "tr_notes": "Kaito: el traidor"}
+    _review_path(folder / "otro.md").write_text(
+        json.dumps({"series": "Saga", "volume": "7", "style": "Moderno", **vocab}), encoding="utf-8")
+    for volume, allowed in (("", True), ("2", False), ("8", True)):
+        src.write_text(f"---\ntitle: Tomo\nseries: Saga\nvolume: {volume}\n---\n\n# Uno\n\nTexto.\n",
+                       encoding="utf-8")
+        _, _, _, state = _prepare(src, {})
+        assert state["style"] == "Moderno"
+        assert {key: state[key] for key in vocab if key in state} == (vocab if allowed else {}), (volume, state)
+
+
 def test_cover_from_a_network_folder_is_never_opened():
     """La revisión de otra persona puede traer una portada en \\\\servidor\\…: solo con abrirla, Windows entrega el
     hash de la contraseña. Se rechaza sin tocar la ruta."""

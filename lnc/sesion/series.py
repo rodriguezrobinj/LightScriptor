@@ -72,18 +72,18 @@ def terms(path, name, volume, text, dst):
     return translate.from_series(record, path, volume, text, dst)
 
 
-def sync(name, recent, folder, source, targets, vocab=False, replace_styles=False):
+def sync(name, recent, folder, source, targets, vocab=False, replace_styles=False, lock=None):
     """Copia el diseño de source a targets y lo fija como el de la serie. (SyncResult, audit)."""
-    result = series.sync_design(source, targets, include_vocab=vocab, replace_styles=replace_styles)
+    result = series.sync_design(source, targets, include_vocab=vocab, replace_styles=replace_styles, lock=lock)
     series.pin_design(source)
     return result, audit(name, recent, folder)
 
 
-def replace_terms(name, recent, folder, changes):
+def replace_terms(name, recent, folder, changes, lock=None):
     """changes: [(ruta, forma mala, forma buena)]. (SyncResult, audit)."""
     changed, failed = [], []
     for path, wrong, right in changes:
-        result = series.apply_canon_replacement([path], wrong, right)
+        result = series.apply_canon_replacement([path], wrong, right, lock=lock)
         changed += result.changed
         failed += result.failed
     return series.SyncResult(list(dict.fromkeys(changed)), list(dict.fromkeys(failed))), audit(name, recent, folder)

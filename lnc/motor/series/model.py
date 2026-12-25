@@ -33,7 +33,7 @@ def volume_number(text):
 
 @dataclass(frozen=True)
 class VolumeRef:
-    """Un tomo de la serie y su estado. stamp: (fecha, tamaño) de su revisión, o None si no tiene."""
+    """Un tomo de la serie y su estado. stamp: (fecha, tamaño, identidad) de su revisión, o None si no tiene."""
     path: str
     review_path: str = ""
     volume: str = ""

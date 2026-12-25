@@ -22,6 +22,11 @@ def _paragraph_hash(normalized):
     return [len(normalized), hashlib.blake2s(normalized.encode("utf-8"), digest_size=16).hexdigest()]
 
 
+def _prose_hash(blocks, start, end):
+    """Huella común a un párrafo y sus fragmentos, para detectar prosa ajena al tramo."""
+    return _paragraph_hash(_norm(" ".join(convert._plain(b) for b in blocks[start:end] if b.kind == "p")))
+
+
 def _ctx(blocks, k):
     """El principio del bloque anterior: distingue una línea corta repetida de sus gemelas."""
     return _norm(convert._plain(blocks[k - 1])[:80]) if k > 0 and blocks[k - 1].kind != "image" else ""
@@ -221,6 +226,8 @@ def _edit_anchors(book, pristine_blocks, edits, cache, replaced=None):
                                if work.blocks[i].kind in ("image", "break")
                                or (i > s and work.blocks[i].kind == "heading")}
                     anchors[-1]["objects"] = objects
+                    if e - s > 1:
+                        anchors[-1]["prose_hash"] = _prose_hash(work.blocks, s, e)
                     if e == s + 1 and work.blocks[s].kind == "p":
                         plain = convert._plain(work.blocks[s])
                         if len(plain) >= 160:
@@ -268,7 +275,7 @@ def _same_edit_anchors(current, saved):
         if not isinstance(sav, dict):
             return False
         probe = cur.copy()
-        for field in ("objects", "paragraph_hash"):
+        for field in ("objects", "paragraph_hash", "prose_hash"):
             if field not in sav:
                 probe.pop(field, None)
         if probe != sav:
@@ -532,7 +539,19 @@ def migrate_by_anchors(state, book):
                 return None
             exact = bool(item.get("exact"))
             # El análisis nuevo parte párrafos que el viejo unía: si el usuario no los tocó, quedan partidos
-            text = convert.split_joined(work, s, e, text)
+            split_text = convert.split_joined(work, s, e, text)
+            span = item.get("span", int(original[1]) - int(original[0]))
+            if span > 1:
+                if signature := item.get("prose_hash"):
+                    if _prose_hash(work.blocks, s, e) != signature:
+                        return None
+                else:
+                    # Sin la huella, solo amplían el tramo las líneas que se han podido dividir literalmente.
+                    split_lines = sum(bool(line.strip()) for line in split_text.splitlines())
+                    old_lines = sum(bool(line.strip()) for line in text.splitlines())
+                    if e - s > span + split_lines - old_lines:
+                        return None
+            text = split_text
             convert.edit_section(work, s, e, text, _images(), exact=exact)
             index.update(work.blocks, s, e)
             new_edits.append([s, e, text, *([1] if exact else [])])

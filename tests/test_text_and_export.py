@@ -135,16 +135,18 @@ def test_cli_convertir_lote_calidad_y_omnibus():
     assert cli.main(["omnibus", str(src1), str(src2), "-o", str(src2)]) == 1
     assert src1.read_bytes() == before
 
-    # Un lote en la misma carpeta no vuelve a convertir lo que sacó la vez anterior (tomo1.txt junto a tomo1.md)
+    # Si el TXT ya existe, podría ser un original homónimo y se conserva al repetir el lote.
     again = folder / "otra"
     again.mkdir()
     for name in ("tomo1.md", "tomo2.md"):
         (again / name).write_bytes((folder / name).read_bytes())
     assert cli.main(["lote", str(again), "--formato", "txt"]) == 0
+    prior = (again / "tomo1.txt").read_bytes()
     buf = io.StringIO()
     with redirect_stdout(buf):
         assert cli.main(["lote", str(again), "--formato", "txt"]) == 0
-    assert "tomo1.txt ->" not in buf.getvalue() and "tomo1.md -> tomo1.txt" in buf.getvalue(), buf.getvalue()
+    assert (again / "tomo1.txt").read_bytes() == prior
+    assert "tomo1.md -> tomo1 (LNC).txt" in buf.getvalue(), buf.getvalue()
 
 
 def test_cli_theme_weight_limit_and_web_page():
@@ -299,6 +301,80 @@ def test_cli_batch_takes_ebooks_and_never_its_own_exports():
     for name in ("tomo.pdf", "dos.pdf"):
         with pymupdf.open(out / name) as doc:
             assert round(doc[0].rect.width) == 595, (name, doc[0].rect)
+
+
+def test_cli_omnibus_preserves_an_existing_output_if_any_review_is_stale():
+    import io
+    import json
+    from contextlib import redirect_stderr, redirect_stdout
+    from lnc.motor import series
+    from lnc.sesion import cli
+
+    folder = TMP / f"cli-omnibus-desfasado-{time_ns()}"
+    folder.mkdir()
+    clean, stale, out = (folder / name for name in ("uno.md", "dos.md", "existente.epub"))
+    clean.write_text("# Uno\n\nTexto limpio.\n", encoding="utf-8")
+    stale.write_bytes(clean.read_bytes())
+    series.review_path(stale).write_text(json.dumps({
+        "pdf": series.files.fingerprint(stale), "rows": {}, "blocks": 2,
+        "edits": [[1, 2, "Texto corregido."]]}), encoding="utf-8")
+    stale.write_text("# Dos\n\nVersión nueva.\n", encoding="utf-8")
+    before = b"recopilatorio con las correcciones"
+    out.write_bytes(before)
+    args = ["omnibus", str(clean), str(stale), "-o"]
+    said = io.StringIO()
+    with redirect_stdout(said), redirect_stderr(said):
+        assert cli.main([*args, str(out)]) == 1, said.getvalue()
+    assert out.read_bytes() == before and stale.name in said.getvalue() and "tus correcciones" in said.getvalue()
+
+    new = folder / "nuevo.txt"
+    said = io.StringIO()
+    with redirect_stdout(said):
+        assert cli.main([*args, str(new), "--formato", "txt"]) == 0
+    assert f"{stale.name}: Su revisión" in said.getvalue() and "Versión nueva." in new.read_text(encoding="utf-8")
+
+
+def test_cli_outputs_preserve_originals_with_the_same_name():
+    """Con un PDF y un Word del mismo nombre se convierte uno, se dice cuál se omite y no se pisa ningún original."""
+    import io
+    from contextlib import redirect_stdout
+    import pymupdf
+    from lnc.sesion import cli
+    from tests.test_docx_input import _make_docx
+
+    folder = TMP / f"cli-colision-{time_ns()}"
+    folder.mkdir()
+    pdf, word = folder / "Saga.pdf", folder / "Saga.docx"
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((70, 70), "Texto del PDF original.")
+        doc.save(pdf)
+    _make_docx(word, "<w:p><w:r><w:t>Texto del Word original.</w:t></w:r></w:p>")
+    before = pdf.read_bytes(), word.read_bytes()
+
+    for _ in range(2):  # el segundo lote renueva lo que sacó el primero
+        said = io.StringIO()
+        with redirect_stdout(said):
+            assert cli.main(["lote", str(folder), "--formato", "pdf"]) == 0
+        assert "OMITIDO: Saga.pdf" in said.getvalue(), said.getvalue()
+        assert (pdf.read_bytes(), word.read_bytes()) == before
+        assert [p.name for p in folder.glob("*.pdf") if p != pdf] == ["Saga (LNC).pdf"]
+
+    original_text = folder / "Saga.txt"
+    original_text.write_text("Texto de otro original.", encoding="utf-8")
+    assert cli.main(["convertir", str(word), "--formato", "txt"]) == 0
+    assert original_text.read_text(encoding="utf-8") == "Texto de otro original."
+    assert "Texto del Word original." in (folder / "Saga (LNC).txt").read_text(encoding="utf-8")
+    alias = folder / "alias.pdf"
+    alias.hardlink_to(pdf)
+    assert cli.main(["convertir", str(pdf), "-o", str(alias), "--formato", "pdf"]) == 1
+    assert cli.main(["omnibus", str(word), str(pdf), "-o", str(alias), "--formato", "pdf"]) == 1
+    assert (pdf.read_bytes(), word.read_bytes()) == before and alias.read_bytes() == before[0]
+
+    epub = folder / "Saga.epub"
+    epub.write_bytes(b"archivo EPUB original sin marca de LightScriptor")
+    original_epub = epub.read_bytes()
+    assert cli.main(["convertir", str(word), "--formato", "epub"]) == 0
+    assert epub.read_bytes() == original_epub and (folder / "Saga (LNC).epub").is_file()
 
 
 def test_cli_quality_uses_the_saved_review():
