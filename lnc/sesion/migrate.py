@@ -4,6 +4,7 @@ from collections import defaultdict
 import dataclasses
 import difflib
 import hashlib
+import time
 
 from lnc.motor import convert
 from lnc.util.sidefiles import images as _images
@@ -166,13 +167,31 @@ def _match_block(blocks, anchor, used=None, after=0, index=None, end=None):
     return None
 
 
+def _follows(cache, pristine_blocks, edits):
+    """El libro de trabajo de cache es el de estos cambios o el de los primeros de ellos."""
+    return (bool(cache) and cache.get("pristine") is pristine_blocks and len(cache["edits"]) <= len(edits)
+            and all(old == tuple(new) for old, new in zip(cache["edits"], edits)))
+
+
+def advance_anchors(book, pristine_blocks, edits, cache, seconds=0.1):
+    """Adelanta en cache las anclas que faltan durante unos seconds; True si quedan más. «Reemplazar todo» deja miles
+    de cambios de una vez: hechos de golpe en el autoguardado, paraban la ventana más de 2 s."""
+    if not (book and pristine_blocks):
+        return False
+    done, end = len(cache["edits"]) if _follows(cache, pristine_blocks, edits) else 0, time.monotonic() + seconds
+    while done < len(edits):
+        done = min(done + 50, len(edits))
+        _edit_anchors(book, pristine_blocks, edits[:done], cache)
+        if time.monotonic() >= end:
+            break
+    return done < len(edits)
+
+
 def _edit_anchors(book, pristine_blocks, edits, cache, replaced=None):
     """Anclas de cada cambio, contadas sobre el libro tal como lo dejó el anterior. cache (un dict del que llama)
     guarda el libro de trabajo: si solo se añadieron cambios desde la última vez, se aplican solo esos; así el
     autoguardado no rehace todo el libro cada pocos segundos."""
-    hit = (cache is not None and cache.get("pristine") is pristine_blocks and len(cache["edits"]) <= len(edits)
-           and all(old == tuple(new) for old, new in zip(cache["edits"], edits)))
-    if hit:
+    if _follows(cache, pristine_blocks, edits):
         work, anchors, stopped = cache["work"], cache["anchors"], cache["stopped"]
         start = len(cache["edits"])
     else:
