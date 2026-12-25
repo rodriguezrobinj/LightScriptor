@@ -64,6 +64,7 @@ from .pdf_pictures import (
     _ornaments,
     _picture_image,
     _render,
+    _scene_pictures,
 )
 from .pdf_profile import _column_profile
 from .pdf_structure_blocks import dropped_titles, finalize_structure
@@ -204,6 +205,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
         repeated = ""  # título que la página anterior ya emitió junto a su ilustración
         follow, follow_num = "", None  # título (y número) de la portadilla anterior: la página siguiente lo repite
         digests, last_boxes = {}, []
+        scene_pictures = _scene_pictures(doc, pages, page_infos, digests)
         previous_table, table_tail, table_header = None, None, None
         for i, (page, rows) in enumerate(zip(doc, pages)):
             num = i + 1
@@ -345,7 +347,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             column = None
             # Las piezas del borde discontinuo de una tabla (el Archivista de Lunaria) no separan escenas
             ornaments = _ornaments(page, rows, [x for x in infos + drawn if not any(
-                box.contains(pymupdf.Rect(x["bbox"])) for box in table_boxes)], before)
+                box.contains(pymupdf.Rect(x["bbox"])) for box in table_boxes)], before, scene_pictures)
             # Solo el primer adorno al pie abre escena en la página siguiente (Eminence 7, pág. 58).
             bottom = max((r.y for r in rows), default=0)  # bajo la raya puede haber solo notas
             end = next((j + 1 for j, (y, _) in enumerate(ornaments) if y >= bottom), len(ornaments))
