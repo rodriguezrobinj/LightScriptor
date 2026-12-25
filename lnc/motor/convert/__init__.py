@@ -413,6 +413,7 @@ from .pdf_pictures import (
     _extract,
     _hidden,
     _illustration,
+    _covered_width,
     _image_coverage,
     _image_info,
     _images,
