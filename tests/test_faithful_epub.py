@@ -1251,12 +1251,12 @@ def test_epub_rebuilt_keeps_pictures_in_the_text_and_its_links():
         Image.new("RGB", (width, height), "navy").save(out, "PNG")
         return out.getvalue()
     src = minimal_faithful_epub(TMP / "iconos.epub",
-                                '<h1>Uno</h1><p><img src="icono.png" alt="image"/> Vida<a href="#n1">1</a></p>'
+                                '<h1>Capítulo 1: Uno</h1><p><img src="icono.png" alt="image"/> Vida<a href="#n1">1</a></p>'
                                 '<p><span>\ufffc</span><span><img src="lamina.png" alt="Image 1"/></span></p>'
                                 '<p>Mapa <img src="mapa.png" alt=""/></p><div id="n1"><p>La nota.</p></div>'
                                 '<p><a href="#nada">Perdida</a></p><p>Dos <img src="lamina.png" alt=""/>'
                                 '<img src="mapa.png" alt=""/></p><p>Ver <a href="#uno">el principio</a></p>'
-                                .replace("<h1>", '<h1 id="uno">', 1), nav='<li><a href="c.xhtml">UNO</a></li>')
+                                .replace("<h1>", '<h1 id="uno">', 1), nav='<li><a href="c.xhtml">CAPÍTULO 1: UNO</a></li>')
     with zipfile.ZipFile(src, "a") as z:
         for name, size in (("icono", (30, 32)), ("lamina", (300, 400)), ("mapa", (301, 400))):
             z.writestr(f"{name}.png", drawing(*size))
@@ -1271,7 +1271,8 @@ def test_epub_rebuilt_keeps_pictures_in_the_text_and_its_links():
         sizes = {Image.open(io.BytesIO(z.read(f"OEBPS/{name}"))).size for name in re.findall(r'src="(img/[^"]+)"', text)}
     assert sizes == {(30, 32), (300, 400), (301, 400), (301, 800)}, sizes  # dos en un párrafo: una debajo de otra
     start = re.search(r'Ver <a href="#([^"]+)">', text)  # el título es el del índice, y el enlace sigue llevando a él
-    assert start and re.search(rf'<h1[^>]*><span id="{start[1]}"></span>UNO</h1>', text), text
+    assert start and re.search(rf'<h1[^>]*><span id="{start[1]}"></span><span class="num">CAPÍTULO 1</span> <span class="name">'
+                               'UNO</span></h1>', text), text  # con su ancla, también en dos líneas
     call, note = re.search(r'class="icono"[^>]*/> Vida<a href="#([^"]+)">1</a>', text), text.index("La nota.")
     assert call and 0 < note - text.index(f'id="{call[1]}"') < 80, text
     assert "<a >Perdida</a>" in text or "<p>Perdida</p>" in text, text
@@ -1279,6 +1280,13 @@ def test_epub_rebuilt_keeps_pictures_in_the_text_and_its_links():
     with zipfile.ZipFile(word) as z:
         body = re.sub(r"<[^>]+>", "", z.read("word/document.xml").decode())
         assert "image" not in body and sum("/media/" in n for n in z.namelist()) == 4, body
+    from lnc.motor.faithful import markup
+    limit, markup.MAX_IMAGE_PIXELS = markup.MAX_IMAGE_PIXELS, 60_000
+    try:  # dos láminas enormes: juntas pasaban del máximo que la app puede abrir
+        joined = Image.open(io.BytesIO(markup._stacked([drawing(300, 400)] * 2)))
+    finally:
+        markup.MAX_IMAGE_PIXELS = limit
+    assert 30_000 < joined.width * joined.height <= 60_000 and joined.mode == "RGB", joined
 
 
 def test_scene_break_in_a_heading_or_in_the_index_is_not_a_chapter():

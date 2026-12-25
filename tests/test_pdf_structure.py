@@ -2503,9 +2503,9 @@ def test_scanned_comic_keeps_its_pages_as_pictures():
         assert not convert.is_comic(novel)
 
     # una novela con una lámina en cada página par, o dos seguidas cada tres páginas: solo se miraban las láminas
-    for pages, every in ((24, 2), (18, 3)):
+    for pages, every, first in ((24, 2, 1), (18, 3, 1), (8, 2, 0)):
         mixed = pymupdf.open()
-        for n in range(1, pages + 1):
+        for n in range(first, first + pages):
             with pymupdf.open(TMP / ("Vinetas - Volumen 03.pdf" if n % every else "novela-escaneada.pdf")) as part:
                 mixed.insert_pdf(part, from_page=0, to_page=0)
         assert not convert.is_comic(mixed), pages
@@ -2521,12 +2521,14 @@ def test_quote_in_larger_type_under_a_title_is_not_dropped():
     add_page(doc, 2, [(72, 180, "Capítulo 2: Ocaso", 18, "hebo"), (72, 260, "CAPITULO 2:", 26, "hebo"), (72, 300, "OCASO", 26, "hebo")])
     add_page(doc, 3, [(250, 120, "Frase Final", 16, "hebo"), (100, 300, "Todo triunfo es de tres factores:", 24, "hebo"),
                       (100, 330, "espera y oportunidad.", 24, "hebo"), (180, 380, "ELEUTERIO MANERO.", 24, "hebo")])
+    add_page(doc, 4, [(72, 180, "El último viaje", 18, "hebo"), (72, 300, "El último viaje no termina aquí", 24, "hebo")])
     doc.save(TMP / "frase-final.pdf")
     book = convert.analyze(TMP / "frase-final.pdf")
     last = [(b.kind, convert._plain(b)) for b in book.blocks if b.page == 3]
     assert last[0] == ("heading", "Frase Final") and " ".join(t for _, t in last[1:]) == (
         "Todo triunfo es de tres factores: espera y oportunidad. ELEUTERIO MANERO."), last
     assert [convert._plain(b) for b in book.blocks if b.page == 2] == ["Capítulo 2: Ocaso"]
+    assert [convert._plain(b) for b in book.blocks if b.page == 4] == ["El último viaje", "El último viaje no termina aquí"]
 
 
 def test_chapters_named_after_the_book_are_chapters():

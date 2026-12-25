@@ -264,7 +264,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             repeat_title = covered and i + 1 < n and _title(rows) == _title(pages[i + 1])
             label = rows[0].text.strip() if len(rows) == 1 else ""
             plate = coverage >= 0.85 and (ART_SECTION.fullmatch(label)
-                                          or ART_SHEET.search(label) and not KEYWORDS.match(label))
+                                          or ART_SHEET.match(label) and not KEYWORDS.match(label))
             if covered and rows and not page_tables and len(headings) == len(rows) and (repeat_title or plate):
                 group = _first_group(rows)
                 blocks.append(Block("heading", num, html.escape(" ".join(r.text for r in group)), rect=_rect(group)))

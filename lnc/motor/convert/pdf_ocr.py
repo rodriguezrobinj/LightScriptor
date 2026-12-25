@@ -450,9 +450,9 @@ def is_comic(doc):
         return False
     prose = 0
     step = max(2, -(-doc.page_count // 6))
-    # cada pareja, un paso más allá dentro de su tramo: a saltos iguales, una novela con un ritmo fijo de láminas las
-    # enseñaba siempre a ellas
-    starts = [n + i % step for i, n in enumerate(range(0, doc.page_count, step))]
+    # cada pareja, un paso más allá dentro de su tramo (sin salirse: con 8 páginas se saltaba las de prosa): a saltos
+    # iguales, una novela con un ritmo fijo de láminas las enseñaba siempre a ellas
+    starts = [n + i % (step - 1) for i, n in enumerate(range(0, doc.page_count, step))]
     for n in sorted({n for start in starts for n in (start, start + 1) if n < doc.page_count}):
         try:
             with ocr_scan(doc[n].get_pixmap(dpi=SCAN_DPI, alpha=False)) as scan:

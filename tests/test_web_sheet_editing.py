@@ -1625,6 +1625,16 @@ def test_accept_waits_for_a_paste_already_taken_from_the_web():
         done({"takePasted": "pegado", "take": "", "dump": "volcado"}.get(name))
     assert order == ["pegado", "volcado", "aceptar"], order
 
+    # Chromium cae al salir de la web: lo pulsado mientras tanto va a la hoja, y los botones siguen respondiendo
+    done, tell = [], []
+    editor.web_on, editor.leaving = True, [("bold", ())]
+    editor.sheet = SimpleNamespace(setFocus=lambda: None)
+    editor.web_done = lambda: setattr(editor, "web_on", False)
+    editor.do = lambda name, *args: done.append((name, editor.leaving))
+    editor.tell, editor.later = tell.append, lambda *a: None
+    editor.web_died()
+    assert done == [("bold", None)] and tell, done
+
     # un paso de on_sheet en marcha no espera al pegado, que lo espera a él: no acababa ninguno
     order.clear()
     editor.web_busy = editor.web_pasting = True
