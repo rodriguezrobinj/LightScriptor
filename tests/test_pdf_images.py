@@ -122,9 +122,16 @@ def test_pdf_prose_starts_in_white_margin_of_illustration():
         for y, pix in ((150, top), (390, bottom)):
             page.insert_image(pymupdf.Rect(0, y, 600, y + 240), pixmap=pix, keep_proportion=False, overlay=False)
         page.set_rotation(angle)
+        page = doc.new_page(width=600, height=800)  # dos líneas y una lámina: girada, se perdía el texto
+        for y, text in ((130, "Llegaron a la aldea antes de que cayera la noche y"), (148, "nadie salio a recibirlos.")):
+            page.insert_text((60, y), text, fontsize=11)
+        page.insert_image(pymupdf.Rect(0, 200, 600, 720), pixmap=top, keep_proportion=False)
+        page.set_rotation(angle)
         path = TMP / f"tiras-con-margen-{angle}.pdf"
         doc.save(path)
         blocks = convert.analyze(path).blocks
+        assert [b.kind for b in blocks if b.page == 2] == ["p", "image"], (angle, blocks)
+        blocks = [b for b in blocks if b.page == 1]
         assert [b.kind for b in blocks] == ["heading", "p", "image", "p"], (angle, blocks)
         assert blocks[2].keep and plain(blocks[3].html) == first_line + " La marcha continuo al amanecer.", (angle, blocks)
         assert angle or blocks[2].rect[3] < blocks[3].rect[3]
