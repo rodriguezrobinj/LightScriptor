@@ -247,12 +247,14 @@ def _image_lines(page, rows, infos, body):
     found = []
     for b in lines:
         short = b.width < 3 * b.height
-        if (body <= b.height <= 3 * body and b.width >= 2 * b.height
-                and (b.y1 < first and abs((b.x0 + b.x1) / 2 - width / 2) < 0.15 * width or abs(b.x0 - left) < 0.5 * body)
+        above = b.y1 < first and abs((b.x0 + b.x1) / 2 - width / 2) < 0.15 * width
+        if (body <= b.height <= 3 * body
+                and (above and b.width >= 2 * b.height or not short and abs(b.x0 - left) < 0.5 * body)
                 and not any(b.y0 - r.size < r.y < b.y1 + r.size for r in rows)):  # el texto no la pisa
             # Mitsuha 5: título de dos o tres líneas; Farming Life 2 deja un renglón vacío entre ellas
-            if found and not short and not found[-1][1] and b.y0 - found[-1][0].y1 < 1.1 * b.height:
-                found[-1][0] |= b
+            last = next((line for line in reversed(found) if not line[1]), None)
+            if last and not short and b.y0 - last[0].y1 < 1.1 * b.height:
+                last[0] |= b
             else:
                 found.append([b, short])
     return found

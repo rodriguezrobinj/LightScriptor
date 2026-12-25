@@ -716,7 +716,8 @@ def test_section_number_at_top_band_is_not_a_page_number():
 
 def test_title_made_of_images_at_left_margin_mid_page():
     """Farming Life 2: el título hecho imagen va pegado al margen izquierdo, a media página entre párrafos, y el de
-    dos líneas deja un renglón vacío entre ellas. El guion suelto del título cae centrado y no es un adorno."""
+    dos líneas deja un renglón vacío entre ellas. El guion suelto del título cae centrado y no es un adorno. Un rótulo
+    corto en ese sitio («Extra») no abre capítulo."""
     doc = pymupdf.open()
     para = [(92, 0, line("Un parrafo cualquiera de la escena", 57), 11, "cour"), (72, 14, "fin uno.", 11, "cour")]
     add_page(doc, 1, [(x, 90 + y, t, s, f) for x, y, t, s, f in para] + [(x, 250 + y, t, s, f) for x, y, t, s, f in para])
@@ -728,7 +729,9 @@ def test_title_made_of_images_at_left_margin_mid_page():
                 assert abs(x + w / 2 - 595 / 2) < 50, x  # el guion, centrado como en la pág. 199
             doc[-1].insert_image(pymupdf.Rect(x, y, x + w, y + h), pixmap=pix)
             x += w - 2
-    add_page(doc, 2, [(x, 90 + y, t, s, f) for x, y, t, s, f in para])
+    add_page(doc, 2, [(x, 90 + y, t, s, f) for x, y, t, s, f in para] + [(x, 250 + y, t, s, f) for x, y, t, s, f in para])
+    pix, w, h = text_image("Extra")
+    doc[-1].insert_image(pymupdf.Rect(72, 170, 72 + w, 170 + h), pixmap=pix)
     path = TMP / "titulo-imagen-izquierda.pdf"
     doc.save(path)
     book = convert.analyze(path)
