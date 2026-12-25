@@ -140,8 +140,11 @@ def read_volume(pdf, memo):
         if stamp is not None:
             try:
                 state = json.loads(review.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except ValueError:
                 state = {}
+            except OSError:  # OneDrive la tiene ocupada: lo de antes, y la próxima vez se vuelve a leer
+                old = old or {"stamp": None, "reviewed": False, **digest({})}
+                return {**old, "path": pdf, "status": epub_state(pdf, old["reviewed"]) if source else "No se encuentra"}
         reviewed = stamp is not None and (in_cloud(pdf) or review_matches(state, pdf))
         memo[key] = old = _keep_names({"stamp": stamp, "source_stamp": source, "reviewed": reviewed, **digest(state)}, old)
     return {**old, "path": pdf, "status": epub_state(pdf, old["reviewed"]) if source else "No se encuentra"}

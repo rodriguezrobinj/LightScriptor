@@ -738,6 +738,9 @@ class FilesMixin:
         out = _epub_name(chosen, self.kepub_var.get())
         if not chosen or not qtk.confirm_name(chosen, out):
             return
+        if any(sidefiles.same_file(out, p) for p in pdfs):
+            messagebox.showerror("Volumen recopilatorio", "Ese archivo es uno de los tomos: elige otro nombre.")
+            return
         self.save_review()  # el tomo abierto entra con lo revisado hasta ahora
         options = self.new_book_options()
         options["replacements"] = self.replacements

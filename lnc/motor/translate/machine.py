@@ -28,7 +28,10 @@ def _put(text, terms, forms, protect):
     """text con los términos de forms ({original: cómo queda}) ya traducidos; terms: todos, para no tocar «Witch» dentro de
     «Witch Cult». Entre marcas, lo que el motor no debe cambiar: lo que se queda igual y, con protect, todo."""
     out, last = [], 0
+    tags = [m.span() for m in re.finditer(r"<[^>]+>", text)]  # con el término «B», «<b>» no es una mención
     for start, end, term in places(text, terms):
+        if any(a <= start < b for a, b in tags):
+            continue
         form = forms.get(term, text[start:end])
         out += [text[last:start], OPEN + form + CLOSE if term in forms and (protect or form == term) else form]
         last = end

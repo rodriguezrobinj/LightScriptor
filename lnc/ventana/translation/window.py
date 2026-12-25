@@ -335,15 +335,20 @@ def show(owner):
 
     def fill():
         keep()
-        work["shown"], work["blocks"] = None, owner.book.blocks
+        before, work["shown"], work["blocks"] = work["blocks"], None, owner.book.blocks
         now = owner.translation_sections()
         if now != sections:
-            sections[:], chosen = now, scope.currentIndex()
+            # el mismo capítulo aunque haya cambiado de sitio: con su posición, se traducía otro
+            old = sections[scope.currentData()] if scope.currentData() is not None and before else None
+            chosen = next((n for same in (lambda a, title: owner.book.blocks[a] == before[old[0]],
+                                          lambda a, title: title == old[2])
+                           for n, (a, _, title) in enumerate(now, 1) if same(a, title)), 0) if old else 0
+            sections[:] = now
             scope.clear()
             scope.addItem("Todo el libro", None)
             for n, (_, _, title) in enumerate(sections):
                 scope.addItem(title, n)
-            scope.setCurrentIndex(chosen if chosen < scope.count() else 0)
+            scope.setCurrentIndex(chosen)
         table.delete(*table.get_children())
         rows.clear()
         index.clear()
