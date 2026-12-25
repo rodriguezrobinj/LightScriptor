@@ -1294,6 +1294,9 @@ def test_docx_and_text_contents_list_and_book_title_do_not_open_chapters():
     same = _make_docx(TMP / "mananas.docx", (line("Mañana", 1) + long) * 3 + line("Capítulo 1", 1) + long,
                       styles_xml=f"<w:styles {_W_DECL}>{styles}</w:styles>")
     assert len(convert.analyze(same).candidates) == 4
+    ends = _make_docx(TMP / "acaba-en-titulo.docx", "".join(line(t, 1) + line("Breve.") for t in (
+        "La torre", "Capítulo 1: Alba", "La torre")) + line("La torre", 1), styles_xml=f"<w:styles {_W_DECL}>{styles}</w:styles>")
+    assert convert.analyze(ends).candidates  # el último bloque es uno de esos títulos: no se abría
 
     source = TMP / "indice-escrito.txt"
     source.write_text("Contenido\n\n" + "\n".join(contents) + "\n\n"

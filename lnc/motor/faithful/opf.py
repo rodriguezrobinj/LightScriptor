@@ -129,7 +129,7 @@ def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, c
     ours = [f'<dc:title id="title">{html.escape(book.title)}</dc:title>',
             f"<dc:language>{html.escape(lang)}</dc:language>", *convert._metadata(book, epub2)]
     ours = [line for line in ours if _field(next(filter(None, OURS.match(line).groups()))) in changed]
-    taken = set(re.findall(r"\bid=[\"']([^\"']+)", text[:meta.inner] + inner + text[meta.inner_end:]))
+    taken = set(re.findall(r"\bid\s*=\s*[\"']([^\"']+)", text[:meta.inner] + inner + text[meta.inner_end:]))
     for ident in re.findall(r'<dc:\w+ id="([^"]+)"|property="belongs-to-collection" id="([^"]+)"', "\n".join(ours)):
         ident = free = "".join(ident)
         while free in taken:  # ya es de otro elemento

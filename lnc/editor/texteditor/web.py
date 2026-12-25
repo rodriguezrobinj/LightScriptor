@@ -353,7 +353,7 @@ class WebMixin:
         self.web_paste(data)
         if then:
             then()
-        elif not self.web_busy:  # nada que pegar: flush_web podía estar esperándolo
+        if not self.web_busy:  # nada que pegar: flush_web podía estar esperándolo
             self.web_settled()
 
     def web_paste(self, data):
@@ -674,7 +674,7 @@ class WebMixin:
                     cursor.setPosition(at(*to) if to else at(i, e), QTextCursor.MoveMode.KeepAnchor)
                     self.sheet.setTextCursor(cursor)
                 then()
-            self.flush_web(flushed)
+            self.flush_web(flushed, step=True)
         self.web.call("texts", done=got)
 
     def sheet_to_web(self):
@@ -708,20 +708,26 @@ class WebMixin:
         # con el clic ya en la hoja (o saliendo de la web), se recarga sin darle el cursor
         self.load_web(active=self.web_on and self.leaving is None)
 
-    def flush_web(self, then):
-        """Lo escrito en la hoja web pasa a la hoja de Qt (si cambió) y luego then()."""
+    def web_wait(self, then):
+        """flush_web(then) cuando acabe lo que la web tiene a medias, tras lo que ya lo esperaba."""
+        before = self.web_waiting
+        self.web_waiting = lambda: (before and before(), self.flush_web(then))
+
+    def flush_web(self, then, step=False):
+        """Lo escrito en la hoja web pasa a la hoja de Qt (si cambió) y luego then(). Lo pedido en la web que aún no llegó
+        a Qt (un pegado, un objeto borrado) va antes; con step, no: es un paso de on_sheet, y lo pedido lo espera a él."""
         # sin página cargada o de otro capítulo: no se vuelca (evita pisar el capítulo nuevo con el DOM viejo)
         if not self.web.loaded or self.web_section != self.current or self.web_base is None:
             then()
             return
-        if self.web_pasting:  # el sondeo ya recogió un pegado que aún no llegó a Qt: Aceptar se le adelantaba
-            self.web_waiting = lambda: self.flush_web(then)
+        if self.web_pasting and not step:  # el sondeo ya recogió un pegado: Aceptar se le adelantaba
+            self.web_wait(then)
             return
         gen, section, wanted = getattr(self, "web_gen", 0), self.current, []
 
         def again():
             if self.web_busy:
-                self.web_waiting = lambda: self.flush_web(then)
+                self.web_wait(then)
             else:
                 self.flush_web(then)
 
@@ -733,6 +739,9 @@ class WebMixin:
                     self.web_wanted(wanted[0], again)
                     return
                 self.web_wanted(wanted[0])  # en medio de on_sheet: a su cola
+            if same and not step and (self.web_pasting or self.web_busy):  # el sondeo lo recogió antes que este vuelco
+                self.web_wait(then)
+                return
             if same:
                 self.take_web(dumped)
             then()

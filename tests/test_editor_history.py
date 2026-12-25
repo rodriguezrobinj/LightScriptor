@@ -2765,6 +2765,32 @@ def test_editor_draft_stays_when_the_review_cannot_be_saved():
     assert len(warned) == 2 and "borrador" in warned[0], warned
 
 
+def test_editor_draft_keeps_two_chapters_that_end_up_equal():
+    """Con la revisión bloqueada, dos «Interludio» que acaban diciendo lo mismo: el borrador siguiente solo guardaba uno."""
+    from lnc.ventana import app
+    from lnc.util import sidefiles
+    from PySide6.QtGui import QTextCursor
+
+    B = convert.Block
+    blocks = [B("heading", 1, "Interludio"), B("p", 1, "al."), B("heading", 2, "Interludio"), B("p", 2, "ual.")]
+    _, window, editor = editor_on(blocks, [0, 2])
+    save, warn = window.save_review, app.messagebox.showwarning
+    app.messagebox.showwarning = lambda *a, **kw: None
+    try:
+        window.save_review = lambda: False
+        QTextCursor(editor.sheet.document().lastBlock()).insertText("Igu")
+        editor.open_section(2, 4, 2)
+        QTextCursor(editor.sheet.document().lastBlock()).insertText("Ig")
+        editor.save(lambda: editor.reload_book(str(window.insert_page("Créditos", ["De todos."], at=4))), stay=True)
+        editor.write_draft()
+        pages = json.loads(sidefiles.draft_path(window.pdf).read_text(encoding="utf-8"))["pages"]
+        editor.win.done(0)
+    finally:
+        window.save_review, app.messagebox.showwarning = save, warn
+        window.close()
+    assert sorted(p["lines"][1] for p in pages if p["text"].endswith("Igual.")) == ["al.", "ual."], pages
+
+
 def test_reopened_undo_belongs_to_its_own_chapter():
     """El deshacer guardado se busca por el texto del capítulo: aceptado uno que acabó diciendo lo mismo que otro (dos
     «Interludio» iguales), el Ctrl+Z de aquel salía en este y metía su texto."""

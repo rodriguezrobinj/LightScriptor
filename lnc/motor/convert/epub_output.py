@@ -118,6 +118,7 @@ class _SectionStarts(dict):
 
 _WORD_ID = re.compile(rf'\bid="({WORD_BOOKMARK}[0-9a-f]+)"')
 _WORD_HREF = re.compile(rf'\bhref="#({WORD_BOOKMARK}[0-9a-f]+)"')
+_WORD_SPOT = re.compile(rf'<span id="{WORD_BOOKMARK}[0-9a-f]+"></span>')
 
 
 @registro.timed
@@ -200,6 +201,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     veiled = set()  # números de sección con el título oculto del editor
     firsts = {}  # archivo de cada sección -> su primer bloque: el explorador de archivos del editor abre ese capítulo
     styled = {}  # número de sección -> HTML de su título con formato (cursiva, versalitas) puesto en el editor
+    spots = {}  # número de sección -> anclas de su título, a las que llevan enlaces del libro, si el texto es otro
     for k, b in enumerate(book.blocks):
         if k in skip or (b.kind == "image" and not b.keep):  # sección quitada o imagen descartada
             continue
@@ -214,6 +216,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             if (b.kind == "heading" and "<" in b.html and not NOTE.search(b.html)
                     and " ".join(_plain(b).split()) == " ".join(starts[k].split())):
                 styled[len(sections)] = b.html
+            elif b.kind == "heading":
+                spots[len(sections)] = "".join(_WORD_SPOT.findall(b.html))
         else:
             if not sections:
                 sections.append(["Inicio", False, []])
@@ -249,7 +253,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
         kinds[name] = _section_kind(title, is_chapter)
         chunks = []  # [(archivo, partes o (src, imagen, alt), es_ilustración)] ya cerrados de esta sección
         # quote=False: la limpieza tipográfica ve las comillas («"Hola"» -> «“Hola”»), no &quot;
-        heading = fix(styled[n]) if n in styled else fix(html.escape(title, quote=False))
+        heading = fix(styled[n]) if n in styled else spots.get(n, "") + fix(html.escape(title, quote=False))
         parts = [_chapter_heading(heading).replace("<h1", '<h1 id="titulo"', 1)] if is_chapter else []
         if n in veiled:  # en el índice y para los lectores de voz, pero no se ve
             parts = [f'<h1 id="titulo" class="oculto" style="display: none">{heading}</h1>']

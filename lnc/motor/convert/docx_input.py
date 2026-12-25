@@ -854,7 +854,7 @@ def read_docx(docx_path, progress=None):
         times = collections.Counter(map(label_of, candidates))
         demoted = {k for k in candidates if first_kw is not None and times[label_of(k)] > 2
                    and label_of(k) == label_of(candidates[0]) and candidates[0] < first_kw}
-        if any(blocks[k + 1].kind == "p" and _letters(_plain(blocks[k + 1])) > 200 for k in demoted):
+        if any(b.kind == "p" and _letters(_plain(b)) > 200 for k in demoted for b in blocks[k + 1:k + 2]):
             demoted = set()  # con prosa debajo son capítulos de verdad con el mismo nombre
         # Sin estilos Heading: fuera los preliminares antes del primer capítulo y los apartados repetitivos
         # («Parte 1», «Parte 2»)
