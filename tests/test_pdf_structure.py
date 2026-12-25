@@ -956,6 +956,10 @@ def test_link_sections_ignores_words_containing_a_network_name():
               ("p", "Síguenos en Discord."), ("heading", "Agradecimiento a los Patreons"), ("p", "Gracias.")]
     book = convert.Book("Libro", "", b"", [convert.Block(k, 1, h) for k, h in blocks], [0, 2, 4])
     assert convert.link_sections(book) == [2, 4], convert.link_sections(book)  # «discordia» no es un enlace
+    # la página final de los repositorios (Making Magic 1), en dos títulos y sin ningún enlace a la vista
+    book.blocks[2:] = [convert.Block("heading", 1, h) for h in ("Download all your fav Light Novels at", "Just Light Novels")]
+    book.candidates = [0, 2, 3]
+    assert convert.link_sections(book) == [2, 3], convert.link_sections(book)
 
 
 def test_link_sections_takes_handles_and_empty_titles_before_the_ads():
@@ -2476,6 +2480,27 @@ def test_scanned_pdf_is_read_with_ocr():
     assert "escaneada" in words and "novela" in words, words[:30]
     lined = [b for b in book.blocks if b.kind == "p" and b.lines]
     assert lined and all(ln[0] == 1 and 60 < ln[1] < 100 for b in lined for ln in b.lines), lined[:1]
+
+
+def test_scanned_comic_keeps_its_pages_as_pictures():
+    """Un cómic escaneado (dos del corpus real): el OCR sacaba 127 capítulos de letras sueltas y se perdían las
+    páginas. Ahora cada página es una ilustración; las de una novela escaneada se siguen leyendo."""
+    def scanned(name, lines):
+        text, scan = pymupdf.open(), pymupdf.open()
+        add_page(text, 1, [(72, 100 + 24 * i, t, 12, "helv") for i, t in enumerate(lines)])
+        area = pymupdf.Rect(60, 80, 400, 200)
+        picture = text[0].get_pixmap(dpi=110, clip=area)
+        for _ in range(8):
+            page = scan.new_page(width=area.width, height=area.height)
+            page.insert_image(page.rect, pixmap=picture)
+        scan.save(TMP / name)
+        return TMP / name
+
+    comic = convert.analyze(scanned("Vinetas - Volumen 03.pdf", ["Corre!", "No puedo mas", "ZAS", "Que haces?"]))
+    assert [b.kind for b in comic.blocks] == ["heading"] + ["image"] * 8 and comic.candidates == [0]
+    assert (comic.series, comic.volume) == ("Vinetas", "3") and comic.cover
+    with pymupdf.open(scanned("novela-escaneada.pdf", ["Ella camino despacio hacia la casa de su tia"] * 4)) as novel:
+        assert not convert.is_comic(novel)
 
 
 def test_scanned_pdf_with_too_little_text_names_ocr():

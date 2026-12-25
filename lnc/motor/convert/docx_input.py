@@ -35,7 +35,7 @@ from .markup import (
     widths_option,
 )
 from .model import Block, Book, BookError, _series_volume
-from .pdf_headings import CHAPTER_LABEL, HEADING_DECOR, KEYWORDS, LABEL_DECOR, repeated_subparts
+from .pdf_headings import CHAPTER_LABEL, HEADING_DECOR, KEYWORDS, LABEL_DECOR, printed_contents, repeated_subparts
 from .sections import _credits, is_subpart
 from .structure import FRONT_MATTER
 
@@ -814,49 +814,54 @@ def read_docx(docx_path, progress=None):
             blocks.pop(0)
             heading_levels = {k - 1: v for k, v in heading_levels.items() if k > 0}
 
-        # Sin estilos Heading explícitos: unir etiqueta de capítulo separada del nombre, dejar fuera
-        # preliminares antes del primer capítulo y rebajar apartados repetitivos («Parte 1», «Parte 2»).
-        if not has_explicit_headings:
-            j = 0
-            while j + 1 < len(blocks):
-                a, b = blocks[j], blocks[j + 1]
-                if (a.kind == "heading" and b.kind == "heading" and a.page == b.page
-                        and j in heading_levels and j + 1 in heading_levels):
-                    label = _plain(a).strip(LABEL_DECOR + HEADING_DECOR).rstrip(":").strip()
-                    name = _plain(b).strip()
-                    if (label and name and CHAPTER_LABEL.fullmatch(label) and not is_subpart(label)
-                            and not is_subpart(name) and not KEYWORDS.match(name.strip(LABEL_DECOR + HEADING_DECOR))):
-                        a.html = f"{html.escape(label, quote=False)}: {b.html}"
-                        a.tag = "h1"
-                        del blocks[j + 1]
-                        heading_levels = {
-                            (k - 1 if k > j + 1 else k): (1 if k == j else lvl)
-                            for k, lvl in heading_levels.items()
-                            if k != j + 1
-                        }
-                        continue
-                j += 1
+        for k in printed_contents(blocks):
+            heading_levels.pop(k, None)
+
+        # Unir la etiqueta de capítulo separada de su nombre. Con estilos Heading, los dos del mismo nivel o la etiqueta
+        # con dos puntos: «CAPÍTULO DOS:» en Título 1 y su nombre en Título 2
+        j = 0
+        while j + 1 < len(blocks):
+            a, b = blocks[j], blocks[j + 1]
+            if (a.kind == "heading" and b.kind == "heading" and a.page == b.page
+                    and j in heading_levels and j + 1 in heading_levels
+                    and (not has_explicit_headings or heading_levels[j] == heading_levels[j + 1]
+                         or _plain(a).rstrip().endswith(":"))):
+                label = _plain(a).strip(LABEL_DECOR + HEADING_DECOR).rstrip(":").strip()
+                name = _plain(b).strip()
+                if (label and name and CHAPTER_LABEL.fullmatch(label) and not is_subpart(label)
+                        and not is_subpart(name) and not KEYWORDS.match(name.strip(LABEL_DECOR + HEADING_DECOR))):
+                    anchors = "".join(re.findall(r'<span id="[^"]*"></span>', a.html))  # los enlaces van a ellas
+                    a.html = f"{anchors}{html.escape(label, quote=False)}: {b.html}"
+                    a.tag = "h1"
+                    del blocks[j + 1]
+                    heading_levels = {
+                        (k - 1 if k > j + 1 else k): (1 if k == j and not has_explicit_headings else lvl)
+                        for k, lvl in heading_levels.items()
+                        if k != j + 1
+                    }
+                    continue
+            j += 1
 
         # Capítulos candidatos: los de nivel 1 (o el nivel más alto presente si no hay h1)
         candidates = [k for k, lvl in sorted(heading_levels.items()) if lvl == 1]
         if not candidates and heading_levels:
             top = min(heading_levels.values())
             candidates = [k for k, lvl in sorted(heading_levels.items()) if lvl == top]
-        if not has_explicit_headings and candidates:
-            first_kw = next(
-                (k for k in candidates
-                 if KEYWORDS.match(_plain(blocks[k]).strip(LABEL_DECOR + HEADING_DECOR).strip())),
-                None,
-            )
-            if first_kw is not None:
-                for k in list(candidates):
-                    if k < first_kw and FRONT_MATTER.match(_plain(blocks[k]).strip()):
-                        blocks[k].tag = "h2"
-                        candidates.remove(k)
-            demoted = repeated_subparts((k, _plain(blocks[k])) for k in candidates)
-            for k in demoted:
-                blocks[k].tag = "h2"
-            candidates = [k for k in candidates if k not in demoted]
+        label_of = lambda k: _plain(blocks[k]).strip(LABEL_DECOR + HEADING_DECOR).strip()
+        first_kw = next((k for k in candidates if KEYWORDS.match(label_of(k))), None)
+        # El título del libro repetido encima de las láminas (Nageki 1) no abre un capítulo cada vez
+        times = collections.Counter(map(label_of, candidates))
+        demoted = {k for k in candidates if first_kw is not None and times[label_of(k)] > 2
+                   and label_of(k) == label_of(candidates[0]) and candidates[0] < first_kw}
+        # Sin estilos Heading: fuera los preliminares antes del primer capítulo y los apartados repetitivos
+        # («Parte 1», «Parte 2»)
+        if not has_explicit_headings:
+            demoted |= {k for k in candidates if first_kw is not None and k < first_kw
+                        and FRONT_MATTER.match(_plain(blocks[k]).strip())}
+            demoted |= set(repeated_subparts((k, _plain(blocks[k])) for k in candidates if k not in demoted))
+        for k in demoted:
+            blocks[k].tag = "h2"
+        candidates = [k for k in candidates if k not in demoted]
 
         # Metadatos desde core.xml, nombre de archivo y créditos preliminares
         meta_title = meta.get("title", "").strip()

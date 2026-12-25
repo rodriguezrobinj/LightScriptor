@@ -11,7 +11,7 @@ from urllib.parse import unquote
 from .images import load_cover, to_jpeg
 from .markup import SCENE_BREAK, _plain, table_align
 from .model import Block, Book, BookError, _series_volume
-from .pdf_headings import CHAPTER_LABEL, HEADING_DECOR, KEYWORDS, LABEL_DECOR
+from .pdf_headings import CHAPTER_LABEL, HEADING_DECOR, KEYWORDS, LABEL_DECOR, printed_contents
 from .pdf_paragraphs import DIALOGUE_OPEN
 from .structure import FRONT_MATTER, chapter_number
 
@@ -457,6 +457,8 @@ def read_text(path, progress=None):
         stem = p.stem
     if not blocks:
         raise BookError(f"«{p.name}» no contiene texto para convertir.")
+    listed = printed_contents(blocks)
+    candidates = [k for k in candidates if k not in listed]
     if not candidates:
         first_h = next((i for i, b in enumerate(blocks) if b.kind == "heading"), None)
         if first_h is not None:

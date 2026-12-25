@@ -1270,3 +1270,29 @@ def test_regression_docx_label_join_does_not_cross_page_break():
         "Capítulo 1", "Capítulo 2", "Un despertar distinto",
     ]
 
+
+def test_docx_and_text_contents_list_and_book_title_do_not_open_chapters():
+    """Nageki 1 y Volumen 1 World Project: la lista de «Contenido» daba un capítulo vacío por línea, el título del
+    libro encima de cada lámina otro, y «CAPÍTULO 2:» quedaba suelto de su nombre en Título 2."""
+    def line(text, level=0):
+        style = f'<w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr>' if level else ""
+        return f"<w:p>{style}<w:r><w:t>{text}</w:t></w:r></w:p>"
+
+    prose = line("La viajera caminó largo rato por el sendero nevado. " * 4)
+    contents = ["Prólogo", "Capítulo 1: Alba", "Epílogo"]
+    body = (line("Mi novela", 1) + line("Contenido") + "".join(line(t, 1) for t in contents)
+            + "".join(line(t, 1) + prose + line("Mi novela", 1) + prose for t in contents[:2])
+            + line("CAPÍTULO 2:", 1) + line("Noche", 2) + prose + line("Epílogo", 1) + prose)
+    styles = "".join(f'<w:style w:type="paragraph" w:styleId="Heading{n}"><w:name w:val="heading {n}"/><w:pPr>'
+                     f'<w:outlineLvl w:val="{n - 1}"/></w:pPr></w:style>' for n in (1, 2))
+    book = convert.analyze(_make_docx(TMP / "indice-escrito.docx", body, styles_xml=f"<w:styles {_W_DECL}>{styles}</w:styles>"))
+    chapters = ["Prólogo", "Capítulo 1: Alba", "CAPÍTULO 2: Noche", "Epílogo"]
+    assert [convert._plain(book.blocks[k]) for k in book.candidates] == chapters
+    assert sum(convert._plain(b) in contents for b in book.blocks) == 6  # las líneas del índice siguen, como texto
+
+    source = TMP / "indice-escrito.txt"
+    source.write_text("Contenido\n\n" + "\n".join(contents) + "\n\n"
+                      + "\n\n".join(f"{t}\n\nTexto largo de {t}." for t in contents), encoding="utf-8")
+    book = convert.analyze(source)
+    assert [(convert._plain(book.blocks[k]), book.blocks[k + 1].kind) for k in book.candidates] == [
+        (t, "p") for t in contents]

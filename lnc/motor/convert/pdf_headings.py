@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pymupdf
 
+from .markup import _plain
 from .model import Block
 from .structure import HEADING_DECOR, KEYWORDS, LABEL_DECOR, SUBPART, _chapter_parts, _strip_accents, chapter_number, is_subpart
 
@@ -317,6 +318,33 @@ def _first_group(rows):
             break
         group.append(r)
     return group
+
+
+def printed_contents(blocks):
+    """Pasa a texto los títulos que son líneas de un índice escrito a mano («Contenido» y la lista de capítulos), que
+    salían como capítulos vacíos, y devuelve sus posiciones. Son los títulos seguidos tras el rótulo, hasta el que ya
+    salió (el capítulo de verdad): al menos tres, y la mitad se repite después."""
+    at = next((k for k, b in enumerate(blocks)
+               if b.kind in ("p", "heading") and TOC_TITLE.fullmatch(_plain(b).strip())), None)
+    if at is None:
+        return []
+    key = lambda k: " ".join(_plain(blocks[k]).split()).lower()
+    run, seen = [], set()
+    for k in range(at + 1, len(blocks)):
+        if blocks[k].kind == "break":
+            continue
+        if blocks[k].kind != "heading" or key(k) in seen:
+            break
+        run.append(k)
+        seen.add(key(k))
+    later = {key(k) for k in range(run[-1] + 1, len(blocks)) if blocks[k].kind == "heading"} if run else set()
+    while run and key(run[-1]) not in later:  # la portadilla que sigue al índice no es una línea suya
+        run.pop()
+    if len(run) < 3 or sum(key(k) in later for k in run) * 2 < len(run):
+        return []
+    for k in run:
+        blocks[k].kind, blocks[k].tag = "p", ""
+    return run
 
 
 def _key(text):

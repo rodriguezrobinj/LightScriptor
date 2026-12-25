@@ -13,8 +13,11 @@ TOC_SKIPPED = "se omitió como índice del PDF"  # motivo en Book.skipped de una
 END_PUNCT = (".", "!", "?", "…", '"', "'", "»", "”", "’", ":", ")", "]")  # "]": notas del traductor
 
 # palabras completas: «discordia» o «twitteros» no son publicidad del grupo
+# «Patreons» (Nageki 1) sí; «@Dierch» sí, un correo no; y la última página de los repositorios, sin enlace a la vista
+# («Download all your fav Light Novels at Just Light Novels»)
 LINKS = re.compile(r"https?://|www\.|\b(?:facebook|twitter|discord|patreon|ko-fi|paypal|instagram|tiktok|wixsite"
-                   r"|blogspot)s?\b|(?<![\w.@])@[^\W\d_]\w{2,}", re.I)  # «Patreons» (Nageki 1) sí; «@Dierch» sí, un correo no
+                   r"|blogspot)s?\b|(?<![\w.@])@[^\W\d_]\w{2,}"
+                   r"|\b(?:download all your|descarga todas tus)\b.{0,20}\bnovel", re.I)
 
 
 def link_sections(book):

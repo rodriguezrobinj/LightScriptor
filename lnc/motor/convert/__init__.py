@@ -386,6 +386,7 @@ from .pdf_headings import (
     _toc_entries,
     _toc_match,
     _TocIndex,
+    printed_contents,
     repeated_subparts,
 )
 from .pdf_input import analyze
@@ -441,6 +442,7 @@ from .pdf_ocr import (
     _title_words,
     card_title,
     has_ocr_data,
+    is_comic,
     ocr_document,
     ocr_scan,
     title_picture,
