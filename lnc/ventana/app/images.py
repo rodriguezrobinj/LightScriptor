@@ -14,8 +14,8 @@ from lnc.util import sidefiles
 from lnc.ventana import illustrations
 from lnc.ventana.rows import DROPPED, IMG, ROTATED, SPLIT
 from pathlib import Path
-from .constants import COVER
-from .conversion import _cover_image
+from .constants import COVER, LOG
+from .conversion import _cover_image, cover_block
 from .paths import _store_bytes, _store_image, _stored_image
 from .review import _swap_image
 
@@ -363,23 +363,40 @@ class ImageMixin:
             self.alts[key] = text.strip()
         else:
             self.alts.pop(key, None)
+        self.autosave()
         self.status.setText("Descripción guardada" if text.strip() else "Sin descripción propia")
         return text.strip()
 
     def set_cover(self, choice):
-        """Cambia la portada (ver _cover_image)."""
+        """Cambia la portada (ver _cover_image; una ilustración, también por su sitio en el libro). Se apunta su
+        image_key: con su sitio, un párrafo añadido delante la cambiaba por otra lámina o dejaba el libro sin portada."""
         kind, value = choice
-        self.book.cover = _cover_image(self.pdf_doc, choice, self.book)
+        if kind == "image":
+            block = cover_block(value, self.book.blocks, self.pristine[0])
+            value, self.cover_from = convert.image_key(block.image), block.page
+        self.book.cover = _cover_image(self.pdf_doc, (kind, value), self.book, self.pristine[0])
         self.cover_choice = [kind, value]
         self.autosave()
         labels = {"page": lambda: f"Portada: página {value + 1}", "image": lambda: f"Portada: ilustración de la "
-                  f"página {self.book.blocks[int(value)].page}", "file": lambda: f"Portada: {Path(value).name}",
+                  f"página {self.cover_from}", "file": lambda: f"Portada: {Path(value).name}",
                   "text": lambda: f"Portada: con título ({value})" if value else "Portada: con título"}
         self.cover_label.setText(labels[kind]())
         if self.tree.exists(COVER):
             self.tree.set(COVER, "page", self.cover_cell())
         self.update_cover()
         self.update_preview()
+
+    def restore_cover(self, choice):
+        """Pone la portada que eligió la revisión. Si ya no existe (el archivo se borró), queda la del libro, y
+        cover_lost lo cuenta en la línea de estado."""
+        self.cover_lost = False
+        if not choice:
+            return
+        try:
+            self.set_cover(choice)
+        except Exception as error:  # MuPDF falla con clases propias
+            LOG.warning("Portada elegida: %s", error)
+            self.cover_lost = True
 
     def cover_from_page(self):
         if self.book and self.pdf_doc:
@@ -396,7 +413,8 @@ class ImageMixin:
                 messagebox.showerror("Error", str(e))
 
     def illustration_grid(self, chosen):
-        """Miniaturas de las ilustraciones del libro; un clic llama a chosen(índice del bloque)."""
+        """Miniaturas de las ilustraciones del libro; un clic llama a chosen(su image_key: el libro puede cambiar con la
+        ventana abierta)."""
         grid = QListWidget()
         grid.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)  # sin hueco al final
         grid.setViewMode(QListWidget.ViewMode.IconMode)
@@ -407,14 +425,13 @@ class ImageMixin:
         grid.setMinimumSize(780, 440)
         images = [k for k, b in enumerate(self.book.blocks) if b.kind == "image" and b.image]
         for k in images:
-            try:
-                pix = convert._rgb(pymupdf.Pixmap(self.book.blocks[k].image), alpha=False)
-            except Exception:  # imagen dañada que MuPDF no lee: no se puede elegir
+            data = self.book.blocks[k].image
+            image = qtk.scaled_jpeg(data, 130, 130) or QImage.fromData(data)  # reducida al descodificar: enteras, 3 s
+            if image.isNull():  # imagen dañada: no se puede elegir
                 continue
-            scale = 130 / max(pix.width, pix.height)
-            pix = pymupdf.Pixmap(pix, max(1, int(pix.width * scale)), max(1, int(pix.height * scale)), None)
-            item = QListWidgetItem(QIcon(QPixmap.fromImage(qtk.qimage(pix))), f"página {self.book.blocks[k].page}")
-            item.setData(Qt.ItemDataRole.UserRole, k)
+            image = image.scaled(130, 130, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            item = QListWidgetItem(QIcon(QPixmap.fromImage(image)), f"página {self.book.blocks[k].page}")
+            item.setData(Qt.ItemDataRole.UserRole, convert.image_key(data))
             grid.addItem(item)
         if not images:
             grid.addItem("Este libro no tiene ilustraciones")
@@ -438,7 +455,7 @@ class ImageMixin:
         if not self.book or self.raise_tool("cover_window"):
             return
         win, column = self.dialog("Elegir portada")
-        grid = self.illustration_grid(lambda k: (self.set_cover(("image", k)), win.close()))
+        grid = self.illustration_grid(lambda key: (self.set_cover(("image", key)), win.close()))
         column.addWidget(grid, 1)
         style_menu = QMenu(win)
         for style_name in convert.COVER_STYLES:

@@ -532,6 +532,7 @@ class ChapterMixin:
         moved = str(mapping[start])
         self.tree.selection_set(moved)
         self.tree.see(moved)
+        self.refresh_tools()
         self.update_preview()
 
     def move_selected(self, delta):

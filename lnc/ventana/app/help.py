@@ -69,6 +69,8 @@ class HelpMixin:
 
     def show_shortcuts(self):
         """Ayuda → «Atajos de teclado…»: una tabla por grupo, cada tecla dibujada como una tecla."""
+        if self.raise_tool("shortcuts_window"):
+            return
         win, column = self.dialog("Atajos de teclado")
         search = QLineEdit(placeholderText="Buscar atajo o acción…")
         search.setClearButtonEnabled(True)

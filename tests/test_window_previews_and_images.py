@@ -1103,6 +1103,9 @@ def test_window_cover_from_illustration_quality_and_series_panel():
     window.choose_cover()
     window.quality()
     window.series_panel()
+    window.series_panel()  # un doble clic en el menú abría dos
+    window.show_shortcuts()
+    window.show_shortcuts()
     root.update()
     panels = root.dialogs()
     table = window.series_window[1]
@@ -1118,7 +1121,7 @@ def test_window_cover_from_illustration_quality_and_series_panel():
     page = window.cover_choice
     window.close()
     assert label.startswith("Portada: ilustración de la página") and same, label
-    assert len(panels) == 3, panels
+    assert len(panels) == 4, panels
     assert "Sin empezar" in states or "En curso, sin EPUB" in states, states
     assert page == ["page", 0], page
 

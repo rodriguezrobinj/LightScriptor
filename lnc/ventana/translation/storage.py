@@ -1,11 +1,16 @@
 """Traducciones guardadas y memoria compartida por serie."""
 import collections
 import json
+import os
 import re
 from pathlib import Path
 
 from lnc.motor import convert
 from lnc.util import sidefiles
+
+
+EMPTY = {"src": "auto", "dst": "es"}
+DAMAGED = (ValueError, KeyError, TypeError, AttributeError)  # no es JSON, o no es una traducción
 
 
 def path(pdf):
@@ -17,32 +22,45 @@ def read(pdf):
     "dst"}}}. Cada párrafo lleva sus idiomas: se puede haber traducido parte a otro por error. Los guardados antes
     sin ellos toman los del archivo. Además, si los tiene: "source" (el original, para la memoria de la serie),
     "memory" (la traducción viene de otro tomo) y "review" (lo que dijo la IA revisora: {"for": clave de la
-    traducción que miró, y "ok" o "problem" y "fix"})."""
-    return _read_file(path(pdf))
+    traducción que miró, y "ok" o "problem" y "fix"}). "backup": la copia del archivo, si estaba dañado. OSError si otro
+    programa lo tiene bloqueado: tomarlo por vacío borraba lo corregido a mano al guardar el párrafo siguiente."""
+    file_path = path(pdf)
+    try:
+        return _parse(file_path)
+    except FileNotFoundError:
+        return dict(EMPTY, done={})
+    except DAMAGED:
+        backup = sidefiles.backup(file_path)
+        os.replace(file_path, backup)
+        return dict(EMPTY, done={}, backup=backup)
 
 
 def _read_file(file_path):
-    empty = {"src": "auto", "dst": "es", "done": {}}
+    """La traducción de otro tomo, para la memoria de la serie: si no se puede leer, no aporta nada."""
     try:
-        data = json.loads(Path(file_path).read_text(encoding="utf-8"))
-        src, dst = str(data.get("src") or "auto"), str(data.get("dst") or "es")
-        done = {}
-        for k, v in data["done"].items():
-            if isinstance(v, dict) and str(v.get("text") or "").strip():  # el .json se puede editar a mano
-                entry = done[str(k)] = {"text": str(v["text"]), "hand": bool(v.get("hand")),
-                                        "src": str(v.get("src") or src), "dst": str(v.get("dst") or dst)}
-                if v.get("source"):
-                    entry["source"] = str(v["source"])
-                if v.get("memory"):
-                    entry["memory"] = True
-                check = v.get("review")
-                if isinstance(check, dict) and check.get("for"):
-                    entry["review"] = {"for": str(check["for"])} | (
-                        {"problem": str(check.get("problem") or ""), "fix": str(check["fix"])}
-                        if str(check.get("fix") or "").strip() else {"ok": True})
-        return {"src": src, "dst": dst, "done": done}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return empty
+        return _parse(file_path)
+    except (OSError, *DAMAGED):
+        return dict(EMPTY, done={})
+
+
+def _parse(file_path):
+    data = json.loads(Path(file_path).read_text(encoding="utf-8"))
+    src, dst = str(data.get("src") or "auto"), str(data.get("dst") or "es")
+    done = {}
+    for k, v in data["done"].items():
+        if isinstance(v, dict) and str(v.get("text") or "").strip():  # el .json se puede editar a mano
+            entry = done[str(k)] = {"text": str(v["text"]), "hand": bool(v.get("hand")),
+                                    "src": str(v.get("src") or src), "dst": str(v.get("dst") or dst)}
+            if v.get("source"):
+                entry["source"] = str(v["source"])
+            if v.get("memory"):
+                entry["memory"] = True
+            check = v.get("review")
+            if isinstance(check, dict) and check.get("for"):
+                entry["review"] = {"for": str(check["for"])} | (
+                    {"problem": str(check.get("problem") or ""), "fix": str(check["fix"])}
+                    if str(check.get("fix") or "").strip() else {"ok": True})
+    return {"src": src, "dst": dst, "done": done}
 
 
 def _memory_path():

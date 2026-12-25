@@ -649,6 +649,8 @@ def test_window_translate_apply_and_undo():
     from lnc.ventana import translation
     from lnc.motor import translate
     from lnc.ventana import versions
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
 
     root, window = versioned_window()
     translation.path(window.pdf).unlink(missing_ok=True)
@@ -686,6 +688,9 @@ def test_window_translate_apply_and_undo():
         assert saved["dst"] == "en" and any(v["hand"] and "a mano" in v["text"] for v in saved["done"].values())
         window.undo()
         assert "fin del primer parrafo" in book_text(window) and "ES:" not in book_text(window)
+        assert window.lang_var.get() == "es", "el EPUB saldría en español con el idioma en inglés"
+        QApplication.sendEvent(win, QEvent(QEvent.Type.WindowActivate))  # al volver a «Traducir»: ya no está aplicado
+        assert {table.set(i, "state") for i in table.get_children()} == {"Traducido", "A mano"}
         parts["close"]()
         secret = window.settings["translate"]["keys"]["DeepSeek"]
         assert "sk-prueba" not in secret and translate.unprotect(secret) == "sk-prueba", secret
@@ -697,6 +702,45 @@ def test_window_translate_apply_and_undo():
     finally:
         translate.transport._post = original
         window.close()
+
+
+def test_window_translate_never_overwrites_what_it_could_not_read():
+    """Con el archivo de la traducción bloqueado (OneDrive, antivirus), «Traducir» se abría vacía y al corregir un
+    párrafo borraba lo demás. Uno dañado se aparta con una copia. Lo que trae «Importar TMX…» queda guardado."""
+    from unittest.mock import patch
+    from PySide6.QtWidgets import QPushButton
+    from lnc.motor import translate
+    from lnc.ventana import translation
+
+    root, window = versioned_window()
+    saved = translation.path(window.pdf)
+    tmx = TMP / "memoria.tmx"
+    text = " ".join(convert._plain(window.book.blocks[-1]).split())
+    translate.export_memory_tmx({translate.key(text): {"text": "The end.", "hand": False, "src": "es", "dst": "en",
+                                                       "source": text}}, str(tmx), src="es", dst="en")
+    try:
+        saved.write_text(json.dumps({"src": "es", "dst": "en", "done": {"clave": {"text": "Hecho", "hand": True}}}), "utf-8")
+        with (patch.object(translation.storage.json, "loads", side_effect=PermissionError(13, "en uso")),
+              patch("lnc.ventana.translation.window.messagebox.showerror") as told):
+            blocked = window.translate_book()
+        kept = list(translation.read(window.pdf)["done"])
+        saved.write_text("{roto", "utf-8")
+        win = window.translate_book()
+        status, copies = win.parts["status"].text(), [p.read_text("utf-8") for p in saved.parent.glob(saved.name + "*.bak")]
+        win.parts["dst"].setCurrentIndex(win.parts["dst"].findData("en"))
+        win.parts["glossary"]()
+        load = next(b for b in window.root.findChildren(QPushButton) if b.text() == "Importar TMX…")
+        with patch("lnc.ventana.translation.views.filedialog.askopenfilename", return_value=str(tmx)):
+            load.click()
+        imported = [v["text"] for v in translation.read(window.pdf)["done"].values()]
+        win.parts["close"]()
+    finally:
+        for file in saved.parent.glob(saved.name + "*"):
+            file.unlink()
+        window.close()
+    assert blocked is None and told.called and kept == ["clave"], (blocked, kept)
+    assert "dañada" in status and copies == ["{roto"], (status, copies)
+    assert imported == ["The end."], imported
 
 
 def test_window_glossary_proposal_updates_known_characters():

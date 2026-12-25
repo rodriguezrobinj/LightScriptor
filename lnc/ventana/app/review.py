@@ -24,6 +24,7 @@ from lnc.sesion.review import (SERIES_DATA, book_data as _review_book_data, buil
 from lnc.sesion.rows import ON, saved_rows
 from pathlib import Path
 from .chapters import _new_row_kinds
+from .conversion import COVER_LOST
 from .constants import BLOCK_TOOLS, FONT_CHOICES, KIND_TAG
 from .paths import _stored_image
 
@@ -87,6 +88,14 @@ class ReviewMixin:
             self.tree.selection_set(following)
             self.tree.see(following)
 
+    def refresh_tools(self):
+        """Los resultados de la búsqueda e «Ilustraciones…», con el libro de ahora: van por número de bloque."""
+        if self.find_results.isVisible():
+            self.search_book()
+        win = getattr(self, "images_window", None)
+        if win and shiboken6.isValid(win) and win.isVisible():
+            win.parts["refresh"]()
+
     def undo(self, _=None):
         """Ctrl+Z: deshace el último cambio: tipo o título de una fila, títulos corregidos de golpe o
         un texto editado (vuelve la copia de los bloques y de la lista de antes)."""
@@ -104,9 +113,7 @@ class ReviewMixin:
                 self.fields()[name].set(value)
             del self.edits[change["edits"]:]
             self.fill_tree(change["rows"])
-            images = getattr(self, "images_window", None)
-            if images and shiboken6.isValid(images):
-                images.parts["refresh"]()
+            self.refresh_tools()
             # Lista vacía, o la fila elegida era la de una página añadida que ya no está: nada que volver a elegir
             if change["item"] is None or not self.tree.exists(change["item"]):
                 self.update_preview()  # un libro sin filas se ve entero: seguía con el texto de antes de deshacer
@@ -198,6 +205,7 @@ class ReviewMixin:
         if notes:
             self.status.setText(notes[-1])
         self.font_last = self.font_var.get()
+        self.separator_before = self.separator_var.get()  # cancelar «Icono propio» ponía el del libro anterior
         for name, value in series_data(state, {name: getattr(self, name) for name in SERIES_DATA}).items():
             setattr(self, name, value)
 
@@ -234,11 +242,7 @@ class ReviewMixin:
         data["last_problems"] = data.pop("problems")
         for name, value in data.items():
             setattr(self, name, value)
-        if state.get("cover"):
-            try:
-                self.set_cover(state["cover"])
-            except Exception:
-                pass  # la imagen de portada ya no existe: se queda la del PDF
+        self.restore_cover(state.get("cover"))
         self.update_quality()  # sin los avisos ignorados
         return "moved" if moved else True
 
@@ -319,7 +323,8 @@ class ReviewMixin:
         self.update_cover()
         self.update_preview()
         self.save_review()
-        self.status.setText(f"Versión «{version['name']}» restaurada · lo de antes quedó en Versiones")
+        self.status.setText(f"Versión «{version['name']}» restaurada · lo de antes quedó en Versiones"
+                            + (f" · {COVER_LOST}" if self.cover_lost else ""))
         return True
 
     def versions(self):

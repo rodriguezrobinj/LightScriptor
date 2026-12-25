@@ -238,8 +238,8 @@ class App(
         self.spell_server = None               # hilo de ortografía del editor (spell_process)
         self.lt_server = None                  # LanguageTool local: (proceso, dirección, registro), uno por sesión
         self.grammar_memo = (None, [])         # (lo que mira grammar_issues, sus avisos)
-        # ("page", n), ("file", ruta), ("image", k), ("text", "") o None: la que eligió el análisis
-        self.cover_choice = None
+        # ("page", n), ("file", ruta), ("image", su image_key), ("text", "") o None: la que eligió el análisis
+        self.cover_choice, self.cover_lost = None, False
         self.device_var, self.dark_var = qtk.Var('E-reader 6"'), qtk.Var(False)
         self.theme_var = qtk.Var("Sistema")
         for name, value in FIELD_DEFAULTS.items():  # los campos de la revisión, con sus valores de fábrica
@@ -827,7 +827,7 @@ def main():
     if len(sys.argv) > 1:  # PDF arrastrado sobre el .exe o "Abrir con…"
         qtk.after(200, window.open_path, sys.argv[1])
     elif window.settings.get("reopen_last"):  # Opciones → Inicio
-        last = next((p for p in window.settings.get("recent", []) if isinstance(p, str) and Path(p).is_file()), None)
+        last = next((p for p in window.settings.get("recent", []) if isinstance(p, str) and Path(p).exists()), None)
         if last:
             qtk.after(200, window.open_path, last)
     qtk.after(4000, window.maybe_check_updates)  # una vez al día en el .exe; nunca frena el arranque

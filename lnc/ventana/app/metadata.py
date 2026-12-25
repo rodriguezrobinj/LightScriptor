@@ -308,7 +308,8 @@ class MetadataMixin:
         grid.addWidget(QLabel("Sinopsis:"), 7, 0, Qt.AlignmentFlag.AlignTop)
         self.synopsis = QPlainTextEdit()
         self.synopsis.setMinimumHeight(62)  # crece con el sitio que dejan las vistas previas
-        self.synopsis.textChanged.connect(lambda: setattr(self, "_description", self.synopsis.toPlainText().strip()))
+        self.synopsis.textChanged.connect(lambda: (  # solo lo escrito a mano: description bloquea las señales
+            setattr(self, "_description", self.synopsis.toPlainText().strip()), self.autosave()))
         grid.addWidget(self.synopsis, 7, 1, 1, 3)
         grid.setRowStretch(7, 1)
         titles = QMenu(self.root)
@@ -618,8 +619,8 @@ class MetadataMixin:
 
         def pick_picture():
             box, inner = self.dialog("Ilustración de la página de título", parent=win)
-            inner.addWidget(self.illustration_grid(lambda k: (chosen.__setitem__(0, convert.image_key(
-                self.book.blocks[k].image)), show_picture(), box.close())), 1)
+            inner.addWidget(self.illustration_grid(
+                lambda key: (chosen.__setitem__(0, key), show_picture(), box.close())), 1)
             box.show()
             self.picture_window = box
 
@@ -784,6 +785,8 @@ class MetadataMixin:
     def series_panel(self):
         """Los tomos de la carpeta con su estado (doble clic abre uno) y lo que no cuadra entre los de la serie
         (series_check.SeriesCheck)."""
+        if self.raise_tool("series_window"):
+            return
         folder = self.pdf.parent if self.pdf else filedialog.askdirectory(initialdir=self.settings.get("folder"))
         if not folder:
             return

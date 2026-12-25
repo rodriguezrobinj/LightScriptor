@@ -1,6 +1,7 @@
 import os
 import pickle
 import re
+from unittest.mock import patch
 import pymupdf
 from lnc.motor import convert
 
@@ -10,6 +11,7 @@ from tests.helpers import (
     book_text,
     epub_text,
     first_title,
+    jpeg,
     make_covers,
     make_group_pdf,
     make_novel,
@@ -1769,3 +1771,71 @@ def test_reopening_same_pdf_reuses_saved_analysis():
         pdf.write_bytes(data)
         assert len(conversion._analyze(str(pdf))[0].blocks) > len(first.blocks)
         assert len(calls) == 4, calls
+
+
+def test_window_versions_open_keeps_the_ones_added_meanwhile():
+    """Con «Versiones» abierta, generar el EPUB o traducir añaden otra; renombrar o borrar reescribía el archivo con la
+    lista de antes y se perdía «Antes de traducir», la copia de seguridad."""
+    from unittest.mock import patch
+    from lnc.ventana import versions
+
+    root, window = versioned_window()
+    try:
+        window.add_version("Primera")
+        window.versions()
+        parts = window.versions_window.parts
+        window.publisher_var.set("Grupo Z")
+        window.add_version("Antes de traducir", auto=True)
+        with patch("lnc.qt.qtk.ask_line", return_value="Primera (buena)"):
+            parts["rename"].click()
+        renamed = [v["name"] for v in versions.load(window.pdf)[0]]
+        window.publisher_var.set("Grupo X")
+        window.add_version("EPUB generado", auto=True)
+        parts["table"].selection_set("0")
+        with patch("lnc.ventana.versions.messagebox.askyesno", return_value=True):
+            parts["delete"].click()
+        left = [v["name"] for v in versions.load(window.pdf)[0]]
+    finally:
+        window.close()
+    assert renamed == ["Primera (buena)", "Antes de traducir"], renamed
+    assert left == ["Antes de traducir", "EPUB generado"], left
+
+
+def test_window_cover_follows_its_illustration():
+    """La portada elegida entre las láminas es esa imagen, no su sitio: con un párrafo de más delante, al reabrir el
+    libro salía otra o ninguna. Quitada la lámina del texto, sigue de portada. Una que ya no existe se avisa."""
+    from lnc.sesion import conversion
+    from lnc.ventana import app
+
+    plates = [jpeg(60, 90), jpeg(90, 60)]
+    blocks = [convert.Block("heading", 1, "Capítulo 1"), convert.Block("p", 1, "Uno."), convert.Block("p", 1, "Dos."),
+              convert.Block("image", 2, image=plates[0]), convert.Block("image", 3, image=plates[1])]
+    root, window = visible_window()
+    book = lambda: convert.Book("Libro", "", b"", list(blocks), [0])
+
+    def reopened(pdf, text):
+        """La portada de la ventana y la del lote tras cambiar el capítulo por text, elegida la última lámina."""
+        window.pdf = pdf
+        window.show_book(book())
+        window.set_cover(("image", 4))
+        window.apply_edits([[0, 5, text]], "0")
+        shown = window.cover_label.text()
+        window.save_review()
+        window.show_book(book())
+        with patch.object(conversion.convert, "analyze", return_value=book()):
+            batch, *_ = app._prepare(window.pdf, {})
+        return shown, window.cover_label.text(), window.book.cover == plates[1], batch.cover == plates[1]
+
+    try:
+        longer = reopened(make_novel(), "# Capítulo 1\n\nUno.\n\nOtro.\n\nDos.\n\n[Ilustración 3]\n\n[Ilustración 4]")
+        shorter = reopened(make_covers(), "# Capítulo 1\n\n[Ilustración 3]")
+        rows = window.tree.get_children()
+        window.cover_choice = ["image", "0123456789abcdef"]
+        window.save_review()
+        window.show_book(book())
+        lost = window.status.text()
+    finally:
+        window.close()
+    label = "Portada: ilustración de la página 3"
+    assert longer == shorter == (label, label, True, True), (longer, shorter)
+    assert rows and "No se encontró la portada elegida" in lost, (rows, lost)

@@ -425,6 +425,9 @@ class QualityMixin:
         self.quality_btn.style().unpolish(self.quality_btn)
         self.quality_btn.style().polish(self.quality_btn)
         self.quality_btn.setEnabled(bool(self.book))
+        win = getattr(self, "quality_window", None)
+        if self.book and win and shiboken6.isValid(win) and win.isVisible():
+            win.parts["renew"]()
 
     def quality(self):
         """Informe de calidad (convert.quality_report). Arriba, de un vistazo: la nota en un anillo, cuántos hay de
@@ -609,7 +612,8 @@ class QualityMixin:
             found = [("Inicio del libro", 0, heads[0])] if heads[0] > 0 else []
             return found + [(self.tree.set(str(k), "title"), k, end) for k, end in zip(heads, heads[1:])]
 
-        def fill(select=None):
+        def fill(select=None, quiet=False):
+            state["blocks"] = self.book.blocks  # cada cambio del libro deja una lista nueva (remember)
             state["fill_id"] = fill_id = state.get("fill_id", 0) + 1
             state["pending"] = {}
             everything = self.quality_report()
@@ -720,7 +724,7 @@ class QualityMixin:
                 table.setUpdatesEnabled(True)
             # El aviso que se elige solo al abrir o filtrar no mueve la ventana principal: llevarla a su capítulo
             # rehacía el EPUB de la vista previa y congelaba 0,7 s. Las vistas siguen al aviso que elige el usuario
-            state["quiet"] = select is None
+            state["quiet"] = quiet or select is None
             if target_iid:
                 table.selection_set(target_iid)
                 table.see(target_iid)
@@ -842,7 +846,19 @@ class QualityMixin:
 
         win.recolor = recolor
 
+        def renew():
+            """Pone al día el informe si el libro cambió en la ventana principal; True si hizo falta. Los avisos señalan
+            los párrafos por su número: «Arreglar» escribía su texto encima de otro."""
+            if state["blocks"] is self.book.blocks:
+                return False
+            fill(position(), quiet=True)
+            return True
+
         def apply(issues):
+            if renew():
+                messagebox.showinfo("Arreglar", "El libro cambió desde este informe. Ya está al día: vuelve a elegir "
+                                    "el aviso.", parent=win)
+                return
             # De atrás adelante, y sin pisarse: un arreglo que toca lo que otro ya cambió se deja para luego
             edits, limit = [], len(self.book.blocks) + 1
             for issue in sorted(issues, key=lambda i: -i.edit[0]):
@@ -954,7 +970,7 @@ class QualityMixin:
         win.parts = {"table": table, "summary": summary, "heading": heading, "texts": texts, "previews": previews,
                      "fix": fix_btn, "all": all_btn, "ignore": ignore_btn, "dict": dict_btn,
                      "dict_series": dict_series_action, "dict_personal": dict_personal_action,
-                     "show": show, "fill": fill,
+                     "show": show, "fill": fill, "renew": renew,
                      "echoes": options_btn, "place": place, "edit": edit_btn, "no_fix": no_fix, "ring": ring, "chips": chips,
                      "bars": bars, "strip": strip, "filters": filters, "clear": clear_filter,
                      "empty": empty, "empty_title": empty_title,
