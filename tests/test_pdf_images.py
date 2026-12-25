@@ -623,6 +623,9 @@ def test_ornament_at_page_top_opens_a_scene():
     doc[7].insert_image(top, pixmap=ornament)
     for y in (138, 152):
         doc[7].draw_rect(pymupdf.Rect(70, y, 520, y + 14), color=None, fill=(1, 1, 1), overlay=False)
+    add_page(doc, 9, [(92, 150, "Un parrafo corto.", 11, "cour")] + text[2:])  # 9: un dibujo al lado no es sombreado
+    doc[8].insert_image(top + (0, -5, 0, -5), pixmap=ornament)
+    doc[8].draw_rect(pymupdf.Rect(430, 105, 500, 180), color=None, fill=(0.5, 0.5, 0.5))
     path = TMP / "adorno-arriba.pdf"
     doc.save(path)
     breaks = [b.page for b in convert.analyze(path).blocks if b.kind == "break"]
