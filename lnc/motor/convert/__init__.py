@@ -389,6 +389,7 @@ from .pdf_headings import (
     _TocIndex,
     printed_contents,
     repeated_subparts,
+    repeats_title,
 )
 from .pdf_input import analyze
 from .pdf_layout import (
@@ -476,6 +477,7 @@ from .sections import (
 from .storage import MAX_IMAGE_PIXELS, MAX_ZIP_ENTRY_BYTES, MAX_ZIP_TOTAL_BYTES, decode_xml, partial_path, xml_to_utf8
 from .structure import (
     ART_SECTION,
+    ART_SHEET,
     BOOKMARK,
     CHAPTER_THRESHOLD,
     EVIDENCE_LABELS,

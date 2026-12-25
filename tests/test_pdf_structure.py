@@ -2512,6 +2512,23 @@ def test_scanned_comic_keeps_its_pages_as_pictures():
     assert convert.duplicate_images(comic) == []  # dos páginas iguales de un cómic son dos páginas
 
 
+def test_quote_in_larger_type_under_a_title_is_not_dropped():
+    """86: la cita de «Frase Final», en letra mayor que su título y sola en la página, se omitía como si fuera el título
+    repetido. El título repetido en otro tamaño sí sobra."""
+    doc = pymupdf.open()
+    add_page(doc, 1, [(72, 180, "Capítulo 1: Alba", 22, "hebo")]
+             + [(72, 220 + 16 * i, "La viajera camino despacio hacia el viejo castillo.", 12, "helv") for i in range(20)])
+    add_page(doc, 2, [(72, 180, "Capítulo 2: Ocaso", 18, "hebo"), (72, 260, "CAPITULO 2:", 26, "hebo"), (72, 300, "OCASO", 26, "hebo")])
+    add_page(doc, 3, [(250, 120, "Frase Final", 16, "hebo"), (100, 300, "Todo triunfo es de tres factores:", 24, "hebo"),
+                      (100, 330, "espera y oportunidad.", 24, "hebo"), (180, 380, "ELEUTERIO MANERO.", 24, "hebo")])
+    doc.save(TMP / "frase-final.pdf")
+    book = convert.analyze(TMP / "frase-final.pdf")
+    last = [(b.kind, convert._plain(b)) for b in book.blocks if b.page == 3]
+    assert last[0] == ("heading", "Frase Final") and " ".join(t for _, t in last[1:]) == (
+        "Todo triunfo es de tres factores: espera y oportunidad. ELEUTERIO MANERO."), last
+    assert [convert._plain(b) for b in book.blocks if b.page == 2] == ["Capítulo 2: Ocaso"]
+
+
 def test_chapters_named_after_the_book_are_chapters():
     """The Greatest Estate Developer, 1652 páginas: «Novel The Greatest Estate Developer Chapter 101» no empezaba por
     «Chapter» y el libro salía sin capítulos."""

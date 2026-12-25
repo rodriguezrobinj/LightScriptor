@@ -333,6 +333,13 @@ def _first_group(rows):
     return group
 
 
+def repeats_title(title, rows):
+    """¿Dicen rows otra vez el título (sus palabras, en otro tamaño o en mayúsculas)? Si no, son texto de la página."""
+    words = lambda group: re.findall(r"\w+", _strip_accents(" ".join(r.text for r in group)).lower())
+    said, again = set(words(title)), words(rows)
+    return 2 * sum(w in said for w in again) >= len(again)
+
+
 def printed_contents(blocks):
     """Pasa a texto los títulos que son líneas de un índice escrito a mano («Contenido» y la lista de capítulos), que
     salían como capítulos vacíos, y devuelve sus posiciones. Son los títulos seguidos tras el rótulo, hasta el que ya

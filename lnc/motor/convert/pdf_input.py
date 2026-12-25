@@ -35,6 +35,7 @@ from .pdf_headings import (
     _title,
     _title_prefix,
     _toc_entries,
+    repeats_title,
     starts_numbered_chapter,
 )
 from .pdf_layout import (
@@ -67,7 +68,7 @@ from .pdf_structure_blocks import dropped_titles, finalize_structure
 from .pdf_structure_rows import prepare_structure
 from .pdf_tables import _Table
 from .sections import TOC_SKIPPED, _credits
-from .structure import ART_SECTION, chapter_number
+from .structure import ART_SECTION, ART_SHEET, KEYWORDS, chapter_number
 
 
 def _repeats_card(text, title, expected_num=None):
@@ -261,7 +262,9 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                 continue
             # Se guarda la portadilla si el título se repite o anuncia una lámina (Strongest Exorcist 1–6).
             repeat_title = covered and i + 1 < n and _title(rows) == _title(pages[i + 1])
-            plate = coverage >= 0.85 and len(rows) == 1 and ART_SECTION.fullmatch(rows[0].text.strip())
+            label = rows[0].text.strip() if len(rows) == 1 else ""
+            plate = coverage >= 0.85 and (ART_SECTION.fullmatch(label)
+                                          or ART_SHEET.search(label) and not KEYWORDS.match(label))
             if covered and rows and not page_tables and len(headings) == len(rows) and (repeat_title or plate):
                 group = _first_group(rows)
                 blocks.append(Block("heading", num, html.escape(" ".join(r.text for r in group)), rect=_rect(group)))
@@ -295,10 +298,13 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             heading_only = bool(rows) and not (groups or page_tables) and len(headings) == len(rows)
             if heading_only:
                 kept = _first_group(rows)
-                dropped = sum(_letters(r.text) for r in rows[len(kept):])
-                if dropped:
-                    skipped.append((num, dropped, "títulos repetidos de una página de título, omitidos"))
-                rows = kept
+                rest = rows[len(kept):]
+                if rest and not repeats_title(kept, rest):  # la cita de «Frase Final», en letra más grande, se perdía
+                    rows, heading_only = kept + [replace(r, heading=False) for r in rest], False
+                else:
+                    if dropped := sum(_letters(r.text) for r in rest):
+                        skipped.append((num, dropped, "títulos repetidos de una página de título, omitidos"))
+                    rows = kept
             profile = profiles[i]
             column_profiles = {}
             if groups:

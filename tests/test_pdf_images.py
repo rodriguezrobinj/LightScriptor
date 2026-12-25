@@ -129,18 +129,18 @@ def test_pdf_prose_starts_in_white_margin_of_illustration():
 
 
 def test_pdf_full_page_plate_with_illustration_section_label_is_kept():
-    """Strongest Exorcist: la primera lámina tapa la etiqueta de su sección, que se guarda como título."""
-    doc = pymupdf.open()
-    _figure_page(doc)
-    page = doc.new_page(width=600, height=800)
-    heading = "Ilustraciones Adicionales Sin Texto"
-    page.insert_text((120, 115), heading, fontsize=20)
-    art = painted(60, 80, (30, 90, 150))
-    page.insert_image(page.rect, pixmap=art)
-    path = TMP / "lamina-con-etiqueta.pdf"
-    doc.save(path)
-    blocks = [b for b in convert.analyze(path).blocks if b.page == 2]
-    assert [(b.kind, plain(b.html), b.keep) for b in blocks] == [("heading", heading, True), ("image", "", True)]
+    """Strongest Exorcist: la primera lámina tapa la etiqueta de su sección, que se guarda como título. 86: la hoja de
+    personajes se descartaba como fondo de su título."""
+    for heading in ("Ilustraciones Adicionales Sin Texto", "Presentación de Personajes"):
+        doc = pymupdf.open()
+        _figure_page(doc)
+        page = doc.new_page(width=600, height=800)
+        page.insert_text((120, 115), heading, fontsize=20)
+        page.insert_image(page.rect, pixmap=painted(60, 80, (30, 90, 150)))
+        path = TMP / "lamina-con-etiqueta.pdf"
+        doc.save(path)
+        blocks = [b for b in convert.analyze(path).blocks if b.page == 2]
+        assert [(b.kind, plain(b.html), b.keep) for b in blocks] == [("heading", heading, True), ("image", "", True)]
 
 
 def test_pdf_midpage_illustration_stays_between_paragraphs():
@@ -1459,7 +1459,7 @@ def test_duplicate_images_and_trim():
     art = two_color(300, 400)
     other = jpeg(300, 400)
     book = convert.Book("Libro", "", art, [convert.Block("image", 1, image=other), convert.Block("image", 2, image=art),
-                                           convert.Block("image", 3, image=other)], [])
+                                           convert.Block("image", 3, image=other), convert.Block("p", 4, "Texto.")], [])
     assert convert.duplicate_images(book) == [1, 2]  # la portada otra vez y la repetida
     pix = painted(400, 500, (255, 255, 255), (40, 50, 360, 450, (30, 90, 160)))
     trimmed = pymupdf.Pixmap(convert._trim(pix.tobytes("jpg", jpg_quality=95)))

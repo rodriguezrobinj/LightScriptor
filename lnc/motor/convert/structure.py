@@ -60,6 +60,9 @@ ART_SECTION = re.compile(
     r"(?:ilustraci[oó]n(?:es)?|illustrations?)(?:\s+(?:adicional(?:es)?|sin texto|extra|bonus))*",
     re.I,
 )
+# Una lámina a página completa con solo este rótulo es el contenido de su sección, no el fondo de un título
+# («Presentación de Personajes» de 86)
+ART_SHEET = re.compile(r"\b(?:personajes|characters?|mapas?|maps?)\b", re.I)
 KEYWORDS = re.compile(
     r"(cap[ií]tulo|pr[oó]logo|ep[ií]logo|interludio|historia paralela|palabras (?:de cierre|del autor)"
     r"|extra|parte|chapter|prologue|epilogue|afterword|interlude)(?:\b|(?=\d+\b))",  # «Capítulo4» sin espacio

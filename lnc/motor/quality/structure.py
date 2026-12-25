@@ -10,9 +10,10 @@ from lnc.motor.convert.language import CJK, counted
 from lnc.motor.convert.markup import (
     ICON, NOTE, TAGS, _inline, _letters, _line, _plain, _unhtml, cut_before, split_html, split_prefix,
 )
+from lnc.motor.convert.pdf_headings import TOC_TITLE
 from lnc.motor.convert.pdf_paragraphs import PARAGRAPH_SCORE
 from lnc.motor.convert.sections import CARD_TITLE, END_PUNCT, PART_TITLE, TOC_SKIPPED
-from lnc.motor.convert.structure import number_gaps
+from lnc.motor.convert.structure import ART_SECTION, ART_SHEET, number_gaps
 
 from .lemma import synonyms
 from .model import KIND_CONFIDENCE, Issue, _around, _cut, _remojibake
@@ -475,8 +476,13 @@ def check_short_chapter(ctx, k, nxt, title):
     """Aviso si un capítulo candidato tiene menos de 300 letras (salvo portadillas o partes)."""
     blocks = ctx.blocks
     letters = sum(_letters(_plain(b)) for b in blocks[k + 1:nxt] if b.kind == "p")
-    card = not letters and CARD_TITLE.match(title) and any(b.kind == "image" for b in blocks[k + 1:nxt])
-    if not (letters < 300 and not PART_TITLE.match(title) and not card):  # portadilla (Farming Life 1): solo dibujo
+    if letters >= 300 or PART_TITLE.match(title):
+        return []
+    # Solo láminas: la portadilla de Farming Life 1, «Ilustraciones»… y, en un EPUB, la que sea: el título es de su índice
+    epub = bool(ctx.book.origin)
+    if not letters and (any(b.kind == "image" and b.keep for b in blocks[k + 1:nxt])
+                        and (epub or CARD_TITLE.match(title) or ART_SECTION.fullmatch(title) or ART_SHEET.search(title))
+                        or epub and TOC_TITLE.fullmatch(title)):  # su página de índice, que la app no edita
         return []
     return [Issue("short", k, blocks[k].page, "Revisar", f"Capítulo muy corto ({counted(letters, 'letra')})",
                   f"«{title}» casi no tiene texto: puede ser un título mal detectado (una cita, "
