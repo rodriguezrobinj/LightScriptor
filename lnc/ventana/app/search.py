@@ -105,14 +105,17 @@ def _plain_fast(block):
 class SearchMixin:
     """Recorre las coincidencias y permite reemplazarlas."""
 
-    def show_found(self, page, term):
-        """Tras buscar: la página del PDF con el resultado y, en la sección, la página del EPUB que lo tiene."""
+    def show_found(self, page, term, k=None):
+        """Tras buscar: la página del PDF con el resultado y, en la sección, la página del EPUB que lo tiene: la del
+        bloque k, no la primera con ese texto."""
         self.find_target = None
         self.pdf_page, self.highlight = page - 1, None
         self.draw_pdf()
         try:
             epub, pages = self.preview_epub()
-            self.epub_page = next((n for n in range(pages) if self.epub_load(n).search_for(term)), 0)
+            firsts = self.epub_firsts() if k is not None else []
+            at = max((n for n, first in enumerate(firsts) if first <= k), default=0)
+            self.epub_page = next((n for n in (*range(at, pages), *range(at)) if self.epub_load(n).search_for(term)), 0)
         except Exception:
             pass  # sin vista previa del EPUB: se queda en su primera página
         self.draw_epub()
@@ -145,7 +148,7 @@ class SearchMixin:
         item = next((str(j) for j in range(k, -1, -1) if self.tree.exists(str(j)) and self.is_title(str(j))), None)
         if self.pdf_doc is not None and _is_flow(self.book, self.pdf_doc):  # la suya, no la primera de su archivo
             page = self.original_page(k) + 1
-        self.find_target = (page, term)
+        self.find_target = (page, term, k)
         if item is None:
             self.show_found(page, term)
         elif self.tree.selection() == (item,):

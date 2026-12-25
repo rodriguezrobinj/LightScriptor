@@ -12,6 +12,36 @@ from lnc.qt import theme
 DEVICES = {"Móvil": (300, 560), 'E-reader 6"': (420, 560), "Tablet": (560, 750)}  # página en puntos
 
 
+def nth_page(doc, pages, key, nth):
+    """Página de pages (seguidas) donde empieza la aparición nth (desde 0) de key (match_key), que puede cruzar a la
+    siguiente; la última si hay menos, y None si no está. El texto de cada página se recuerda en doc."""
+    memo = doc.__dict__.setdefault("page_keys", {})
+    text, starts, at, hit = "", [], 0, None
+    for page in pages:
+        if page not in memo:  # sin las ligaduras del tipo de letra («ﬁ» no es «fi»)
+            memo[page] = match_key(doc[page].get_text(flags=pymupdf.TEXTFLAGS_SEARCH))
+        starts.append(len(text))
+        text += memo[page]
+        while (found := text.find(key, at)) >= 0:
+            at, hit = found + len(key), pages[bisect.bisect_right(starts, found) - 1]
+            if nth == 0:
+                return hit
+            nth -= 1
+        at = max(at, len(text) - len(key) + 1)
+    return hit
+
+
+def text_page(doc, pages, blocks, k, opens):
+    """Página de pages donde empieza el texto del bloque k (o lo que le sigue, si no tiene), o None. Por su número de
+    aparición desde el bloque opens, el primero de esas páginas: «—¿Qué?» se repite en todo el capítulo."""
+    before = "".join(match_key(source_plain(b)) for b in blocks[opens:k])
+    own, more = (match_key("".join(source_plain(b) for b in blocks[k:k + n])) for n in (1, 8))
+    for key in dict.fromkeys((more[:40], own[:24])):  # solo el suyo si se cambió el párrafo siguiente
+        if key and (page := nth_page(doc, pages, key, before.count(key))) is not None:
+            return page
+    return None
+
+
 def epub_block_page(book, doc, k):
     """Página (desde 0) del original de MuPDF donde está el bloque k de un EPUB: el bloque solo sabe la primera
     página de su archivo, y un capítulo ocupa varias. Se busca su texto (o el del párrafo siguiente, si es una
@@ -29,19 +59,9 @@ def epub_block_page(book, doc, k):
             if seen > nth:
                 return i
         return start
-    probe = next((b for b in book.blocks[k:k + 8] if b.kind == "p" and b.src and b.src[0] == block.src[0]
-                  and len(source_plain(b)) >= 4), None)
-    if probe is None:
-        return start
-    if convert.CJK.search(source_plain(probe)):  # japonés: 24 letras seguidas cruzan de línea y search_for no las halla
-        # «「ん？」» es una letra y sale en cualquier página: se busca el primer párrafo con algo más
-        longer = next((b for b in book.blocks[k:k + 8] if b.kind == "p" and b.src and b.src[0] == block.src[0]
-                       and len(match_key(source_plain(b))) >= 6), probe)
-        key = match_key(source_plain(longer))[:16]
-        return next((i for i in range(start, min(end + 1, doc.page_count)) if key in match_key(doc[i].get_text())),
-                    start)
-    words = " ".join(source_plain(probe).translate(convert.PREVIEW_TABLE).split())[:24]
-    return next((i for i in range(start, min(end + 1, doc.page_count)) if doc[i].search_for(words)), start)
+    same = [n for n, b in enumerate(book.blocks) if b.src and b.src[0] == block.src[0]]
+    page = text_page(doc, range(start, min(end + 1, doc.page_count)), book.blocks[:same[-1] + 1], k, same[0])
+    return start if page is None else page
 
 
 def is_flow(book, doc):
@@ -52,24 +72,47 @@ def is_flow(book, doc):
 def first_page(book, doc, k):
     """Página del original (desde 0) donde empieza lo del bloque k, sin buscar su texto: la suya en un PDF, la primera
     de su archivo en un EPUB y la de su sección en un Word (Block.page solo cuenta sus saltos de página)."""
-    if pages := getattr(doc, "docx_pages", None):
-        n = bisect.bisect_right(pages, k, key=lambda section: section[0])
-        return pages[n - 1][1] if n else 0
+    if getattr(doc, "docx_pages", None):
+        return docx_section(book, doc, k)[1]
     return book.blocks[k].page - 1
+
+
+def docx_section(book, doc, k):
+    """(primer bloque, primera página, la siguiente a la última) de la sección de la vista previa de un Word donde está
+    el bloque k. doc.docx_pages numera los bloques del análisis (doc.docx_blocks), y al quitar párrafos o mover un
+    capítulo los del libro ya no son esos: con su número, el título del siguiente enseñaba el capítulo anterior."""
+    blocks, memo = book.blocks, getattr(doc, "docx_memo", None)
+    if memo is None or memo[0] is not blocks:  # cada cambio hace otra lista
+        memo = doc.docx_memo = (blocks, _docx_sections(blocks, doc))
+    n = bisect.bisect_right(memo[1], k, key=lambda section: section[0])
+    return memo[1][n - 1] if n else (0, 0, memo[1][0][1] if memo[1] else doc.page_count)
+
+
+def _docx_sections(blocks, doc):
+    base = getattr(doc, "docx_blocks", blocks)
+    where = {id(b): n for n, b in enumerate(blocks)}
+    ids, found = {id(b) for b in base}, []
+    for k, page in doc.docx_pages:
+        at = where.get(id(base[k]))
+        if at is None:  # capítulo editado (sus bloques son copias): tras el último sin tocar, el que diga lo mismo
+            j = k
+            while j and id(base[j - 1]) not in where:
+                j -= 1
+            first = where[id(base[j - 1])] + 1 if j else 0
+            last = next((n for n in range(first, len(blocks)) if id(blocks[n]) in ids), len(blocks))
+            at = next((n for n in range(first, last) if blocks[n].kind == base[k].kind
+                       and convert._plain(blocks[n]) == convert._plain(base[k])), first if j == k else None)
+        if at is not None:  # sin ella, sus páginas quedan en la sección anterior
+            found.append((page, at))
+    ends = [page for page, _ in found[1:]] + [doc.page_count]
+    return sorted((at, page, end) for (page, at), end in zip(found, ends))
 
 
 def docx_block_page(book, doc, k):
     """Página (desde 0) de la vista previa paginada en A4 de un Word (.docx) donde está el bloque k."""
     if doc is None or doc.page_count <= 0:
         return 0
-    sec_pages = getattr(doc, "docx_pages", None) or []
-    start, end, opens = 0, doc.page_count, 0
-    for idx, (sec_k, page_no) in enumerate(sec_pages):
-        if sec_k <= k:
-            start, opens = page_no, sec_k
-            end = sec_pages[idx + 1][1] if idx + 1 < len(sec_pages) else doc.page_count
-        else:
-            break
+    opens, start, end = docx_section(book, doc, k) if getattr(doc, "docx_pages", None) else (0, 0, doc.page_count)
     start = max(0, min(start, doc.page_count - 1))
     end = max(start + 1, min(end, doc.page_count))
     block = book.blocks[k]
@@ -81,12 +124,8 @@ def docx_block_page(book, doc, k):
             if before < 0:
                 return i
         return start
-    words = " ".join(source_plain(block).translate(convert.PREVIEW_TABLE).split())[:24]
-    if words:
-        found = next((i for i in range(start, end) if doc[i].search_for(words)), None)
-        if found is not None:
-            return found
-    return start
+    page = text_page(doc, range(start, end), book.blocks, k, opens)
+    return start if page is None else page
 
 
 @functools.lru_cache(maxsize=8)  # se busca párrafo a párrafo en las mismas páginas

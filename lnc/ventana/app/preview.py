@@ -1,5 +1,6 @@
 """Dibuja las vistas previas y sincroniza la navegación del libro."""
 
+import dataclasses
 import html
 import io
 import pymupdf
@@ -522,13 +523,14 @@ class PreviewMixin:
         self.preview_doc = (*doc, firsts)
         return firsts
 
-    def original_page(self, k):
-        """Página del original (desde 0) donde está el bloque k."""
-        if self.book.origin:
-            return _epub_block_page(self.book, self.pdf_doc, k)
+    def original_page(self, k, blocks=None):
+        """Página del original (desde 0) donde está el bloque k (de blocks, si no es del libro de ahora)."""
+        book = self.book if blocks is None else dataclasses.replace(self.book, blocks=blocks)
+        if book.origin:
+            return _epub_block_page(book, self.pdf_doc, k)
         if getattr(self.pdf_doc, "docx_pages", None) is not None:
-            return _docx_block_page(self.book, self.pdf_doc, k)
-        return self.book.blocks[k].page - 1
+            return _docx_block_page(book, self.pdf_doc, k)
+        return book.blocks[k].page - 1
 
     def first_page(self, k):
         """Página del original (desde 0) donde empieza lo del bloque k, sin buscarlo (pages.first_page)."""

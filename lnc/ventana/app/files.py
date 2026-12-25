@@ -217,6 +217,8 @@ class FilesMixin:
         # vista previa, miniaturas y panel del editor
         self.pdf_doc = convert.open_pdf(book.origin or self.pdf, shown["jpx"] if shown else None, memory=True,
                                         preview=shown.get("docx") if shown else None)
+        if self.pdf_doc is not None:  # los bloques que numera la vista previa de un Word (pages.docx_section)
+            self.pdf_doc.docx_blocks = self.pristine[0]
         self.pdf_page, self.highlight = 0, None  # sin capítulos no se elige fila, y seguía la página del libro anterior
         if shown:
             self.toc_memo = (self.pdf_doc, shown["toc"])
