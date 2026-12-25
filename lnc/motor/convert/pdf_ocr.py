@@ -368,11 +368,15 @@ def _parse_card_labels(labels, page_width):
     bare = lambda text: "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
     if len(CARD_MANY.findall(bare(" ".join(text for *_, text in labels)))) > 1:
         return ""
+    phrases = 0
     for k, (box, paper, text) in enumerate(labels):
         text = re.sub(r"^\W+", "", unicodedata.normalize("NFC", text))
         m = CARD_LABEL.match(bare(text))
         if not m:
+            phrases += paper is not None and len(re.findall(r"[^\W\d_]{2,}", text)) >= 3
             continue
+        if phrases >= 3:  # Megami 2: índice dibujado del que el OCR lee los nombres y solo la etiqueta «Epílogo»
+            return ""
         number = m[2] or ""
         en_num = re.sub(r"[\s-]+", "-", bare(number).lower())
         # «CAPÍTULO DOS», «CHAPTER THREE», «CAPÍTULO FINAL»; en «PRÓLOGO LA LLEGADA» lo de detrás ya es el nombre
