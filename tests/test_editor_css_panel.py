@@ -553,7 +553,10 @@ def test_css_window_sample_follows_the_cursor_in_chromium():
             loads = view.loads
             tabs.setCurrentIndex(1)
             assert wait_for(lambda: view.loads > loads)
-            chapter = js(view, "document.body.textContent + getComputedStyle(document.querySelector('p')).color")
+            read = "document.body.textContent + getComputedStyle(document.querySelector('p')).color"
+            # Una carga cortada también cuenta en view.loads: se espera el capítulo, no la primera carga
+            wait_for(lambda: "Uno del 1." in (js(view, read) or ""))
+            chapter = js(view, read)
             hidden = not any(label.isVisible() for label in about)
             loads = view.loads
             tabs.setCurrentIndex(0)
