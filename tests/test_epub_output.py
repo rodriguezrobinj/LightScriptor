@@ -1673,6 +1673,12 @@ def test_epub_toc_advanced_configuration():
     assert "Escena A" not in nav2 and "Escena A" not in ncx2, (nav2, ncx2)
     assert "Ilustraciones" in toc2 and "min)" in toc2, toc2
 
+    # 86: el primer capítulo ya se llama así: el nombre, una vez en cada índice
+    convert.write_epub(book, [(1, "Ilustraciones"), (7, "Capítulo 2: Final")], out2, contents=True)
+    assert convert.check_epub(out2) == [], convert.check_epub(out2)
+    toc2, nav2 = epub_file(out2, "OEBPS/contents.xhtml"), epub_file(out2, "OEBPS/nav.xhtml")
+    assert toc2.count(">Ilustraciones<") == nav2.count(">Ilustraciones</a>") == 1, (toc2, nav2)
+
     # 3) Disposiciones con raya y viñeta, y validación CSS de todas las combinaciones de toc_css
     for layout, mark in (("Con raya (—)", "— "), ("Con viñeta (•)", "• ")):
         out = TMP / f"toc-layout-{len(mark)}-{layout[4]}.epub"

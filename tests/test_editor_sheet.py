@@ -1511,7 +1511,7 @@ def test_editor_sheet_marks_the_right_word_after_emoji():
 
     qtk.app()
     sheet = editor.Sheet()
-    sheet.set_content([(1, "😀😀 hola palabrx"), (2, "😀 el gato"), (3, '<a id="p1"></a>uno dos')], {})
+    sheet.set_content([(1, "😀😀 hola palabrx"), (2, "😀 el gato"), (3, '<a id="p1"></a>uno\u2060 dos')], {})
     sheet.look.set_unknown({"palabrx"})
     block = sheet.document().findBlockByNumber(1)
     c = QTextCursor(block)
@@ -1534,7 +1534,7 @@ def test_editor_sheet_marks_the_right_word_after_emoji():
     assert spell == [(10, 17)] and added == [(6, 11)], (spell, added)
     assert c.selectedText() == "hola", c.selectedText()
     anchored = sheet.document().findBlockByNumber(2)  # la marca invisible del ancla corría el subrayado una letra
-    start, end = app.TextEditor.issue_range(anchored, types.SimpleNamespace(span=(4, 7)))
+    start, end = app.TextEditor.issue_range(anchored, types.SimpleNamespace(span=(5, 8)))
     assert anchored.text()[start:end] == "dos", (start, end)
 
 

@@ -1,6 +1,7 @@
 import html
 import re
 import zipfile
+from dataclasses import replace
 import pymupdf
 from lnc.motor import convert
 
@@ -304,9 +305,12 @@ def test_quality_report_explains_previews_and_fixes():
     at = lambda n, y, text: B("p", n, text, lines=((n, 72, y, 300, y + 12, len(text)),))
     pages = [b for n in range(1, 6) for b in (
         at(n, 110, "DONCELLAS"), at(n, 200, f"Nord cerró la puerta {n} y salió."), at(n, 300, "Perspectiva de Nord"),
-        at(n, 320, f"Yo no dije nada aquel día {n}."))]
+        at(n, 320, f"Yo no dije nada aquel día {n}."), replace(at(n, 400, "DONCELLAS"), align="frame"))]
+    twice = "Ella se escondió detrás de la puerta."  # pegado dos veces, con una lámina en medio
+    pages += [at(6, 100, twice), B("image", 6, image=b"x"), at(6, 400, twice)]
     left = convert.quality_report(convert.Book("Libro", "", b"", [B("heading", 1, "Capítulo 1")] + pages, [0]))
     assert [i.text for i in left if i.kind == "repeated"] == ["DONCELLAS"] * 5, left
+    assert [i.text for i in left if i.kind == "duplicate"] == [twice], left
     # Se aplican de atrás adelante, como «Arreglar todos»: los índices de delante no cambian
     for issue in sorted((i for i in report if i.edit), key=lambda i: -i.edit[0]):
         convert.edit_section(book, *issue.edit)

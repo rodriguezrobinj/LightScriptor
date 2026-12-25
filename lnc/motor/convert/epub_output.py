@@ -90,6 +90,7 @@ from .named_styles import named_style_fonts, named_styles_css
 from .pdf_ocr import title_picture
 from .sections import BACK_MATTER, CARD_TITLE, skipped
 from .storage import partial_path
+from .structure import ART_SECTION
 from .templates import template_css
 from lnc.motor.design.compile_css import degrade, font_faces, sheet_css
 from .typography import _hyphenate, _replace, _rules, _typography
@@ -533,6 +534,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     manifest += [f'<item id="f{k}" href="{src}" media-type="application/vnd.ms-opentype"/>' for k, src in enumerate(fonts)]
     # Orden de la referencia (Sigil): portada, sinopsis, láminas, página de título, logo, índice, lectura, notas
     front = [next(iter(files))] if sections and sections[0][0] == "Ilustraciones" else []
+    # 86: tras las láminas del principio viene su capítulo «Ilustraciones»; el índice decía el nombre dos veces
+    doubled = bool(front) and len(sections) > 1 and bool(ART_SECTION.fullmatch(sections[1][0].strip()))
     extra = [("synopsis", "sinopsis.xhtml", synopsis)] + [(name, name, True) for name in front] + [
         ("credits", "credits.xhtml", credits), ("logo", "logo.xhtml", bool(logo_src)),
         ("contents", "contents.xhtml", contents)]
@@ -597,6 +600,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
 
     for (name, sec) in zip(files, sections):
         t = sec[0]
+        if doubled and name in front:
+            continue
         # Farming Life 1: el capítulo es una portadilla sin texto y los marcadores del PDF, sus episodios
         opens = sec[1] and CARD_TITLE.match(t) and not any(b.kind == "p" for _, b in sec[2])
         if card and (opens or BACK_MATTER.match(t)):
@@ -648,8 +653,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     toc_heading_html = html.escape(toc_heading, quote=False)
     entry = lambda href, text: f'<li><a href="{href}">{text}</a></li>'
     items = ([entry("cover.xhtml", "Cubierta")] + [entry("sinopsis.xhtml", "Sinopsis")] * synopsis
-             + items[:len(front)] + [entry("credits.xhtml", "Página de título")] * bool(credits)
-             + [entry("contents.xhtml", toc_heading_html)] * bool(contents) + items[len(front):]
+             + items[:len(front) - doubled] + [entry("credits.xhtml", "Página de título")] * bool(credits)
+             + [entry("contents.xhtml", toc_heading_html)] * bool(contents) + items[len(front) - doubled:]
              + [entry("notas.xhtml", "Notas")] * endnotes)
     shown_all = ([entry("sinopsis.xhtml", "Sinopsis")] * bool(toc_inc_synopsis and synopsis)
                  + front_shown

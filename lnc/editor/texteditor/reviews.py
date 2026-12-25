@@ -189,18 +189,25 @@ class ReviewsMixin:
         self.next_issue()
 
     @staticmethod
-    def issue_letters(text, issue):
-        """(inicio, fin) del problema en text, el párrafo de la hoja; sin posición, todo. La marca invisible de una
-        etiqueta vacía (<a id="…"></a>) no es letra para el informe."""
-        at = [n for n, c in enumerate(text) if c != editor.VOID_CHAR]
+    def issue_letters(block, issue):
+        """(inicio, fin) del problema en el texto del párrafo de la hoja; sin posición, todo. La marca invisible de una
+        etiqueta vacía (<a id="…"></a>) no es letra para el informe; el mismo carácter escrito en el libro, sí."""
+        at, n, parts = [], 0, block.begin()
+        while not parts.atEnd():
+            piece = parts.fragment()
+            size = len(piece.text())
+            if not piece.charFormat().hasProperty(editor.VOID):
+                at += range(n, n + size)
+            n += size
+            parts += 1
         start, end = issue.span or (0, 0)
         end = min(end, len(at))
-        return (at[start], at[end - 1] + 1) if start < end else (0, len(text))
+        return (at[start], at[end - 1] + 1) if start < end else (0, len(block.text()))
 
     @classmethod
     def issue_range(cls, block, issue):
         """(inicio, fin) del problema dentro del párrafo de la hoja, en posiciones de Qt (un emoji ocupa dos)."""
-        start, end = cls.issue_letters(block.text(), issue)
+        start, end = cls.issue_letters(block, issue)
         return qtk.u16(block.text(), start), qtk.u16(block.text(), end)
 
     def design_change_entry(self):

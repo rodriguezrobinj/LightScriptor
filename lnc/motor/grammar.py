@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 from lnc.motor import convert
-from lnc.motor.convert.markup import LINE_MARK, LITERAL_LT, mark_text
+from lnc.motor.convert.markup import LINE_MARK, LITERAL_LT, line_text, mark_text
 
 LT_VERSION = "6.6"
 LT_URL = f"https://languagetool.org/download/LanguageTool-{LT_VERSION}.zip"
@@ -141,7 +141,9 @@ def _replace_visible(line, start, wrong, replacement):
         at = raw + start - visible
         stop = at + len(wrong)
         if raw <= at and stop <= end and line[at:stop] == wrong:
-            return line[:at] + LITERAL_LT.sub("&lt;", replacement) + line[stop:]
+            fixed, seen = line[:at] + LITERAL_LT.sub("&lt;", replacement) + line[stop:], line_text(line)
+            # «<smal>» arreglado como «<small>» pasaba a ser una etiqueta y desaparecía
+            return fixed if line_text(fixed) == seen[:start] + replacement + seen[start + len(wrong):] else None
         visible += end - raw + seen
         raw = next_raw
     return None

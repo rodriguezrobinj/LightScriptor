@@ -142,9 +142,7 @@ def build_context(book, glossary, lang, active_layers, known=()):
             for token in re.findall(r"[^\W\d_]+", item):
                 extra_known.add(token)
     if "core" in active_layers:
-        # Los recuadros y tablas («HP: 10/10») se repiten por la historia: no son encabezados del PDF
-        lines = collections.Counter(_plain(b).strip() for b in blocks
-                                    if b.kind == "p" and not b.align.startswith(("frame", "table")))
+        lines = collections.Counter(_plain(b).strip() for b in blocks if _loose(b))
         heads = [k for k, b in enumerate(blocks) if b.kind == "heading"] + [len(blocks)]
         # línea del PDF (página, rectángulo y letras) -> [(párrafo, letras que ocupa en ella)]. Solo los del análisis
         # (why o joins). Partido a mano a media línea, esa línea va en los dos trozos, cada uno con su parte
@@ -284,13 +282,30 @@ def check_joined(ctx, k, b, text, has_merged):
 IMAGE_MARK = re.compile(r"\W*(?:imagen|image|ilustraci[oó]n|illustration)\W*", re.I)  # el hueco que dejó el grupo
 
 
+def _loose(b):
+    """¿Es un párrafo suelto? Los de recuadros y tablas («HP: 10/10») se repiten por la historia: no son encabezados."""
+    return b.kind == "p" and not b.align.startswith(("frame", "table"))
+
+
+def _run(ctx, k, text):
+    """Cuántos párrafos seguidos dicen text junto al bloque k, hasta tres; las ilustraciones de en medio no cuentan."""
+    run = 1
+    for order in (range(k - 1, -1, -1), range(k + 1, len(ctx.blocks))):
+        for n in order:
+            b = ctx.blocks[n]
+            if b.kind == "heading" or b.kind == "p" and (run > 2 or _plain(b).strip() != text):
+                break
+            run += b.kind == "p"
+    return run
+
+
 def _leftover(ctx, text):
     """¿Sobra la línea repetida text? Un encabezado o un pie del PDF abre o cierra su página, casi siempre a la misma
     altura. «Perspectiva de Nord» o una línea de la ventana de estado, no, y «Arreglar todos» las quitaba de la novela.
     Sin posiciones (Word) no se sabe: se avisa."""
     if text not in ctx.leftovers:
         blocks = ctx.blocks
-        same = [k for k, b in enumerate(blocks) if b.kind == "p" and _plain(b).strip() == text]
+        same = [k for k, b in enumerate(blocks) if _loose(b) and _plain(b).strip() == text]
 
         def edge(k, step):
             page, k = blocks[k].page, k + step
@@ -315,15 +330,14 @@ def check_repeated_or_number(ctx, k, b, text, number):
                       "Un párrafo que solo es un número suele ser el número de página del PDF.",
                       "Quitarlo.", text, "", _drop(k), text)]
     if (len(text) < 60 and ctx.lines[text] >= 3 and text[:1].isalnum() and not text.endswith(END_PUNCT)
-            and not ctx.book.origin and _leftover(ctx, text)):
+            and not ctx.book.origin and _loose(b) and _leftover(ctx, text)):
         # "Einherjar Project" sí; un diálogo repetido ("¿Eh?", "Ya veo.") empieza con signo o acaba en punto
         return [Issue("repeated", k, b.page, "Revisar", f"Línea repetida {ctx.lines[text]} veces",
                       "Una línea corta que se repite por todo el libro suele ser el encabezado o el "
                       "pie de página del PDF.", "Quitarla (con «Arreglar todos» se quitan todas).",
                       text, "", _drop(k), text)]
     # tres o más seguidos («<<Rechazado>>» once veces) los escribió el autor; un pegado doble deja dos
-    around = (ctx.blocks[n] for n in (k - 2, k + 1) if 0 <= n < len(ctx.blocks))
-    if text == ctx.prev_text and len(text) >= 20 and not any(b.kind == "p" and _plain(b).strip() == text for b in around):
+    if text == ctx.prev_text and len(text) >= 20 and _run(ctx, k, text) == 2:
         ctx.duplicate_blocks.add(k)
         return [Issue("duplicate", k, b.page, "Revisar", "Párrafo duplicado",
                       "Es igual que el párrafo anterior: el PDF lo repetía o se pegó dos veces.",
