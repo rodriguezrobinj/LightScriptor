@@ -158,7 +158,7 @@ def set_shell(book, k, shell):
     book.blocks[k] = replace(book.blocks[k], shell=tuple(shell))
 
 
-KOBO_BLOCK = re.compile(r"(<(p|h1|h2)\b[^>]*>)(.*?)(</\2>)", re.S)
+KOBO_BLOCK = re.compile(r"(<((?P<prefix>[\w.-]+:)?(?:p|h1|h2))\b[^>]*>)(.*?)(</\2\s*>)", re.S)
 
 
 def _sentences(text):
@@ -176,18 +176,23 @@ def _kepub(xhtml):
         nonlocal paragraph
         paragraph += 1
         n, out = 0, []
-        for piece in re.split(r"(<[^>]+>)", m[3]):
+        span = (m["prefix"] or "") + "span"
+        for piece in re.split(r"(<[^>]+>)", m[4]):
             if piece.startswith("<") or not piece.strip():
                 out.append(piece)
                 continue
             for s in _sentences(piece):
                 n += 1
-                out.append(f'<span class="koboSpan" id="kobo.{paragraph}.{n}">{s}</span>')
-        return m[1] + "".join(out) + m[4]
+                out.append(f'<{span} class="koboSpan" id="kobo.{paragraph}.{n}">{s}</{span}>')
+        return m[1] + "".join(out) + m[5]
 
-    body = KOBO_BLOCK.sub(wrap, xhtml)
-    body = re.sub(r"(<body[^>]*>)\n?", r'\1' + "\n" + '<div id="book-columns"><div id="book-inner">' + "\n", body, count=1)
-    return body.replace("\n</body>", "\n</div></div>\n</body>", 1)
+    def columns(m):
+        div = (m["prefix"] or "") + "div"
+        return (f'{m[1]}\n<{div} id="book-columns"><{div} id="book-inner">\n'
+                f'{m[4]}\n</{div}></{div}>\n{m[5]}')
+
+    return re.sub(r'(<(?P<body>(?P<prefix>[\w.-]+:)?body)(?=[\s>])[^>]*>)\n?(.*?)\n?(</(?P=body)\s*>)',
+                  columns, KOBO_BLOCK.sub(wrap, xhtml), count=1, flags=re.S)
 
 
 

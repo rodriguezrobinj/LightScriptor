@@ -818,6 +818,17 @@ def test_epub_png_cover_is_jpeg_and_identifier_is_stable():
 
 
 def test_kepub_wraps_sentences_and_keeps_text():
+    src, compact_kobo = TMP / "compacto.epub", TMP / "compacto.kepub.epub"
+    accessibility_epub(src, "3.0", "<p>Texto.</p>", lang="es")
+    compact_book = convert.analyze(src)
+    convert.write_epub(compact_book, [(0, "Libro")], compact_kobo, style=convert.ORIGINAL, contents=False,
+                       title_cover=False, kepub=True)
+    ns = "{http://www.w3.org/1999/xhtml}"
+    with zipfile.ZipFile(compact_kobo) as z:
+        compact = ET.fromstring(z.read("OEBPS/sec001.xhtml"))
+    span = compact.find(f"{ns}body/{ns}div/{ns}div/{ns}p/{ns}span")
+    assert span.text == "Texto." and span.get("class") == "koboSpan"
+
     book = convert.Book("Libro", "", jpeg(60, 80), [
         convert.Block("heading", 1, "Capítulo 1: Inicio"),
         convert.Block("p", 1, "Hola. ¿Vienes? Tom &amp; Jerry <i>dijo algo. Y más</i> fin"),

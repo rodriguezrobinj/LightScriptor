@@ -20,6 +20,167 @@ from tests.helpers import (
 TMP = None
 
 
+def minimal_faithful_epub(path, body, *, version="3.0", html_prefix="", nav="", chapter_id="c"):
+    """Un capítulo sin dependencias para probar los parches del EPUB original."""
+    namespace = f"xmlns:{html_prefix[:-1]}" if html_prefix else "xmlns"
+    page = (f'<{html_prefix}html {namespace}="http://www.w3.org/1999/xhtml">'
+            f'<{html_prefix}head><{html_prefix}title>Libro</{html_prefix}title></{html_prefix}head>'
+            f'<{html_prefix}body>{body}</{html_prefix}body></{html_prefix}html>')
+    nav_item = '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' if nav else ""
+    opf = (f'<package xmlns="http://www.idpf.org/2007/opf" version="{version}" unique-identifier="lnc-2">'
+           '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+           '<dc:identifier id="lnc-2">libro</dc:identifier><dc:title>Libro</dc:title><dc:language>es</dc:language>'
+           f'</metadata><manifest><item id="{chapter_id}" href="c.xhtml" media-type="application/xhtml+xml"/>'
+           f'{nav_item}</manifest><spine><itemref idref="{chapter_id}"/></spine></package>')
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+        z.writestr("META-INF/container.xml",
+                   '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles>'
+                   '<rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+        z.writestr("book.opf", opf)
+        z.writestr("c.xhtml", page)
+        if nav:
+            z.writestr("nav.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml" '
+                       'xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Índice</title></head>'
+                       f'<body><nav epub:type="toc"><ol>{nav}</ol></nav></body></html>')
+    return path
+
+
+def write_minimal_faithful(book, path, **options):
+    convert.write_epub(book, faithful_chapters(book), path, style=convert.ORIGINAL, title_cover=False,
+                       **{"contents": False, **options})
+    return path
+
+
+def test_faithful_notes_declare_ops():
+    src = minimal_faithful_epub(TMP / "sin-ops.epub", '<p>Texto.</p>')
+    book = convert.analyze(src)
+    book.blocks[-1].html += '<span class="nota">Una nota.</span>'
+    for endnotes in (False, True):
+        out = write_minimal_faithful(book, TMP / "con-nota.epub", endnotes=endnotes)
+        page = ET.fromstring(epub_file(out, "c.xhtml"))
+        ops = "{http://www.idpf.org/2007/ops}type"
+        ref, = (e for e in page.iter() if e.get(ops) == "noteref")
+        assert ref.get("href") == ("lnc/notas.xhtml" if endnotes else "") + "#lnc-nota1"
+        if endnotes:
+            page = ET.fromstring(epub_file(out, "lnc/notas.xhtml"))
+        note, = (e for e in page.iter() if e.get("id") == "lnc-nota1")
+        assert "Una nota." in "".join(note.itertext())
+
+
+def test_faithful_center_keeps_single_quoted_style():
+    src = minimal_faithful_epub(TMP / "style-simple.epub", "<p style='color: red'>Texto.</p>")
+    book = convert.analyze(src)
+    book.blocks[-1].align = "center"
+    out = write_minimal_faithful(book, TMP / "centrado.epub")
+    page = ET.fromstring(epub_file(out, "c.xhtml"))
+    p, = page.findall(".//{http://www.w3.org/1999/xhtml}p")
+    assert p.text == "Texto." and p.get("style") == "color: red; text-align: center; text-indent: 0"
+
+
+def test_faithful_contents_reexport_has_unique_entries():
+    src = minimal_faithful_epub(TMP / "sin-contenido.epub", "<h1>Capítulo</h1><p>Texto.</p>", chapter_id="lnc-1")
+    first = write_minimal_faithful(convert.analyze(src), TMP / "primer-contenido.epub", contents=True)
+    second = write_minimal_faithful(convert.analyze(first), TMP / "segundo-contenido.epub",
+                                    contents=True, toc_title="Índice revisado")
+    ns = "{http://www.idpf.org/2007/opf}"
+    with zipfile.ZipFile(src) as original, zipfile.ZipFile(second) as z:
+        assert len(z.namelist()) == len(set(z.namelist()))
+        opf = ET.fromstring(z.read("book.opf"))
+        items = opf.findall(f"{ns}manifest/{ns}item")
+        hrefs = [item.get("href") for item in items]
+        ids = [item.get("id") for item in items]
+        all_ids = [e.get("id") for e in opf.iter() if e.get("id")]
+        assert len(all_ids) == len(set(all_ids)) and len(hrefs) == len(set(hrefs))
+        refs = [item.get("idref") for item in opf.findall(f"{ns}spine/{ns}itemref")]
+        assert len(refs) == len(set(refs)) and set(refs) <= set(ids)
+        assert z.read("c.xhtml") == original.read("c.xhtml")
+        contents = [z.read(path).decode() for path in hrefs if path.startswith("lnc/") and path.endswith(".xhtml")]
+        updated, = (page for page in contents if "Índice revisado" in page)
+        assert ">Capítulo</a>" in updated and 'href="contenido.xhtml"' not in updated
+
+
+def test_faithful_reads_and_patches_prefixed_xhtml():
+    src = minimal_faithful_epub(TMP / "x-prefijo.epub", "<!-- </x:body> --><x:p>Texto.</x:p>", html_prefix="x:")
+    book = convert.analyze(src)
+    assert book.blocks[-1].html == "Texto."
+    book.blocks[-1].html = "Texto editado."
+    out = write_minimal_faithful(book, TMP / "x-editado.epub")
+    page = ET.fromstring(epub_file(out, "c.xhtml"))
+    assert page.findtext(".//{http://www.w3.org/1999/xhtml}p") == "Texto editado."
+
+
+def test_faithful_preserves_inline_svg_between_paragraphs():
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">\n<circle r="7"/>\n</svg>'
+    src = minimal_faithful_epub(TMP / "dibujo.epub", f"<p>Uno.</p>{svg}<p>Dos.</p>")
+    book = convert.analyze(src)
+    unchanged = write_minimal_faithful(book, TMP / "dibujo-intacto.epub")
+    with zipfile.ZipFile(src) as a, zipfile.ZipFile(unchanged) as b:
+        assert {n: a.read(n) for n in a.namelist()} == {n: b.read(n) for n in b.namelist()}
+    book.blocks[-1].html = "Dos revisado."
+    out = write_minimal_faithful(book, TMP / "dibujo-editado.epub")
+    assert f"<p>Uno.</p>{svg}<p>Dos revisado.</p>" in epub_file(out, "c.xhtml")
+
+
+def test_faithful_move_and_copy_keep_only_original_ids():
+    src = minimal_faithful_epub(TMP / "anclas.epub",
+                                "<p id='afuera'>Uno <i id='dentro'>aquí</i>.</p><p>Dos.</p>")
+    book = convert.analyze(src)
+    convert.move_section(book, 1, 2, 3)
+    line = convert.section_text(book, 2, 3)
+    convert.edit_section(book, 2, 3, f"{line}\n\n{line}", exact=True)
+    out = write_minimal_faithful(book, TMP / "anclas-movidas.epub")
+    page = ET.fromstring(epub_file(out, "c.xhtml"))
+    paragraphs = page.findall(".//{http://www.w3.org/1999/xhtml}p")
+    assert ["".join(p.itertext()) for p in paragraphs] == ["Dos.", "Uno aquí.", "Uno aquí."]
+    assert [(p.get("id"), [e.get("id") for e in p]) for p in paragraphs] == [
+        (None, []), ("afuera", ["dentro"]), (None, [None])]
+
+
+def test_faithful_body_unlinks_deleted_anchor():
+    src = minimal_faithful_epub(TMP / "enlace-local.epub",
+                                '<p id="borrar">Fuera.</p><p><a href="#borrar"><i>Referencia</i></a> '
+                                '<a href="#seguir">Vigente</a><span id="seguir">.</span></p>')
+    book = convert.analyze(src)
+    convert.edit_section(book, 1, 2, "", exact=True)
+    out = write_minimal_faithful(book, TMP / "enlace-sin-destino.epub")
+    page = ET.fromstring(epub_file(out, "c.xhtml"))
+    ns = "{http://www.w3.org/1999/xhtml}"
+    p, = page.findall(f".//{ns}p")
+    assert "".join(p.itertext()) == "Referencia Vigente."
+    assert [a.get("href") for a in p.findall(f"{ns}a")] == ["#seguir"]
+    assert p.findtext(f"{ns}i") == "Referencia"
+
+
+def test_faithful_index_keeps_percent_encoded_anchor():
+    src = minimal_faithful_epub(TMP / "indice-codificado.epub",
+                                '<h1>Capítulo</h1><p id="niño">* * *</p><p>Texto.</p>',
+                                nav='<li><a href="c.xhtml">Capítulo</a><ol>'
+                                    '<li><a href="c.xhtml#ni%C3%B1o">Subtítulo</a></li></ol></li>')
+    book = convert.analyze(src)
+    subtitle = next(b for b in book.blocks if b.kind == "break").title
+    book.blocks[-1].html = "Texto editado."
+    out = write_minimal_faithful(book, TMP / "indice-conservado.epub")
+    page = ET.fromstring(epub_file(out, "nav.xhtml"))
+    links = [(a.get("href"), a.text) for a in page.findall(".//{http://www.w3.org/1999/xhtml}a")]
+    assert (subtitle, links) == ("Subtítulo", [("c.xhtml", "Capítulo"), ("c.xhtml#ni%C3%B1o", "Subtítulo")])
+
+
+def test_faithful_rename_keeps_epub2_metadata():
+    src = minimal_faithful_epub(TMP / "titulo-epub2.epub", "<p>Texto.</p>", version="2.0")
+    book = convert.analyze(src)
+    book.title, book.author = "Otro título", "Una autora"
+    out = write_minimal_faithful(book, TMP / "renombrado-epub2.epub")
+    opf = ET.fromstring(epub_file(out, "book.opf"))
+    ns = "{http://www.idpf.org/2007/opf}"
+    dc = "{http://purl.org/dc/elements/1.1/}"
+    metadata = opf.find(f"{ns}metadata")
+    assert opf.get("version") == "2.0" and metadata.findtext(f"{dc}title") == "Otro título"
+    assert all(meta.get("property") is None for meta in metadata.findall(f"{ns}meta"))
+    creator = metadata.find(f"{dc}creator")
+    assert creator.text == "Una autora" and creator.get(f"{ns}role") == "aut"
+
+
 def test_faithful_tables_group_new_rows_and_keep_source_anchors():
     """Las filas nuevas se agrupan y las que conservan su origen llevan el ancla a la celda."""
     src = sigil_epub(TMP / "sigil-tablas.epub")
@@ -1060,6 +1221,15 @@ def test_faithful_opf_namespace_prefix_and_single_quotes():
         assert "<opf:item " in opf_str
     probs = convert.check_epub(out)
     assert not probs, probs
+
+    book.title, book.series = "Prefijo editado", "Serie"
+    faithful.write_faithful(book, faithful_chapters(book), out, title_cover=False)
+    opf = ET.fromstring(epub_file(out, "OEBPS/content.opf"))
+    ns = "{http://www.idpf.org/2007/opf}"
+    dc = "{http://purl.org/dc/elements/1.1/}"
+    assert opf.findtext(f"{ns}metadata/{dc}title") == "Prefijo editado"
+    series = opf.find(f"{ns}metadata/{ns}meta[@name='calibre:series']")
+    assert series.get("content") == "Serie"
 
 
 def test_faithful_read_epub_missing_ncx_and_zip_errors():
