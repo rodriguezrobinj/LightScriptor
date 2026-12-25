@@ -34,8 +34,13 @@ def _norm(text):
 
 def _strip_margins(pages, heights):
     """Quita encabezados y pies: líneas de las franjas que se repiten en muchas páginas."""
+    usual = collections.Counter(map(round, heights)).most_common(1)[0][0] if heights else 0
+
     def in_band(r, h):
-        return r.y < h * BAND or r.y > h * (1 - BAND)
+        # Megami 2: en una lámina apaisada el número va a la misma distancia del borde que en las demás páginas, y en
+        # proporción a su altura quedaba fuera de la franja: salía como subtítulo «3»
+        band = max(h, min(usual, 1.5 * h)) * BAND
+        return r.y < band or r.y > h - band
 
     def loose(text):  # "Einherjar Project Prólogo | 11" y "… Capítulo 3 | 25" -> "einherjar project"
         return " ".join(re.sub(r"[\W\d_]+", " ", KEYWORDS.sub(" ", _norm(text).replace("#", " "))).split())

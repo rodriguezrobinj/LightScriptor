@@ -232,6 +232,24 @@ def test_pdf_plate_over_or_beside_its_title_is_kept():
         assert got == expected, (pages, got)
 
 
+def test_page_number_under_a_landscape_plate_is_not_a_title():
+    """Megami 2: el número de página va a la misma distancia del borde en una lámina apaisada, más baja; medido en
+    proporción quedaba fuera del pie y, tapado por la lámina, salía como subtítulo «3»."""
+    doc = pymupdf.open()
+    for n in range(1, 9):
+        wide = n in (3, 6)
+        page = doc.new_page(width=842 if wide else 595, height=595 if wide else 842)
+        if not wide:
+            for k in range(30):
+                page.insert_text((72, 90 + 20 * k), f"El grupo cruzo el valle {n} por el paso {k} del norte.", fontsize=11)
+        page.insert_text((page.rect.width / 2, page.rect.height - 72), f"{n}", fontsize=16, fontname="hebo")
+        if wide:
+            page.insert_image(page.rect, pixmap=painted(80, 60, (30, 90, 150 + n)), keep_proportion=False)
+    path = TMP / "lamina-apaisada-numerada.pdf"
+    doc.save(path)
+    assert [(b.kind, plain(b.html)) for b in convert.analyze(path).blocks if b.page in (3, 6)] == [("image", "")] * 2
+
+
 def test_pdf_picture_beside_its_text_is_kept():
     """Leadale 3-8: en las fichas de personajes, el retrato va a la derecha del texto y salía descartado. Si el párrafo
     sigue por debajo (texto que rodea la imagen), meterla ahí lo partiría: descartada, como antes."""
