@@ -78,7 +78,7 @@ from .named_styles import NamedStylesMixin
 from .picture_actions import PictureActionsMixin
 from .reviews import WORK_KEYS, _ask_note, _duration, _log_work, _work_summary
 from .chapter_picker import ChapterPickerMixin
-from .ribbon import ALIGN_LINES, _glyph_icon
+from .ribbon_widgets import ALIGN_LINES, _glyph_icon
 from .settings import (
     CHAPTER_WIDTHS,
     CONTENTS,

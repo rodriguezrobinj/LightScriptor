@@ -370,7 +370,13 @@ def test_batch_converts_with_review_and_inherited_data():
     opf = epub_file(two, "OEBPS/content.opf")
     assert "Grupo X" in opf and "Solo del tomo 1." not in opf, opf
     assert "Inicial linea" in epub_text(two) and "Primera linea" not in epub_text(two)
-    assert "sans-serif" in epub_file(two, "OEBPS/style.css")  # estilo heredado, no el de la ventana
+    assert "body { font-family: sans-serif" in epub_file(two, "OEBPS/style.css")  # estilo heredado, no el de la ventana
+    # El PDF cambió y su revisión ya no encaja: el EPUB con las correcciones no se reemplaza por uno sin ellas
+    before = one.read_bytes()
+    with open(pdfs[0], "ab") as f:
+        f.write(b"\n%otra version")
+    (_, error, _), = app._batch(pdfs[:1], {})
+    assert "tus correcciones" in error and one.read_bytes() == before, error
 
 
 def test_window_convert_folder_skips_existing_epubs_on_no():
@@ -417,6 +423,12 @@ def test_omnibus_joins_volumes():
     assert titles[0] == "Mi Serie - Volumen 1" and "Mi Serie - Volumen 2" in titles, titles
     assert titles.count("Capítulo 1: Inicio") == 2, titles
     assert "Mi Serie - Volúmenes 1-2" in epub_file(out, "OEBPS/content.opf")
+    # De dos EPUB: salía el primero parcheado, con el segundo entero dentro de su último capítulo y fuera del índice
+    both = folder / "de-epub.epub"
+    problems = app._omnibus([str(out), str(out)], str(both), {"shrink": False})
+    assert len(problems) == 1 and "se rehicieron" in problems[0], problems
+    again = re.findall(r'<li><a href="sec\d+\.xhtml">([^<]+)</a>', epub_file(both, "OEBPS/nav.xhtml"))
+    assert again.count("Capítulo 1: Inicio") == 4, again
 
 
 def test_window_omnibus_result_stays_out_of_the_open_book():

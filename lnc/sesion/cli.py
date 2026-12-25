@@ -1,0 +1,315 @@
+"""Interfaz de línea de comandos (sin interfaz gráfica ni Qt) para automatización y conversión por lotes. Vive en
+sesion y no en motor porque aplica temas y comprueba series como la ventana, con lo que ya hay aquí."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from lnc.motor import artwork, convert, design, series
+from lnc.util import updater
+
+from .conversion import (_batch_sources, _export_options, _pdf_options, _prepare, _write_book_epub, _write_docx,
+                         _write_html, _write_options, _write_pdf, join, stale_notes)
+from .review import unused_entries
+from .series import audit
+
+CLI_COMMANDS = frozenset({"convertir", "lote", "calidad", "omnibus", "--ayuda", "-h", "--help", "--version"})
+
+# Nombre corto en la línea de comandos -> perfil de convert.OUTPUT_PROFILES (la misma tabla que la ventana)
+PROFILES = {"movil": "Móvil", "tinta": "E-reader de tinta", "tablet": "Tablet", "kindle": "Kindle", "kobo": "Kobo",
+            "antiguo": "Lector antiguo (EPUB 2)"}
+
+SOURCE_EXTS = (".pdf", ".docx", ".txt", ".md", ".markdown", ".html", ".htm", ".epub")
+OUT_EXTS = {"epub": ".epub", "kepub": ".kepub.epub", "epub2": ".epub", "pdf": ".pdf", "docx": ".docx", "html": ".html",
+            "md": ".md", "txt": ".txt"}
+EPUBS = (None, "epub", "kepub", "epub2")  # None: sin --formato, el EPUB que diga la revisión del libro
+UNREVIEWED = {"synopsis": False}  # de _prepare, para un libro sin revisión; lo demás, los valores de fábrica
+# Lo que un tema decide de write_epub: con --estilo a secas, el resto se queda como estaba
+THEMED = ("style", "title_style", "font", "heading_font", "indent_all", "hyphenate", "box_style", "separator",
+          "separator_color", "separator_icon", "toc_style", "toc_heading_align", "toc_sub_layout", "toc_sub_style",
+          "toc_reading_format", "template")
+
+
+def console():
+    """Salida legible: el .exe es de ventana (sin consola), así que escribe en la del cmd que lo lanzó; y en UTF-8
+    cuando va a un archivo o una tubería, que si no salen mal las tildes. Solo desde main.py: cambia sys.stdout."""
+    if sys.platform == "win32" and sys.stdout is None:
+        import ctypes
+        if ctypes.windll.kernel32.AttachConsole(-1):  # ATTACH_PARENT_PROCESS
+            sys.stdout = open("CONOUT$", "w", encoding="utf-8")  # noqa: SIM115 (vive lo que el proceso)
+            sys.stderr = open("CONOUT$", "w", encoding="utf-8")  # noqa: SIM115
+            print()  # el cmd ya mostró su indicador: la salida empieza en la línea siguiente
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and not stream.isatty() and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
+
+
+def is_cli_argv(argv):
+    """True si los argumentos piden un subcomando CLI sin abrir la ventana Qt."""
+    return bool(argv) and argv[0] in CLI_COMMANDS
+
+
+def _default_output(src, fmt=None, kepub=False, out_dir=None):
+    src = Path(src)
+    ext = ".kepub.epub" if kepub and fmt in EPUBS else OUT_EXTS[fmt or "epub"]
+    # misma extensión que el original (EPUB a EPUB, Word a Word): « (LNC)» para no pisarlo
+    stem = src.stem + " (LNC)" if src.is_file() and src.suffix.lower() == "." + ext.rsplit(".", 1)[1] else src.stem
+    return (Path(out_dir) if out_dir else src.parent) / (stem + ext)
+
+
+def _same_file(a, b):
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return False
+
+
+def _theme(text):
+    """Las opciones de write_epub de un tema: uno de la galería, por su nombre, o un archivo .lnstyle."""
+    name = next((n for n in design.GALLERY if series.series_id(n) == series.series_id(text)), None)
+    if name:
+        theme = design.gallery_theme(name)
+    elif text.lower().endswith(".lnstyle"):
+        theme, missing, _ = design.import_theme(text)
+        if missing:
+            print(f"AVISO: este equipo no tiene las letras del tema: {', '.join(missing)}.", file=sys.stderr)
+    else:
+        raise convert.BookError(f"No hay ningún tema «{text}». Vale la ruta de un archivo .lnstyle o uno de estos: "
+                                f"{', '.join(design.GALLERY)}.")
+    options = _write_options(design.theme_to_options(theme))
+    return {k: options[k] for k in THEMED}
+
+
+def _asked(args):
+    """Lo que la orden cambia de un libro, como opciones de write_epub: el tema y, por encima, lo que se dijo aparte."""
+    if args.tema and args.formato in ("docx", "md", "txt"):
+        raise convert.BookError("Un tema solo cambia el EPUB, el PDF y la página web: quita --tema o elige otro formato.")
+    if args.peso_mb and args.formato not in EPUBS:
+        raise convert.BookError("El peso máximo solo vale para EPUB: quita --peso-mb o elige otro formato.")
+    apart = {"style": args.estilo, "indent_all": args.sangria_todos, "lang": args.idioma, "size_budget_mb": args.peso_mb}
+    return {**(_theme(args.tema) if args.tema else {}), **{name: value for name, value in apart.items() if value},
+            **({"typography": False} if args.sin_tipografia else {})}
+
+
+def _options(state, fmt=None, profile=None, asked=None):
+    """Opciones de write_epub para un libro de _prepare: las de su revisión y, por encima, solo lo de la orden."""
+    chosen = convert.OUTPUT_PROFILES.get(PROFILES.get(profile), {})
+    state = {**state, **chosen}  # como al elegir el perfil en la ventana
+    if chosen:
+        state["profile"] = PROFILES[profile]
+    if fmt and fmt in EPUBS:
+        state |= {kind: fmt == kind or chosen.get(kind, False) for kind in ("kepub", "epub2")}
+    options = {**_write_options(state, state["_breaks"]), **(asked or {})}
+    options["hyphenate"] = options["hyphenate"] or chosen.get("hyphenate", False)
+    return options
+
+
+def _write(book, chapters, removed, state, target, options, fmt=None, pdf_size=None):
+    """Escribe el libro en el formato pedido. Devuelve los avisos."""
+    Path(target).parent.mkdir(parents=True, exist_ok=True)
+    if fmt in ("docx", "html"):
+        return (_write_docx if fmt == "docx" else _write_html)(book, chapters, target, removed, options)
+    if fmt in ("txt", "md"):
+        convert.write_text(book, chapters, target, markdown=(fmt == "md"), removed=removed, **_export_options(options))
+        return []
+    if fmt == "pdf":
+        size = pdf_size or state.get("pdf_size")
+        return _write_pdf(book, chapters, target, removed, {**options, **_pdf_options(state)},
+                          size if size in convert.PDF_SIZES else "A5")
+    problems, _ = _write_book_epub(book, chapters, target, removed, options,
+                                   unused_entries(state.get("unused_removed")) or None)
+    budget = options["size_budget_mb"]
+    size = Path(target).stat().st_size if budget else 0
+    if size > budget * artwork.MB:
+        weight, limit = (n.replace(".", ",") for n in (f"{size / artwork.MB:.2f}", f"{budget:g}"))
+        problems.insert(0, f"Pesa {weight} MB: ni con las imágenes al mínimo baja de {limit} MB.")
+    return problems
+
+
+def _convert_one(src, out=None, fmt=None, profile=None, asked=None, pdf_size=None, out_dir=None):
+    """Convierte un libro con su revisión, si la tiene, como «Convertir carpeta…». Devuelve (archivo, avisos)."""
+    if out and _same_file(out, src):
+        raise convert.BookError(f"La salida «{Path(out).name}» es el archivo original: elige otro nombre con -o.")
+    book, chapters, removed, state = _prepare(src, UNREVIEWED)
+    options = _options(state, fmt, profile, asked)
+    target = Path(out) if out else _default_output(src, fmt, options["kepub"], out_dir)
+    notes = stale_notes(state, target)
+    return target, notes + _write(book, chapters, removed, state, target, options, fmt, pdf_size)
+
+
+def _common(args):
+    """Lo que comparten los subcomandos que escriben un libro. Se comprueba antes de convertir nada."""
+    return {"fmt": args.formato, "profile": args.perfil, "asked": _asked(args)}
+
+
+def _done(text, problems):
+    print(f"OK: {text}")
+    for p in problems:
+        print(f"  AVISO: {p}")
+
+
+def _check_series(folder):
+    """Lo que no cuadra entre los tomos revisados de la carpeta, como en «Coherencia y canon» de la ventana."""
+    found = series.discover_series((), (folder,))
+    if not found:
+        print("Serie: ningún tomo de la carpeta tiene una revisión con su «Serie»; no hay nada que comparar.")
+    for name in [record.name for record in found]:
+        record, issues, unread = audit(name, (), folder, deep=True)
+        print(f"Serie «{record.name}» ({convert.counted(len(record.volumes), 'tomo')}): {series.summary(issues)}")
+        for issue in issues:
+            print(f"  [{issue.severity}] {' · '.join(filter(None, (issue.volume_label, issue.summary)))}")
+        if unread:
+            print(f"  Sin leer el texto de {convert.counted(unread, 'tomo')}: sus nombres no se han comparado.")
+
+
+def _cmd_convertir(args):
+    _done(*_convert_one(args.entrada, out=args.salida, pdf_size=args.tamano_pdf, **_common(args)))
+    return 0
+
+
+def _cmd_lote(args):
+    folder = Path(args.carpeta)
+    if not folder.is_dir():
+        print(f"Error: «{folder}» no es una carpeta.", file=sys.stderr)
+        return 1
+    candidates = [f for f in sorted(folder.iterdir()) if f.is_file() and f.suffix.lower() in SOURCE_EXTS
+                  and not f.stem.endswith(" (LNC)") and not f.name.lower().endswith(".kepub.epub")]
+    stems = {}
+    for f in candidates:
+        stems.setdefault(f.stem.casefold(), set()).add(f.suffix.lower())
+    # Un EPUB o un archivo del formato de salida junto a otro libro del mismo nombre es la salida de un lote anterior
+    made = {".epub", "." + OUT_EXTS[args.formato or "epub"].rsplit(".", 1)[1]}
+    files, omitted, _ = _batch_sources([f for f in candidates if not (f.suffix.lower() in made
+                                                                      and len(stems[f.stem.casefold()]) > 1)])
+    if not files:
+        print("No se encontraron archivos compatibles en la carpeta.", file=sys.stderr)
+        return 1
+    common, errors = _common(args), 0
+    if args.comprobar_serie:
+        _check_series(folder)
+    for f, chosen in omitted:
+        print(f"OMITIDO: {f.name}: saldría con el mismo nombre que {chosen.name}.")
+    for f in files:
+        try:
+            target, problems = _convert_one(f, out_dir=args.salida, **common)
+            _done(f"{f.name} -> {target.name}", problems)
+        except Exception as e:
+            errors += 1
+            print(f"ERROR: {f.name}: {e}", file=sys.stderr)
+    return 1 if errors else 0
+
+
+def _cmd_calidad(args):
+    book = _prepare(args.entrada, UNREVIEWED)[0]
+    issues = convert.quality_report(book)
+    if args.json:
+        payload = {
+            "titulo": book.title,
+            "bloques": len(book.blocks),
+            "capitulos": len(book.candidates),
+            "avisos": [{"tipo": i.kind, "nivel": i.level, "pagina": i.page, "titulo": i.title,
+                        "problema": i.problem, "solucion": i.solution} for i in issues],
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f"{book.title}: {len(book.candidates)} capítulos · {len(issues)} avisos")
+        for i in issues:
+            print(f"  [{i.level}] p.{i.page} · {i.title}: {i.problem}")
+    return 0
+
+
+def _cmd_omnibus(args):
+    if any(_same_file(args.salida, src) for src in args.entradas):
+        raise convert.BookError("La salida es uno de los tomos de entrada: elige otro nombre con -o.")
+    common = _common(args)
+    book, chapters, removed, state, notes = join(args.entradas, UNREVIEWED, args.titulo)
+    _done(args.salida, notes + _write(book, chapters, removed, state, args.salida, _options(state, **common),
+                                      args.formato))
+    return 0
+
+
+def _megabytes(text):
+    try:
+        size = float(text.replace(",", "."))
+    except ValueError:
+        size = 0
+    if not 0 < size < 10_000:
+        raise argparse.ArgumentTypeError(f"«{text}» no es un peso en MB")
+    return size
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="LightScriptor", description="Conversor editorial de novelas ligeras (CLI).",
+        # el .exe es de ventana: cmd no espera a que acabe y su indicador se mezcla con la salida
+        epilog="Con LightScriptor.exe, en cmd: start /wait LightScriptor.exe convertir libro.pdf; "
+               "en PowerShell: Start-Process -Wait -NoNewWindow LightScriptor.exe 'convertir','libro.pdf'.")
+    parser.add_argument("--version", action="store_true", help="Muestra la versión instalada.")
+    sub = parser.add_subparsers(dest="cmd")
+
+    def add_common(p):
+        p.add_argument("--formato", "--export", choices=tuple(OUT_EXTS), default=None,
+                       help="Formato de salida; por defecto EPUB, o KEPUB o EPUB 2 si lo dice la revisión.")
+        p.add_argument("--perfil", choices=tuple(PROFILES), default=None, help="Lector para el que se prepara.")
+        p.add_argument("--tema", "--theme", metavar="TEMA",
+                       help=f"Tema de diseño: un archivo .lnstyle o uno de la galería ({', '.join(design.GALLERY)}).")
+        p.add_argument("--estilo", default=None,
+                       help="Estilo base; por defecto el del tema, el de la revisión o «Clásico».")
+        p.add_argument("--peso-mb", "--budget-mb", type=_megabytes, default=0, metavar="MB",
+                       help="Peso máximo del EPUB: si no cabe, las ilustraciones ceden lo justo.")
+        p.add_argument("--idioma", default=None, help="Idioma del libro; por defecto el suyo o «es».")
+        p.add_argument("--sin-tipografia", action="store_true", help="Sin limpieza de comillas, rayas y espacios.")
+        p.add_argument("--sangria-todos", action="store_true", help="Sangría también tras título y separador.")
+
+    p_conv = sub.add_parser("convertir", help="Convierte un libro a EPUB, PDF, Word, página web, Markdown o TXT.")
+    p_conv.add_argument("entrada", help="Archivo PDF, EPUB, DOCX, TXT, MD, HTML o carpeta de capítulos.")
+    p_conv.add_argument("-o", "--salida", default=None, help="Ruta del archivo de salida.")
+    p_conv.add_argument("--tamano-pdf", default=None, choices=list(convert.PDF_SIZES),
+                        help="Tamaño de página para salida PDF; por defecto el de la revisión o A5.")
+    add_common(p_conv)
+
+    p_lote = sub.add_parser("lote", help="Convierte todos los libros compatibles de una carpeta, cada uno con su "
+                                         "revisión, y reemplaza sus EPUB.")
+    p_lote.add_argument("carpeta", help="Carpeta de origen.")
+    p_lote.add_argument("-o", "--salida", default=None, help="Carpeta de destino.")
+    p_lote.add_argument("--comprobar-serie", "--check-series", action="store_true",
+                        help="Antes de convertir, dice qué no cuadra entre los tomos ya revisados: nombres, términos, "
+                             "diseño y numeración.")
+    add_common(p_lote)
+
+    p_cal = sub.add_parser("calidad", help="Ejecuta el informe de calidad sin abrir la ventana.")
+    p_cal.add_argument("entrada", help="Libro a analizar.")
+    p_cal.add_argument("--json", action="store_true", help="Devuelve el resultado en formato JSON.")
+
+    p_omn = sub.add_parser("omnibus", help="Une varios tomos en un único recopilatorio.")
+    p_omn.add_argument("entradas", nargs="+", help="Libros de entrada en orden.")
+    p_omn.add_argument("-o", "--salida", required=True, help="Archivo de salida.")
+    p_omn.add_argument("--titulo", default="", help="Título del recopilatorio.")
+    add_common(p_omn)
+    return parser
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--ayuda" in argv:
+        argv = ["-h" if a == "--ayuda" else a for a in argv]
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.version:
+        print(f"LightScriptor {updater.APP_VERSION}")
+        return 0
+    try:
+        if args.cmd == "convertir":
+            return _cmd_convertir(args)
+        if args.cmd == "lote":
+            return _cmd_lote(args)
+        if args.cmd == "calidad":
+            return _cmd_calidad(args)
+        if args.cmd == "omnibus":
+            return _cmd_omnibus(args)
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    parser.print_help()
+    return 0

@@ -3147,7 +3147,7 @@ def test_ribbon_color_palettes_and_system_fonts_preview():
     from PySide6.QtWidgets import QToolButton, QWidgetAction
 
     from lnc.editor.texteditor import frames
-    from lnc.editor.texteditor.ribbon import _FontPreviewDelegate
+    from lnc.editor.texteditor.ribbon_widgets import _FontPreviewDelegate
 
     B = convert.Block
     _, window, ed = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Texto de prueba.")], [0])
@@ -3341,7 +3341,7 @@ def test_paint_headings_stops_below_the_view():
     from PySide6.QtGui import QImage, QPainter
 
     sheet = visual_sheet([(None, text) for n in range(200) for text in (f"# Título {n}", f"Párrafo {n}.")])
-    module, seen = editor.sheet, []
+    module, seen = editor.sheet_drawing, []
     real = module.objects_of
     editor.settle(sheet.document())
     sheet.heading_style = editor.parse_heading_css("h1 { border-bottom: 2px solid #c00000; }")

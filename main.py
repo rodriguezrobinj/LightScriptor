@@ -2,7 +2,7 @@
 import sys
 
 if __name__ == "__main__":
-    from lnc.motor import cli
+    from lnc.sesion import cli
 
     if cli.is_cli_argv(sys.argv[1:]):
         cli.console()

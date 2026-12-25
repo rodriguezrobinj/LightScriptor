@@ -87,7 +87,7 @@ def test_cli_convertir_lote_calidad_y_omnibus():
     import io
     import json
     from contextlib import redirect_stdout
-    from lnc.motor import cli
+    from lnc.sesion import cli
 
     assert cli.is_cli_argv(["convertir", "libro.pdf"])
     assert not cli.is_cli_argv(["libro.pdf"])
@@ -145,6 +145,111 @@ def test_cli_convertir_lote_calidad_y_omnibus():
     with redirect_stdout(buf):
         assert cli.main(["lote", str(again), "--formato", "txt"]) == 0
     assert "tomo1.txt ->" not in buf.getvalue() and "tomo1.md -> tomo1.txt" in buf.getvalue(), buf.getvalue()
+
+
+def test_cli_theme_weight_limit_and_web_page():
+    """--theme da el EPUB de ese tema, --budget-mb lo deja por debajo del tope (o avisa) y --export html saca la página
+    web, también en una carpeta que aún no existe. Un tema que no existe y una opción que ese formato no puede cumplir
+    se dicen sin escribir nada."""
+    import io
+    import zipfile
+    from contextlib import redirect_stderr, redirect_stdout
+    from lnc.motor import design
+    from lnc.sesion import cli
+    from tests.test_artwork_engine import _bytes, _painting
+
+    home = TMP / f"cli-tema-{time_ns()}"
+    home.mkdir()
+    src, folder = home / "tomo.md", home / "salida"
+    (home / "lamina.jpg").write_bytes(_bytes(_painting(1100, 1600)))
+    src.write_text("# Capítulo 1\n\nTexto del capítulo.\n\n![](lamina.jpg)\n\nOtro párrafo.\n", encoding="utf-8")
+
+    def run(name, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["convertir", str(src), "-o", str(folder / name), *args])
+        return code, out.getvalue() + err.getvalue()
+
+    def css(name):
+        with zipfile.ZipFile(folder / name) as z:
+            return "".join(z.read(n).decode() for n in z.namelist() if n.endswith(".css"))
+
+    assert run("normal.epub")[0] == 0
+    assert cli._theme("ciencia ficcion") == cli._theme("Ciencia ficción")
+    code, said = run("tema.epub", "--theme", "minimalista")
+    assert code == 0 and "AVISO" not in said, said
+    shared = home / "propio.lnstyle"
+    design.export_theme(design.gallery_theme("Minimalista"), shared)
+    assert run("archivo.epub", "--tema", str(shared))[0] == 0
+    assert css("tema.epub") == css("archivo.epub") != css("normal.epub")
+
+    whole = (folder / "normal.epub").stat().st_size
+    code, said = run("justo.epub", "--budget-mb", f"{whole * 0.8 / 1e6:.3f}")
+    assert code == 0 and "AVISO" not in said and (folder / "justo.epub").stat().st_size <= whole * 0.8, said
+    code, said = run("imposible.epub", "--peso-mb", "0,001")
+    weight = f"{(folder / 'imposible.epub').stat().st_size / 1e6:.2f}".replace(".", ",")
+    assert code == 0 and f"AVISO: Pesa {weight} MB: ni" in said, said  # decía «Pesa 0,0 MB: … no baja de 0,001 MB»
+
+    assert run("web.html", "--export", "html")[0] == 0
+    page = (folder / "web.html").read_text(encoding="utf-8")
+    assert "Texto del capítulo." in page and "data:image/" in page
+
+    for args, reason in ((("--tema", "Inventado"), "Ciencia ficción"), (("--tema", "Misterio", "--formato", "docx"), "--tema"),
+                         (("--peso-mb", "5", "--formato", "pdf"), "--peso-mb")):
+        code, said = run("nada.out", *args)
+        assert code == 1 and reason in said and not (folder / "nada.out").exists(), (args, said)
+
+
+def test_cli_keeps_the_corrections_of_a_reviewed_book():
+    """lote, convertir, omnibus y calidad leen cada libro con su revisión, y encima va solo lo que pide la orden: lote
+    pisaba el EPUB revisado con el texto sin corregir. Si la revisión ya no encaja con el archivo, el EPUB que hay se
+    queda como está; sin EPUB, sale con un aviso. Entre dos originales con el mismo destino va el que tiene revisión."""
+    import io
+    import json
+    import zipfile
+    from contextlib import redirect_stderr, redirect_stdout
+    from lnc.motor import series
+    from lnc.sesion import cli
+
+    folder = TMP / f"cli-revision-{time_ns()}"
+    folder.mkdir()
+    src, epub = folder / "tomo.md", folder / "tomo.epub"
+    src.write_text("# Uno\n\nTexto con herror.\n\n# Dos\n\nOtro.\n", encoding="utf-8")
+    (folder / "tomo.docx").write_bytes(b"el Word exportado, que comparte destino")
+    series.review_path(src).write_text(json.dumps({
+        "pdf": series.files.fingerprint(src), "blocks": 4, "edits": [[1, 2, "Texto sin error."]], "title": "Mi título",
+        "rows": {"0": ["Capítulo", "Primero", ""], "2": ["Capítulo", "Dos", ""]}, "style": "Moderno", "kepub": True,
+        "css_overrides": {"OEBPS/style.css": "p.mio { color: red; }"}}), encoding="utf-8")
+
+    def run(*args):
+        said = io.StringIO()
+        with redirect_stdout(said), redirect_stderr(said):
+            code = cli.main([*map(str, args)])
+        return code, said.getvalue()
+
+    def read(path):
+        with zipfile.ZipFile(path) as z:
+            return "".join(z.read(n).decode() for n in z.namelist() if n.endswith((".xhtml", ".css")))
+
+    modern = "body { font-family: sans-serif"
+    code, said = run("lote", folder)
+    text = read(folder / "tomo.kepub.epub")  # el que pide su revisión
+    assert code == 0 and "tomo.docx" in said and not epub.exists(), said
+    assert "Texto sin error." in text and "Primero" in text and "p.mio" in text and modern in text
+    code, said = run("lote", folder, "--formato", "epub", "--estilo", "Clásico")
+    text = read(epub)
+    assert code == 0 and "Texto sin error." in text and modern not in text and "koboSpan" not in text, said
+    assert "Mi título" in run("calidad", src)[1]
+    assert run("omnibus", src, src, "-o", folder / "dos.epub", "--formato", "epub")[0] == 0
+    assert read(folder / "dos.epub").count("Texto sin error.") == 2
+
+    before = epub.read_bytes()
+    src.write_text("# Uno\n\nLa versión nueva del grupo.\n", encoding="utf-8")
+    code, said = run("lote", folder, "--formato", "epub")
+    assert code == 1 and "tus correcciones" in said and epub.read_bytes() == before, said
+    epub.unlink()
+    code, said = run("lote", folder, "--formato", "epub")
+    assert code == 0 and "AVISO: Su revisión" in said and "versión nueva" in read(epub), said
 
 
 def test_custom_dictionary_and_cover_tools():

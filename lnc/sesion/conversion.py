@@ -327,10 +327,12 @@ def _all_caps(titles):
 def _prepare(pdf, options):
     """Un PDF listo para escribir sin pasar por la ventana: con su revisión guardada si la hay y, si no,
     con lo detectado y los datos heredados de otro tomo de la serie (options: las opciones de la ventana
-    para los PDF sin revisión). Devuelve (book, chapters, removed, state)."""
+    para los PDF sin revisión). Devuelve (book, chapters, removed, state); state["_stale"]: tiene una revisión, pero
+    ya no encaja con el libro (es de otra versión del archivo) y no se ha aplicado."""
     book = convert.analyze(pdf, threshold=_threshold(pdf, _read_review(pdf)))
     _fit_review(pdf, book)
     state = _review_for(pdf, book)
+    stale = not state and _review_path(pdf).exists()
     if state:
         _replay(book, state)
         rows = dict(state["rows"])
@@ -366,8 +368,23 @@ def _prepare(pdf, options):
                 book.cover = _cover_image(None, state["cover"], book)
         except Exception:
             pass  # la imagen de portada ya no existe: se queda la del original
-    state["_breaks"] = breaks
+    state["_breaks"], state["_stale"] = breaks, stale
     return book, chapters, removed, state
+
+
+STALE = "Su revisión guardada ya no encaja con el libro: sale sin tus correcciones."
+
+
+def stale_notes(state, out):
+    """Los avisos de un libro de _prepare cuya revisión ya no encaja. Si out ya existe, BookError: puede ser el que
+    llevaba las correcciones, y el nuevo saldría sin ellas."""
+    if not state["_stale"]:
+        return []
+    if Path(out).exists():
+        raise convert.BookError(
+            f"su revisión guardada ya no encaja con el libro y «{Path(out).name}» puede llevar tus correcciones: no se "
+            "ha tocado. Abre el libro en la ventana para revisarlo, o cambia de nombre ese archivo.")
+    return [STALE]
 
 
 def _batch_partials(pdfs):
@@ -414,10 +431,12 @@ def _batch(pdfs, options, progress=None):
         try:
             book, chapters, removed, state = _prepare(pdf, options)
             written = _write_options(state, state["_breaks"])
+            out = _epub_name(_out(pdf), written["kepub"])
+            notes = stale_notes(state, out)
             # lo quitado con «Archivos sin uso» se vuelve a quitar, como al generar desde la ventana
-            problems, _ = _write_book_epub(book, chapters, _epub_name(_out(pdf), written["kepub"]), removed,
-                                           written, unused_entries(state.get("unused_removed")) or None)
-            results.append((Path(pdf).name, "", problems))
+            problems, _ = _write_book_epub(book, chapters, out, removed, written,
+                                           unused_entries(state.get("unused_removed")) or None)
+            results.append((Path(pdf).name, "", notes + problems))
         except Exception as e:
             results.append((Path(pdf).name, str(e) or type(e).__name__, []))
         if progress:
@@ -445,20 +464,40 @@ def _ready(folder, sizes, skip):
     return ready, now
 
 
-def _omnibus(pdfs, out, options, progress=None):
-    """Recopilatorio: los tomos, en el orden dado, en un solo EPUB (convert.combine). Las opciones
-    son las de la ventana; los datos del libro, los del primer tomo. Devuelve los problemas del EPUB."""
-    parts = []
+def join(pdfs, options, title="", progress=None):
+    """Los tomos, en el orden dado y cada uno con su revisión, en un solo libro (convert.combine). Devuelve lo mismo que
+    _prepare, con el state del primer tomo y los reemplazos y descripciones de ilustración de todos, y los avisos."""
+    parts, states, notes = [], [], []
     for n, pdf in enumerate(pdfs):
         book, chapters, removed, state = _prepare(pdf, options)
         parts.append((book, chapters, removed, state["_breaks"]))
+        states.append(state)
+        if state["_stale"]:
+            notes.append(f"{Path(pdf).name}: {STALE}")
         if progress:
             progress(n + 1, len(pdfs) + 1)
     first, last = parts[0][0], parts[-1][0]
-    title = (f"{first.series} - Volúmenes {first.volume}-{last.volume}" if first.series and first.volume and last.volume
-             else f"{first.title} (recopilatorio)")
+    title = title or (f"{first.series} - Volúmenes {first.volume}-{last.volume}"
+                      if first.series and first.volume and last.volume else f"{first.title} (recopilatorio)")
+    if any(book.origin for book, *_ in parts):
+        notes.append("El recopilatorio no admite el HTML de los EPUB originales: se rehicieron con el aspecto de la app.")
     book, chapters, removed, breaks = convert.combine(parts, title)
-    problems = _write_checked(book, chapters, out, removed, _write_options(options, breaks))
+    state, written = states[0], [_write_options(state) for state in states]
+    if first.origin:  # salía con el aspecto de su EPUB, que aquí no llega: el de un libro nuevo
+        state = {**options, **{k: v for k, v in state.items() if EPUB_DEFAULTS.get(k) != v}}
+    state = {**state, "_breaks": breaks, "unused_removed": None,
+             "replacements": list(dict.fromkeys(rule for one in written for rule in one["replacements"])),
+             "alts": {k: v for one in written for k, v in one["alts"].items()}}
+    return book, chapters, removed, state, notes
+
+
+def _omnibus(pdfs, out, options, progress=None):
+    """Recopilatorio: los tomos, en el orden dado, en un solo EPUB (ver join). Las opciones son las de la ventana; los
+    datos del libro, los del primer tomo. Devuelve los problemas del EPUB."""
+    book, chapters, removed, state, notes = join(pdfs, options, progress=progress)
+    rules = dict.fromkeys(map(tuple, [*(options.get("replacements") or []), *state["replacements"]]))
+    written = _write_options({**options, "alts": state["alts"], "replacements": list(rules)}, state["_breaks"])
+    problems = _write_checked(book, chapters, out, removed, written)
     if progress:
         progress(len(pdfs) + 1, len(pdfs) + 1)
-    return problems
+    return notes + problems
