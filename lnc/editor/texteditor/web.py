@@ -148,8 +148,10 @@ class WebMixin:
         old = self.web_lines
         if new == old:
             return
-        ops = []
-        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        ops, placed = [], websheet.placed_lines(new)
+        # con su sitio en la tabla: añadir una fila cambia el fondo de las de debajo, que dicen lo mismo
+        for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [repr(p) for p in websheet.placed_lines(old)],
+                                                          [repr(p) for p in placed], autojunk=False).get_opcodes():
             if op == "equal":
                 continue
             fresh = new[j1:j2]
@@ -157,7 +159,7 @@ class WebMixin:
                    and line.strip() not in self.web_objects and m[0] not in self.web_objects for line in fresh):
                 self.load_web(active=False)  # una ilustración que la página no tiene
                 return
-            ops.append([i1, i2, [websheet._element(line, self.web_objects, self.web_page) for line in fresh]])
+            ops.append([i1, i2, [websheet.element(p, self.web_objects, self.web_page) for p in placed[j1:j2]]])
         self.web_lines, self.web_rev = new, self.doc_rev()
         gen, section = getattr(self, "web_gen", 0), self.current
 
@@ -277,6 +279,9 @@ class WebMixin:
                 self.do(queued[0], *queued[1])
             else:
                 self.on_sheet(queued)
+        if not self.web_busy and self.web_waiting:  # flush_web esperaba a lo último pedido en la web
+            then, self.web_waiting = self.web_waiting, None
+            then()
 
     def web_index(self, block):
         """Número del párrafo de la hoja web (hijo de la hoja, como los carga load_web) del bloque de la hoja."""
@@ -309,23 +314,7 @@ class WebMixin:
         self.web_dirty = bool(self.web_state.get("dirty"))
         self.update_tools()
         self.sync_undo()  # también Rehacer: antes solo Deshacer seguía a la web
-        if self.web_state.get("wants") in ("undo", "redo"):  # Ctrl+Z o Ctrl+Y sin nada que hacer en Chromium
-            self.web_undo(self.web_state["wants"] == "redo")
-        if self.web_state.get("wants") == "paste":  # la hoja de Qt coloca tablas, varios párrafos e ilustraciones
-            self.web.call("takePasted", done=self.web_paste)
-        elif self.web_state.get("wants") == "paste_plain":
-            self.do("paste_plain")
-        wants = str(self.web_state.get("wants") or "").split()
-        if len(wants) == 3 and wants[0] == "objeto" and wants[2].isdigit():  # Retroceso o Supr junto a un objeto
-            n, back = int(wants[2]), wants[1] == "atrás"
-            self.on_sheet(lambda: self.sheet.drop_object(self.web_block(n), back))
-        if len(wants) == 3 and wants[0] == "anchos" and wants[1].isdigit():  # borde de columna arrastrado en la web
-            try:
-                widths = [float(w) for w in wants[2].split("-")]
-            except ValueError:
-                widths = []
-            row = int(wants[1])
-            self.on_sheet(lambda: self.sheet.set_widths(editor.table_of(self.web_block(row)), widths))
+        self.web_wanted(str(self.web_state.get("wants") or ""))
         if isinstance(self.reading, int) and self.web_state.get("i", -1) != self.reading:
             self.stop_reading()  # un clic o una tecla en otro párrafo: la voz se calla, como en la hoja
         home = self.web_state.get("home", -1)
@@ -334,6 +323,29 @@ class WebMixin:
             block = self.web_block(home)
             if block.isValid() and block != self.sheet.textCursor().block():
                 self.sheet.setTextCursor(QTextCursor(block))
+
+    def web_wanted(self, wanted, then=None):
+        """Lo que la hoja web pide a la de Qt (lnc.wanted); then(), con ello ya en marcha (web_busy)."""
+        if wanted == "paste":  # la hoja de Qt coloca tablas, varios párrafos e ilustraciones
+            self.web.call("takePasted", done=lambda data: (self.web_paste(data), then and then()))
+            return
+        wants = wanted.split()
+        if wanted in ("undo", "redo"):  # Ctrl+Z o Ctrl+Y sin nada que hacer en Chromium
+            self.web_undo(wanted == "redo")
+        elif wanted == "paste_plain":
+            self.do("paste_plain")
+        elif len(wants) == 3 and wants[0] == "objeto" and wants[2].isdigit():  # Retroceso o Supr junto a un objeto
+            n, back = int(wants[2]), wants[1] == "atrás"
+            self.on_sheet(lambda: self.sheet.drop_object(self.web_block(n), back))
+        elif len(wants) == 3 and wants[0] == "anchos" and wants[1].isdigit():  # borde de columna arrastrado en la web
+            try:
+                widths = [float(w) for w in wants[2].split("-")]
+            except ValueError:
+                widths = []
+            row = int(wants[1])
+            self.on_sheet(lambda: self.sheet.set_widths(editor.table_of(self.web_block(row)), widths))
+        if then:
+            then()
 
     def web_paste(self, data):
         """Pega en Qt los párrafos, ilustraciones y tablas que la hoja web no inserta por sí sola."""
@@ -644,7 +656,10 @@ class WebMixin:
                 return editor.row_position(text, segments, table[min(qtk.from_u16(web, pos), len(table) - 1)])
 
             def flushed():
-                if 0 <= i < len(texts):
+                if info.get("cell") and 0 <= i < len(texts):
+                    n, a, z = info["cell"]
+                    self.sheet.select_cell(self.web_block(line_map[i] if line_map else i), n, a, z)
+                elif 0 <= i < len(texts):
                     cursor = self.sheet.textCursor()
                     cursor.setPosition(at(i, s))
                     cursor.setPosition(at(*to) if to else at(i, e), QTextCursor.MoveMode.KeepAnchor)
@@ -657,13 +672,17 @@ class WebMixin:
         """Vuelve a cargar la hoja web con la hoja de Qt, con su selección."""
         from lnc.editor import websheet
         cursor, doc = self.sheet.textCursor(), self.sheet.document()
-        ends = []
+        ends, cell = [], self.sheet.selected_cell()
         for pos in (cursor.selectionStart(), cursor.selectionEnd()):
             block = doc.findBlock(pos)
             text, segments = editor.row_text(block)
             ends.append((self.web_index(block), text, editor.row_offset(segments, block, pos - block.position())))
 
         def place():
+            if cell:
+                self.web.call("selectCell", ends[0][0], *cell, done=lambda _: self.web_settled())
+                return
+
             def got(data):
                 texts = json.loads(data or "{}").get("texts", [])
                 spots = []
@@ -686,13 +705,26 @@ class WebMixin:
         if not self.web.loaded or self.web_section != self.current or self.web_base is None:
             then()
             return
-        gen, section = getattr(self, "web_gen", 0), self.current
+        gen, section, wanted = getattr(self, "web_gen", 0), self.current, []
+
+        def again():
+            if self.web_busy:
+                self.web_waiting = lambda: self.flush_web(then)
+            else:
+                self.flush_web(then)
 
         def got(dumped):
-            if (gen == getattr(self, "web_gen", 0) and section == self.current
-                    and self.web_section == self.current):
+            same = gen == getattr(self, "web_gen", 0) and section == self.current and self.web_section == self.current
+            if same and wanted and wanted[0]:
+                # pedido justo antes de salir (Ctrl+V y Aceptar): el sondeo aún no lo había recogido y se perdía
+                if not self.web_busy:
+                    self.web_wanted(wanted[0], again)
+                    return
+                self.web_wanted(wanted[0])  # en medio de on_sheet: a su cola
+            if same:
                 self.take_web(dumped)
             then()
+        self.web.call("take", done=wanted.append)
         self.web.call("dump", done=got)
 
     def take_web(self, dumped):
@@ -743,6 +775,7 @@ class WebMixin:
         """La hoja web deja de ser donde se escribe; sigue a la vista si su pestaña lo está."""
         self.web_gen = getattr(self, "web_gen", 0) + 1
         self.web_on, self.web_dirty, self.web_busy, self.web_queue = False, False, False, []
+        self.web_waiting = None
         self.web_poll.stop()
         self.fit_ribbon_to_view()
         self.update_tools()

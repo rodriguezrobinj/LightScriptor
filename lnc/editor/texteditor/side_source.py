@@ -34,14 +34,15 @@ class SideSourceMixin:
         # la fila del editor, dentro del libro: tras Aceptar con todo quitado, el libro puede tener menos bloques
         return k if k is not None and k < len(blocks) else min(int(self.item), len(blocks) - 1)
 
-    def source_key(self, block=None):
+    def source_key(self, block=None, present=None):
         """(bloque del cursor, bloques unidos a su párrafo en la misma página, PDF): lo que dibuja el panel. Los
         párrafos unidos en la hoja se recuadran todos, no solo el primero. Luego el texto del párrafo si no es
         el de su bloque (uno que ya no está en el libro y volvió con Ctrl+Z: draw_source lo busca en la página) y
-        dónde empieza en el texto de su bloque: tras los trozos de antes partidos del mismo. block: otro párrafo."""
+        dónde empieza en el texto de su bloque: tras los trozos de antes partidos del mismo. block: otro párrafo;
+        present: el de current_sources."""
         here = self.sheet.textCursor().block() if block is None else block
         k, blocks = self.source_block(here), self.app.book.blocks
-        joined = [j for j in self.sheet.current_sources(here)[1:]
+        joined = [j for j in self.sheet.current_sources(here, present)[1:]
                   if j < len(blocks) and blocks[j].page == blocks[k].page]
         lines = editor.block_lines(here)
         # sin notas: la hoja las escribe «[Nota: …]» y no están en las líneas del PDF
@@ -165,12 +166,13 @@ class SideSourceMixin:
                 return index, box
         return pages[0], None
 
-    def paragraph_lines(self, block, key=None):
-        """Líneas del PDF del párrafo block de la hoja (key: su source_key, si ya se tiene)."""
-        k, _, _, stray, near = (key or self.source_key(block))[:5]
+    def paragraph_lines(self, block, key=None, present=None):
+        """Líneas del PDF del párrafo block de la hoja (key: su source_key; present: el de current_sources, si ya se
+        tienen)."""
+        k, _, _, stray, near = (key or self.source_key(block, present))[:5]
         blocks = self.app.book.blocks
         # con los unidos de la página siguiente también: «Unir» arregla párrafos partidos por un salto de página
-        every = [blocks[j] for j in self.sheet.current_sources(block)[1:] if j < len(blocks)]
+        every = [blocks[j] for j in self.sheet.current_sources(block, present)[1:] if j < len(blocks)]
         return self.sheet_lines([blocks[k]] + every, stray, near)
 
     def changes_on_source(self, index):
@@ -199,7 +201,7 @@ class SideSourceMixin:
                     last = max([last] + [ln[0] for b in joined for ln in b.lines])
             if last < index + 1:
                 continue
-            lines = self.paragraph_lines(block)
+            lines = self.paragraph_lines(block, present=present)
             if not any(ln[0] - 1 in (index, index + 1) for ln in lines) and not index <= blocks[k].page - 1 <= index + 1:
                 continue
             sheet = editor.block_lines(block)

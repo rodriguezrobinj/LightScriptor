@@ -21,8 +21,8 @@ from lnc.qt.qtk import button as _button, label as _label, row as _row
 from lnc.ventana.rows import OFF, ON, SEP_SUB, title_text as _title_text
 from lnc.util.sidefiles import draft_path as _draft_path
 
-from .history import (_history_lines, escaped_tags, history_add, history_entry, history_firsts, same_tags,
-                      undo_versions)
+from .history import (_history_key, _history_lines, escaped_tags, history_add, history_entry, history_firsts,
+                      same_tags, undo_versions)
 from .settings import CHAPTER_WIDTHS, CONTENTS, COVER, COVER_PAGE, FRONT, LOG, TOC_PAGE
 
 
@@ -218,7 +218,8 @@ class ChapterSessionMixin:
         """El deshacer y el rehacer de otras veces en este capítulo, paso a paso, en el de su hoja: al reabrir el
         editor (o la aplicación) Ctrl+Z y Ctrl+Y siguen donde se dejaron, y «Mostrar cambios» compara con el
         principio. La hoja acaba como está el libro."""
-        entry = history_entry(self.app.editor_history, "\n\n".join(line for _, line in lines))
+        text = "\n\n".join(line for _, line in lines)
+        entry = self.chapter_history(lines[0][0] if lines else None, text)
         if entry is None:
             return
         versions, at, first = entry
@@ -234,6 +235,22 @@ class ChapterSessionMixin:
         for _ in range(ahead):
             doc.undo()
         self.sheet.moveCursor(QTextCursor.MoveOperation.Start)
+
+    def chapter_history(self, start, text):
+        """history_entry del capítulo que empieza en el bloque start y dice text. None si es el de otro que dice lo mismo
+        (dos páginas con solo una ilustración): Ctrl+Z traía aquí lo de aquel."""
+        row = self.section_row(start)
+        entry = self.app.editor_history.get(_history_key(text))
+        saved = entry.get("row") if isinstance(entry, dict) else None
+        if isinstance(saved, int) and saved != row and 0 <= saved < len(self.sections):
+            _, first, last, *_ = self.sections[saved]
+            if first >= 0 and _history_key("\n\n".join(x for _, x in self.section_lines(first, last)[0])) == \
+                    _history_key(text):
+                return None
+        return history_entry(self.app.editor_history, text)
+
+    def section_row(self, start):
+        return next((n for n, s in enumerate(self.sections) if s[1] == start), None)
 
     def section_lines(self, start, end):
         """Líneas de la sección como se cargan en la hoja, [(bloque, línea)], y {bloque: tipo} de sus títulos. Un
@@ -296,8 +313,8 @@ class ChapterSessionMixin:
             if self.page_dirty(page, text):
                 pages.append({"start": start, "end": end, "lines": [line for _, line in page["lines"]], "text": text,
                               "levels": {str(k): v for k, v in self.levels_of(page["doc"]).items()}})
-        # las cabeceras editadas en «Código HTML»
-        shells = [[start, end, *shell] for (start, end), shell in self.shells.items()]
+        # las cabeceras editadas en «Código HTML», también la que se está escribiendo si ya vale
+        shells = [[start, end, *shell] for (start, end), shell in self.typed_shells()[1].items()]
         styles = self.named_styles()
         state = {"saved": datetime.now().isoformat(timespec="minutes"), "pages": pages, "shells": shells}
         if styles != self.opened_named_styles:
@@ -305,7 +322,7 @@ class ChapterSessionMixin:
         try:
             if pages or shells or "named_styles" in state:
                 sidefiles.write_json(path, state)
-            else:
+            elif not self.unsaved:
                 path.unlink(missing_ok=True)
         except OSError as e:  # carpeta de solo lectura, OneDrive bloqueándolo
             self.tell(f"No se pudo guardar el borrador: {e.strerror or e}")
@@ -535,7 +552,8 @@ class ChapterSessionMixin:
         styles_changed = self.named_styles() != previous_styles
         self.opened_named_styles = self.named_styles()
         self.dirty_toc = False
-        if self.dirty():
+        changed = self.dirty()
+        if changed:
             self.saved_paragraphs += self.changed_count()  # con stay se guarda más de una vez
             edits, titles, kinds, retype = self.changes()
             LOG.info("Editor: guarda %d cambios", len(edits))
@@ -545,10 +563,13 @@ class ChapterSessionMixin:
                                  named_styles=previous_styles if styles_changed else None)
         elif styles_changed:  # sin texto cambiado: un paso de Ctrl+Z en la ventana principal igualmente
             self.app.apply_edits([], self.item, follow=True, named_styles=previous_styles)
-        if styles_changed and not self.app.save_review():
-            # OneDrive bloqueándola: el libro ya tiene los estilos; el borrador se queda hasta que se guarde
-            self.unsaved_styles = True
-            messagebox.showwarning("Estilos", "No se pudo guardar la revisión. Los estilos siguen en el libro y en "
+        if (changed or styles_changed) and not self.app.save_review():
+            # OneDrive bloqueándola: el libro ya tiene los cambios; el borrador, con lo último, hasta que se guarde
+            self.unsaved = True
+            opened, self.opened_named_styles = self.opened_named_styles, previous_styles
+            self.write_draft()
+            self.opened_named_styles = opened
+            messagebox.showwarning("Aceptar", "No se pudo guardar la revisión. Los cambios siguen en el libro y en "
                                    "el borrador hasta que se pueda guardar.", parent=self.win)
         if not stay:
             self.win.done(0)
@@ -597,7 +618,8 @@ class ChapterSessionMixin:
         """El libro cambió con el editor abierto (página nueva): las hojas cargadas son de los bloques de antes. Se
         rehacen los capítulos y se abre el de item, sin cerrar la ventana. Lo guardado ya está en el libro y su
         deshacer en la revisión (replay_history lo trae al volver a cada capítulo)."""
-        self.drop_draft()  # el borrador es de los bloques de antes y ya está guardado
+        if not self.unsaved:
+            self.drop_draft()  # el borrador es de los bloques de antes y ya está guardado
         self.pages, self.renamed, self.shells = {}, {}, {}
         self.book_undo, self.book_redo = [], []
         self.named_style_undo, self.named_style_redo = [], []
@@ -620,10 +642,11 @@ class ChapterSessionMixin:
                 continue
             loaded = "\n\n".join(line for _, line in page["lines"])
             versions, at = undo_versions(doc, self.sheet.dumped)
-            old = history_entry(self.app.editor_history, loaded)
+            old = self.chapter_history(start, loaded)
             keep = self.kept_objects(versions[at])
             versions = [keep(v) for v in versions]
-            history_add(self.app.editor_history, versions, at, keep(old[2] if old else versions[0]), loaded)
+            history_add(self.app.editor_history, versions, at, keep(old[2] if old else versions[0]),
+                        loaded if old else None, self.section_row(start))
 
     def kept_objects(self, final):
         """Para el historial: las ilustraciones y separadores de cada versión que no casan con los de final (quitados

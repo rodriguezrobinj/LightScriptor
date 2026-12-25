@@ -278,7 +278,11 @@ class LanguageToolsMixin:
     def web_read(self, i):
         """Lee el párrafo i de la hoja web (-1: el del cursor), o el siguiente con texto, de fondo y con el cursor
         al principio; al acabar el capítulo, para."""
+        turn = self.read_turn = object()
+
         def got(data):
+            if turn is not self.read_turn:  # parada mientras la web contestaba: no vuelve a hablar
+                return
             info = json.loads(data) if data else None
             if not info or not self.web_on:
                 self.stop_reading()
@@ -304,7 +308,7 @@ class LanguageToolsMixin:
         self.speaker.say(block.text().replace("\ufffc", " "))
 
     def stop_reading(self):
-        self.reading = None
+        self.reading = self.read_turn = None
         if self.speaker:
             self.speaker.stop()
         if self.web_on:

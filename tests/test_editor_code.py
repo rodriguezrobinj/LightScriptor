@@ -6,6 +6,7 @@ from lnc.motor import convert
 from tests.helpers import (
     JPEG,
     code_block,
+    editor_book,
     editor_on,
     epub_file,
     faithful_chapters,
@@ -1550,3 +1551,86 @@ def test_code_view_reads_epub_code_back_and_keeps_typography():
         assert str(e).startswith("Línea 3:"), e
     assert editor.line_stamps(["<html>", "<body>", "<p>Uno</p>", "</body>"]) == [
         "<html>", "<body>", '<p data-lnc="2">Uno</p>', "</body>"]
+
+
+def test_code_view_refresh_keeps_what_each_line_was():
+    """Con «Código HTML» a la vista y «Mostrar cambios», un cambio que llega de la hoja rehacía el código entero: cada
+    línea perdía la suya de antes (salía nuevo todo el capítulo) y con 900 párrafos la ventana se congelaba. Ahora solo
+    cambia su línea, en un paso del deshacer, y pegar cientos de líneas no compara cada una con todas."""
+    from PySide6.QtGui import QTextCursor
+    from lnc.editor import editor as ed
+    from lnc.editor.editor import code_widgets
+
+    B = convert.Block
+    blocks = [B("heading", 1, "Capítulo 1")] + [B("p", 1, f"Párrafo {n}.") for n in range(200)]
+    root, window, editor = editor_on(blocks, [0])
+    group, calls = code_widgets.code_group, []
+    try:
+        editor.show_changes_action.setChecked(True)
+        editor.show_view(1)
+        root.update()
+        before = editor.code.toPlainText()
+        cursor = QTextCursor(editor.sheet.document().findBlockByNumber(100))
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+        cursor.insertText(" Añadido.")
+        editor.refresh_code()
+        root.update()
+        block, unknown = editor.code.document().firstBlock(), []
+        while block.isValid():
+            data = block.userData()
+            if block.text().strip() and not (isinstance(data, ed.Changes) and data.original is not None):
+                unknown.append(block.text())
+            block = block.next()
+        changed = editor.code.toPlainText()
+        editor.code.undo()
+        undone = editor.code.toPlainText()
+        code_widgets.code_group = lambda block: calls.append(1) or group(block)
+        cursor = QTextCursor(editor.code.document().findBlockByNumber(editor.code.blockCount() // 2))
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+        cursor.insertText("".join(f"\n<p>Pegado {n}.</p>" for n in range(300)))
+        root.update()
+    finally:
+        code_widgets.code_group = group
+        editor.win.done(0)
+        window.close()
+    assert "Párrafo 99. Añadido." in changed and unknown == [], unknown[:3]
+    assert undone == before
+    assert 0 < len(calls) < 20, len(calls)
+
+
+def test_code_view_opens_the_chapter_after_closing_in_contents():
+    """Cerrado el editor en el código de «Contenido» (solo para ver), la ventana reutilizada enseñaba esa misma página
+    en el código de un capítulo, sin poder escribir en él."""
+    _, window = visible_window()
+    editor_book(window)
+    window.tree.selection_set("0")
+    first = window.edit_text()
+    try:
+        first.open_section(-1, -1)
+        first.show_view(1)
+        locked = first.code.isReadOnly()
+        first.win.done(0)
+        again = window.edit_text()
+        again.show_view(1)
+        same, shown, editable = again is first, again.code.toPlainText(), not again.code.isReadOnly()
+        again.win.done(0)
+    finally:
+        window.close()
+    assert locked and same and editable and "<body" in shown, (locked, same, editable, shown[:200])
+
+
+def test_last_view_tab_pressed_wins_over_a_late_web_reply():
+    """Pulsar «Código HTML» desde la hoja web y volver a «Hoja» antes de que Chromium conteste: la respuesta tardía
+    cambiaba al código igualmente."""
+    from types import SimpleNamespace
+    from lnc.editor.texteditor.code_view import CodeViewMixin
+    late, toggled = [], []
+    ed = SimpleNamespace(code=SimpleNamespace(isVisible=lambda: False), web_on=True, flush_web=late.append,
+                         web_done=lambda: None, toggle_code=lambda: toggled.append(1))
+    CodeViewMixin.show_view(ed, 1)
+    CodeViewMixin.show_view(ed, 0)
+    late.pop()()
+    assert toggled == []
+    CodeViewMixin.show_view(ed, 1)
+    late.pop()()
+    assert toggled == [1]

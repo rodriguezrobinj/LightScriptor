@@ -219,6 +219,15 @@ SHEET_JS = DIFF_JS + r"""
   function offset(b, node, at) {  // posición de (node, at) en el texto de b
     var r = document.createRange(); r.setStart(b, 0); r.setEnd(node, at); return r.toString().length;
   }
+  // [n.º de la celda, principio, fin] de lo elegido en una <table>: su texto va seguido, sin marca entre celdas
+  function tableCell(b, r) {
+    if (!b || b.tagName.toLowerCase() !== 'table') return null;
+    var at = r.startContainer, c = (at.nodeType === 1 ? at : at.parentElement).closest('td, th');
+    if (!c || !b.contains(c)) return null;
+    var a = offset(c, r.startContainer, r.startOffset);
+    return [Array.prototype.indexOf.call(b.querySelectorAll('td, th'), c), a,
+            c.contains(r.endContainer) ? offset(c, r.endContainer, r.endOffset) : a];
+  }
   function spot(b, pos, start) {  // (nodo de texto, posición) del carácter pos de b; start: en el límite, el siguiente
     var w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT), n, last = null, from = 0;
     while ((n = w.nextNode())) {
@@ -471,9 +480,10 @@ SHEET_JS = DIFF_JS + r"""
     },
     // Buscar: el texto de cada párrafo y lo elegido; Python busca con su expresión y elige el resultado
     texts: function () {
-      var s = getSelection(), at = [-1, 0, 0];
+      var s = getSelection(), at = [-1, 0, 0], cell = null;
       if (s.rangeCount) {
         var r = s.getRangeAt(0), b = block(r.startContainer);
+        cell = tableCell(b, r);
         var c = block(r.endContainer), to = null;
         if (b) { var a = offset(b, r.startContainer, r.startOffset);
                  at = [index(b), a, c === b ? offset(b, r.endContainer, r.endOffset) : a];
@@ -485,7 +495,7 @@ SHEET_JS = DIFF_JS + r"""
         if (kept(b)) { lines.push(n++); } else { lines.push(n); }
         return b.classList.contains('lnc-obj') ? '' : b.textContent;
       });
-      return JSON.stringify({texts: texts, at: at, to: to, lines: lines});
+      return JSON.stringify({texts: texts, at: at, to: to, lines: lines, cell: cell});
     },
     outline: function () {  // el panel de navegación: títulos, párrafos cambiados y avisos pintados, [número, texto]
       var out = {titles: [], changed: [], issues: []};
@@ -502,6 +512,10 @@ SHEET_JS = DIFF_JS + r"""
     select: function (i, a, z, j) {  // de a en el párrafo i a z en el j (o en el i)
       var b = sheet.children[i], c = j === undefined || j === null ? b : sheet.children[j];
       if (b && c) caret(b, a, z, c); return !!b;
+    },
+    selectCell: function (i, n, a, z) {  // lo mismo en la celda n de una <table>
+      var b = sheet.children[i], c = b && b.querySelectorAll('td, th')[n];
+      if (c) caret(c, a, z); return !!c;
     },
     replaceSel: function (text) { sheet.focus(); document.execCommand('insertText', false, text); },
     wrap: function (a, b) { sheet.focus(); document.execCommand('insertText', false, a + window.getSelection().toString() + b); },

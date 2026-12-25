@@ -74,13 +74,20 @@ _MARKUP_TAG = re.compile(r"""</?[A-Za-z](?:"[^"]*"|'[^']*'|[^<>"'])*>""")
 _ATTR_ENTITY = re.compile(r"&amp;(?=(?:amp|lt|gt|quot|apos|#\d+|#[xX][0-9a-fA-F]+);)")
 
 
+BAR = "&#124;"  # una «|» del texto en una línea del editor: la suelta separa las celdas de una fila de tabla
+
+
+def _text_unescape(text):
+    return LITERAL_LT.sub("&lt;", BAR.join(map(html.unescape, text.split(BAR))))
+
+
 def line_unescape(text):
-    """Descodifica el texto sin abrir los atributos ni convertir un «<b>» literal en negrita."""
+    """Descodifica el texto sin abrir los atributos, convertir un «<b>» literal en negrita ni partir una celda."""
     out, at = [], 0
     for tag in _MARKUP_TAG.finditer(text):
-        out.extend((LITERAL_LT.sub("&lt;", html.unescape(text[at:tag.start()])), tag[0]))
+        out.extend((_text_unescape(text[at:tag.start()]), tag[0]))
         at = tag.end()
-    out.append(LITERAL_LT.sub("&lt;", html.unescape(text[at:])))
+    out.append(_text_unescape(text[at:]))
     return "".join(out)
 HEADING_TAGS = {f"h{n}" for n in range(1, 7)}
 # Etiqueta de apertura de un párrafo al principio de una línea del editor (Block.opening)
@@ -431,7 +438,7 @@ def _inline(text):
     """Línea escrita por el usuario a XHTML: escapada, salvo <i> y <b>, que se conservan si están bien
     cerradas; si no, se quitan para no romper el EPUB. "[Nota: …]" vuelve a ser la nota al pie, si
     dentro las etiquetas también cierran (si no, cruzarían el límite de la nota)."""
-    out = html.escape(BAD_XML.sub("", text), quote=False)  # un control rompe el XML
+    out = html.escape(BAD_XML.sub("", text), quote=False).replace("&amp;#124;", BAR)  # un control rompe el XML
     out = "#" + out[len("&amp;#35;"):] if out.startswith("&amp;#35;") else out  # «&#35; »: un «# » de texto (HASH)
     out = INLINE.sub(r"<\1\2>", re.sub("&amp;lt;" + _AHEAD, "\x00", out))  # «&lt;b>»: el texto «<b>», no negrita
     out = RAW_LINK.sub(_raw_link, RAW_TAG.sub(_raw_tag, out))

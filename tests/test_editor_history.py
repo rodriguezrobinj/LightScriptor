@@ -1,6 +1,8 @@
 import json
 import sys
 import zipfile
+from unittest import mock
+
 import pymupdf
 from lnc.motor import convert
 
@@ -1830,6 +1832,9 @@ def test_editor_draft_keeps_types_contents_and_page_header():
         code = editor.code.toPlainText()
         cursor = editor.code.document().find("Parte dos</title>")
         cursor.insertText("Parte 2</title>")
+        waiting = "draft" in editor.pending  # la cabecera no pasa a la hoja: el código también pide el borrador
+        editor.write_draft()
+        typing = path.read_text(encoding="utf-8")
         editor.show_view(0)
         root.update()
         editor.open_section(-1, -1)  # «Contenido»: renombrar el capítulo 1
@@ -1856,6 +1861,7 @@ def test_editor_draft_keeps_types_contents_and_page_header():
         app.messagebox.askyesno = saved
         window.close()
     assert "<title>Parte dos</title>" in code, code[:300]
+    assert waiting and "Parte 2</title>" in typing, (waiting, typing)  # aún en el código, sin volver a la hoja
     assert written and asked, (written, asked)
     assert level == "Subtítulo" and shell and "Parte 2" in shell[1], (level, shell)
     assert "Capítulo 1 bis" in toc, toc
@@ -2720,3 +2726,73 @@ def test_deleting_a_style_in_many_chapters_lets_the_window_breathe():
         if ed and not ed.closed:
             ed.win.done(0)
         window.close()
+
+
+def test_editor_draft_stays_when_the_review_cannot_be_saved():
+    """Aceptar con la revisión bloqueada (OneDrive, disco lleno) borraba el borrador: si la aplicación se cerraba, lo
+    escrito no estaba en ningún sitio. Ahora se avisa y el borrador se queda, con lo último, hasta que se guarde."""
+    from lnc.ventana import app
+    from lnc.util import sidefiles
+    from PySide6.QtGui import QTextCursor
+
+    B = convert.Block
+    _, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno.")], [0])
+    path, warned = sidefiles.draft_path(window.pdf), []
+    save, warn = window.save_review, app.messagebox.showwarning
+    app.messagebox.showwarning = lambda title, message, **kw: warned.append(message)
+    try:
+        window.save_review = lambda: False
+        QTextCursor(editor.sheet.document().lastBlock()).insertText("Nuevo. ")
+        editor.save()
+        kept = path.read_text(encoding="utf-8") if path.exists() else ""
+        in_book = convert._plain(window.book.blocks[1])
+    finally:
+        window.save_review, app.messagebox.showwarning = save, warn
+        window.close()
+    assert "Nuevo. Uno." in kept and in_book == "Nuevo. Uno.", (kept, in_book)
+    assert len(warned) == 1 and "borrador" in warned[0], warned
+
+
+def test_reopened_undo_belongs_to_its_own_chapter():
+    """El deshacer guardado se busca por el texto del capítulo: aceptado uno que acabó diciendo lo mismo que otro (dos
+    «Interludio» iguales), el Ctrl+Z de aquel salía en este y metía su texto."""
+    from lnc.ventana import app
+    from PySide6.QtGui import QTextCursor
+
+    B = convert.Block
+    blocks = [B("heading", 1, "Interludio"), B("p", 1, "Fin de todo."), B("heading", 2, "Interludio"), B("p", 2, "Fin.")]
+    _, window, editor = editor_on(blocks, [0, 2])
+    try:
+        cursor = QTextCursor(editor.sheet.document().lastBlock())
+        cursor.setPosition(cursor.position() + 3)
+        cursor.setPosition(cursor.position() + 8, QTextCursor.MoveMode.KeepAnchor)
+        cursor.removeSelectedText()
+        editor.save()
+        same = convert._plain(window.book.blocks[1]) == convert._plain(window.book.blocks[3]) == "Fin."
+        editor = app.TextEditor(window, "2", *window.section_bounds(2))
+        twin = editor.sheet.document().isUndoAvailable()
+        editor.win.done(0)
+        editor = app.TextEditor(window, "0", *window.section_bounds(0))
+        editor.sheet.undo()
+        own = editor.sheet.content()
+        editor.win.done(0)
+    finally:
+        window.close()
+    assert same and not twin and "Fin de todo." in own, (same, twin, own)
+
+
+def test_reading_stopped_before_the_web_answers_stays_stopped():
+    """«Parar» la lectura mientras la hoja web contestaba qué párrafo leer: la respuesta volvía a hablar."""
+    from types import SimpleNamespace
+    from lnc.editor.texteditor.language_tools import LanguageToolsMixin
+    late, said = [], []
+    ed = SimpleNamespace(web=SimpleNamespace(call=lambda *a, done=None: done and late.append(done)), web_on=True,
+                         app=SimpleNamespace(dark=False), reading=None, refresh_marks=lambda: None,
+                         read_btn=SimpleNamespace(setChecked=lambda on: None),
+                         speaker=SimpleNamespace(say=said.append, stop=lambda: None))
+    ed.stop_reading = lambda: LanguageToolsMixin.stop_reading(ed)
+    LanguageToolsMixin.web_read(ed, 0)
+    with mock.patch("lnc.editor.texteditor.language_tools.shiboken6.isValid", return_value=True):
+        LanguageToolsMixin.stop_reading(ed)
+    late.pop()('{"i": 0, "text": "Hola."}')
+    assert said == [] and ed.reading is None, said

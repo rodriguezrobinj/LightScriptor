@@ -1,10 +1,12 @@
+import json
+import re
 import xml.etree.ElementTree as ET
 import zipfile
 import pymupdf
 from lnc.motor import convert
 from lnc.editor import editor
 
-from tests.helpers import JPEG, editor_on, epub_file, make_novel, sigil_epub, time_ns, visible_window, visual_sheet
+from tests.helpers import JPEG, editor_on, epub_file, epub_text, make_novel, sigil_epub, time_ns, visible_window, visual_sheet
 
 TMP = None
 
@@ -413,7 +415,7 @@ _TABLE_CLIP_HTML = (
 _TABLE_CLIP_LINES = [
     "Antes <i>del cuadro</i>",
     "<tabla cabecera>Nombre | Nivel",
-    "<tabla><b>Aria / maga</b><br/><i>Secundaria</i><br/>nivel | 5",
+    "<tabla><b>Aria &#124; maga</b><br/><i>Secundaria</i><br/>nivel | 5",
     "<tabla> | 7",
     "<tabla unir-2>Total",
     "Después",
@@ -439,7 +441,7 @@ def test_editor_converts_clipboard_tables_to_lines():
         '<tr><td>Aria</td><td>5</td></tr></thead></table><table><tr><td>Otra tabla</td></tr></table>'
     ) == ["<tabla cabecera alinear-id>Nombre | Nivel", "<tabla>Aria | 5", "", "<tabla nueva>Otra tabla"]
     assert editor.tsv_paste_lines("Nombre\tNivel\nAria\t5") == ["<tabla>Nombre | Nivel", "<tabla>Aria | 5"]
-    assert editor.tsv_paste_lines("<b>\tAria | maga\t") == ["<tabla>&lt;b&gt; | Aria / maga | "]
+    assert editor.tsv_paste_lines("<b>\tAria | maga\t") == ["<tabla>&lt;b&gt; | Aria &#124; maga | "]
     for plain in ("Nombre\nNivel", "Nombre", "Nombre\tNivel\nAria"):
         assert not editor.tsv_paste_lines(plain), plain
 
@@ -484,7 +486,7 @@ def test_editor_pastes_tsv_and_keeps_text_inside_a_cell():
     mime.setHtml("<table><tr><td> nova</td><td>9</td></tr></table>")
     sheet.insertFromMimeData(mime)
     assert not table.childFrames()
-    assert sheet.dumped() == "<tabla>Nombre | Nivel\n\n<tabla>Arianova / 9 | 5"
+    assert sheet.dumped() == "<tabla>Nombre | Nivel\n\n<tabla>Arianova &#124; 9 | 5"
     sheet.undo()
     assert sheet.dumped() == "<tabla>Nombre | Nivel\n\n<tabla>Aria | 5"
 
@@ -3417,3 +3419,33 @@ def test_side_panels_fit_their_tabs_and_keep_a_margin():
     assert gaps == [(8, 8), (8, 8)] and top == 8, (gaps, top)
     assert closed
     assert max(needed.values()) <= 1366, needed
+
+
+def test_a_bar_written_in_a_table_cell_stays_in_its_cell():
+    """Una celda de un Word, un PDF o un Markdown con «|» en su texto («Ana | Luz») se partía en dos al editar el
+    capítulo, y en la hoja se leía «&#124;»; la escrita a mano se cambiaba por « / ». Ahora es letra de su celda en la
+    hoja, el código, la hoja web y el libro."""
+    from lnc.editor import websheet
+
+    source = TMP / "Barras.md"
+    source.write_text("# Capítulo 1\n\n| Nombre | Clase |\n|---|---|\n| Ana \\| Luz | Maga |\n", encoding="utf-8")
+    book = convert.analyze(source)
+    n = next(k for k, b in enumerate(book.blocks) if "Luz" in b.html)
+    line = convert.section_text(book, n, n + 1)
+    sheet = visual_sheet([(0, "# Capítulo 1"), (n, line)])
+    cell = _cell_block(sheet.document(), "Ana | Luz")
+    table = editor.table_of(cell)
+    table.cellAt(0, 1).lastCursorPosition().insertText("|bruja")
+    edited = sheet.content().split("\n\n")[1]
+    sheet.close()
+    assert edited == "<tabla>Ana &#124; Luz | Maga&#124;bruja", edited
+    assert editor.from_code(editor.to_code(edited)) == edited
+    shown = websheet.element(websheet.placed_lines([edited])[0], {}, "hoja.xhtml")
+    inner = re.fullmatch(r"<p[^>]*>(.*)</p>", shown, re.S)[1].replace("&#124;", "|")  # Chromium la da sin escapar
+    dumped = json.dumps([{"tag": "p", "attrs": {"class": "tabla"}, "html": inner, "token": ""}])
+    assert websheet.lines_of(dumped, [edited]) == edited
+    convert.edit_section(book, n, n + 1, edited)
+    out = TMP / "Barras.epub"
+    convert.write_epub(book, [(0, "Capítulo 1")], out)
+    cells = re.findall(r"<td[^>]*>(.*?)</td>", epub_text(out))
+    assert cells == ["Ana &#124; Luz", "Maga&#124;bruja"], cells

@@ -1,5 +1,6 @@
 """Controles de edición de HTML y CSS."""
 
+import difflib
 import re
 import unicodedata
 
@@ -30,6 +31,7 @@ from .changes import (
     group_changes,
     mark_changes,
     paint_removed,
+    rehighlight,
     removed_tip,
     text_beside,
     watch_groups,
@@ -63,15 +65,31 @@ class CodeLook(QSyntaxHighlighter):
         # por cada una: al cargar un capítulo de 900 párrafos, millones de pasos
         self.originals = False
         self.images = None  # n -> imagen de la ilustración o separador n (la ventana: object_image de la hoja)
-        watch_groups(self, code_group)
+        self.near = None  # (revisión del documento, code_group, sus textos) del último grupo pedido
+        watch_groups(self, lambda block: self.group_of(block)[:2])
+
+    def group_of(self, block):
+        """code_group y los textos del grupo, recordados mientras no cambie el documento: buscarlos por cada línea de
+        un capítulo pegado era cuadrático (20 s con 900). Tras una línea que sigue igual, cada nueva va sola: es
+        toda puesta."""
+        if not self.originals:
+            return [block], 0, [block.text()]
+        revision, n = self.document().revision(), block.blockNumber()
+        if self.near is None or self.near[0] != revision or not 0 <= n - self.near[1][0].blockNumber() < len(self.near[1]):
+            group = code_group(block)[0]
+            self.near = revision, group, [b.text() for b in group]
+        _, group, texts = self.near
+        n -= group[0].blockNumber()
+        if n and group[0].userData().original == texts[0]:
+            return [block], 0, [texts[n]]
+        return group, n, texts
 
     def highlightBlock(self, text):
         self.paint_code(text)
         block = self.currentBlock()
-        group, n = code_group(block) if self.originals else ([block], 0)
+        group, n, texts = self.group_of(block)
         head = group[0].userData()
         before = head.original if isinstance(head, Changes) else None
-        texts = [b.text() if b != block else text for b in group]
         above, below = block.userData().whole if isinstance(block.userData(), Changes) else ("", "")
         # lo quitado tras el último párrafo, encima de la línea que lo sigue (</section>): debajo del párrafo tapaba
         # las líneas del pie, que no tienen hueco
@@ -474,9 +492,63 @@ class CodeEdit(QTextEdit):
                 block.setUserData(data)
                 block = block.next()
             self.look.originals = any(line is not None for line in originals)
+            self.look.near = None
         self.look.changes, self.look.removed = color, removed
         self.recolor()
         self.gutter.update()  # los números de las líneas cambiadas, de verde
+
+    def replace_lines(self, top, before, after):
+        """Cambia las líneas before (desde la top) por after en un solo deshacer, tocando solo las distintas: las demás
+        conservan su línea de antes (Changes) y sus colores."""
+        doc, cursor = self.document(), QTextCursor(self.document())
+        ops = [op for op in difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes() if op[0] != "equal"]
+        known, self.look.originals = self.look.originals, False  # aún sin su línea de antes: set_originals las compara
+        cursor.beginEditBlock()
+        try:
+            for _, i1, i2, j1, j2 in reversed(ops):
+                first, last = top + i1, top + i2 - 1
+                new = [pretty_line(line) for line in after[j1:j2]]
+                end = doc.findBlockByNumber(max(last, first - 1, 0))
+                if first:  # desde el final de la línea de encima, que así no cambia de dato
+                    above = doc.findBlockByNumber(first - 1)
+                    cursor.setPosition(above.position() + above.length() - 1)
+                    text = "".join("\n" + line for line in new)
+                else:
+                    cursor.setPosition(0)
+                    text = "\n".join(new)
+                    if last < 0:  # delante de la primera línea
+                        text, end = text + "\n" if doc.characterCount() > 1 else text, None
+                    elif not new and end.next().isValid():
+                        cursor.setPosition(end.next().position(), QTextCursor.MoveMode.KeepAnchor)
+                        end = None
+                if end is not None:
+                    cursor.setPosition(end.position() + end.length() - 1, QTextCursor.MoveMode.KeepAnchor)
+                cursor.insertText(text)
+        finally:
+            cursor.endEditBlock()
+            self.look.originals = known
+
+    def set_originals(self, top, originals):
+        """La línea de antes (None: nueva) de cada una desde la top; solo repinta las que la cambian y su grupo."""
+        block, changed = self.document().findBlockByNumber(top), []
+        for line in originals:
+            if not block.isValid():
+                break
+            data = block.userData()
+            if (data.original if isinstance(data, Changes) else None) != line:
+                if not isinstance(data, Changes):
+                    data = Changes(None)
+                    block.setUserData(data)
+                data.original = line
+            elif line is not None or block.text().strip() == "":
+                block = block.next()
+                continue
+            changed.append(block)
+            block = block.next()
+        self.look.originals = self.look.originals or any(line is not None for line in originals)
+        self.look.near = None
+        if self.look.changes:
+            rehighlight(self.look, changed)
 
     def event(self, event):
         if event.type() == QEvent.Type.ToolTip:

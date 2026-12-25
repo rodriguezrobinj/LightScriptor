@@ -1524,3 +1524,65 @@ def test_websheet_contents_shows_the_book_contents_page():
         finally:
             window.close()
     assert shown and renamed and back, (shown, renamed, back)
+
+
+def test_web_paste_right_before_accept_reaches_the_book():
+    """Pegar varios párrafos en la hoja web y Aceptar al momento: el sondeo aún no había recogido lo pegado y se
+    perdía."""
+    with with_chromium():
+        src = sigil_epub(TMP / "Sigil pegar y aceptar.epub")
+        _, window = visible_window()
+        try:
+            window.pdf = src
+            window.show_book(convert.analyze(src))
+            ed = web_editor(window, window.book.candidates[2])
+            js(ed.web, "(function(){var p=document.querySelector('#lnc-sheet p');var r=document.createRange();"
+                       "r.selectNodeContents(p);r.collapse(false);var s=getSelection();s.removeAllRanges();"
+                       "s.addRange(r);var dt=new DataTransfer();dt.setData('text/plain','Pegado uno.\\nPegado dos.');"
+                       "document.getElementById('lnc-sheet').dispatchEvent(new ClipboardEvent('paste',"
+                       "{clipboardData: dt, cancelable: true}));return 1})()")
+            ed.save()
+            closed = wait_for(lambda: ed.closed)
+            texts = [convert._plain(b) for b in window.book.blocks]
+        finally:
+            window.close()
+    assert closed and any(t.endswith("Pegado uno.") for t in texts) and "Pegado dos." in texts, texts
+
+
+def test_web_row_tools_use_the_row_of_the_caret_in_an_html_table():
+    """«Eliminar fila» desde la hoja web en una tabla HTML del libro quitaba siempre la primera: el cursor de la web
+    solo decía en qué tabla estaba. Al volver, sigue en su fila."""
+    with with_chromium():
+        src = sigil_epub(TMP / "Sigil filas html.epub")
+        _, window = visible_window()
+        try:
+            window.pdf = src
+            window.show_book(convert.analyze(src))
+            ed = web_editor(window, window.book.candidates[2])
+            rows = "".join(f'<tr><td style="color: red">F{n}</td><td>V{n}</td></tr>' for n in range(1, 5))
+            text = ed.sheet.dumped() + f'\n\n<table class="x"><tbody>{rows}</tbody>'
+            ed.sheet.set_text(text)
+            ed.load_web(active=True)
+            wait_for(lambda: ed.web.loaded and not ed.web_busy and ed.web_base is not None)
+            js(ed.web, "(function(){var c=document.querySelectorAll('#lnc-sheet td')[5];var r=document.createRange();"
+                       "r.selectNodeContents(c);r.collapse(false);var s=getSelection();s.removeAllRanges();"
+                       "s.addRange(r);return 1})()")
+            for left in ("F3", "F4"):  # la 3 y, con el cursor en su sitio, la que ocupa su lugar
+                ed.on_sheet(ed.sheet.delete_row)
+                wait_for(lambda: left not in ed.sheet.dumped() and not ed.web_busy)
+            table = ed.sheet.dumped().split("\n\n")[-1]
+            ed.win.done(0)
+        finally:
+            window.close()
+    assert [f"F{n}" in table for n in range(1, 5)] == [True, True, False, False], table
+
+
+def test_web_rows_know_their_stripe_when_one_changes():
+    """Cambiar una fila en la hoja, con la hoja web al lado, le quitaba el fondo de fila par de una tabla «cebra», y
+    añadir una no corría el de las de debajo."""
+    from lnc.editor import websheet
+    rows = ["<tabla cabecera cebra>A | B", "<tabla cebra>1 | 2", "<tabla cebra>3 | 4", "<tabla cebra>5 | 6"]
+    even = [n for n, p in enumerate(websheet.placed_lines(["Antes."] + rows))
+            if "data-lnc-par" in websheet.element(p, {}, "hoja.xhtml")]
+    moved = [p[2] for p in websheet.placed_lines(rows[:1] + rows[2:])]
+    assert even == [3] and moved == [False, False, True], (even, moved)

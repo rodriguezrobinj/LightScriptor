@@ -99,8 +99,8 @@ class CodeViewMixin:
                 for row, m in enumerate(self.code_marks)]
 
     def code_originals(self):
-        """Código de antes de cada línea del texto de «Código HTML» (None: párrafo nuevo): el capítulo escrito como va al
-        EPUB con la línea de antes de cada párrafo cambiado. Lo que envuelve el texto, como está."""
+        """Código de antes de cada línea del texto de «Código HTML», con su sangría (None: párrafo nuevo): el capítulo
+        escrito como va al EPUB con la línea de antes de cada párrafo cambiado. Lo que envuelve el texto, como está."""
         known, before = [], []
         for block, lines in zip(self.blocks(), self.sheet.all_lines()):
             original = editor.original_of(block)
@@ -123,8 +123,9 @@ class CodeViewMixin:
         for row, m in enumerate(self.code_marks):
             if m is not None:
                 firsts.setdefault(m, row)
-        return [line if m is None or firsts.get(m) != row else by_mark.get(m, line) if m < len(known) and known[m]
-                else None for row, (line, m) in enumerate(zip(now, self.code_marks))]
+        out = [line if m is None or firsts.get(m) != row else by_mark.get(m, line) if m < len(known) and known[m]
+               else None for row, (line, m) in enumerate(zip(now, self.code_marks))]
+        return [line and editor.pretty_line(line) for line in out]
 
     def toggle_code(self):
         """Vista «Código HTML»: el capítulo de la hoja como su HTML, editable; al volver, lo cambiado pasa a la hoja
@@ -148,7 +149,7 @@ class CodeViewMixin:
             saved = self.frame_of(self.shell_of(*self.current, saved=True))
             self.code.show_changes(color if self.show_changes_action.isChecked() else None, removed,
                                    [editor.pretty_line(o) for o in saved[0]]
-                                   + [o and editor.pretty_line(o) for o in self.code_originals()]
+                                   + self.code_originals()
                                    + [editor.pretty_line(o) for o in saved[1]],
                                    [("", "")] * len(saved[0]) + self.code_wholes())
             self.sheet.hide()
@@ -275,20 +276,31 @@ class CodeViewMixin:
         <body>, texto en ella), se avisa y False: el código sigue a la vista para arreglarla."""
         if not self.shell_changed():
             return True
-        lines, h, f = self.code_parts()
-        error = editor.check_shell(lines[:h], lines[f:], f + 1) if h else \
-            "Falta <body>: la cabecera tiene que acabar en él y en lo que envuelve el texto"
+        error, shells = self.typed_shells()
         if error:
             self.sync_view()
             messagebox.showwarning("Código HTML", f"{error}\n\nArréglalo para volver a la hoja.", parent=self.win)
             return False
-        head, foot = lines[:h], lines[f:]
-        if (head, foot) == self.frame_of(self.shell_of(*self.current, saved=True)):
-            self.shells.pop(self.current, None)  # como estaba: nada que guardar
-        else:
-            self.shells[self.current] = (self.code_shell[0], "\n".join(head) + "\n", "\n" + "\n".join(foot) + "\n")
-        self.code_shell, self.code_frame = self.shell_of(*self.current), (head, foot)
+        lines, h, f = self.code_parts()
+        self.shells = shells
+        self.code_shell, self.code_frame = self.shell_of(*self.current), (lines[:h], lines[f:])
         return True
+
+    def typed_shells(self):
+        """(por qué no vale la cabecera escrita en el código o "", las cabeceras editadas con ella)."""
+        shells = dict(self.shells)
+        if not self.code.isVisible() or not self.shell_changed():
+            return "", shells
+        lines, h, f = self.code_parts()
+        error = editor.check_shell(lines[:h], lines[f:], f + 1) if h else \
+            "Falta <body>: la cabecera tiene que acabar en él y en lo que envuelve el texto"
+        if not error:
+            head, foot = lines[:h], lines[f:]
+            if (head, foot) == self.frame_of(self.shell_of(*self.current, saved=True)):
+                shells.pop(self.current, None)  # como estaba: nada que guardar
+            else:
+                shells[self.current] = (self.code_shell[0], "\n".join(head) + "\n", "\n" + "\n".join(foot) + "\n")
+        return error, shells
 
     def validate_code(self):
         """Valida en vivo la vista «Código HTML» y marca las líneas con error: la página es XHTML bien formado (su
@@ -415,27 +427,15 @@ class CodeViewMixin:
             self.code_text, self.code_marks, self.code_units = code, marks, units
             return
         line = self.code.textCursor().blockNumber()
-        # Solo el texto, como un paso más del deshacer: con setPlainText se perdía, y con la cabecera rota a medio
-        # escribir ya no se podía deshacer ni volver a la hoja («Arréglalo para volver a la hoja»)
-        doc = self.code.document()
-        cursor = QTextCursor(doc)
-        pretty = "\n".join(editor.pretty_line(x) for x in code.split("\n")) if code else ""
-        if f > h:
-            last = doc.findBlockByNumber(f - 1)
-            cursor.setPosition(doc.findBlockByNumber(h).position())
-            cursor.setPosition(last.position() + last.length() - 1, QTextCursor.MoveMode.KeepAnchor)
-            if not pretty and last.next().isValid():  # sin texto: también su salto de línea
-                cursor.setPosition(last.next().position(), QTextCursor.MoveMode.KeepAnchor)
-        elif doc.findBlockByNumber(h).isValid():
-            cursor.setPosition(doc.findBlockByNumber(h).position())
-            pretty += "\n" if pretty else ""
-        else:
-            cursor.movePosition(QTextCursor.MoveOperation.End)
-            pretty = ("\n" if pretty and doc.characterCount() > 1 else "") + pretty
+        # Solo las líneas que cambian, como un paso más del deshacer: con setPlainText se perdía, y con la cabecera rota
+        # a medio escribir ya no se podía deshacer ni volver a la hoja («Arréglalo para volver a la hoja»). Cambiado
+        # entero, cada línea perdía la suya de antes: con «Mostrar cambios» salía nuevo todo el capítulo, y tardaba 5 s
         self.code.blockSignals(True)
-        cursor.insertText(pretty)
+        self.code.replace_lines(h, lines[h:f], code.split("\n") if code else [])
         self.code.blockSignals(False)
         self.code_text, self.code_marks, self.code_units = code, marks, units
+        self.code.set_originals(h, self.code_originals())
+        self.refresh_code_wholes(h)
         block = self.code.document().findBlockByNumber(min(line, self.code.blockCount() - 1))
         self.code.setTextCursor(QTextCursor(block))
         self.code.mark_line()
@@ -464,10 +464,11 @@ class CodeViewMixin:
     def show_view(self, index):
         """Pestañas sobre la hoja: la hoja o «Código HTML», una sola a la vista. El código sale de la hoja: lo escrito
         en la web pasa antes a ella; al volver, la web enseña lo cambiado."""
+        self.view_wanted = index  # otra pestaña antes de que conteste la web: manda la última
         if (index == 1) == self.code.isVisible():
             return
         if index == 1 and self.web_on:
-            self.flush_web(lambda: (self.web_done(), self.toggle_code()))
+            self.flush_web(lambda: (self.web_done(), self.view_wanted == 1 and self.toggle_code()))
             return
         self.toggle_code()
 

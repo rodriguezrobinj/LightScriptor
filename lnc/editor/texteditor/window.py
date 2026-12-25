@@ -178,6 +178,9 @@ class TextEditor(
                                       and self.later("codelive", 30, self.apply_code_live))
         self.code.textChanged.connect(lambda: self.code.isVisible()
                                       and self.later("codeval", 180, self.validate_code))
+        # la cabecera no pasa a la hoja, que es la que pide el borrador al cambiar
+        self.code.textChanged.connect(lambda: self.code.isVisible() and not self.code.isReadOnly() and (
+            "draft" in self.pending or self.later("draft", DRAFT_MS, self.write_draft)))
         self.code.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
         self.code.hide()
         desk_row.addWidget(self.code, 20)
@@ -460,6 +463,7 @@ class TextEditor(
         self.closed = False
         self.focused, self.before_focus = False, []
         self.reading, self.speaker = None, None  # párrafo que se lee en voz alta (QTextBlock) y la voz (Speaker)
+        self.read_turn, self.view_wanted = None, 0  # petición de lectura a la hoja web y pestaña pedida, las últimas
         self.assistant_window = None  # cuadro del asistente IA, si está abierto
         self.painter_format, self.painter_mode = None, None  # formato copiado y modo de brocha ('once' | 'locked')
         self._painter_dbl = False
@@ -474,7 +478,7 @@ class TextEditor(
         self.writing_book_words = self.saved_word_counts()
         self.writing_initial_words = self.writing_book_words[-1]
         self.opened_named_styles = self.named_styles()
-        self.unsaved_styles = False  # aceptados sin poder guardar la revisión: el borrador no se borra al cerrar
+        self.unsaved = False  # aceptado sin poder guardar la revisión: el borrador no se borra al cerrar
         self.named_style_undo, self.named_style_redo, self.named_style_busy = [], [], False
         self.fill_named_styles()
         self.renamed = {}  # {bloque: título} renombrado en una hoja: las demás lo toman al abrirse (enter_titles)
@@ -495,6 +499,7 @@ class TextEditor(
         # ¿cambios sin volcar en la hoja web?, qué hacer al cargarla, y el párrafo de su cursor (su sitio en la de Qt)
         self.web_dirty, self.web_then, self.web_home = False, None, None
         self.web_busy, self.web_queue = False, []  # on_sheet en curso y lo pulsado mientras tanto
+        self.web_waiting = None  # lo que flush_web hará al acabar on_sheet
         # Lo que la web volcó al cargar (sin tocar), su capítulo y la versión de la hoja que enseña
         self.web_base, self.web_section, self.web_rev, self.web_gen = None, None, None, 0
         self.web_lines, self.web_objects, self.web_page = None, {}, ""  # lo que enseña la hoja web (sync_web_live)
@@ -826,7 +831,7 @@ class TextEditor(
                 QApplication.instance().focusChanged.disconnect(self.on_focus)
             except (RuntimeError, TypeError):
                 pass
-        if not self.unsaved_styles:
+        if not self.unsaved:
             self.drop_draft()  # se aceptó o se descartó: el borrador ya no hace falta
         # shortcut: tras aceptar, un párrafo añadido antes desplaza el bloque; se queda cerca, que basta para volver
         _log_work(self.app.work, datetime.now().date().isoformat(), paragraphs=self.saved_paragraphs,
@@ -835,8 +840,8 @@ class TextEditor(
             self.app.editor_at = self.sheet.current_source()
         if self.app.save_review():
             self.record_saved_writing()
-            if self.unsaved_styles:
-                self.drop_draft()  # la revisión ya tiene los estilos que no se pudieron guardar al aceptar
+            if self.unsaved:
+                self.drop_draft()  # la revisión ya tiene lo que no se pudo guardar al aceptar
         if self.spell:  # sigue vivo para la próxima vez (App.spell_process); lo aprendido ya está en App.words
             with contextlib.suppress(OSError, ValueError):
                 self.spell[0].put(("reset",))

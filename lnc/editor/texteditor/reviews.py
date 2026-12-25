@@ -33,7 +33,6 @@ from lnc.qt.qtk import button as _button, label as _label, row as _row
 from lnc.ventana.report import issue_key as _issue_key
 from lnc.ventana.rows import ON
 
-from .history import history_entry
 from .language_tools import GRAMMAR_KINDS
 from .settings import FRONT
 
@@ -619,7 +618,7 @@ class ReviewsMixin:
             loaded = [line for _, line in (page["lines"] if page else self.section_lines(start, end)[0])]
             now = [line for line in self.sheet.dumped(page["doc"]).split("\n\n") if line.strip()] if page else loaded
             here = "\n\n".join(loaded)
-            entry = history_entry(history, here)
+            entry = self.chapter_history(start, here)
             old = [line for line in (entry[2] if entry else here).split("\n\n") if line.strip()]
             diffs = []
             # cómo quedó cada párrafo en cada vuelta (Sheet.trail): cada vuelta a él es otro cambio
