@@ -174,6 +174,9 @@ def sources(folder, *, include_outputs=False):
              if (ebook_kind(path) or (include_outputs and path.suffix.lower() == ".epub")) and path.is_file()]
     originals = documents(folder)
     if include_outputs:
-        return sorted(set(books + originals))
+        # Un Word exportado, sin revisión propia, junto a un EPUB de su nombre: su salida pisaría ese EPUB, que puede
+        # ser el original del que salió
+        return sorted(set(books + [path for path in originals if not (
+            path.with_suffix(".epub") in books and exported_volume(path) is not None and not review_path(path).exists())]))
     generated = {Path(epub_name(out_base(path), False)).name.casefold() for path in books}
     return sorted(books + [path for path in originals if path.name.casefold() not in generated])

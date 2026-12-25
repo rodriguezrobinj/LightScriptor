@@ -309,8 +309,10 @@ def test_ebook_input_window_and_batch():
 
 
 def test_ebook_input_batch_collisions_and_existing_epub():
+    from lnc.motor import series
     from lnc.sesion.conversion import _batch_sources
     from lnc.ventana.app import files
+    from lnc.ventana.app.input_formats import sources
     from tests import helpers
 
     # el Word exportado junto a su PDF ya revisado no lo deja fuera, con lo corregido en él
@@ -362,5 +364,20 @@ def test_ebook_input_batch_collisions_and_existing_epub():
                   patch.object(files.messagebox, "showinfo")):
                 win.convert_folder()
             run.assert_not_called()
+
+            # el Word exportado de un EPUB no sale en su lugar: su salida era ese EPUB, el original, y lo pisaba
+            own = TMP / "colisiones-epub"
+            own.mkdir()
+            source, word = own / "Tomo.epub", own / "Tomo.docx"
+            source.write_bytes(original)
+            convert.write_docx(book, _chapters(book), word)
+            with (patch.object(files.filedialog, "askdirectory", return_value=own),
+                  patch.object(files.messagebox, "askyesnocancel", return_value=True)):
+                win.convert_folder()
+            work, args, _ = run.call_args.args
+            assert args[0] == [str(source)], args[0]
+            assert work(*args) == [(source.name, "", [])] and source.read_bytes() == original
+            series.review_path(word).write_text("{}", encoding="utf-8")  # revisado en la app: ya es un libro
+            assert word in sources(own, include_outputs=True)
     finally:
         root.destroy()

@@ -175,8 +175,6 @@ def _batch_files(folder, fmt):
 
     def alone(f):
         return not any(other != f and other.stem.casefold() == f.stem.casefold() for other in found)
-    # El Word exportado de un EPUB saldría encima de ese EPUB, que puede ser el original
-    found = [f for f in found if alone(f) or series.review_path(f).exists() or series.files.exported_volume(f) is None]
     # Un EPUB o un archivo del formato de salida junto a otro libro del mismo nombre es la salida de un lote anterior
     made = {".epub", "." + OUT_EXTS[fmt or "epub"].rsplit(".", 1)[1]}
     return _batch_sources([f for f in found if f.suffix.lower() not in made or alone(f)])[:2]
