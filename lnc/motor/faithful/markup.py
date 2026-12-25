@@ -278,7 +278,7 @@ def with_emphasis(book):
     for b in book.blocks:
         if b.kind == "p":  # un título lleva el aspecto que le da el libro nuevo
             source = marked(b.html) if "<" in b.html else b.html
-            m = TOKEN.match(b.opening) if source and not convert.is_raw_table(b) else None
+            m = TOKEN.match(b.opening or "<p>") if source and not convert.is_raw_table(b) else None
             whole = marks(m[2].lower(), m[3]) if m and m[2] else []
             source = "".join(f"<{mark}>" for mark in whole) + source + "".join(f"</{mark}>" for mark in reversed(whole))
             b = b if source == b.html else replace(b, html=source)
