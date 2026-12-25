@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from . import raster
 from .analyze import inspect_image
-from .prepress import auto_color_to_gray, optimize_for_eink, shrink
+from .prepress import SHRINK_QUALITY, auto_color_to_gray, optimize_for_eink, shrink
 from .raster import ArtworkError
 
 LOG = logging.getLogger("artwork")
@@ -180,12 +180,9 @@ def fit_size_budget(cover, images, *, target_mb=45.0, min_quality=68, max_qualit
 
 def limit_book(cover, images, target_mb, overhead_bytes=0, limit=0, progress=None):
     """(({clave: imagen}, BudgetReport), peso sin el límite) de un libro con target_mb como tope. limit: el lado mayor
-    al que ya se reducen las imágenes (0, ninguno): si así cabe, salen como sin tope; si no, se parte de las
-    originales, para no comprimir dos veces."""
-    if not limit:
-        fitted = fit_size_budget(cover, images, target_mb=target_mb, overhead_bytes=overhead_bytes, progress=progress)
-        return fitted, fitted[1].before_bytes + overhead_bytes
-    sources = ({COVER: cover} if cover else {}) | dict(images)
+    al que ya se reducen las imágenes (0, ninguno): si así cabe, salen como sin tope, sin gastar tiempo en comprimirlas; si
+    no, se parte de las originales, para no comprimir dos veces."""
+    sources = usual = ({COVER: cover} if cover else {}) | dict(images)
 
     def reduced(data):
         try:
@@ -193,15 +190,19 @@ def limit_book(cover, images, target_mb, overhead_bytes=0, limit=0, progress=Non
         except (ArtworkError, OSError, ValueError):
             return data
 
-    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
-        small = dict(zip(sources, pool.map(reduced, sources.values())))
-    weight = sum(map(len, small.values())) + overhead_bytes
+    if limit:
+        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+            usual = dict(zip(sources, pool.map(reduced, sources.values())))
+    weight = sum(map(len, usual.values())) + overhead_bytes
     if weight > target_mb * MB:
-        return fit_size_budget(cover, images, target_mb=target_mb, max_dim=limit, overhead_bytes=overhead_bytes,
-                               progress=progress), weight
+        # Con la calidad de siempre como techo: con más, las de color pesaban más que sin tope y las de blanco y negro
+        # pagaban la diferencia
+        most = {"max_quality": SHRINK_QUALITY, "max_dim": limit} if limit else {}
+        return fit_size_budget(cover, images, target_mb=target_mb, overhead_bytes=overhead_bytes, progress=progress,
+                               **most), weight
     if progress:
         progress(1, 1)
-    return (small, BudgetReport(sum(map(len, sources.values())), weight - overhead_bytes, overhead_bytes,
+    return (usual, BudgetReport(sum(map(len, sources.values())), weight - overhead_bytes, overhead_bytes,
                                 round(target_mb * MB))), weight
 
 

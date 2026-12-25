@@ -6,8 +6,7 @@ párrafo van en em; None es «lo del estilo»."""
 import html
 import re
 
-import pymupdf
-
+from lnc.motor.artwork import raster
 from lnc.motor.convert.images import _spread, image_key
 from lnc.motor.convert.markup import (
     HEADING_TAGS,
@@ -54,9 +53,8 @@ def plain_text(runs):
 def image_node(data, alt="", caption="", align=""):
     """Imagen con su tamaño en píxeles, leído de la cabecera."""
     try:
-        info = pymupdf.image_profile(data)
-        width, height = info["width"], info["height"]
-    except Exception:  # ilegible: el tamaño de una página, como hacía la exportación a Word
+        width, height = raster.open_image(data).size
+    except raster.ArtworkError:  # ilegible: el tamaño de una página, como hacía la exportación a Word
         width, height = 800, 1200
     ext = "png" if data[:4] == b"\x89PNG" else "gif" if data[:4] == b"GIF8" else "jpg"
     return ImageNode(data, ext, alt, caption, align, width, height)

@@ -78,7 +78,7 @@ class PreviewMixin:
         if self.book and self.tree.current() == CONTENTS:
             self.show_contents()
             return
-        if self.book and self.tree.selection():
+        if self.book and self.shown_row():
             self.draw_pdf()
             self.draw_epub()
             return
@@ -92,7 +92,13 @@ class PreviewMixin:
         size = (self.pages.width(), self.pages.height())
         if size != getattr(self, "pages_size", None):
             self.pages_size, self.views_size = size, None
-            qtk.after(30, self.redraw)  # una vez al terminar de arrastrar, no en cada píxel
+            qtk.after(30, self.resized, size)
+
+    def resized(self, size):
+        """Una vez al terminar de arrastrar, no en cada píxel, y solo si las páginas cambian de tamaño: al abrir un libro
+        se dibujaban cuatro veces, y con un EPUB de láminas grandes la ventana paraba 3 s."""
+        if not self.closed and size == self.pages_size and {self.pdf_view.size_, self.epub_view.size_} != {self.box_size()}:
+            self.redraw()
 
     def render(self, page, dark=False):
         """Imagen de una página (del PDF o del EPUB) ajustada a su marco, y su escala."""
@@ -277,10 +283,9 @@ class PreviewMixin:
         if self.book and self.tree.current() == CONTENTS:
             self.show_contents()
             return
-        selected = self.tree.selection()
-        if not selected or not self.book:
+        item = self.shown_row()
+        if not item or not self.book:
             return
-        item = selected[0]
         index = int(item)
         block = self.book.blocks[index]
         if self.book.origin:
@@ -295,7 +300,7 @@ class PreviewMixin:
         self.draw_pdf()
         self.epub_page, self.epub_pages, self.next_page = self.next_page, 0, 0
         is_image = block.kind == "image"
-        kind = self.tree.set(item, "inc")
+        kind = self.tree.set(item, "inc") if self.tree.exists(item) else ""
         self.epub_cut = kind in (CUT, DROPPED)
         self.epub_message = "Esta ilustración no irá en el EPUB" if is_image else "Esta sección no irá en el EPUB"
         if not self.epub_cut:
@@ -476,12 +481,12 @@ class PreviewMixin:
     def epub_firsts(self):
         """Bloque del libro con que empieza cada página de la vista previa del EPUB (el que sigue de la anterior si
         no empieza ninguno), buscando el texto de cada párrafo en las páginas, en orden. Una vez por vista previa."""
-        doc, selected = self.preview_doc, self.tree.selection()
-        if not doc or not selected or not self.book or self.epub_cut or self.tree.current() in (COVER, CONTENTS):
+        doc, shown = self.preview_doc, self.shown_row()
+        if not doc or not shown or not self.book or self.epub_cut or self.tree.current() in (COVER, CONTENTS):
             return []
         if len(doc) > 3:
             return doc[3]
-        start, end = self.section_of(selected[0])
+        start, end = self.section_of(shown)
         blocks, firsts, k = self.book.blocks, [], start
 
         def where(j, text, alone, at):
@@ -524,10 +529,10 @@ class PreviewMixin:
     def block_at_original(self, page):
         """Primer bloque de la sección de la fila que está en la página page del original (o el que viene de la
         anterior); None si la página no es de la sección."""
-        selected = self.tree.selection()
-        if not selected or not self.book:
+        shown = self.shown_row()
+        if not shown or not self.book:
             return None
-        start, end = self.section_of(selected[0])
+        start, end = self.section_of(shown)
         blocks = self.book.blocks
         if self.book.origin and self.pdf_doc:  # un EPUB: el bloque solo sabe la primera página de su archivo
             text = _match_key(self.pdf_doc[page].get_text())
@@ -577,13 +582,13 @@ class PreviewMixin:
     def follow_original(self):
         """El original cambió de página: el EPUB, a la página con ese texto; si es de otra sección, a la fila de la
         lista que la tiene."""
-        if not self.book or not self.pdf_doc or self.tree.current() in (COVER, CONTENTS) or not self.tree.selection():
+        if not self.book or not self.pdf_doc or self.tree.current() in (COVER, CONTENTS) or not self.shown_row():
             return
         page = self.pdf_page
         k = self.block_at_original(page)
         if k is None:
             item = next((i for i in reversed(self.reading_rows()) if self.book.blocks[int(i)].page - 1 <= page), None)
-            if item is None or item == self.tree.selection()[0]:
+            if item is None or item == self.shown_row():
                 return
             self.tree.selection_set(item)  # update_preview: la sección, desde su principio
             self.tree.see(item)
@@ -627,6 +632,8 @@ class PreviewMixin:
             n = items.index(selected[0]) + delta
         else:
             n = sum(int(i) < here for i in items) - (1 if delta < 0 else 0)
+        if not items and not n:
+            self.tree.clearSelection()  # un libro sin filas: de la portada, a su texto (shown_row)
         if 0 <= n < len(items):
             self.next_page = 10 ** 6 if delta < 0 else 0  # draw_epub la ajusta a la última
             self.tree.selection_set(items[n])

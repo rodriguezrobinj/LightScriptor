@@ -523,6 +523,12 @@ def test_window_export_menu_writes_files_that_read_back():
             with patch.object(app.filedialog, "asksaveasfilename", lambda **_: str(window.pdf)):
                 actions["PDF anotado con las correcciones…"].trigger()
             assert refused == ["Ese es el archivo original: elige otro nombre."] and not window.done, refused
+            offered = []  # de Word a Word proponía el original, que no deja pisar
+            with patch.object(window, "pdf", folder / "libro.docx"), patch.object(
+                    app.filedialog, "asksaveasfilename", lambda **asked: offered.append(asked["initialfile"])):
+                actions["Word (.docx)…"].trigger()
+                actions["Markdown (.md)…"].trigger()
+            assert offered == ["libro (LNC).docx", "libro.md"], offered
     finally:
         window.close()
     assert window.pdf.read_bytes() == original

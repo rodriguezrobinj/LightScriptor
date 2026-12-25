@@ -18,6 +18,7 @@ from lnc.qt.qtk import StatusLabel, filedialog, messagebox, row as _row
 from lnc.util import sidefiles
 from lnc.util.sidefiles import APP_NAME
 from lnc.ventana.rows import CUT, DROPPED, plan as _plan
+from lnc.ventana.series_check import failed_text
 from pathlib import Path
 from .constants import BLOCK_TOOLS, BOOK_FIELDS, BOOK_TOOLS, EPUB_DEFAULTS, LOG, OUT_NAMES, RECENT, SERIES_VOCAB
 from .conversion import (
@@ -218,6 +219,7 @@ class FilesMixin:
         # vista previa, miniaturas y panel del editor
         self.pdf_doc = convert.open_pdf(book.origin or self.pdf, shown["jpx"] if shown else None, memory=True,
                                         preview=shown.get("docx") if shown else None)
+        self.pdf_page, self.highlight = 0, None  # sin capítulos no se elige fila, y seguía la página del libro anterior
         if shown:
             self.toc_memo = (self.pdf_doc, shown["toc"])
         self.stack.setCurrentIndex(1)
@@ -273,9 +275,10 @@ class FilesMixin:
         self.blank(self.pdf_view, self.idle_text)
         self.blank(self.epub_view, self.idle_text)
         self.start_thumbs()
-        threading.Thread(target=warm_pictures, daemon=True, name="láminas", args=(
+        # Después de este turno: Qt no suelta el GIL al leer una lámina y la primera vista previa esperaba a cada una
+        qtk.after(300, threading.Thread(target=warm_pictures, daemon=True, name="láminas", args=(
             self.__dict__.setdefault("picture_memo", {}),
-            [b.image for b in book.blocks if b.kind == "image" and b.image])).start()
+            [b.image for b in book.blocks if b.kind == "image" and b.image])).start)
         self.gen_btn.setEnabled(True)
         self.pdf_btn.setEnabled(True)
         self.progress.setValue(0)
@@ -344,6 +347,8 @@ class FilesMixin:
         if start and not self.tree.selection():  # la vista previa sale sola, sin esperar a que se elija un título
             self.tree.selection_set(start)
             self.tree.see(start)
+        elif not start:
+            self.update_preview()  # sin filas que elegir (ni títulos ni ilustraciones): el libro entero
 
     def generate(self):
         folder = self.settings.get("out_folder") or ""
@@ -408,7 +413,7 @@ class FilesMixin:
         if not self.book:
             return
         chosen = filedialog.asksaveasfilename(filetypes=[(label, f"*{ext}")], initialdir=self.pdf.parent,
-                                              initialfile=f"{self.out_name()}{ext}")
+                                              initialfile=f"{self.out_name(ext)}{ext}")
         if not chosen:
             return
         out = chosen if chosen.lower().endswith(ext) else chosen + ext
@@ -483,15 +488,17 @@ class FilesMixin:
         self.save_review()
         return _plan(self.book, self.rows())
 
-    def out_name(self):
-        """Nombre que propone «Generar EPUB» (Opciones → Salida): el del PDF, el título o «Serie - Volumen N»."""
+    def out_name(self, ext=".epub"):
+        """Nombre que propone «Generar EPUB» (Opciones → Salida): el del PDF, el título o «Serie - Volumen N». Si con ext
+        es el del original (exportar a Word un Word), que no se puede pisar, lleva «(LNC)»."""
         how = self.settings.get("out_name", OUT_NAMES[0])
         title, series, volume = (self.title_var.get().strip(), self.series_var.get().strip(),
                                  self.volume_var.get().strip())
         name = (title if how == OUT_NAMES[1] else f"{series} - Volumen {volume}" if how == OUT_NAMES[2] and series
                 and volume else "")
         name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip(" .")  # lo que Windows no deja en un nombre
-        return name or _out(self.pdf).name
+        name = name or _out(self.pdf).name
+        return f"{name} (LNC)" if self.pdf and f"{name}{ext}".lower() == self.pdf.name.lower() else name
 
     def write_options(self, breaks=()):
         """Opciones de write_epub según la ventana (ver _write_options)."""
@@ -573,11 +580,13 @@ class FilesMixin:
                 f"recuadros, notas, índice y CSS) a {convert.counted(len(targets), 'tomo')} más de «{series}».\n\n"
                 "Cada revisión se guarda antes en un .bak. ¿Seguir?"):
             return
-        changed = library.align(source, targets)
+        changed, failed = library.align(source, targets)
         self.fill_recent()
-        messagebox.showinfo("Igualar diseño", (
-            f"{convert.counted(len(changed), 'tomo')} con el diseño de «{source.stem}». Sus EPUB quedan desfasados: "
-            "«Regenerar desfasados» los vuelve a escribir.") if changed else "Todos los tomos ya tenían ese diseño.")
+        lines = [f"{convert.counted(len(changed), 'tomo')} con el diseño de «{source.stem}». Sus EPUB quedan desfasados: "
+                 "«Regenerar desfasados» los vuelve a escribir."] if changed else []
+        if failed:
+            lines.append(failed_text(failed))
+        messagebox.showinfo("Igualar diseño", "\n\n".join(lines) or "Todos los tomos ya tenían ese diseño.")
 
     def wait_thumbs(self):
         """Al acabar las miniaturas, las tarjetas las muestran (si sigue la pantalla de inicio)."""
@@ -615,7 +624,7 @@ class FilesMixin:
         """Miniatura de la portada del libro abierto para su tarjeta de recientes."""
         if not (self.book and self.pdf and self.book.cover):
             return
-        image = QImage.fromData(self.book.cover)
+        image = qtk.scaled_jpeg(self.book.cover, 4 * THUMB_H, 2 * THUMB_H) or QImage.fromData(self.book.cover)
         if image.isNull():
             return
         target = _thumb_path(self.pdf)

@@ -120,7 +120,10 @@ def list_rows(book, rows, defaults=None):
             mark, title = (SEP_SUB, block.title) if block.title else (SEP, break_label(block))
         else:
             continue
+        own = title
         mark, title, *done = rows.get(str(i), (defaults.get(i, mark), title))
+        if block.kind == "image":  # no se renombra, y pasa de simple a doble al unir una lámina (y al deshacerlo)
+            title = own
         if block.kind == "break" and mark == OFF:  # revisiones anteriores usaban «Subtítulo»
             mark = SEP_SUB
         if block.kind == "heading":  # revisiones de antes guardaron «<b>…» como título

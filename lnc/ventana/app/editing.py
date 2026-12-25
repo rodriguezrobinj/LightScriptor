@@ -132,7 +132,7 @@ class EditingMixin:
         separador), con el cursor en esa fila; con «Portada» o «Contenido», en esa sección del editor."""
         if not self.book:
             return None
-        item = (self.tree.selection() or (self.first_row(),))[0]
+        item = self.shown_row() or self.first_row()
         if not item:
             return None
         bounds = self.section_bounds(int(item))
@@ -209,9 +209,12 @@ class EditingMixin:
                 for j, kind in zip(heads, kinds[n]):
                     if kind in NEXT:  # el editor da Capítulo o Subtítulo; la traducción, el que tenía la fila
                         rows[str(j)] = [kind, _block_title(self.book.blocks[j]), ""]
-            if follow and item is not None:
-                item = str(mapping[int(item)]) if int(item) in mapping else None
+            if follow and item is not None:  # si ya no está (su título, quitado), lo que había antes de él
+                item = next((str(mapping[k]) for k in range(int(item), -1, -1) if k in mapping), None)
         self.fill_tree(rows)
+        if item is None or not self.tree.exists(item):  # no es una fila: la de su sección, o la primera que haya
+            start = str(self.section_bounds(int(item or 0))[0])
+            item = start if self.tree.exists(start) else self.first_row()
         if item is not None:  # None: libro sin títulos ni ilustraciones, la lista está vacía
             self.tree.selection_set(item)
             self.tree.see(item)

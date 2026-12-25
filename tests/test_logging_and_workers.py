@@ -5,7 +5,7 @@ from pathlib import Path
 import pymupdf
 from lnc.motor import convert
 
-from tests.helpers import make_novel, time_ns, visible_window
+from tests.helpers import make_novel, time_ns, visible_window, wait_for
 
 TMP = None
 
@@ -255,10 +255,14 @@ def test_log_summary_groups_errors_freezes_and_slow_work():
         # desde lnc/: el archivo de dentro del paquete, aunque no esté en la lista de antes
         "2026-11-20 18:00:07,000 WARNING 10 [congelada] La ventana no respondió 2.0 s tras «y». Estaba en: 1 de 1",
         r'  File "C:\x\lnc\ventana\app.py", line 3, in show_book',
-        r'  File "C:\x\lnc\motor\convert\pdf_layout.py", line 5, in _rows'])
+        r'  File "C:\x\lnc\motor\convert\pdf_layout.py", line 5, in _rows',
+        # el .exe guarda la ruta desde lnc\: 423 de las 483 pausas de un registro real salían «(fuera de Python)»
+        "2026-11-20 18:00:08,000 WARNING 10 [congelada] La ventana no respondió 3.0 s tras «z». Estaba en: 1 de 1",
+        r'  File "lnc\ventana\app\files.py", line 618, in save_thumb'])
     out = registro.summary(text)
     assert "1 sesiones" in out and "2 × AttributeError: 'NoneType' object has no attribute 'findBlock'" in out, out
     assert "1 × editor.insert_lines: 1.5 s" in out and "1 × pdf_layout._rows: 2.0 s" in out, out
+    assert "1 × files.save_thumb: 3.0 s" in out and "fuera de Python" not in out, out
     assert "convert.analyze: 1 · 3.50 s" in out and "app._analyze: 1 · 4.00 s" in out, out
     assert registro.summary("") == "El registro está vacío."
     # La memoria del proceso: salía «None MB» en el .exe (el HANDLE de 64 bits cortado por ctypes)
@@ -302,6 +306,8 @@ def test_window_actions_go_to_the_log():
 
 
 def test_window_error_resets_progress_bar():
+    """También el texto: con un trabajo que no dice nada al acabar (la comprobación de una serie), la barra se quedaba
+    en «Comprobando los tomos… 100 %»."""
     from lnc.ventana import app
 
     root, window = visible_window()
@@ -313,10 +319,18 @@ def test_window_error_resets_progress_bar():
         assert window.progress.value() == 5
         window.finish(("error", "fallo"))
         value = window.progress.value()
+        window.status.setText("9 capítulos")
+        window.run(len, ((),), lambda _: None, busy="Comprobando los tomos…")
+        window.report(10, 10)
+        window.poll()
+        working = window.status.text()
+        assert wait_for(lambda: window.poll() or not window.done)
+        silent = working, window.status.text()
     finally:
         app.messagebox.showerror = original
         root.destroy()
     assert value == 0, value
+    assert silent == ("Comprobando los tomos… 100 %", "9 capítulos"), silent
 
 
 def test_worker_error_without_message_names_the_exception():
@@ -688,7 +702,8 @@ def test_worker_disk_errors_are_in_spanish():
     import errno
     from lnc.ventana import app
     said = app._disk_error(PermissionError(errno.EACCES, "Permission denied", "C:/libros/Libro.epub.tmp"))
-    assert "solo lectura" in said and "Libro.epub.tmp" in said and "Errno" not in said, said
+    # El archivo que eligió el usuario, no el temporal con el que se escribe
+    assert "solo lectura" in said and "«Libro.epub»" in said and "Errno" not in said, said
     assert "espacio" in app._disk_error(OSError(errno.ENOSPC, "No space left on device", "x.epub"))
     assert "No se encontró" in app._disk_error(FileNotFoundError(errno.ENOENT, "No such file", "y.pdf"))
 

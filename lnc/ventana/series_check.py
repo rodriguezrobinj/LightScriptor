@@ -25,6 +25,12 @@ def _wrapped(text="", name=None):
     return label
 
 
+def failed_text(paths):
+    """Los tomos cuya revisión no se pudo cambiar (también para «Igualar diseño», en Inicio)."""
+    return ("No se pudo cambiar la revisión de: " + ", ".join(Path(p).name for p in paths)
+            + ". Siguen como estaban: ábrelos una vez en la app y repite.")
+
+
 class SeriesCheck(QWidget):
     """La pestaña. owner: la ventana principal; win: el panel de serie; name: la serie ("" si no hay libro abierto)."""
 
@@ -151,6 +157,9 @@ class SeriesCheck(QWidget):
                 for n in found:
                     self.table.insert(kind, "end", str(n), (issues[n].summary, issues[n].volume_label))
         self.table.expandAll()
+        # Un tomo sin número sale con su título: «Strange Grief… SS1» no cabía en 150 px. Hasta media lista
+        self.table.resizeColumnToContents(1)
+        self.table.setColumnWidth(1, max(150, min(self.table.columnWidth(1) + 12, self.table.width() // 2)))
         self.canon.delete(*self.canon.get_children())
         self.canon.insert_batch("", [(str(n), (
             e.canonical if e.term == e.canonical else f"{e.canonical} ({e.term})", series.KINDS[e.kind], e.first_volume,
@@ -186,8 +195,7 @@ class SeriesCheck(QWidget):
                  "desfasados», en la biblioteca de Inicio, los vuelve a escribir." if result.changed
                  else "Ningún otro tomo necesitaba cambios."]
         if result.failed:
-            lines.append("No se pudo cambiar la revisión de: " + ", ".join(p.name for p in result.failed)
-                         + ". Siguen como estaban.")
+            lines.append(failed_text(result.failed))
         if skipped:
             lines.append("No se tocaron los tomos abiertos: " + ", ".join(Path(p).name for p in skipped)
                          + ". Ciérralos y repite.")

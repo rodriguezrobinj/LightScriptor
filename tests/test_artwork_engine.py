@@ -264,7 +264,28 @@ def test_artwork_clean_keeps_shading_and_descreens_halftone():
     contrast = [ImageStat.Stat(im.crop(zone)).stddev[0] for im in (plain, smooth)]
     assert contrast[1] < 0.6 * contrast[0], contrast
     assert smooth.getpixel((400, 61)) < 40, "la línea sigue negra"
+    # Un dibujo digital de papel casi blanco (Devidan 2): su gris liso es pelo o ropa, no el dorso
+    drawn = Image.new("L", (900, 1200), 250)
+    ImageDraw.Draw(drawn).rectangle((150, 300, 750, 900), fill=190)
+    ImageDraw.Draw(drawn).rectangle((60, 60, 860, 120), fill=0)
+    assert _open(artwork.clean_bw_illustration(_bytes(drawn))).getpixel((450, 600)) < 230, "el gris liso se queda"
     assert len(artwork.clean_bw_illustration(data, descreen=True)) < len(artwork.clean_bw_illustration(data))
+    # Una página de texto (Eminence 7) o rayada (Strange Grief 2) no tiene trama: suavizarla la desenfocaba
+    page = Image.new("L", (900, 1200), 231)
+    draw = ImageDraw.Draw(page)
+    for y in range(80, 560, 24):
+        draw.text((80, y), "Operating as the Mitsugoshi Company, we secured the succession " * 2, fill=20, font_size=17)
+    for n in range(40):  # a mano: ni juntas ni a la misma distancia
+        draw.line((100 + 17 * n + 5 * (n % 3), 640, 40 + 17 * n, 1100), fill=10, width=3)
+    page = _bytes(page)
+    assert artwork.clean_bw_illustration(page, descreen=True) == artwork.clean_bw_illustration(page)
+    # Un mapa gris con letras blancas (Farming Life 1): su fondo no es papel, y al aclararlo se borraban
+    chart = Image.new("L", (900, 1200), 187)
+    draw = ImageDraw.Draw(chart)
+    draw.rectangle((100, 700, 800, 1100), outline=20, width=4)
+    draw.text((120, 200), "Chapter 3", fill=255, font_size=130)
+    letters = _open(artwork.clean_bw_illustration(_bytes(chart))).crop((100, 180, 800, 360)).getextrema()
+    assert letters[1] - letters[0] > 50, letters
 
 
 def test_artwork_trim_removes_paper_and_scanner_edges_only():
@@ -350,15 +371,26 @@ def test_artwork_budget_fits_and_spares_cover_and_color():
     even = artwork.fit_size_budget(cover, images, target_mb=target, overhead_bytes=overhead, color_priority=False)[1]
     flat = {s.name: s.quality for s in even.per_image_stats}
     assert flat["c0"] == flat["g0"], flat
+    # Un libro que ya cabe sale tal cual: comprimirlo otra vez tardaba segundos para nada
+    (same, _), weight = artwork.limit_book(cover, images, (before + overhead) / 1e6, overhead)
+    assert same == {"cover": cover, **images} and weight == before + overhead, weight
+    # Un tope apenas por debajo de lo que pesa ya reducido: las de color no salen mejor que sin él a costa de las demás
+    small = {name: _bytes(_open(data).resize((400, 560)), quality=96) for name, data in images.items()}
+    small |= {f"g{n}": small["g0"] for n in range(1, 4)}
+    _, usual = artwork.limit_book(b"", small, 100, 0, 550)
+    (tight, _), _ = artwork.limit_book(b"", small, 0.95 * usual / 1e6, 0, 550)
+    assert len(tight["c0"]) <= len(artwork.shrink(small["c0"], 550)), (len(tight["c0"]), usual)
 
 
 def test_artwork_budget_keeps_formats_and_reaches_both_epub_writers():
     """write_epub(size_budget_mb): el archivo entero cabe, la imagen conserva el tipo que dice el manifiesto y el EPUB
-    vale; también con un EPUB de entrada. Con «Reducir», el blanco y negro en RGB sale en un canal."""
+    vale; también con un EPUB de entrada. Con «Reducir», el blanco y negro en RGB sale en un canal y una lámina CMYK de
+    imprenta, en RGB."""
     cover, images = _heavy_book()
     clear = _painting(400, 1120, 8).convert("RGBA")
     clear.putalpha(200)
-    pictures = [*images.values(), _bytes(clear, "PNG"), _bytes(_drawing(700, 1400, 11), "PNG")]
+    pictures = [*images.values(), _bytes(clear, "PNG"), _bytes(_drawing(700, 1400, 11), "PNG"),
+                _bytes(_painting(700, 1500, 12).convert("CMYK"))]
     book = convert.Book("Libro", "", cover, [convert.Block("heading", 1, "Cap 1"), convert.Block("p", 1, "Texto."),
                                              *(convert.Block("image", 2, image=data) for data in pictures)], [0])
     whole, small, again = TMP / "peso-entero.epub", TMP / "peso-justo.epub", TMP / "peso-otra-vez.epub"
@@ -379,7 +411,7 @@ def test_artwork_budget_keeps_formats_and_reaches_both_epub_writers():
         names = [n for n in z.namelist() if n.startswith("OEBPS/img/")]
         modes = [_open(z.read(n)).mode for n in names]
         types = {n: _open(z.read(n)).format for n in names}
-    assert modes == ["RGB", "L", "RGBA", "L"], modes
+    assert modes == ["RGB", "L", "RGBA", "L", "RGB"], modes
     assert all(kind == ("PNG" if n.endswith("png") else "JPEG") for n, kind in types.items()), types
     assert not convert.check_epub(shrunk), convert.check_epub(shrunk)
 
@@ -440,7 +472,11 @@ def test_window_illustrations_join_clean_and_budget_with_undo():
     from lnc.ventana.rows import DROPPED, IMG
 
     left, right = _halves(_painting(1200, 860, 7), gutter=12)
-    scan = _bytes(_scan(600, 900)[0])
+    scan = _scan(600, 900)[0]
+    for x in range(330, 560, 6):  # con un trozo de trama de puntos, para «suavizar la trama»
+        for y in range(480, 860, 6):
+            ImageDraw.Draw(scan).ellipse((x, y, x + 2, y + 2), fill="black")
+    scan = _bytes(scan)
     B = convert.Block
     blocks = [B("heading", 1, "Capítulo 1"), B("image", 1, image=_bytes(right)), B("image", 2, image=_bytes(left)),
               B("p", 2, "Texto."), B("image", 3, image=scan)]
@@ -482,6 +518,8 @@ def test_window_illustrations_join_clean_and_budget_with_undo():
         assert window.alts[convert.image_key(joined)] == "La batalla"
         assert window.title_image_var.get() == convert.image_key(joined)
         assert "Doble" in parts["tags"].text() and "unida" in parts["note"].text(), (parts["tags"].text(), parts["note"].text())
+        said = window.tree.set("1", "title"), window.status.text()
+        assert "doble" in said[0] and "Ctrl+Z" in said[1], said
         saved = app.json.loads(app.json.dumps(window.review_state()))
         fresh = convert.Book("Libro", "", b"", list(blocks), [0])
         app._replay(fresh, saved)
@@ -491,6 +529,9 @@ def test_window_illustrations_join_clean_and_budget_with_undo():
         assert [b.image for b in window.book.blocks] == [b.image for b in blocks]
         assert [window.tree.set(i, "inc") for i in ("1", "2")] == [IMG, IMG]
         assert window.title_image_var.get() == convert.image_key(blocks[2].image)
+        # y nada sigue hablando de la lámina: ni la fila, ni la barra, ni el diálogo abierto
+        said = window.tree.set("1", "title"), window.status.text(), parts["tags"].text(), parts["note"].text()
+        assert "doble" not in said[0] and "Ctrl+Z" not in said[1] and "Doble" not in said[2] and not said[3], said
 
         # dos elegidas a mano valen aunque no se detecten; sin pareja, lo dice y no hace nada
         parts["fill"](2)
@@ -509,6 +550,13 @@ def test_window_illustrations_join_clean_and_budget_with_undo():
         parts["clean"](descreen=True)
         second = window.book.blocks[4].image
         assert first == artwork.clean_bw_illustration(scan) and second == artwork.clean_bw_illustration(scan, descreen=True)
+        assert first != second
+        # otra vez no cambia nada: lo dice, en vez de enseñar un antes y después iguales
+        steps = len(window.history)
+        window.confirm_image = lambda *_, **__: asked.append("iguales") or "replace"
+        parts["clean"](descreen=True)
+        assert (asked[-1] != "iguales" and len(window.history) == steps
+                and "Ya estaba limpia" in parts["note"].text()), (asked[-1], parts["note"].text())
         saved = app.json.loads(app.json.dumps(window.review_state()))
         assert convert.image_key(second) in saved["art_recipes"], saved["art_recipes"]
         assert book_data(saved)["art_recipes"] == window.art_recipes

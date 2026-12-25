@@ -309,8 +309,16 @@ def test_ebook_input_window_and_batch():
 
 
 def test_ebook_input_batch_collisions_and_existing_epub():
+    from lnc.sesion.conversion import _batch_sources
     from lnc.ventana.app import files
     from tests import helpers
+
+    # el Word exportado junto a su PDF ya revisado no lo deja fuera, con lo corregido en él
+    exported = TMP / "colisiones-word"
+    exported.mkdir()
+    for name in ("Tomo.docx", "Tomo.pdf", "Tomo.lnepub.json"):
+        (exported / name).write_bytes(b"{}")
+    assert _batch_sources([exported / "Tomo.docx", exported / "Tomo.pdf"])[0] == [exported / "Tomo.pdf"]
 
     folder = TMP / "colisiones"
     folder.mkdir()

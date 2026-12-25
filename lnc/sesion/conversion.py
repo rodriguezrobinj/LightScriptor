@@ -16,7 +16,7 @@ from pathlib import Path
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
 from .fields import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, TOC_TITLES
 from .profiles import _threshold
-from .review import _fit_review, _inherited, _read_review, _replay, _review_for, unused_entries
+from .review import _fit_review, _inherited, _read_review, _replay, _review_for, _review_path, unused_entries
 from .rows import _block_title, _new_row_kinds, plan as _plan
 
 LOG = logging.getLogger("app")  # el mismo nombre que la ventana: registro.log no cambia
@@ -376,7 +376,8 @@ def _batch_partials(pdfs):
 
 
 def _batch_sources(paths):
-    """Elige un original por destino y reconoce las salidas de los originales elegidos."""
+    """Elige un original por destino y reconoce las salidas de los originales elegidos. Entre dos con el mismo destino
+    gana el que tiene revisión: el Word exportado junto a su PDF dejaba fuera el PDF y sus correcciones."""
     formats = (".epub", ".azw3", ".mobi", ".azw", ".fb2", ".fb2.zip", ".docx", ".pdf")
 
     def key(path):
@@ -387,7 +388,7 @@ def _batch_sources(paths):
     def order(path):
         priority = next((n for n, ext in enumerate(formats) if str(path).lower().endswith(ext)), len(formats))
         # Una salida que también sea un EPUB de entrada se genera antes de su versión «(LNC)».
-        return len(targets[path]), priority
+        return len(targets[path]), not _review_path(path).exists(), priority
 
     chosen, outputs, omitted, generated = {}, set(), [], set()
     for path in sorted(targets, key=order):

@@ -920,6 +920,16 @@ def test_start_screen_library_groups_series_and_acts_on_it():
         assert "template" not in json.loads(app._review_path(vols[0]).read_text(encoding="utf-8"))
         assert app._review_path(vols[1]).with_name(app._review_path(vols[1]).name + ".bak").is_file()
         assert "2 tomos con el diseño" in told.call_args[0][1], told.call_args
+        # la revisión del tomo 1 pasa a ser de otro archivo: no se toca, y se dice en vez de «ya tenían ese diseño»
+        foreign = {**first, "pdf": [1, 2, "otro"], "style": "Moderno"}
+        app._review_path(vols[0]).write_text(json.dumps(foreign), encoding="utf-8")
+        with patch.object(files.messagebox, "askyesno", return_value=True), \
+                patch.object(files.messagebox, "showinfo") as told:
+            window.align_series("Mi Serie", vols[2], shelf[0][1])
+        assert vols[0].name in told.call_args[0][1] and "ya tenían" not in told.call_args[0][1], told.call_args
+        assert json.loads(app._review_path(vols[0]).read_text(encoding="utf-8")) == foreign
+        app._review_path(vols[0]).write_text(json.dumps({**first, "style": "Clásico"}), encoding="utf-8")
+        window.fill_recent()
         assert "otro diseño" not in card_text(window, 0)
     finally:
         window.close()

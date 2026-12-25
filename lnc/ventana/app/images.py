@@ -29,8 +29,10 @@ class ImageMixin:
     """Permite elegir, sustituir, describir y mejorar imágenes."""
 
     def update_cover(self):
-        image = QImage.fromData(self.book.cover) if self.book and self.book.cover else QImage()
-        if image.isNull():
+        cover = self.book.cover if self.book else b""
+        # leída ya reducida: entera, una portada de imprenta paraba la apertura para acabar en 40×56
+        image = cover and (qtk.scaled_jpeg(cover, 160, 224) or QImage.fromData(cover))
+        if not image or image.isNull():
             self.cover_thumb.clear()
             return
         self.cover_thumb.setPixmap(QPixmap.fromImage(image).scaled(40, 56, Qt.AspectRatioMode.KeepAspectRatio,
@@ -254,7 +256,8 @@ class ImageMixin:
     def clean_images(self, ks, parent=None, then=None, descreen=False):
         """«Limpiar ilustración B&N»: papel blanco y trazo negro, sin lo que se transparenta del dorso; con descreen,
         además, la trama suavizada. Siempre desde la imagen original (art_recipes): limpiar otra vez no degrada.
-        Con su antes y después y un Ctrl+Z. then(cambiadas): al acabar. False si no pudo empezar."""
+        Con su antes y después y un Ctrl+Z. then(cambiadas): al acabar; None si ya estaba así. False si no pudo
+        empezar."""
         images, items, notes = {k: self.book.blocks[k].image for k in ks}, [], {}
         for k, data in images.items():
             saved = self.art_recipes.get(convert.image_key(data), {})
@@ -271,11 +274,12 @@ class ImageMixin:
             notes[k] = {"source": str(source), "recipe": recipe}
 
         def done(results):
-            changes = self.offer_images(results, images, parent, ("ilustración limpia", "ilustraciones limpias"))
+            fresh = [(k, data) for k, data in results if data != images[k]]  # un antes y después iguales no dice nada
+            changes = self.offer_images(fresh, images, parent, ("ilustración limpia", "ilustraciones limpias"))
             for k, data, _ in changes:
                 self.art_recipes[convert.image_key(data)] = notes[k]
             if then:
-                then(len(changes))
+                then(len(changes) if fresh else None)
 
         return self.run(artwork.apply_recipes, (items,), done, report=True, busy="Limpiando ilustraciones…")
 

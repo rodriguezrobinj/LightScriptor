@@ -5,6 +5,9 @@ import hashlib
 import json
 import os
 from datetime import datetime
+
+import shiboken6
+
 from lnc.motor import convert, series
 from lnc.qt import qtk
 from lnc.qt.qtk import messagebox
@@ -91,6 +94,8 @@ class ReviewMixin:
             return
         change = self.history.pop()
         self.autosave()
+        if "Ctrl+Z" in self.status.text():  # «Lámina doble unida · Ctrl+Z para deshacer» seguía ahí
+            self.status.setText("Cambio deshecho")
         if isinstance(change, dict):
             self.book.blocks, self.book.candidates = change["blocks"], change["candidates"]
             if "named_styles" in change:
@@ -99,8 +104,12 @@ class ReviewMixin:
                 self.fields()[name].set(value)
             del self.edits[change["edits"]:]
             self.fill_tree(change["rows"])
+            images = getattr(self, "images_window", None)
+            if images and shiboken6.isValid(images):
+                images.parts["refresh"]()
             # Lista vacía, o la fila elegida era la de una página añadida que ya no está: nada que volver a elegir
             if change["item"] is None or not self.tree.exists(change["item"]):
+                self.update_preview()  # un libro sin filas se ve entero: seguía con el texto de antes de deshacer
                 return
             change = [self.row_state(change["item"])]
         for item, kind, title in change:

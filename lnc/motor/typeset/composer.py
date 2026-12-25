@@ -17,14 +17,16 @@ from xml.etree import ElementTree
 import pymupdf
 
 from lnc.motor.convert.epub_output import write_epub
-from lnc.motor.convert.fonts import embedded_system_fonts, find_system_font
+from lnc.motor.convert.fonts import _sfnt_family_name, embedded_system_fonts, find_system_font
 from lnc.motor.convert.named_styles import clean_named_styles
 from lnc.motor.convert.storage import decode_xml
+from lnc.motor.design.compile_css import degrade
 
 from .footnotes import NOTE_CSS, extract_notes
 from .layout import OWN_ID, lay_out, mark
 
 ILLUSTRATION_SHARE = 0.25  # una imagen que ocupa más de esto de la página es una ilustración, no un adorno
+KEPT = {"body", "table", "thead", "tbody", "tfoot", "tr", "td", "th"}  # no se van con la ilustración que envuelven
 
 # Solo del PDF, detrás del CSS del libro. MuPDF no centra con márgenes auto, y los márgenes son de PageGeometry
 PDF_CSS = """@page { margin: 0; }
@@ -60,8 +62,11 @@ class Flow:
 
 @dataclass
 class Picture:
-    """Ilustración en su propia página: los bytes tal como están en el libro."""
+    """Ilustración en su propia página: los bytes tal como están en el libro, el id de lo que la sigue en el texto ("" si
+    nada) y las anclas del libro que se fueron con ella."""
     data: bytes
+    before: str = ""
+    anchors: tuple = ()
 
 
 @dataclass
@@ -71,7 +76,8 @@ class Section:
     kind: str
     title: str = ""
     starts: bool = False  # abre capítulo (no es la continuación de otro archivo)
-    items: list = field(default_factory=list)
+    flow: Flow = None
+    pictures: list = field(default_factory=list)
 
 
 @dataclass
@@ -82,6 +88,7 @@ class TypesetDocument:
     archive: object  # pymupdf.Archive con las imágenes y fuentes del libro
     details: dict    # title, author, series, subjects
     missing: list    # familias de los estilos con nombre que no están en el equipo
+    locked: dict     # archivo -> familia de las fuentes que prohíben incrustarse
     fonts: list = field(default_factory=list)  # [EmbeddedFont] del equipo que lleva el libro
     source: io.BytesIO = None  # el EPUB de paso: el archivo lee de él
 
@@ -152,6 +159,16 @@ def _has_small_caps(data):
         return False
 
 
+def _locked(data):
+    """Familia de una fuente que prohíbe incrustarse, o "". MuPDF no la escribe en un PDF, y con ella se perdían, sin aviso,
+    su texto y el que lo sigue en la página."""
+    try:
+        font = pymupdf.Font(fontbuffer=data)
+    except Exception:  # la que MuPDF no lee tampoco la usa
+        return ""
+    return (_sfnt_family_name(data) or font.name) if font.flags["never-embed"] else ""
+
+
 def _caps_css(css, z, styles):
     """Dónde no puede haber versalitas de verdad: donde la letra no las trae MuPDF pondría minúsculas normales."""
     def real(selector):
@@ -180,26 +197,19 @@ def _caps_css(css, z, styles):
     return f"{', '.join(plain)} {CAPS_CSS}\n" + (f"{', '.join(p for p in plain if 'small.sc' in p)} {{ font-size: 0.8em; }}\n")
 
 
-def _cut(text, nodes, kinds):
-    """Parte el cuerpo de un XHTML en sus ilustraciones: [html | (inicio, fin) de la imagen]. nodes: [(imagen, sus
-    ancestros)]. Los elementos abiertos se cierran antes y se reabren después, sin repetir su id."""
-    out, start, prefix = [], text.index(">") + 1, ""
-    for n, (image, parents) in enumerate(nodes):
-        out.append(prefix + text[start:image.start] + "".join(f"</{p.tag}>" for p in reversed(parents)))
-        out.append((image.start, image.inner))
-        reopened = []
-        for depth, parent in enumerate(parents):
-            def again(m, depth=depth):
-                kind = kinds.get(m[2])
-                if not kind:
-                    return m[1]
-                ident = f"{OWN_ID}c{n}-{depth}"
-                kinds[ident] = kind
-                return f'{m[1]}id="{ident}"'
-            reopened.append(_ID_ATTR.sub(again, text[parent.start:parent.inner]))
-        prefix, start = "".join(reopened), image.inner
-    out.append(prefix + text[start:text.rindex("</body>")])
-    return out
+def _lift(text, images):
+    """El XHTML sin sus ilustraciones, y [(imagen, su sitio en el texto que queda, anclas del libro que se van con ella)].
+    images: [(imagen, sus ancestros)]. Lo que solo la envuelve se va también, con sus márgenes."""
+    lifted, out, pieces, done = {image for image, _ in images}, [], [], 0
+    for image, parents in images:
+        hull = next((p for p in parents if p.tag not in KEPT and not p.has_text() and set(p.images()) <= lifted
+                     and "<hr" not in text[p.start:p.end]), image)
+        if hull.start >= done:
+            pieces.append(text[done:hull.start])
+            done = hull.end
+        ids = _ID_ATTR.findall(text, hull.start, hull.end)
+        out.append((image, sum(map(len, pieces)), tuple(ident for _, ident in ids if not ident.startswith(OWN_ID))))
+    return "".join(pieces) + text[done:], out
 
 
 def _images(root):
@@ -227,7 +237,7 @@ def compose(book, chapters, options, folder, progress=lambda share: None):
     styles = clean_named_styles(book.named_styles)
     with zipfile.ZipFile(source) as z:
         document = _split(z, book, dict(chapters), firsts, options, styles, progress)
-        document.fonts = embedded_system_fonts(z)
+        document.fonts = [font for font in embedded_system_fonts(z) if not document.locked.keys() & set(font.files)]
     document.source = source
     document.missing = sorted({s["props"]["font_family"] for s in styles if "font_family" in s["props"]
                                and not find_system_font(s["props"]["font_family"])}, key=str.casefold)
@@ -244,10 +254,14 @@ def _split(z, book, chapters, firsts, options, styles, progress):
     for _, title, file, anchor in toc:
         if not anchor:
             titles.setdefault(file, title)
-    archive = pymupdf.Archive()
+    archive, locked = pymupdf.Archive(), {}
     for name in z.namelist():
-        if re.search(r"\.(?:jpe?g|png|gif|svg|webp|bmp|ttf|otf|woff2?)$", name, re.I):
-            archive.add(z.read(name), name)
+        if found := re.search(r"\.(?:jpe?g|png|gif|svg|webp|bmp|(ttf|otf|woff2?))$", name, re.I):
+            data = z.read(name)
+            if found[1] and (family := _locked(data)):
+                locked[name] = family
+            else:
+                archive.add(data, name)
     geometry = options.geometry
     box = geometry.box(1)
     own_css = PDF_CSS + NOTE_CSS + f"img {{ max-height: {0.9 * box.height:.0f}pt; }}\n"
@@ -257,7 +271,8 @@ def _split(z, book, chapters, firsts, options, styles, progress):
 
     @lru_cache(maxsize=None)
     def full_css(css):
-        return css + "\n" + _caps_css(css, z, styles) + own_css
+        # MuPDF no lee rgba(): las tablas salían sin el fondo de su cabecera ni de sus filas alternas
+        return degrade(css + "\n" + _caps_css(css, z, styles) + own_css, "preview")
 
     # Primero las notas de todos los archivos: en un EPUB de entrada pueden ir en otro que sus llamadas
     for ident in order:
@@ -289,7 +304,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
 
     document = TypesetDocument([], toc, notes, archive,
                                {"title": book.title, "author": book.author, "series": book.series,
-                                "subjects": book.subjects}, [])
+                                "subjects": book.subjects}, [], locked)
     chapter = ""  # el que corre: un archivo sin entrada en el índice es la continuación del anterior
     for n, (file, css, lang, opening, body, index) in enumerate(pages):
         progress(0.8 + 0.2 * n / len(pages))
@@ -313,9 +328,10 @@ def _split(z, book, chapters, firsts, options, styles, progress):
         whole = f"<body>{marked}</body>"
         images = _images(parse(whole)) if "<img" in marked else []
         if images:
-            sizes = {}
+            sizes, placed = {}, set()
             for segment in lay_out(wrap(marked), css, archive, box.width, geometry.fontsize, box.height, kinds):
                 sizes.update(segment.sizes)
+                placed.update(segment.anchors)
             alone = n == 0 and not re.sub(r"<[^>]*>|\s|&#?\w+;", "", marked)  # la portada: siempre a página completa
             limit = 0 if alone else ILLUSTRATION_SHARE * geometry.width * geometry.height
 
@@ -325,10 +341,12 @@ def _split(z, book, chapters, firsts, options, styles, progress):
             images = [(node, parents) for node, parents in images if large(node)]
             if alone:
                 section.kind = "cover"
-        for part in _cut(whole, images, kinds):
-            if isinstance(part, tuple):
-                src = html_lib.unescape(_IMG_SRC.search(whole[part[0]:part[1]])[2])
-                section.items.append(Picture(z.read(src)))
-            else:
-                section.items.append(Flow(wrap(part), css, kinds, readings))
+            text, lifted = _lift(whole, images)
+            for image, place, anchors in lifted:
+                src = html_lib.unescape(_IMG_SRC.search(whole, image.start)[2])
+                following = (m[2] for m in _ID_ATTR.finditer(text, place) if m[2] in placed)
+                before = next((ident for ident in following if kinds.get(ident, "img") != "img"), "")
+                section.pictures.append(Picture(z.read(src), before, anchors))
+            whole = text
+        section.flow = Flow(wrap(whole[6:-7]), css, kinds, readings)
     return document

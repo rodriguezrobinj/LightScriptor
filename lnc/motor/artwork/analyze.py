@@ -104,9 +104,12 @@ def gutter(tone, side, limit=0.12):
 
 
 def paper_level(histogram):
-    """(tono del papel, parte de la imagen que ocupa): el pico de la mitad clara."""
+    """(tono del papel, parte de la imagen que ocupa): el pico de la mitad clara. 0 si hay blanco bien por encima: en un
+    escaneo nada es más claro que el papel, así que ese gris es del dibujo (un mapa con letras blancas)."""
     total = sum(histogram) or 1
     peak = max(range(128, 256), key=lambda v: (sum(histogram[max(128, v - 3):v + 4]), v))
+    if sum(histogram[peak + 30:]) > 0.01 * total:
+        return peak, 0.0
     return peak, sum(histogram[max(0, peak - 12):peak + 13]) / total
 
 
@@ -124,9 +127,9 @@ def is_neutral(im):
 
 
 def has_pure_white(histogram):
-    """El papel ya es blanco puro: un dibujo digital o un escaneo ya limpio. Sus grises claros son del dibujo, no el
-    dorso (el papel escaneado nunca llega a 255)."""
-    return sum(histogram[254:]) > 0.05 * sum(histogram)
+    """El papel ya es blanco, puro o casi (250, tras comprimirlo): un dibujo digital o un escaneo ya limpio. Sus grises
+    claros son del dibujo, no el dorso (el papel escaneado no pasa de 247)."""
+    return sum(histogram[254:]) > 0.05 * sum(histogram) or paper_level(histogram)[0] >= 248
 
 
 def _bleed_score(tone):

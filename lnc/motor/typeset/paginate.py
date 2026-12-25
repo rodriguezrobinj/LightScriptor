@@ -6,9 +6,9 @@ from dataclasses import dataclass, field
 import pymupdf
 
 from . import chrome
-from .composer import Flow, Picture, resolve
+from .composer import resolve
 from .footnotes import MAX_SHARE, NOTE_GAP, RULE_GAP, RULE_SHARE, allot
-from .layout import lay_out
+from .layout import OWN_ID, lay_out
 
 FOOT_ZONE = 0.85  # un subtítulo más abajo de esta parte de la caja pasa a la página siguiente
 
@@ -60,6 +60,7 @@ class Paginator:
         self.width, self.height = box.width, box.height
         self.pages, self.places = [], {}
         self.waiting = []    # notas por colocar: (clave, segmento, primera línea)
+        self.pictures = []   # ilustraciones por colocar: ((n.º de tira, altura) de lo que las sigue, Picture)
         self.placed = set()  # notas ya llamadas
         self.note_segments = {}
 
@@ -76,20 +77,30 @@ class Paginator:
             self.pages.append(PageMeta("blank"))
         self.places[section.file, ""] = len(self.pages) + 1, 0
         sink = True  # el primer texto conserva su margen de arriba: el título de capítulo baja en la página
-        fresh = opens
-        for item in section.items:
-            if isinstance(item, Picture):
-                if chrome.picture_size(item.data):  # una imagen dañada no deja una página en blanco
-                    self.flush(section)
-                    self.pages.append(PageMeta("image", section, section.title, fresh, picture=item.data))
-                continue
-            for segment in lay_out(item.html, item.css, self.document.archive, self.width, self.em, self.height,
-                                   item.kinds, item.readings):
-                if segment.atoms:
-                    self.call_notes(section.file, segment)
-                    self.flow(section, segment, sink, fresh)
-                    sink = fresh = False
+        fresh, flow = opens, section.flow
+        segments = lay_out(flow.html, flow.css, self.document.archive, self.width, self.em, self.height, flow.kinds,
+                           flow.readings)
+        end = len(segments), 0
+        self.pictures = [(next(((n, s.anchors[item.before]) for n, s in enumerate(segments) if item.before in s.anchors),
+                               end), item) for item in section.pictures]
+        for n, segment in enumerate(segments):
+            if segment.atoms:
+                self.call_notes(section.file, segment)
+                self.show(section, (n, segment.atoms[0].y0), fresh)
+                self.flow(section, segment, n, sink, fresh)
+                sink = fresh = False
         self.flush(section)
+        self.show(section, end, fresh)
+
+    def show(self, section, place, fresh=False):
+        """Las ilustraciones que van antes de place, cada una en su página. El texto no se corta en ellas: llena la suya y
+        la ilustración va detrás (cortarlo dejaba páginas casi vacías). Tampoco parten una nota que aún sigue."""
+        while self.pictures and not self.waiting and self.pictures[0][0] <= place:
+            item = self.pictures.pop(0)[1]
+            if chrome.picture_size(item.data):  # una imagen dañada no deja una página en blanco
+                self.pages.append(PageMeta("image", section, section.title, fresh, picture=item.data))
+                for anchor in item.anchors:
+                    self.places.setdefault((section.file, anchor), (len(self.pages), 0))
 
     def call_notes(self, file, segment):
         """Apunta en cada átomo las notas a las que llama."""
@@ -123,13 +134,15 @@ class Paginator:
 
     def put_notes(self, page, room):
         parts, rest, _ = allot(self.waiting, room, self.em)
+        if not parts and room >= self.height:  # líneas muy altas (imágenes): se parte por donde se pueda
+            parts, rest, _ = allot(self.waiting, room, self.em, 1)
         if not parts and room >= self.height:  # una línea más alta que la página: se pone igual, o no acabaría nunca
             key, segment, first = self.waiting[0]
             parts, rest, _ = allot([(key, segment, first)], float("inf"), self.em)
             rest += self.waiting[1:]
         page.footnotes, self.waiting = parts, rest
 
-    def flow(self, section, segment, sink, fresh):
+    def flow(self, section, segment, n, sink, fresh):
         atoms, i = segment.atoms, 0
         while i < len(atoms):
             page = PageMeta("text", section, section.title, fresh)
@@ -150,6 +163,8 @@ class Paginator:
             self.settle(section.file, segment, page.bands[-1], atoms[i - 1].y1 if i else float("-inf"),
                         k == len(atoms) - 1)
             i = k + 1
+            if i < len(atoms):
+                self.show(section, (n, atoms[i].y0))
 
     @staticmethod
     def tail(atoms, k):
@@ -195,7 +210,7 @@ class Paginator:
         number = len(self.pages)
         box = self.geometry.box(number)
         for ident, y in segment.anchors.items():
-            if previous < y and (y <= band.y1 or ends) and (file, ident) not in self.places:
+            if previous < y and (y <= band.y1 or ends) and not ident.startswith(OWN_ID) and (file, ident) not in self.places:
                 self.places[file, ident] = number, box.y0 + band.top + max(y - band.y0, 0)
 
 
@@ -207,7 +222,6 @@ class Assembler:
         self.geometry, self.em = options.geometry, options.geometry.fontsize
         self.painter = chrome.Painter(document.archive, self.em)
         self.links = []  # (página desde 0, Rect, destino o dirección)
-        self.css = next((item.css for section in document.sections for item in section.items if isinstance(item, Flow)), "")
 
     def run(self, progress=lambda share: None):
         """El pymupdf.Document acabado, sin guardar."""
@@ -237,6 +251,7 @@ class Assembler:
         self.link(pdf)
         progress(0.9)
         chrome.restore_small_caps(pdf)
+        chrome.trim_fonts(pdf)
         self.outline(pdf)
         words = self.document.details
         pdf.set_metadata({"title": words["title"], "author": words["author"], "subject": words["series"],
@@ -247,8 +262,7 @@ class Assembler:
         if page.is_blank:
             return
         spec, box = self.options.header, self.geometry.box(folio)
-        flow = next((item for item in page.section.items if isinstance(item, Flow)), None)
-        css = flow.css if flow else self.css
+        css = page.section.flow.css
         opening = page.is_chapter_first and spec.suppress_on_chapter_start
         if spec.enabled and page.section.kind in ("chapter", "back") and not opening:
             words = {**self.document.details, "chapter": page.chapter_title}
@@ -287,7 +301,7 @@ class Assembler:
             if y0 <= (rect.y0 + rect.y1) / 2 < y1:
                 size = 0.5 * rect.height
                 self.painter.write(device, reading, css, size, dx + (rect.x0 + rect.x1) / 2,
-                                   dy + rect.y0 + 0.05 * size, "center", color=f"#{color:06x}")
+                                   dy + rect.y0 - 0.12 * size, "center", color=f"#{color:06x}")
 
     def gather(self, file, segment, y0, y1, dx, dy, folio):
         """Los enlaces de la franja, con su sitio en la página; se ponen cuando el PDF está escrito."""

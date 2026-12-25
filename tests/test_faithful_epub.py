@@ -926,14 +926,30 @@ def test_analyze_external_epub_long_toc_and_inline_image():
 
 def test_epub_sources_and_output_name():
     """Un EPUB de entrada no se pisa: su salida lleva «(LNC)». En una carpeta, un EPUB que es la salida de
-    otro archivo (mismo nombre que un PDF, «(LNC)» o .kepub.epub) no es una entrada."""
+    otro archivo (mismo nombre que un PDF, «(LNC)» o .kepub.epub) no es una entrada, ni los PDF que la app hace de un
+    libro, ni el Word exportado con otro nombre junto a su tomo: el panel de serie los contaba como tomos y la carpeta
+    vigilada los convertía. Corregido y guardado en Word, sí es una entrada."""
     from lnc.ventana import app
 
     folder = TMP / f"fuentes-{time_ns()}"
     folder.mkdir()
-    for name in ("A.pdf", "A.epub", "B.epub", "B (LNC).epub", "C.kepub.epub", "D.EPUB", "notas.txt"):
+    for name in ("A.pdf", "A.epub", "B.epub", "B (LNC).epub", "C.kepub.epub", "D.EPUB", "notas.txt", "A (A5).pdf",
+                 "A (e-reader 6″).pdf", "A (correcciones).pdf", "B (LNC) (A5).pdf", "E (A5).pdf", "F.docx", "F (LNC).docx"):
         (folder / name).write_bytes(b"x")
-    assert [p.name for p in app._sources(folder)] == ["A.pdf", "B.epub", "D.EPUB"], app._sources(folder)
+    assert [p.name for p in app._sources(folder)] == ["A.pdf", "B.epub", "D.EPUB", "E (A5).pdf",
+                                                         "F.docx"], app._sources(folder)
+    (folder / "G - Volumen 02.pdf").write_bytes(b"x")
+    for volume, name in (("2", "copia.docx"), ("3", "sola.docx"), ("2", "corregida.docx")):
+        book = convert.Book("G", "", b"", [convert.Block("p", 1, "Texto.")], [], series="Gé", volume=volume)
+        convert.write_docx(book, [], folder / name)
+    with zipfile.ZipFile(folder / "corregida.docx") as z:
+        parts = {name: z.read(name).replace(b"<cp:lastModifiedBy>LightScriptor<", b"<cp:lastModifiedBy>Ana<")
+                 for name in z.namelist()}
+    with zipfile.ZipFile(folder / "corregida.docx", "w") as z:
+        for name, data in parts.items():
+            z.writestr(name, data)
+    words = {p.name for p in app._sources(folder) if p.suffix == ".docx"}
+    assert words == {"F.docx", "corregida.docx", "sola.docx"}, words
     assert app._out(folder / "A.pdf") == folder / "A" and app._out(folder / "B.epub") == folder / "B (LNC)"
     assert app._has_epub(folder / "B.epub") and app._has_epub(folder / "A.pdf") and not app._has_epub(folder / "D.EPUB")
 

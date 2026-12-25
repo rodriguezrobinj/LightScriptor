@@ -7,7 +7,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+from PySide6.QtCore import QPoint
+
 from lnc.motor import convert, series
+from lnc.sesion.review import _fingerprint
+from lnc.ventana.app import library
 from tests.helpers import make_novel, time_ns, visible_window
 
 TMP = None
@@ -28,7 +32,6 @@ def review(folder, volume, name="Saga", stem=None, **state):
     folder.mkdir(parents=True, exist_ok=True)
     pdf = folder / f"{stem or f'{name} {volume}'}.pdf"
     pdf.write_bytes(f"%PDF {pdf}".encode())
-    from lnc.sesion.review import _fingerprint
     state = {"pdf": _fingerprint(pdf), "blocks": 1, "rows": {"0": ["Capítulo", "Uno", "✓"]}, "edits": [],
              "series": name, "volume": volume, "title": f"{name} {volume}", **state}
     series.review_path(pdf).write_text(json.dumps(state), encoding="utf-8")
@@ -45,7 +48,8 @@ def book(*lines):
 
 def test_series_joins_folders_and_sorts_volumes():
     """Los tomos de dos carpetas salen juntos y en orden («2.5» entre 2 y 10, «Extra» al final), con el índice aunque
-    solo uno esté en recientes. Una copia de un tomo en otra carpeta no lo repite, y un índice roto usa su copia."""
+    solo uno esté en recientes. Una copia de un tomo en otra carpeta no lo repite, ni el Word exportado de un tomo que
+    se abrió en la app (sigue en recientes, suelto), y un índice roto usa su copia."""
     with own_index():
         a, b = TMP / f"a-{time_ns()}", TMP / f"b-{time_ns()}"
         first = [review(a, v) for v in ("10", "2", "Extra")]
@@ -56,6 +60,11 @@ def test_series_joins_folders_and_sorts_volumes():
         assert [v.volume for v in found.volumes] == ["1", "2", "2.5", "10", "Extra"], found.volumes
         assert Path(found.volumes[1].path) == first[1], found.volumes[1]
         assert series.missing_volumes(found) == [3, 4, 5, 6, 7, 8, 9]
+        copy = TMP / f"copia-{time_ns()}.docx"
+        convert.write_docx(book("Texto."), [], copy)
+        series.review_path(copy).write_text(json.dumps(saved(first[1])), encoding="utf-8")
+        shelf, loose = library.shelves([str(first[1]), str(copy)], {})
+        assert [v["volume"] for v in shelf[0][1]] == ["1", "2", "2.5", "10", "Extra"] and loose == [str(copy)], (shelf, loose)
         # lo mismo con la carpeta pedida y nada en recientes; «Saga» y «SAGA» son la misma serie
         review(b, "3", name="SAGA")
         found, = series.discover_series([], (a, b))
@@ -89,15 +98,16 @@ def three_volumes(folder):
             review(folder, "2", tr_glossary=[["Holy Sword", "Espada Santa"]], author="Ana"),
             review(folder, "3", tr_glossary=[["Holy Sword", "Espada Sagrada"]], author="Eva",
                    tr_notes="Kaito: muere aquí\nRengoku: el traidor")]
-    good = ["Entonces Kaito miró a Kairo, y Kairo llegó a Aincrad con su senpai."] * 6
+    good = ["Entonces Kaito miró a Kairo, y Kairo entró en Aincrad con su senpai. —Dijo K-Kaito."] * 6
     texts = {str(vols[0]): book(*good), str(vols[1]): book(*good),
-             str(vols[2]): book(*["Entonces Kayto miró a Kairo, y Kairo llegó a Aincrat con su sempai y Rengoku."] * 6)}
+             str(vols[2]): book(*["Entonces Kayto miró a Kairo, y Kairo entró en Aincrat con su sempai y Rengoku."] * 6)}
     return vols, texts
 
 
 def test_canon_finds_terms_written_differently_across_volumes():
     """El tomo 3 cambia un nombre, un lugar, un honorífico y un término traducido: sale un aviso de cada uno, con su
-    arreglo. «Kaito» y «Kairo» conviven en cada tomo: son dos personajes. Aplicado el arreglo, no queda aviso."""
+    arreglo. «Kaito» y «Kairo» conviven en cada tomo: son dos personajes; «K-Kaito» es un tartamudeo. Aplicado el
+    arreglo, no queda aviso."""
     with own_index():
         folder = TMP / f"canon-{time_ns()}"
         vols, texts = three_volumes(folder)
@@ -110,7 +120,7 @@ def test_canon_finds_terms_written_differently_across_volumes():
         assert [i.volume_label for i in issues if i.kind == "metadato_serie"] == ["tomo 3"], issues
         canon = {e.canonical: e for e in series.build_canon(series.refresh_names(record, texts.get)).entries}
         assert canon["Kaito"].variants == {"Kayto": ["3"]} and canon["Kaito"].first_volume == "1", canon["Kaito"]
-        assert canon["Aincrad"].kind != "termino" and canon["Espada Santa"].term == "Holy Sword", canon
+        assert canon["Aincrad"].kind == "lugar" and canon["Espada Santa"].term == "Holy Sword", canon
         for issue in issues:
             if issue.replace:
                 series.apply_canon_replacement([issue.volume_path], *issue.replace)
@@ -119,6 +129,27 @@ def test_canon_finds_terms_written_differently_across_volumes():
         assert not left, left
         assert series.same_term("Sitri", "Sytry") and not series.same_term("Tino", "Tina")  # Strange Grief 1 y 2
         assert ["Kayto", "Kaito"] in saved(vols[2])["replacements"] and "Kaito" in saved(vols[2])["glossary"]
+
+
+def test_canon_keeps_whole_names_and_tells_people_from_things():
+    """«First Steps» es un nombre y no dos, y solo es personaje quien hace cosas o lleva un título (en Strange Grief lo
+    eran 423 de 438: «First», «Steps», «Reliquia»…). «Lucci», junto a tantas «Lucy», y «Krais», del tomo 1, no son
+    erratas de «Lucy» ni de «Kris», que llega en el 3: el arreglo juntaría a dos personajes. «María» y «Maria» son la
+    misma, aunque salgan las dos en cada tomo."""
+    with own_index():
+        folder = TMP / f"nombres-{time_ns()}"
+        vols = [str(review(folder, v)) for v in "123"]
+        text = ["Entonces Krai miró a Lucy Andrey, y Lucy abrió la Reliquia.", "Ayer Lucy habló con dos miembros de First Steps.",
+                "Hoy First Steps vive en Zebrudia, como el resto de Zebrudia.", "Dicen que Lord Gladis tiene otra Reliquia.",
+                "Entonces María sonrió, y María dijo que sí.", "Luego Maria se marchó."] * 6
+        books = dict(zip(vols, (book(*text, "El cazador Lucci saludó a Krais en la puerta."), book(*text),
+                                book(*text, *["Al final Kris respondió con calma."] * 6))))
+        record, = series.discover_series([], (folder,))
+        canon = series.build_canon(series.refresh_names(record, books.get)).entries
+        assert {e.canonical: e.kind for e in canon} == {
+            "Krai": "personaje", "Lucy": "personaje", "Andrey": "personaje", "Reliquia": "termino", "Kris": "personaje",
+            "First Steps": "organizacion", "Zebrudia": "lugar", "Gladis": "personaje", "María": "personaje"}, canon
+        assert {e.canonical: list(e.variants) for e in canon if e.variants} == {"María": ["Maria"]}, canon
 
 
 def test_characters_up_to_a_volume_never_spoil_later_ones():
@@ -141,7 +172,7 @@ def test_characters_up_to_a_volume_never_spoil_later_ones():
 def test_sync_design_copies_styles_with_backup():
     """Fusión: llegan los estilos con nombre y siguen los propios del tomo. Reemplazo: solo quedan los de la fuente y el
     que el texto del tomo usa, también si lo traía ya su EPUB de entrada. Siempre con .bak, sin tocar lo revisado y con
-    el EPUB desfasado; una revisión dañada se queda como estaba."""
+    el EPUB desfasado; una revisión dañada, o que es de otro archivo (la app la apartará), se queda como estaba."""
     folder = TMP / f"diseno-{time_ns()}"
     own = {"id": "est-propio", "name": "Propio", "props": {}}
     used = {"id": "est-usado", "name": "Usado", "props": {}}
@@ -152,10 +183,12 @@ def test_sync_design_copies_styles_with_backup():
                       edits=edits, glossary=["Rengoku"]) for v in ("2", "3")]
     broken = review(folder, "4")
     series.review_path(broken).write_text("{roto", encoding="utf-8")
+    foreign = review(folder, "7", style="Clásico")
+    foreign.write_bytes(b"%PDF otro archivo con el mismo nombre")
     before = series.review_path(targets[0]).read_bytes()
     series.volume_epub(targets[0]).write_bytes(b"epub")
-    result = series.sync_design(source, [targets[0], broken])
-    assert result == ([targets[0]], [broken]), result
+    result = series.sync_design(source, [targets[0], broken, foreign])
+    assert result == ([targets[0]], [broken, foreign]) and saved(foreign)["style"] == "Clásico", result
     got = saved(targets[0])
     assert got["named_styles"] == [own, used, STYLE, LETTER] and got["style"] == "Moderno", got
     assert "template" not in got and got["edits"] == edits and got["rows"] and got["glossary"] == ["Rengoku"], got
@@ -173,7 +206,8 @@ def test_sync_design_copies_styles_with_backup():
     damaged = folder / "Saga 6.epub"
     damaged.write_bytes(b"no es un zip")
     for volume in (epub, damaged):
-        series.review_path(volume).write_text(json.dumps({"edits": [], "named_styles": [own, used]}), encoding="utf-8")
+        state = {"pdf": _fingerprint(volume), "blocks": 2, "rows": {}, "edits": [], "named_styles": [own, used]}
+        series.review_path(volume).write_text(json.dumps(state), encoding="utf-8")
     assert series.sync_design(source, [epub, damaged], replace_styles=True) == ([epub], [damaged])
     assert saved(epub)["named_styles"] == [used, STYLE, LETTER], saved(epub)
     assert saved(damaged)["named_styles"] == [own, used], "sin poder leer qué usa, no se le quita nada"
@@ -214,7 +248,8 @@ def wait(root, window):
 
 def test_series_panel_checks_and_fixes_the_series():
     """La pestaña «Coherencia y canon» se comprueba sola en el proceso de trabajo; «Aplicar» arregla el tomo elegido (el
-    abierto, en la ventana), «Sincronizar» copia el diseño y el informe se guarda."""
+    abierto, en la ventana), «Sincronizar» copia el diseño y el informe se guarda. Un tomo sin número sale con su título
+    entero."""
     from lnc.ventana import app, series_check
 
     folder = TMP / f"panel-{time_ns()}"
@@ -223,6 +258,8 @@ def test_series_panel_checks_and_fixes_the_series():
     vols = [folder / "Panelera - Volumen 01.pdf"] + [
         review(folder, v, name="Panelera", stem=f"Panelera - Volumen 0{v}", tr_glossary=words, named_styles=[STYLE])
         for v, words in (("2", names), ("3", [["Holy Sword", "Espada Sagrada"]]), ("4", names))]
+    extra = "Panelera y la bruja que no quería ser heroína, SS1"
+    review(folder, "", name="Panelera", stem=extra, title=extra, tr_glossary=[["Holy Sword", "Espada Bendita"]])
     make_novel().replace(vols[0])
     with own_index():
         root, window = visible_window()
@@ -243,6 +280,9 @@ def test_series_panel_checks_and_fixes_the_series():
                      for i in check.table.get_children(kind)}
             wrong = [i for text, i in shown.items() if text.startswith(("«Espada Divina»", "«Espada Sagrada»"))]
             assert len(wrong) == 2, shown
+            cell = check.table.visualItemRect(check.table.rows[next(i for text, i in shown.items() if "Bendita" in text)])
+            cell.moveLeft(check.table.columnViewportPosition(1) + 5)
+            assert check.table.full_text_at(cell.center() - QPoint(cell.width() // 2, 0)) is None, "título cortado"
             assert check.canon.set(check.canon.get_children()[0], "name") == "Espada Santa (Holy Sword)"
             with patch.object(series_check.messagebox, "askyesno", return_value=True), \
                     patch.object(series_check.messagebox, "showinfo") as told:

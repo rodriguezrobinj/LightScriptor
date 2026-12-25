@@ -341,7 +341,8 @@ def test_window_bar_style_changes_preview_at_once():
 
 def test_window_opens_on_first_chapter_and_edits_without_choosing():
     """Al abrir un libro la lista ya tiene elegido el primer capítulo y las vistas previas lo muestran, sin
-    «Selecciona un título». «Editar texto…» sin fila elegida abre ese capítulo en vez de no hacer nada."""
+    «Selecciona un título». «Editar texto…» sin fila elegida abre ese capítulo en vez de no hacer nada. Un libro sin
+    títulos ni ilustraciones no tiene filas: se ve entero, al pasar página el original va detrás, y se edita."""
     root, window = visible_window()
     window.pdf = TMP / f"primero-{time_ns()}.pdf"
     doc = pymupdf.open()
@@ -355,9 +356,45 @@ def test_window_opens_on_first_chapter_and_edits_without_choosing():
     window.tree.clearSelection()
     editor = window.edit_text()
     opened = editor and editor.item
+
+    def shown():
+        return "".join(page.get_text() for page in window.preview_doc[1])
+    window.apply_edits([(1, 3, "Texto.")], opened, follow=True)  # el título, quitado en el editor: seguía a la vista
+    without = shown()
     editor and editor.win.done(0)
+    window.pdf = TMP / f"sin-titulos-{time_ns()}.pdf"
+    doc = pymupdf.open()
+    for n in (1, 2):
+        add_page(doc, n, [(72, 100, f"Texto de la pagina {n}", 12, "helv")])
+    doc.save(window.pdf)
+    window.show_book(convert.Book("Libro", "", b"", [convert.Block("p", 1, "Una frase cualquiera. " * 60),
+                                                    convert.Block("p", 2, "Y otra que la sigue. " * 60)], []))
+    root.update()
+    untitled = window.pdf_view.message, window.epub_view.message, window.epub_page, window.pdf_page
+    for _ in range(window.epub_pages):
+        window.epub_step(1)
+    turned = window.epub_page, window.pdf_page
+    window.tree.setCurrentItem(window.tree.topLevelItem(0))  # la fila fija «Portada»
+    cover = window.epub_caption.text()
+    window.epub_step(1)
+    back = window.epub_caption.text()
+    editor = window.edit_text()
+    editor.sheet.insertPlainText("Palabra nueva. ")
+    editor.save()
+    edited = shown()
+    window.undo()
+    undone = shown()
+    window.apply_edits([(0, 2, "")], "0", follow=True)  # todo el texto borrado en el editor: no queda nada que enseñar
+    emptied = len(window.book.blocks)
+    window.undo()
+    restored = len(window.book.blocks)
     window.close()
     assert selected == ("1",) and message == "", (selected, message)
+    assert "Prólogo" in without and "Capítulo" not in without, without
+    assert "Palabra nueva" in edited and "Palabra nueva" not in undone, (edited[:80], undone[:80])
+    assert (emptied, restored) == (0, 2), (emptied, restored)
+    assert untitled == ("", "", 0, 0) and turned[0] > 0 and turned[1] == 1, (untitled, turned)
+    assert "portada" in cover and " 1/" in back, (cover, back)
     assert opened == "1", opened
 
 
@@ -597,7 +634,10 @@ def test_window_long_book_title_does_not_widen_the_window():
 
 def test_window_dialogs_fit_the_screen():
     """Con el zoom de Windows a 125 % en 1366x768 quedan 1093x582: el informe de calidad (1060x600) salía
-    más alto que la pantalla, con sus botones fuera. Cada diálogo se encoge y se coloca dentro."""
+    más alto que la pantalla, con sus botones fuera. Cada diálogo se encoge y se coloca dentro. Uno de tamaño automático
+    crece lo que mide la barra de título propia: en «Sincronizar diseño» un texto de dos líneas perdía la segunda."""
+    from unittest.mock import patch
+    from lnc.qt import qtk
     root, window = visible_window()
     window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capítulo 1"),
                                                      convert.Block("p", 1, "Texto.")], [0]))
@@ -613,14 +653,24 @@ def test_window_dialogs_fit_the_screen():
     screen = tall.screen().availableGeometry()
     inside = screen.contains(tall.frameGeometry())
     sizes = (tall.frameGeometry().getRect(), screen.getRect())
+    told, column = window.dialog("Texto largo")
+    text = qtk.label("El estilo, el separador, las letras y el CSS de un tomo pasan a los demás tomos de la serie. " * 2)
+    text.setWordWrap(True)
+    column.addWidget(text)
+    # sin pantalla no se pone la barra propia, que en Windows llega cuando Qt ya ha medido el diálogo
+    with patch.object(qtk.application, "use_caption", lambda win: setattr(win, "caption", qtk.application.Caption(win))):
+        told.show()
+        root.update()
+    room, need = text.height(), text.heightForWidth(text.width())
     window.close()
     assert inside, sizes
     assert narrowest <= 1093, narrowest
+    assert room >= need, (room, need)
 
 
 def test_window_tools_close_when_another_pdf_opens_and_spelling_waits():
-    """Ortografía, «Añadir página», Versiones, el informe de calidad, Ilustraciones, la portada, Reemplazos y Glosario
-    abren una sola ventana aunque se pidan dos veces, y se cierran al abrir otro PDF (si no, cambiarían el libro nuevo: «Borrar» de Versiones escribía las del libro anterior en el nuevo);
+    """Ortografía, «Añadir página», Versiones, el informe de calidad, Ilustraciones, la portada, Reemplazos, Glosario,
+    «Más datos…» (Aceptar guardaba el autor y el ISBN del libro anterior en el nuevo) y Personajes abren una sola ventana aunque se pidan dos veces, y se cierran al abrir otro PDF (si no, cambiarían el libro nuevo: «Borrar» de Versiones escribía las del libro anterior en el nuevo);
     con un trabajo en curso, «Ortografía…» lo dice en vez de no hacer nada."""
     import time
 
@@ -644,6 +694,8 @@ def test_window_tools_close_when_another_pdf_opens_and_spelling_waits():
         window.choose_cover()
         window.edit_replacements()
         window.edit_glossary()
+        window.edit_more_data()
+        window.character_dialog([("Tom", "MAIN")])
     root.update()
     opened = len(root.dialogs())
     window.open_path(str(pdf))
@@ -655,7 +707,7 @@ def test_window_tools_close_when_another_pdf_opens_and_spelling_waits():
         time.sleep(0.05)
     window.close()
     assert busy == "Espera a que termine el trabajo en curso", busy
-    assert (opened, left) == (8, 0), (opened, left)
+    assert (opened, left) == (10, 0), (opened, left)
 
 
 def test_window_refuses_a_book_open_in_another_window():

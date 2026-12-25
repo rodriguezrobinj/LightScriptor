@@ -212,6 +212,10 @@ def test_typography_double_dash_comma_before_aside_and_ellipsis_period():
         "“¡….! ¡Espera!”": "«¡…! ¡Espera!»",
         "—Sí, — respondió el soldado, —un buque.": "—Sí —respondió el soldado—, un buque.",
         "—<i>Hola</i>…. —dijo.": "—<i>Hola</i>… —dijo.",
+        # Roku 2 y Megami 1: dentro de una palabra alargada, cortada o tartamudeada no hay inciso
+        "«¡Gya───────h!?»": "«¡Gya—h!?»", "«¡For──mación!»": "«¡For—mación!»", "«¡Hi──yah!»": "«¡Hi—yah!»",
+        "«¡P──P──Prefiero morder!»": "«¡P—P—Prefiero morder!»", "«Ja──ja. ¡No──o!»": "«Ja—ja. ¡No—o!»",
+        "«¡¿Estás loco──o qué?!»": "«¡¿Estás loco —o qué?!»",
     }
     # sin cambios: palabra compuesta, inciso bien puesto, abreviatura y raya que abre el diálogo tras la narración
     cases.update({s: s for s in ("Greg-sama vio 1-2 casas.", "—¡Ven! —dijo él.", "pieles, etc.— que",

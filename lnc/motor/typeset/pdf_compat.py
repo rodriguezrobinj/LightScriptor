@@ -18,8 +18,8 @@ def write_pdf(book, chapters, out_path, size="A5", progress=None, **options):
     (TypesetOptions.from_options): running_headers, mirror_margins, chapter_start ("any", "recto") y footnote_mode
     ("page", "chapter", "end"). Lleva marcadores, enlaces, título y autor en las propiedades y número de página, y
     cada ilustración ocupa una página entera. Se escribe en partial_path(out_path) y se renombra.
-    progress(hechos, 100). Devuelve los avisos: fuentes de los estilos que faltan en el equipo y
-    fuentes del equipo que lleva dentro, con su peso."""
+    progress(hechos, 100). Devuelve los avisos: fuentes de los estilos que faltan en el equipo, las que prohíben
+    incrustarse y las del equipo que lleva dentro, con su peso."""
     options = TypesetOptions.from_options(size, **options)
     step = (lambda share: progress(int(share), 100)) if progress else (lambda share: None)
     # ignore_cleanup_errors: el antivirus aún lee el EPUB de paso recién escrito y Windows no deja borrarlo; no es
@@ -39,5 +39,7 @@ def write_pdf(book, chapters, out_path, size="A5", progress=None, **options):
     step(100)
     warnings = [f"No se encontró la fuente «{family}» en el equipo: el PDF lleva otra en su lugar."
                 for family in document.missing]
+    warnings += [f"La fuente «{family}» no permite ir dentro de un PDF: lleva otra en su lugar."
+                 for family in sorted(set(document.locked.values()), key=str.casefold)]
     note, _ = embedded_fonts_summary(document.fonts)
     return warnings + ([note.replace("EPUB", "PDF")] if note else [])

@@ -55,6 +55,25 @@ def _dashes(chunks):
         opened = opening
 
 
+DOUBLE_DASH = re.compile(r"[—―─]{2,}")
+SPLIT_WORD = re.compile(r"([^\W\d_]+)[—―─]{2,}(?=([^\W\d_]+)(\W?))")
+
+
+def _split_word(m):
+    """Una raya doble que alarga, corta o tartamudea una palabra («Gya——h!», «For——mación», «P——Prefiero») la deja unida;
+    la que separa dos palabras se queda como está, para el inciso."""
+    from lnc.motor.quality.lexicon import known  # quality importa este módulo
+
+    before, after = m[1].lower(), m[2].lower()
+    stutter = after == before or len(before) == 1 and after.startswith(before)
+    stretched = not re.search("[aeiouyáéíóúü]", after) or (
+        not after.strip(before[-1]) and (len(after) > 1 or m[3] in "!?…»”\""))  # «¡No——o!», pero no «loco——o qué»
+    if not (stutter or stretched):
+        halves = known(before), known(after)
+        cut = known(before + after) and not all(halves) or m[2].islower() and not any(halves)
+    return m[1] + "—" if stutter or stretched or cut else m[0]
+
+
 @functools.lru_cache(maxsize=50000)  # la vista previa reescribe el capítulo en cada cambio: casi todo igual
 def _typography(html_text, dashes=True):
     """Tipografía de un párrafo al estilo RAE: «…» (y “…” dentro), ‘…’, puntos suspensivos, raya
@@ -64,9 +83,11 @@ def _typography(html_text, dashes=True):
     parts = re.split(r"(<[^>]+>)", html_text)  # el texto queda en las posiciones pares
     for k in range(0, len(parts), 2):
         text = parts[k]
-        if dashes:  # raya doble japonesa entre palabras («familia——su madre»): inciso, con sus espacios
-            text = re.sub(r"(?<=[^\W\d_])\s*[—―─]{2,}\s*(?=[^\W\d_]|[¿¡«“\"])", " — ", text)
-        text = re.sub(r"[—―─]{2,}", "—", text)
+        if DOUBLE_DASH.search(text):
+            if dashes:  # raya doble japonesa entre palabras («familia——su madre»): inciso, con sus espacios
+                text = SPLIT_WORD.sub(_split_word, text)
+                text = re.sub(r"(?<=[^\W\d_])\s*[—―─]{2,}\s*(?=[^\W\d_]|[¿¡«“\"])", " — ", text)
+            text = DOUBLE_DASH.sub("—", text)
         text = re.sub(r"…\.+", "…", re.sub(r"\.{3,}", "…", text)).replace("─", "—")  # «….»: sobra el punto
         text = re.sub(r"(?<=[^\W\d_]{2})…(?=[A-ZÁÉÍÓÚÑ])", "… ", text)  # «Uhm…Esta» (Strange Grief 2: 76 veces)
         text = re.sub(r" {2,}", " ", text)
@@ -74,7 +95,9 @@ def _typography(html_text, dashes=True):
     chunks = [list(parts[k]) for k in range(0, len(parts), 2)]
     if dashes:
         _dashes(chunks)  # antes que las comillas: tras una raya, la comilla abre
-    chars = [(c, j, i) for j, chunk in enumerate(chunks) for i, c in enumerate(chunk) if c]
+    # Letra a letra, solo si hay comillas: en 2 de cada 3 párrafos no las hay, y era la mitad de lo que tardaba
+    chars = [(c, j, i) for j, chunk in enumerate(chunks) for i, c in enumerate(chunk) if c
+             ] if re.search("[\"“”']", html_text) else []
     depth = 0
     for n, (c, j, i) in enumerate(chars):
         prev = chunks[chars[n - 1][1]][chars[n - 1][2]] if n else " "  # ya convertido

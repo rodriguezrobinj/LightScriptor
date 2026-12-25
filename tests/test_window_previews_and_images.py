@@ -10,6 +10,7 @@ from tests.helpers import (
     epub_text,
     first_title,
     jpeg,
+    line,
     make_covers,
     make_novel,
     time_ns,
@@ -90,7 +91,9 @@ def test_window_previews_pdf_page_and_epub_for_selected_title():
 
 
 def test_window_bottom_bar_stays_visible_with_previews():
-    """En pantallas bajas las vistas previas no deben empujar fuera la barra de progreso y el botón."""
+    """En pantallas bajas las vistas previas no deben empujar fuera la barra de progreso y el botón. Al cambiar el tamaño
+    de la ventana, las páginas se dibujan una vez, al acabar: por cada tamaño, un EPUB de láminas la paraba 3 s al abrir."""
+    import time
     root, window = visible_window()
     root.geometry("1300x600+0+0")
     window.pdf = make_novel()
@@ -105,7 +108,17 @@ def test_window_bottom_bar_stays_visible_with_previews():
     idle_hidden = not window.progress.isVisible()
     image_height = window.pdf_view.image.height() if window.pdf_view.image else 0
     fits = window.root.minimumSizeHint().height() <= 600 and window.root.height() == 600  # no crece por debajo
+    drawn, draw = [], window.draw_pdf
+    window.draw_pdf = lambda: drawn.append(window.pages_size) or draw()
+    for size in ((1300, 620), (1300, 640), (1300, 660), (1300, 680)), ((1310, 680), (1320, 680)):  # más ancha: misma hoja
+        for width, height in size:
+            window.root.resize(width, height)
+        end = time.time() + 0.1
+        while time.time() < end:
+            root.update()
+    final = window.pdf_view.size_ == window.epub_view.size_ == window.box_size()
     window.close()
+    assert len(drawn) == 1 and final, (drawn, final)
     assert shown == [(True, True)] * 3 and idle_hidden, (shown, idle_hidden)
     assert 0 < image_height < 560, image_height  # se ajustó al alto disponible
     assert fits, window.root.minimumSizeHint()
@@ -1094,10 +1107,20 @@ def test_window_cover_from_illustration_quality_and_series_panel():
     panels = root.dialogs()
     table = window.series_window[1]
     states = [table.set(i, "state") for i in table.get_children()]
+    # Otro libro, sin capítulos y de una página: «Página mostrada del original» seguía en la del anterior y daba error
+    window.pdf_step(99)
+    window.pdf = TMP / f"sin-capitulos-{time_ns()}.pdf"
+    with pymupdf.open() as doc:
+        add_page(doc, 1, [(72, 100 + 14 * n, line("Texto sin título", 60), 11, "cour") for n in range(9)])
+        doc.save(window.pdf)
+    window.show_book(convert.analyze(window.pdf))
+    window.cover_from_page()
+    page = window.cover_choice
     window.close()
     assert label.startswith("Portada: ilustración de la página") and same, label
     assert len(panels) == 3, panels
     assert "Sin empezar" in states or "En curso, sin EPUB" in states, states
+    assert page == ["page", 0], page
 
 
 def test_window_does_not_decode_illustrations_again():

@@ -23,6 +23,7 @@ main div.img { margin: 1.5em 0; }
 main div.img img { height: auto; }
 main figure { margin: 0; }
 main h1, main h2, main h3, main h4 { scroll-margin-top: 1em; }
+main .marco a, main [style*="background-color"] a { color: inherit; }
 h1.oculto { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
 p.libro { font-size: 1.7em; font-weight: bold; text-align: center; margin: 1em 0 0.2em; }
 p.autor { text-align: center; margin: 0 0 2em; }
@@ -46,7 +47,7 @@ section.notas li:target, a.nref:target { background-color: #ffe58a66; }
 # Sin JavaScript: muchas webs lo quitan al pegar la página
 THEME_CSS = """label.tema { position: fixed; top: 0.6em; right: 0.8em; font: 0.85em sans-serif; cursor: pointer; }
 body:has(#oscuro:checked) { background-color: #17181c; color: #dddddd; color-scheme: dark; }
-body:has(#oscuro:checked) main a, body:has(#oscuro:checked) main a:visited { color: #8ab4f8; }
+body:has(#oscuro:checked) main a:not(.marco a, [style*="background-color"] a) { color: #8ab4f8; }
 """
 
 

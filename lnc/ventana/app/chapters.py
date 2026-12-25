@@ -437,6 +437,16 @@ class ChapterMixin:
         items = self.tree.get_children()
         return next((i for i in items if self.is_title(i) and self.tree.set(i, "inc") == ON), items[0] if items else None)
 
+    def shown_row(self):
+        """La fila que enseña la vista previa: la elegida. Un libro sin títulos ni ilustraciones no tiene filas: su primer
+        bloque, con el que va el libro entero. None si no hay nada elegido."""
+        if self.tree.selection():
+            return self.tree.selection()[0]
+        if not self.book or not self.book.blocks or self.tree.get_children():  # sin bloques: todo borrado en el editor
+            return None
+        # Sin las fijas («Portada»), la lista se está vaciando para llenarse otra vez: aún no es un libro sin filas
+        return "0" if self.tree.pinned else None
+
     def section_heads(self):
         """Títulos que abren sección en el editor: los capítulos. Subtítulos, separadores («ªª») y lo quitado
         quedan dentro del capítulo donde están; lo de antes del primero es el inicio del libro."""
@@ -502,7 +512,7 @@ class ChapterMixin:
         blocks = self.book.blocks
         if blocks[start].kind == "image":
             return start, start + 1
-        chapter = self.tree.set(item, "inc") == ON
+        chapter = self.tree.exists(item) and self.tree.set(item, "inc") == ON
         end = next((j for j in range(start + 1, len(blocks)) if blocks[j].kind == "heading"
                     and (not chapter or self.tree.exists(str(j)) and self.tree.set(str(j), "inc") == ON)), len(blocks))
         return start, end
