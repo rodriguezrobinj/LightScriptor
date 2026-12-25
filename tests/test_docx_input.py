@@ -585,10 +585,10 @@ def test_word_preview_follows_repeated_text_and_edited_chapters():
             for text in texts:
                 doc.new_page().insert_text((72, 72), text)
             assert pages.Section(doc.load_page, range(2), texts).page(1, word) == 1, word
-    B = convert.Block  # una copia al lado de un párrafo que se repite más allá, y ese con otro aspecto
+    B = convert.Block  # dos copias al lado de un párrafo que se repite más allá, y ese con otro aspecto
     book = convert.Book("", "", None, [B("p", 1, "Eco."), B("p", 2, "Una frase distinta."), B("p", 3, "Eco.")], [])
-    convert.edit_section(book, 0, 3, "Eco.\n\nEco.\n\nUna frase distinta.\n\n<i>Eco.</i>", exact=True)
-    assert [b.page for b in book.blocks] == [1, 1, 2, 3], book.blocks
+    convert.edit_section(book, 0, 3, "Eco.\n\nEco.\n\nEco.\n\nUna frase distinta.\n\n<i>Eco.</i>", exact=True)
+    assert [b.page for b in book.blocks] == [1, 1, 1, 2, 3], book.blocks
     assert cover == plate_page, (cover, plate_page)
 
 
