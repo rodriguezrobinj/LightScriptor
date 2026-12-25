@@ -49,13 +49,13 @@ def _write_translation(pdf, done):
 def test_translate_assist_prompts_and_errors():
     """translate.assist arma prompts con glosario, nombres, notas y contexto vecino; rechaza motores sin IA."""
     calls = []
-    orig_chat = translate._chat
+    orig_chat = translate.tasks._chat
 
     def fake_chat(name, engine, system, user, api_key, model, base, cached=""):
         calls.append((name, system, user, api_key, model, base))
         return json.dumps({"text": "Propuesta limpia."}, ensure_ascii=False)
 
-    translate._chat = fake_chat
+    translate.tasks._chat = fake_chat
     try:
         out = translate.assist(
             "OpenAI (ChatGPT)",
@@ -99,14 +99,14 @@ def test_translate_assist_prompts_and_errors():
             assert "original" in str(e).lower(), str(e)
 
         # Respuesta mal formada -> TranslateError en español
-        translate._chat = lambda *a, **k: "no es json"
+        translate.tasks._chat = lambda *a, **k: "no es json"
         try:
             translate.assist("OpenAI (ChatGPT)", "polish", "Texto.", api_key="sk-1")
             raise AssertionError("debía fallar con JSON inválido")
         except translate.TranslateError as e:
             assert "no devolvió" in str(e), str(e)
     finally:
-        translate._chat = orig_chat
+        translate.tasks._chat = orig_chat
 
 
 def test_assistant_accept_replaces_paragraph_and_undo_single_step():
@@ -122,13 +122,13 @@ def test_assistant_accept_replaces_paragraph_and_undo_single_step():
     _configure_ai(window)
     main_tid = threading.get_ident()
     seen_tids = []
-    orig_chat = translate._chat
+    orig_chat = translate.tasks._chat
 
     def fake_chat(*args, **kwargs):
         seen_tids.append(threading.get_ident())
         return json.dumps({"text": "Este texto fluye mucho mejor al leerlo."}, ensure_ascii=False)
 
-    translate._chat = fake_chat
+    translate.tasks._chat = fake_chat
     try:
         target_block = ed.sheet.document().findBlockByNumber(2)
         ed.sheet.setTextCursor(QTextCursor(target_block))
@@ -163,7 +163,7 @@ def test_assistant_accept_replaces_paragraph_and_undo_single_step():
         assert ed.sheet.document().findBlockByNumber(2).text() == "Este texto suena algo tosco al leerlo."
         ed.win.done(0)
     finally:
-        translate._chat = orig_chat
+        translate.tasks._chat = orig_chat
         window.close()
 
 
@@ -177,13 +177,13 @@ def test_assistant_selection_only_changes_selected_text():
     root, window, ed = editor_on(blocks, [0])
     _configure_ai(window)
     received = []
-    orig_chat = translate._chat
+    orig_chat = translate.tasks._chat
 
     def fake_chat(name, engine, system, user, *args, **kwargs):
         received.append(user)
         return json.dumps({"text": "buenos días"}, ensure_ascii=False)
 
-    translate._chat = fake_chat
+    translate.tasks._chat = fake_chat
     try:
         blk = ed.sheet.document().findBlockByNumber(1)
         pos = blk.position() + blk.text().index("hola mundo")
@@ -204,7 +204,7 @@ def test_assistant_selection_only_changes_selected_text():
         assert ed.sheet.document().findBlockByNumber(1).text() == "Ella dijo hola mundo con una sonrisa."
         ed.win.done(0)
     finally:
-        translate._chat = orig_chat
+        translate.tasks._chat = orig_chat
         window.close()
 
 
@@ -218,12 +218,12 @@ def test_assistant_cancel_retry_and_error():
         json.dumps({"text": "Primera propuesta."}),
         json.dumps({"text": "Segunda propuesta."}),
     ])
-    orig_chat = translate._chat
+    orig_chat = translate.tasks._chat
 
     def fake_chat(*args, **kwargs):
         return next(replies)
 
-    translate._chat = fake_chat
+    translate.tasks._chat = fake_chat
     try:
         ed.sheet.setTextCursor(QTextCursor(ed.sheet.document().findBlockByNumber(1)))
         win = ed.open_assistant("polish")
@@ -243,7 +243,7 @@ def test_assistant_cancel_retry_and_error():
         def fail_chat(*args, **kwargs):
             raise translate.TranslateError("OpenAI (ChatGPT): la clave no es válida o no tiene permiso.")
 
-        translate._chat = fail_chat
+        translate.tasks._chat = fail_chat
         win2 = ed.open_assistant("dialogue")
         _wait_assistant(root, win2)
         assert "la clave no es válida" in win2.status_label.text(), win2.status_label.text()
@@ -253,7 +253,7 @@ def test_assistant_cancel_retry_and_error():
         assert ed.sheet.document().findBlockByNumber(1).text() == "Párrafo original."
         ed.win.done(0)
     finally:
-        translate._chat = orig_chat
+        translate.tasks._chat = orig_chat
         window.close()
 
 
@@ -264,7 +264,7 @@ def test_assistant_warns_when_unconfigured_or_paragraph_changed():
     root, window, ed = editor_on(blocks, [0])
     shown = []
     orig_show = qtk._MessageBox._show
-    orig_chat = translate._chat
+    orig_chat = translate.tasks._chat
     qtk._MessageBox._show = staticmethod(lambda icon, title, msg, buttons, parent: shown.append((title, msg)))
     try:
         ed.sheet.setTextCursor(QTextCursor(ed.sheet.document().findBlockByNumber(1)))
@@ -285,7 +285,7 @@ def test_assistant_warns_when_unconfigured_or_paragraph_changed():
 
         # Párrafo cambiado mientras el cuadro estaba abierto: avisa y no pisa el texto
         _configure_ai(window, key="sk-ok")
-        translate._chat = lambda *a, **k: json.dumps({"text": "Propuesta tardía."})
+        translate.tasks._chat = lambda *a, **k: json.dumps({"text": "Propuesta tardía."})
         win = ed.open_assistant("polish")
         _wait_assistant(root, win)
 
@@ -305,7 +305,7 @@ def test_assistant_warns_when_unconfigured_or_paragraph_changed():
         ed.win.done(0)
     finally:
         qtk._MessageBox._show = orig_show
-        translate._chat = orig_chat
+        translate.tasks._chat = orig_chat
         window.close()
 
 
@@ -369,8 +369,8 @@ def test_assistant_retranslate_menus_ribbon_and_palette():
         window.tr_notes = "Kazuma: tono sarcástico."
         ed2 = app.TextEditor(window, "0", *window.section_bounds(0))
         captured = []
-        orig_chat = translate._chat
-        translate._chat = lambda name, engine, system, user, *a, **k: (
+        orig_chat = translate.tasks._chat
+        translate.tasks._chat = lambda name, engine, system, user, *a, **k: (
             captured.append((system, user)) or json.dumps({"text": "Frase inglesa original."}, ensure_ascii=False)
         )
         try:
@@ -399,7 +399,7 @@ def test_assistant_retranslate_menus_ribbon_and_palette():
             assert ed2.sheet.document().findBlockByNumber(1).text() == "Frase inglesa original."
             ed2.win.done(0)
         finally:
-            translate._chat = orig_chat
+            translate.tasks._chat = orig_chat
     finally:
         window.close()
 
@@ -409,8 +409,8 @@ def test_assistant_accept_keeps_inline_format():
     B = convert.Block
     root, window, ed = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Era <i>muy</i> tosco al hablar.")], [0])
     _configure_ai(window)
-    orig_chat = translate._chat
-    translate._chat = lambda *a, **k: json.dumps({"text": "Era muy torpe al hablar."}, ensure_ascii=False)
+    orig_chat = translate.tasks._chat
+    translate.tasks._chat = lambda *a, **k: json.dumps({"text": "Era muy torpe al hablar."}, ensure_ascii=False)
     try:
         ed.sheet.setTextCursor(QTextCursor(ed.sheet.document().findBlockByNumber(1)))
         win = ed.open_assistant("polish")
@@ -420,7 +420,7 @@ def test_assistant_accept_keeps_inline_format():
         line = ed.sheet.content().split("\n\n")[1]
         ed.win.done(0)
     finally:
-        translate._chat = orig_chat
+        translate.tasks._chat = orig_chat
         window.close()
     assert line == "Era <i>muy</i> torpe al hablar.", line
 
@@ -430,8 +430,8 @@ def _accept_proposal(text, answer):
     B = convert.Block
     root, window, ed = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, text)], [0])
     _configure_ai(window)
-    orig_chat = translate._chat
-    translate._chat = lambda *a, **k: json.dumps({"text": answer}, ensure_ascii=False)
+    orig_chat = translate.tasks._chat
+    translate.tasks._chat = lambda *a, **k: json.dumps({"text": answer}, ensure_ascii=False)
     try:
         doc = ed.sheet.document()
         ed.sheet.setTextCursor(QTextCursor(doc.findBlockByNumber(1)))
@@ -444,7 +444,7 @@ def _accept_proposal(text, answer):
                   ed.note.text())
         ed.win.done(0)
     finally:
-        translate._chat = orig_chat
+        translate.tasks._chat = orig_chat
         window.close()
     return result
 
@@ -462,8 +462,8 @@ def test_assistant_accept_moves_paragraph_breaks():
     B = convert.Block
     root, window, ed = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno dos."), B("p", 1, "Tres.")], [0])
     _configure_ai(window)
-    orig_chat = translate._chat
-    translate._chat = lambda *a, **k: json.dumps({"text": "Uno.\nDos tres."}, ensure_ascii=False)
+    orig_chat = translate.tasks._chat
+    translate.tasks._chat = lambda *a, **k: json.dumps({"text": "Uno.\nDos tres."}, ensure_ascii=False)
     try:
         doc = ed.sheet.document()
         cursor = QTextCursor(doc.findBlockByNumber(1))
@@ -477,7 +477,7 @@ def test_assistant_accept_moves_paragraph_breaks():
         lines = ed.sheet.content().split("\n\n")[1:]
         ed.win.done(0)
     finally:
-        translate._chat = orig_chat
+        translate.tasks._chat = orig_chat
         window.close()
     assert lines == ["Uno.", "Dos tres."], lines
     from lnc.editor.texteditor.assistant import _with_breaks
@@ -507,8 +507,8 @@ def test_assistant_custom_instruction_prompt_history_and_retry():
     window.glossary = ["Kazuma"]
     window.settings["assistant_instructions"] = ["pasa a trato de usted"] + [f"vieja {n}" for n in range(12)]
     captured, asked = [], []
-    orig_chat, orig_ask = translate._chat, assistant.QInputDialog.getItem
-    translate._chat = lambda name, engine, system, user, *a, **k: (
+    orig_chat, orig_ask = translate.tasks._chat, assistant.QInputDialog.getItem
+    translate.tasks._chat = lambda name, engine, system, user, *a, **k: (
         captured.append((system, user)) or json.dumps({"text": "—Buenas, Kazuma-sama —dijo ella."}, ensure_ascii=False))
 
     def fake_ask(parent, title, label, items, current, editable):
@@ -545,6 +545,6 @@ def test_assistant_custom_instruction_prompt_history_and_retry():
             assert "Escribe qué debe hacer" in str(e), str(e)
         ed.win.done(0)
     finally:
-        translate._chat = orig_chat
+        translate.tasks._chat = orig_chat
         assistant.QInputDialog.getItem = orig_ask
         window.close()

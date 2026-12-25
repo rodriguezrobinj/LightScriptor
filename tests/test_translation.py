@@ -88,8 +88,8 @@ def test_translate_ai_batches_split_and_marks():
     from lnc.motor import translate
 
     fake = FakeAI(short=True)
-    original = translate._post
-    translate._post = fake
+    original = translate.transport._post
+    translate.transport._post = fake
     try:
         texts = [f"Line {n}" for n in range(4)] + ["She <i>smiled</i>.[Nota: x]"]
         out = translate.translate("DeepSeek", texts, "en", "es", api_key="k", glossary=[["Subaru", "Subaru"]],
@@ -102,19 +102,20 @@ def test_translate_ai_batches_split_and_marks():
         assert "Subaru = Subaru" in system and "em dash" in system and "Before\n→ Antes" in body["messages"][1]["content"]
         assert "Line 1\n→ ES:Line 1" in fake.calls[2][2]["messages"][1]["content"], "la segunda mitad ve la primera"
         claude = FakeAI()
-        translate._post = claude
+        translate.transport._post = claude
         assert translate.translate("Claude", ["Hi"], "auto", "en", api_key="c") == ["ES:Hi"]
         assert claude.calls[0][1]["x-api-key"] == "c" and claude.calls[0][0].endswith("/v1/messages")
         assert "em dash" not in claude.calls[0][2]["system"]  # la raya es cosa del español
         assert translate._fix("[Nota: x]", "< I>Hola</ i>[Note: y]") == "<i>Hola</i>[Nota: y]"
-        translate._post = lambda url, headers, body: {"choices": [{"message": {"content": "{}"}}]}
+        assert translate._fix("[Nota: x]", "Salut. [Note : y]") == "Salut. [Nota: y]"  # el francés separa los dos puntos
+        translate.transport._post = lambda url, headers, body: {"choices": [{"message": {"content": "{}"}}]}
         try:
             translate.translate("OpenAI (ChatGPT)", ["Hi"], "en", "es", api_key="k")
             raise AssertionError("debía fallar")
         except translate.TranslateError as e:
             assert "no devolvió" in str(e), e
     finally:
-        translate._post = original
+        translate.transport._post = original
 
 
 def test_translate_google_deepl_and_errors():
@@ -125,12 +126,12 @@ def test_translate_google_deepl_and_errors():
     import urllib.parse
     from lnc.motor import translate
 
-    saved = translate._form, translate._post, translate._sleep
+    saved = translate.transport._form, translate.transport._post, translate.transport._sleep
     gets, posts, sleeps = [], [], []
-    translate._form = lambda url, fields: gets.append((url, fields)) or [[["Hola ", "Hello "], ["mundo", "world"]]]
-    translate._post = lambda url, headers, body: posts.append((url, headers, body)) or {
+    translate.transport._form = lambda url, fields: gets.append((url, fields)) or [[["Hola ", "Hello "], ["mundo", "world"]]]
+    translate.transport._post = lambda url, headers, body: posts.append((url, headers, body)) or {
         "translations": [{"text": t.replace("Tom", "Tomás")} for t in body["text"]]}
-    translate._sleep = sleeps.append
+    translate.transport._sleep = sleeps.append
     try:
         assert translate.translate("Google (gratis, sin clave)", ["Hello world"], "auto", "es") == ["Hola mundo"]
         query = urllib.parse.parse_qs(urllib.parse.urlparse(gets[0][0]).query)
@@ -149,7 +150,7 @@ def test_translate_google_deepl_and_errors():
             return call
 
         for code, expected in ((401, "la clave no es válida"), (429, "Revisa la conexión"), (400, "error 400")):
-            translate._post = fail(code)
+            translate.transport._post = fail(code)
             try:
                 translate.translate("DeepL", ["Hi"], "en", "es", api_key="k")
                 raise AssertionError("debía fallar")
@@ -162,7 +163,79 @@ def test_translate_google_deepl_and_errors():
         except translate.TranslateError as e:
             assert "Falta la clave de Claude" in str(e), e
     finally:
-        translate._form, translate._post, translate._sleep = saved
+        translate.transport._form, translate.transport._post, translate.transport._sleep = saved
+
+
+def test_translate_google_and_deepl_follow_the_glossary():
+    """Google y DeepL no entienden un glosario: solo el párrafo al que le falta un término se pide otra vez, en el idioma que
+    ya se detectó y con el término traducido en la frase; si el motor lo cambia («Red» es también «rojo»), sin dejar que lo toque. Google
+    escribe «Jorge» al empezar la frase y «George» en el resto: el nombre se corrige donde salga, y en los lotes siguientes
+    sin pedir más. Lo que vuelve sin traducir no se acepta, y si repetir falla vale la primera."""
+    import html
+    import io
+    import re
+    import urllib.error
+    import urllib.parse
+    from lnc.motor import translate
+
+    first = {"He joined the Witch Cult & <i>left</i>.": "Se unió al Culto de las Brujas & <i>se fue</i>.",
+             "The Net was cut.": "Cortaron la malla.", "George was tired.": "Jorge estaba cansado.",
+             "“George, run!” He gave George a book.": "“¡Jorge, corre!” Le dio un libro a George.", "Hi.": "Hola.",
+             "The Witch Cult laughed loudly.": "El Culto se rió a carcajadas.",
+             "George smiled at the Witch.": "Jorge sonrió a la Hechicera.",
+             "He joined the secta de la bruja & <i>left</i>.": "Se unió a la secta de la bruja & <i>se fue</i> .",
+             "The red was cut.": "El rojo fue cortado.", "The {Red} was cut.": "La {Red} fue cortada.",
+             "{George} was tired.": "{George} estaba cansado.",
+             "“{George}, run!” He gave {George} a book.": "“ {George} , corre!” Le dio un libro a {George} ."}
+    good = ["Se unió a la Secta de la Bruja & <i>se fue</i>.", "La Red fue cortada.", "George estaba cansado.",
+            "“¡George, corre!” Le dio un libro a George.", "Hola.", "El Culto se rió a carcajadas."]
+    texts, asked = list(first)[:6], []
+    options = {"glossary": [["Witch", "Hechicera"], ["Witch Cult", "Secta de la Bruja"], ["Net", "Red"], ["cut", "cortar/talar"]],
+               "style": {"kept": ("George",)}}
+
+    def answer(sent, opening="", closing=""):
+        """La traducción de un texto con marcas, como la devuelve cada API: lo intocable, en su etiqueta."""
+        plain = html.unescape(sent.replace(opening, "{").replace(closing, "}") if opening else sent)
+        plain = re.sub(r"&lt;(/?i)&gt;", r"<\1>", html.escape(first.get(plain, plain), quote=False))
+        return plain.replace("{", opening).replace("}", closing)
+
+    def form(url, fields):
+        lang = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["sl"][0]
+        if "/translate_a/t?" in url:
+            asked.append((lang, [t for _, t in fields]))
+            return [answer(t, '<span translate="no">', "</span>") for t in asked[-1][1]]
+        asked.append((lang, fields["q"].split("\n")))
+        return [[["\n".join(html.unescape(answer(t)) for t in asked[-1][1]), ""]], None, "en"]
+
+    def post(url, headers, body):
+        if "deepl" in url:
+            asked.append((body.get("source_lang", "auto").lower(), body["text"]))
+            assert ("ignore_tags" in body) == any("<x>" in t for t in body["text"]), body
+            return {"translations": [{"text": answer(t, "<x>", "</x>"), "detected_source_language": "EN"} for t in body["text"]]}
+        asked.append((body.get("source", "auto"), body["q"]))
+        return {"data": {"translations": [{"translatedText": answer(t, '<span translate="no">', "</span>"),
+                                           "detectedSourceLanguage": "en"} for t in body["q"]]}}
+
+    def busy(url, fields):
+        if asked:
+            raise urllib.error.HTTPError(url, 429, "x", {}, io.BytesIO(b""))
+        return form(url, fields)
+
+    saved = translate.transport._form, translate.transport._post, translate.transport._sleep
+    translate.transport._form, translate.transport._post, translate.transport._sleep = form, post, lambda s: None
+    try:
+        for name in ("Google (gratis, sin clave)", "Google Cloud (clave)", "DeepL"):
+            del asked[:]
+            assert (out := translate.translate(name, texts, "auto", "es", api_key="k", **options)) == good, (name, out)
+            assert [(lang, len(part)) for lang, part in asked] == [("auto", 6), ("en", 5), ("en", 2)], (name, asked)
+            del asked[:]
+            assert translate.translate(name, ["George smiled at the Witch."], "auto", "es", api_key="k", **options) == [
+                "George sonrió a la Hechicera."] and len(asked) == 1, (name, asked)
+        translate.transport._form = busy
+        del asked[:]
+        assert translate.translate("Google (gratis, sin clave)", texts[:2], "en", "es", **options) == [first[t] for t in texts[:2]]
+    finally:
+        translate.transport._form, translate.transport._post, translate.transport._sleep = saved
 
 
 def test_translate_local_gateways():
@@ -172,13 +245,13 @@ def test_translate_local_gateways():
     import urllib.error
     from lnc.motor import translate
 
-    saved = translate._post, translate._sleep
+    saved = translate.transport._post, translate.transport._sleep
     posts = []
-    translate._sleep = lambda s: None
+    translate.transport._sleep = lambda s: None
     try:
         for name, port in (("FreeLLMAPI (pasarela local)", 3001), ("OmniRoute (pasarela local)", 20128)):
             posts.clear()
-            translate._post = lambda url, headers, body: posts.append((url, headers, body)) or {
+            translate.transport._post = lambda url, headers, body: posts.append((url, headers, body)) or {
                 "choices": [{"message": {"content": '{"1": "Hola"}'}}]}
             try:
                 translate.translate(name, ["Hello"], "en", "es")
@@ -193,7 +266,7 @@ def test_translate_local_gateways():
             def refused(url, headers, body):
                 raise urllib.error.URLError(ConnectionRefusedError("rechazada"))
 
-            translate._post = refused
+            translate.transport._post = refused
             try:
                 translate.translate(name, ["Hello"], "en", "es", api_key="k")
                 raise AssertionError("debía fallar")
@@ -203,14 +276,14 @@ def test_translate_local_gateways():
             def wrong_key(url, headers, body):
                 raise urllib.error.HTTPError(url, 401, "x", {}, io.BytesIO(b""))
 
-            translate._post = wrong_key
+            translate.transport._post = wrong_key
             try:  # arrancada y con la clave mal: solo se habla de la clave
                 translate.translate(name, ["Hello"], "en", "es", api_key="mala")
                 raise AssertionError("debía fallar")
             except translate.TranslateError as e:
                 assert "la clave no es válida" in str(e) and "arrancada" not in str(e), e
     finally:
-        translate._post, translate._sleep = saved
+        translate.transport._post, translate.transport._sleep = saved
 
 
 def test_translate_gcloud_models_and_hints():
@@ -220,11 +293,11 @@ def test_translate_gcloud_models_and_hints():
     import urllib.error
     from lnc.motor import translate
 
-    saved = translate._get, translate._post, translate._sleep, translate._form
+    saved = translate.transport._get, translate.transport._post, translate.transport._sleep, translate.transport._form
     posts, gets = [], []
-    translate._post = lambda url, headers, body: posts.append((url, headers, body)) or {
+    translate.transport._post = lambda url, headers, body: posts.append((url, headers, body)) or {
         "data": {"translations": [{"translatedText": t.replace("Tom", "Tomás")} for t in body["q"]]}}
-    translate._sleep = lambda s: None
+    translate.transport._sleep = lambda s: None
     try:
         assert translate.translate("Google Cloud (clave)", ["Tom &amp; <i>Jerry</i>", "Hi"], "auto", "es",
                                    api_key="AIza") == ["Tomás &amp; <i>Jerry</i>", "Hi"]
@@ -241,7 +314,7 @@ def test_translate_gcloud_models_and_hints():
             raise urllib.error.HTTPError(url, 429, "x", {}, io.BytesIO(b""))
 
         for fake in (captcha, down, lambda url, headers=None: {"raro": 1}):
-            translate._form = fake
+            translate.transport._form = fake
             try:
                 translate.translate("Google (gratis, sin clave)", ["Hi"], "en", "es")
                 raise AssertionError("debía fallar")
@@ -251,13 +324,13 @@ def test_translate_gcloud_models_and_hints():
         def no_model(url, headers, body):
             raise urllib.error.HTTPError(url, 404, "x", {}, io.BytesIO(b'{"error": "The model `gpt-9` does not exist"}'))
 
-        translate._post = no_model
+        translate.transport._post = no_model
         try:
             translate.translate("OpenAI (ChatGPT)", ["Hi"], "en", "es", api_key="k", model="gpt-9")
             raise AssertionError("debía fallar")
         except translate.TranslateError as e:
             assert "«gpt-9» no existe" in str(e) and "Buscar modelos" in str(e), e
-        translate._get = lambda url, headers=None: gets.append((url, headers)) or {
+        translate.transport._get = lambda url, headers=None: gets.append((url, headers)) or {
             "data": [{"id": "models/gemini-x"}, {"id": "b"}, {"id": "a"}, {"id": "b"}]}
         assert translate.models("Gemini", "g") == ["a", "b", "gemini-x"]
         assert translate.models("Claude", "c") == ["a", "b", "gemini-x"]
@@ -266,7 +339,7 @@ def test_translate_gcloud_models_and_hints():
         translate.models("Compatible con OpenAI (Ollama, LM Studio…)", "", "http://127.0.0.1:1234/v1/")
         assert gets[2] == ("http://127.0.0.1:1234/v1/models", {}), gets
     finally:
-        translate._get, translate._post, translate._sleep, translate._form = saved
+        translate.transport._get, translate.transport._post, translate.transport._sleep, translate.transport._form = saved
 
 
 def test_translate_batches_and_dpapi():
@@ -316,6 +389,12 @@ def test_translate_doubts_and_second_pass():
     assert doubts("Enchanted Wings!", "¡Alas Encantadas!", "es", [["Enchanted", "Encantado"]]) == []
     assert doubts("Forget those Guugelheits.", "Olvida a esos Guugelheit.", "es", [["Guugelheits", "los Guugelheit"]]) == []
     assert doubts("Enchanted Wings!", "¡Alas Mágicas!", "es", [["Enchanted", "Encantado"]]) != []
+    # El japonés, el chino y el coreano no separan las palabras: el término se encuentra igual, y no dentro de otro
+    cult = [["魔女", "Bruja"], ["魔女教", "Secta de la Bruja"], ["마녀교", "Secta de la Bruja"], ["レム", "Rem"]]
+    for source, wanted in (("魔女教が来た。", "魔女教"), ("他加入了魔女教。", "魔女教"), ("마녀교가 왔다.", "마녀교"), ("レムは来た。", "レム")):
+        found = doubts(source, "Llegó el Culto.", "es", cult)
+        assert len(found) == 1 and found[0].endswith(f"para «{wanted}»"), (source, found)
+    assert doubts("レムリアは遠い。", "Lemuria está lejos.", "es", cult) == []
 
     calls = []
 
@@ -327,21 +406,28 @@ def test_translate_doubts_and_second_pass():
         out = {n: ("—¿" if fixed else "—") + t for n, t in data.items()}
         return {"choices": [{"message": {"content": json.dumps(out)}}]}
 
-    original = translate._post
-    translate._post = fake
+    original = translate.transport._post
+    translate.transport._post = fake
     try:
         out = translate.translate("DeepSeek", ["Bien.", "Vienes?", "Claro."], "en", "es", api_key="k")
         assert out == ["—Bien.", "—¿Vienes?", "—Claro."], out
         assert len(calls) == 2 and "1: falta el signo de apertura" in calls[1] and '"1": "Vienes?"' in calls[1], calls
         assert "Bien." not in calls[1].split("Paragraphs:")[1], "solo se repasa el dudoso"
         # Si el repaso no mejora, queda la primera y no se pide más
-        translate._post = lambda url, headers, body: calls.append(1) or fake(url, headers, {"messages": [
+        translate.transport._post = lambda url, headers, body: calls.append(1) or fake(url, headers, {"messages": [
             {"content": body["messages"][-1]["content"].replace("previous translation", "")}]})
         del calls[:]
         assert translate.translate("DeepSeek", ["Vienes?"], "en", "es", api_key="k") == ["—Vienes?"]
         assert calls.count(1) == 2, calls
+        # También vuelve lo que el informe de calidad da por seguro. Lo que pide el glosario no: «Señorita Teto» se
+        # avisaría por la mayúscula a mitad de frase y la IA la quitaría
+        translate.transport._post = fake
+        del calls[:]
+        out = translate.translate("DeepSeek", ["Abrió la puerta (y no la cerró.", "Hoy vino Señorita Teto a casa."], "en", "es",
+                                  api_key="k", glossary=[["Miss Teto", "Señorita Teto"]])
+        assert len(calls) == 2 and "1: signo sin pareja" in calls[1] and "Teto" not in calls[1], calls
     finally:
-        translate._post = original
+        translate.transport._post = original
 
 
 def test_translate_inconsistent_terms():
@@ -401,8 +487,8 @@ def test_translate_review():
         return {"choices": [{"message": {"content": reply if isinstance(reply, str) else json.dumps(reply)}}]}
 
     pairs = [("He ran.", "Corrió."), ("She fell. Then she cried.", "Ella se cayó."), ("He <i>ran</i> away.", "Huyó.")]
-    original = translate._post
-    translate._post = fake
+    original = translate.transport._post
+    translate.transport._post = fake
     try:
         replies.append({"2": {"problem": "Omite  la segunda frase.", "fix": "Ella se cayó. Luego lloró."}})
         out = translate.review("DeepSeek", pairs, "en", "es", api_key="k", glossary=[["Witch", "Bruja"]],
@@ -434,7 +520,7 @@ def test_translate_review():
         except translate.TranslateError as e:
             assert "Solo una IA" in str(e)
     finally:
-        translate._post = original
+        translate.transport._post = original
 
 
 def test_translate_style_chapter_and_rejected_params():
@@ -455,8 +541,8 @@ def test_translate_style_chapter_and_rejected_params():
     assert "European Spanish" in translate.instructions("en", "es", style={"variant": "es-ES"})
     assert "European Spanish" not in translate.instructions("es", "en", style={"variant": "es-ES"})
 
-    fake, original = FakeAI(), translate._post
-    translate._post = fake
+    fake, original = FakeAI(), translate.transport._post
+    translate.transport._post = fake
     chapter = "\n".join(f"Chapter line {n}" for n in range(40))
     try:
         translate.translate("DeepSeek", ["Chapter line 3"], "en", "es", api_key="k", style=style | {"chapter": chapter})
@@ -484,12 +570,12 @@ def test_translate_style_chapter_and_rejected_params():
                         f'{{"error": "Unsupported parameter: {name}"}}'.encode()))
             return fake(url, headers, body)
 
-        translate._post = picky
+        translate.transport._post = picky
         assert translate.translate("OpenAI (ChatGPT)", ["Hi"], "en", "es", api_key="k", model="o9") == ["ES:Hi"]
         assert translate.translate("OpenAI (ChatGPT)", ["Hi"], "en", "es", api_key="k", model="o9") == ["ES:Hi"]
         assert seen == [["response_format", "temperature"], ["response_format"], [], []], seen
     finally:
-        translate._post = original
+        translate.transport._post = original
 
 
 def test_translate_google_lines_retry_after_and_propose():
@@ -500,17 +586,17 @@ def test_translate_google_lines_retry_after_and_propose():
     import urllib.error
     from lnc.motor import translate
 
-    saved = translate._form, translate._post, translate._sleep
+    saved = translate.transport._form, translate.transport._post, translate.transport._sleep
     asked, sleeps = [], []
-    translate._sleep = sleeps.append
+    translate.transport._sleep = sleeps.append
     try:
-        translate._form = lambda url, fields: asked.append(fields["q"]) or [[[
+        translate.transport._form = lambda url, fields: asked.append(fields["q"]) or [[[
             "\n".join("ES:" + line for line in fields["q"].split("\n")), ""]]]
         assert translate.translate("Google (gratis, sin clave)", ["One", "Two", "Three"], "en", "es") == [
             "ES:One", "ES:Two", "ES:Three"]
         assert asked == ["One\nTwo\nThree"], asked
         del asked[:]
-        translate._form = lambda url, fields: asked.append(fields["q"]) or [[["ES:" + fields["q"].replace("\n", " "), ""]]]
+        translate.transport._form = lambda url, fields: asked.append(fields["q"]) or [[["ES:" + fields["q"].replace("\n", " "), ""]]]
         assert translate.translate("Google (gratis, sin clave)", ["One", "Two"], "en", "es") == ["ES:One", "ES:Two"]
         assert asked == ["One\nTwo", "One", "Two"], asked
 
@@ -522,14 +608,14 @@ def test_translate_google_lines_retry_after_and_propose():
                 raise urllib.error.HTTPError(url, 429, "x", {"Retry-After": "7"}, io.BytesIO(b""))
             return fake(url, headers, body)
 
-        translate._post = busy
+        translate.transport._post = busy
         assert translate.translate("DeepSeek", ["Hi"], "en", "es", api_key="k") == ["ES:Hi"] and sleeps == [7], sleeps
 
         reply = {"glossary": {"Witch Cult": "Culto de la Bruja", "": "x", "Roswaal": 3, "Dress": "Vestido",
                               "Elmina": "Elmina"},
                  "characters": {"Emilia": "chica, formal;\n trata de usted a todos"}}
         posts = []
-        translate._post = lambda url, headers, body: posts.append(body) or {
+        translate.transport._post = lambda url, headers, body: posts.append(body) or {
             "choices": [{"message": {"content": "```json\n" + json.dumps(reply) + "\n```"}}]}
         terms, people = translate.propose("DeepSeek", "Emilia met the Witch Cult.", "en", "es", api_key="k",
                                           names=["Emilia", "Roswaal"], text="Her dress. Elmina came. Dress: G")
@@ -543,7 +629,7 @@ def test_translate_google_lines_retry_after_and_propose():
         except translate.TranslateError as e:
             assert "solo los puede proponer una IA" in str(e), e
     finally:
-        translate._form, translate._post, translate._sleep = saved
+        translate.transport._form, translate.transport._post, translate.transport._sleep = saved
 
 
 def wait_translation(root, win, seconds=10):
@@ -567,8 +653,8 @@ def test_window_translate_apply_and_undo():
     root, window = versioned_window()
     translation.path(window.pdf).unlink(missing_ok=True)
     kinds = [window.tree.set(i, "inc") for i in window.tree.get_children()]
-    original = translate._post
-    translate._post = fake = FakeAI()
+    original = translate.transport._post
+    translate.transport._post = fake = FakeAI()
     window.tr_glossary = [["Inicio", "Inicio"]]
     try:
         win = window.translate_book()
@@ -609,7 +695,7 @@ def test_window_translate_apply_and_undo():
         assert {s for s, _ in found} == {"Traducido", "A mano"}, found
         again.parts["close"]()
     finally:
-        translate._post = original
+        translate.transport._post = original
         window.close()
 
 
@@ -625,10 +711,10 @@ def test_window_glossary_proposal_updates_known_characters():
 
     root, window = versioned_window()
     translation.path(window.pdf).unlink(missing_ok=True)
-    original, asked = translate._post, []
+    original, asked = translate.transport._post, []
     reply = {"glossary": {}, "characters": {"Teto": "chica alegre; en este tomo se vuelve la escolta de la bruja",
                                             "Beretta": "sirvienta, formal", "Liriel": "diosa, de tú"}}
-    translate._post = lambda url, headers, body: asked.append(body) or {
+    translate.transport._post = lambda url, headers, body: asked.append(body) or {
         "choices": [{"message": {"content": json.dumps(reply)}}]}
     try:
         win = window.translate_book()
@@ -651,7 +737,7 @@ def test_window_glossary_proposal_updates_known_characters():
         box["accept"]()
         accepted = window.tr_notes
     finally:
-        translate._post = original
+        translate.transport._post = original
         root.destroy()
     sent = asked[0]["messages"][1]["content"]
     assert "Teto: chica alegre" in sent and "Liriel: diosa, de tú" in sent, sent
@@ -674,8 +760,8 @@ def test_window_translate_chapters_style_and_doubts():
 
     root, window = versioned_window()
     translation.path(window.pdf).unlink(missing_ok=True)
-    original = translate._post
-    translate._post = fake = FakeAI()
+    original = translate.transport._post
+    translate.transport._post = fake = FakeAI()
     try:
         win = window.translate_book()
         parts = win.parts
@@ -696,7 +782,7 @@ def test_window_translate_chapters_style_and_doubts():
         box["honorifics"].setChecked(False)
         reply = {"glossary": {"Culto": "Cult"}, "characters": {"Subaru": "chico, informal"}}
         gate, asked = threading.Event(), []
-        translate._post = lambda url, headers, body: asked.append(body) or gate.wait(10) and {
+        translate.transport._post = lambda url, headers, body: asked.append(body) or gate.wait(10) and {
             "choices": [{"message": {"content": json.dumps(reply)}}]}
         # Un libro largo se lee en cuatro trozos a la vez; mientras, el botón y la nota dicen cuánto va
         box["suggest"]()
@@ -723,7 +809,7 @@ def test_window_translate_chapters_style_and_doubts():
         next(b for b in box["box"].findChildren(QPushButton) if b.text() == "Quitar" and b.isVisible()).click()
         assert box["pairs"]() == [] and box["tabs"].tabText(0) == "Glosario (0)", box["pairs"]()
         box["accept"]()
-        translate._post = fake
+        translate.transport._post = fake
         assert window.review_state()["tr_notes"] == "Tono ligero\nEmilia: chica, formal\nSubaru: chico, informal"
         assert "tr_notes" in app.INHERITED and window.settings["translate"]["variant"] == "es-419"
         assert window.settings["translate"]["honorifics"] is False
@@ -781,7 +867,7 @@ def test_window_translate_chapters_style_and_doubts():
         assert not parts["progress"].isVisible()
         parts["close"]()
     finally:
-        translate._post = original
+        translate.transport._post = original
         window.close()
 
 
@@ -1012,6 +1098,93 @@ def test_window_translate_series_memory():
         window.close()
 
 
+def test_window_translate_uses_what_other_volumes_decided():
+    """El tomo 2 se traduce con los términos, los personajes y los nombres del tomo 1 aunque no los tenga; lo suyo manda y
+    del 3 no entra nada, que destriparía la historia, ni al abrirlo por primera vez con el 3 más reciente. En el glosario
+    salen aparte: no se copian al aceptar ni se quitan, y al cambiar uno pasa a ser de este tomo. Sin número de tomo no se
+    sabe qué va después: valen los términos y nombres de la serie que salen en el libro, y ninguna nota. Google también los usa."""
+    import dataclasses
+    import shutil
+    from time import time_ns
+    from lnc.ventana import translation
+    from lnc.motor import translate
+    from PySide6.QtWidgets import QPushButton
+    from tests.test_series_engine import review
+
+    name, folder = f"Canon {time_ns()}", TMP / f"canon-{time_ns()}"
+    review(folder, "1", name, lang="es", glossary=["Reinhardt"], tr_notes="Natsuki: chico, trata a todos de tú",
+           tr_glossary=[["Witch Cult", "Culto de la Bruja"], ["Mountain", "Monte"], ["Lost Sword", "Espada Perdida"]])
+    review(folder, "3", name, lang="es", glossary=["Kaiserin"], tr_notes="Natsuki: en realidad es la princesa",
+           tr_glossary=[["caught", "SECRETO"]])
+    root, window = versioned_window()
+    book = dataclasses.replace(window.book, series=name, volume="2")
+    book.blocks = [*book.blocks, convert.Block("p", 1, "The Witch Cult caught Natsuki on the Mountain.")]
+    window.pdf = shutil.copy(window.pdf, folder / f"{name} 2.pdf")
+    window.show_book(book)  # por primera vez: toma lo de la serie
+    inherited = [a for a, _ in window.tr_glossary], window.tr_notes
+    window.tr_glossary, window.tr_notes = [["Mountain", "Montaña"]], ""
+    original = translate.transport._post, translate.transport._form
+    translate.transport._post = fake = FakeAI()
+
+    def rows(grid):
+        return [(grid.item(n, 0).text(), grid.item(n, 1).text(), grid.item(n, 1).font().italic())
+                for n in range(grid.rowCount())]
+
+    try:
+        win = window.translate_book()
+        parts = win.parts
+        parts["engine"].setCurrentIndex(parts["engine"].findText("DeepSeek"))
+        parts["engine"].activated.emit(parts["engine"].currentIndex())
+        parts["key"].setText("k")
+        hint = parts["hint"].text()
+        parts["run"]()
+        wait_translation(root, win)
+        sent = fake.calls[0][2]["messages"][0]["content"]
+        parts["glossary"]()
+        box = win.glossary_box
+        terms, people = rows(box["terms"]), rows(box["people"])
+        box["terms"].selectRow(1)
+        next(b for b in box["tabs"].widget(0).findChildren(QPushButton) if b.text() == "Quitar").click()
+        kept = rows(box["terms"])
+        box["accept"]()
+        accepted = window.tr_glossary, window.tr_notes
+        parts["glossary"]()
+        box = win.glossary_box
+        box["terms"].item(1, 1).setText("Secta de la Bruja")
+        box["accept"]()
+        changed = window.tr_glossary
+        parts["close"]()
+        window.volume_var.set("")
+        translate.transport._form = lambda url, fields: [[["\n".join("ES:" + t for t in fields["q"].split("\n")), ""]]]
+        win = window.translate_book()
+        parts = win.parts
+        parts["engine"].setCurrentIndex(parts["engine"].findText("Google (gratis, sin clave)"))
+        parts["engine"].activated.emit(parts["engine"].currentIndex())
+        loose = parts["hint"].text()
+        table = parts["table"]
+        row = next(i for i in table.get_children() if "Natsuki" in table.set(i, "orig"))
+        table.selection_set(row)
+        parts["run"](again=True)
+        wait_translation(root, win)
+        googled = parts["translation"].toPlainText()
+        parts["glossary"]()
+        strangers = rows(win.glossary_box["people"])
+        win.glossary_box["accept"]()
+    finally:
+        translate.transport._post, translate.transport._form = original
+        root.destroy()
+    assert inherited == (["Witch Cult", "Mountain", "Lost Sword"], "Natsuki: chico, trata a todos de tú"), inherited
+    assert "Mountain = Montaña\nWitch Cult = Culto de la Bruja\n" in sent and "Natsuki: chico, trata a todos de tú" in sent, sent
+    assert "Reinhardt" in sent and not any(word in sent for word in ("Monte", "Espada Perdida", "SECRETO", "princesa", "Kaiserin")), sent
+    assert hint.endswith("De otros tomos de la serie, hasta este: 1 término, 1 personaje, 1 nombre."), hint
+    assert terms == [("Mountain", "Montaña", False), ("Witch Cult", "Culto de la Bruja", True)], terms
+    assert people == [("Natsuki", "chico, trata a todos de tú", True)] and kept == terms, (people, kept)
+    assert accepted == ([["Mountain", "Montaña"]], ""), accepted
+    assert changed == [["Mountain", "Montaña"], ["Witch Cult", "Secta de la Bruja"]], changed
+    assert loose.endswith("De los demás tomos de la serie: 1 término, 1 nombre.") and strangers == [], (loose, strangers)
+    assert googled == "ES:The Secta de la Bruja SECRETO Natsuki on the Montaña.", googled
+
+
 def test_window_translate_accept_all_review_fixes():
     """Making Magic con DeepSeek: la revisión marcó 9 de 117 párrafos y 8 de sus correcciones eran buenas; en un tomo
     entero son cientos, una a una. «Aceptar todas» pregunta con cuántas son y pone todas las correcciones; con «No»,
@@ -1023,8 +1196,8 @@ def test_window_translate_accept_all_review_fixes():
 
     root, window = versioned_window()
     translation.path(window.pdf).unlink(missing_ok=True)
-    original, saved_ask = translate._post, app.messagebox.askyesno
-    translate._post = FakeAI()
+    original, saved_ask = translate.transport._post, app.messagebox.askyesno
+    translate.transport._post = FakeAI()
     asked, answer, flagged = [], [False], []
 
     def reviewer(url, headers, body):
@@ -1048,7 +1221,7 @@ def test_window_translate_accept_all_review_fixes():
         wait_translation(root, win)
         bad = [i for i in table.get_children() if len(table.set(i, "orig")) > 20][:2]
         flagged += [table.set(i, "orig") for i in bad]
-        translate._post = reviewer
+        translate.transport._post = reviewer
         parts["review"]()
         wait_translation(root, win)
         table.selection_set(bad[0])
@@ -1062,7 +1235,7 @@ def test_window_translate_accept_all_review_fixes():
         after = [(table.set(i, "trans")[:10], table.set(i, "state")) for i in bad]
         hidden = parts["accept_all_btn"].isHidden()
     finally:
-        translate._post, app.messagebox.askyesno = original, saved_ask
+        translate.transport._post, app.messagebox.askyesno = original, saved_ask
         root.destroy()
     assert shown and kept and len(asked) == 2 and "2 párrafos" in asked[0], (shown, kept, asked)
     assert after == [("ARREGLADO ", "Revisado")] * 2 and hidden, after
@@ -1081,8 +1254,8 @@ def test_window_translate_review():
 
     root, window = versioned_window()
     translation.path(window.pdf).unlink(missing_ok=True)
-    original = translate._post
-    translate._post = FakeAI()
+    original = translate.transport._post
+    translate.transport._post = FakeAI()
     flagged, gate, asked = [], threading.Event(), []
     gate.set()
 
@@ -1113,7 +1286,7 @@ def test_window_translate_review():
         total = len(table.get_children())
         first, second, third, fourth = [i for i in table.get_children() if len(table.set(i, "orig")) > 20][:4]
         flagged.append(table.set(first, "orig"))
-        translate._post = reviewer
+        translate.transport._post = reviewer
         parts["review"]()
         wait_translation(root, win)
         assert all("source" in v and "translation" in v for data in asked for v in data.values())
@@ -1173,7 +1346,7 @@ def test_window_translate_review():
             "Revisado", "Revisado", "A mano", "Con fallos"]
         again.parts["close"]()
     finally:
-        translate._post = original
+        translate.transport._post = original
         app.messagebox.showinfo = saved_info
         window.close()
 
@@ -1191,8 +1364,8 @@ def test_window_translate_languages_per_paragraph():
     root, window = versioned_window()
     path = translation.path(window.pdf)
     path.unlink(missing_ok=True)
-    original, asked = translate._post, []
-    translate._post = fake = FakeAI()
+    original, asked = translate.transport._post, []
+    translate.transport._post = fake = FakeAI()
     saved_ask = app.messagebox.askyesno
     app.messagebox.askyesno = lambda title, message, **kwargs: asked.append(message) or False
     try:
@@ -1245,7 +1418,7 @@ def test_window_translate_languages_per_paragraph():
         assert {(v["src"], v["dst"]) for v in translation.read(window.pdf)["done"].values()} == {
             (data["src"], data["dst"])}
     finally:
-        translate._post = original
+        translate.transport._post = original
         app.messagebox.askyesno = saved_ask
         window.close()
 
@@ -1262,8 +1435,8 @@ def test_window_translate_close_mid_batch():
 
     root, window = versioned_window()
     translation.path(window.pdf).unlink(missing_ok=True)
-    gate, fake, original, sent = threading.Event(), FakeAI(), translate._post, []
-    translate._post = lambda url, headers, body: sent.append(1) or gate.wait(10) and fake(url, headers, body)
+    gate, fake, original, sent = threading.Event(), FakeAI(), translate.transport._post, []
+    translate.transport._post = lambda url, headers, body: sent.append(1) or gate.wait(10) and fake(url, headers, body)
     groups = sum(bool(translate.units(window.book, a, b)) for a, b, _ in window.translation_sections())
     asked = []
     saved_ask = app.messagebox.askyesno
@@ -1296,7 +1469,7 @@ def test_window_translate_close_mid_batch():
         assert not window.translations_running() and not shiboken6.isValid(win), "la ventana no se cerró"
     finally:
         gate.set()
-        translate._post = original
+        translate.transport._post = original
         app.messagebox.askyesno = saved_ask
         window.close()
 
@@ -1311,8 +1484,8 @@ def test_window_translate_models_and_book_language():
     from lnc.motor import translate
 
     root, window = versioned_window()
-    original = translate._get
-    translate._get = lambda url, headers=None: {"data": [{"id": "deepseek-v4-pro"}, {"id": "deepseek-flash"}]}
+    original = translate.transport._get
+    translate.transport._get = lambda url, headers=None: {"data": [{"id": "deepseek-v4-pro"}, {"id": "deepseek-flash"}]}
     try:
         tr = window.translate_book().parts
         parts = window.open_options("Traducción").parts
@@ -1337,7 +1510,7 @@ def test_window_translate_models_and_book_language():
         assert "Google Cloud" in tr["summary"].text() and not tr["key"].isVisible(), tr["summary"].text()
         tr["close"]()
     finally:
-        translate._get = original
+        translate.transport._get = original
     item = first_title(window)
     start, end = window.section_bounds(int(item))
     text = convert.section_text(window.book, start + 1, end)
@@ -1454,14 +1627,14 @@ def test_window_translate_review_mid_batch_does_not_undo_hand_fixes():
 
     root, window = versioned_window()
     translation.path(window.pdf).unlink(missing_ok=True)
-    original, gate, entered = translate._post, threading.Event(), threading.Event()
+    original, gate, entered = translate.transport._post, threading.Event(), threading.Event()
 
     def reviewer(url, headers, body):
         entered.set()
         gate.wait(10)
         return {"choices": [{"message": {"content": "{}"}}]}
 
-    translate._post = FakeAI()
+    translate.transport._post = FakeAI()
     try:
         old = window.translate_book()
         parts = old.parts
@@ -1472,7 +1645,7 @@ def test_window_translate_review_mid_batch_does_not_undo_hand_fixes():
         parts["key"].setText("k")
         parts["run"]()
         wait_translation(root, old)
-        translate._post = reviewer
+        translate.transport._post = reviewer
         parts["review"]()
         assert entered.wait(5), "la revisión no llegó a pedirse"  # cerrar antes no dejaría nada en camino
         parts["close"]()  # con el lote en camino: solo se oculta
@@ -1492,7 +1665,7 @@ def test_window_translate_review_mid_batch_does_not_undo_hand_fixes():
         saved = translation.read(window.pdf)["done"][k]["text"]
     finally:
         gate.set()
-        translate._post = original
+        translate.transport._post = original
         window.close()
     assert saved == "CORREGIDO A MANO", saved
 

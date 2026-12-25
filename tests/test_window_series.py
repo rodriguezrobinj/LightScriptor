@@ -179,6 +179,10 @@ def test_series_data_is_inherited_from_another_folder():
     assert got == {"translator": "Ana", "replacements": [["Primera", "Inicial"]], "kepub": True,
                    "font": "Mi Letra.ttf", "font_file": "C:/Fuentes/Mi Letra.ttf"}, got
     assert app._inherited(other / "Otra - Volumen 2.pdf", "Otra") == {}
+    # lo último guardado es del 3: el 4 toma sus personajes; el 2 no, que destriparía la historia
+    app._remember_series({"series": "Saga X", "volume": "3", "translator": "Ana", "tr_notes": "Rem: es la princesa"})
+    got = [app._inherited(other / f"Saga X - Volumen {n}.pdf", "Saga X", n) for n in ("2", "4")]
+    assert got == [{"translator": "Ana"}, {"translator": "Ana", "tr_notes": "Rem: es la princesa"}], got
 
 
 def test_watched_folder_converts_new_pdfs_once():

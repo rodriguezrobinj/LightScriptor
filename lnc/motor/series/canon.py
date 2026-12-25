@@ -178,6 +178,7 @@ def refresh_names(record, book_loader, progress=None, save=None):
     return dataclasses.replace(record, digests=digests)
 
 
+@_memo  # cada forma se compara con todas las de su letra: sin memo, 10 tomos tardaban 0,7 s
 def _sound(form):
     """Cómo suena un nombre romanizado, sin sus grafías de más: «Sitri» y «Sytry», «Thalia» y «Talia»."""
     key = _fold(form).replace("y", "i").replace("ph", "f").replace("th", "t")
@@ -187,15 +188,12 @@ def _sound(form):
 def same_term(a, b):
     """¿Dos formas del mismo nombre? Solo cambian tildes, mayúsculas o guiones, su grafía (_sound), una letra de en medio
     (_one_apart) o la consonante final de un nombre largo («Aincrad» / «Aincrat»). Dos palabras del español son dos."""
-    if known(a) and known(b) or a.lower() in ENGLISH or b.lower() in ENGLISH:
-        return False
-    if _honorific_key(a) == _honorific_key(b):
-        return True
-    if min(len(a), len(b)) < 4 or a[0] != b[0]:
-        return False
     vowels = "aeiouáéíóúsn"  # «Tino»/«Tina» y «Rey»/«Reyes» no son la misma palabra
-    return (_sound(a) == _sound(b) or _one_apart(a, b)
-            or (len(a) == len(b) >= 6 and a[:-1] == b[:-1] and not {a[-1], b[-1]} & set(vowels)))
+    alike = _honorific_key(a) == _honorific_key(b) or min(len(a), len(b)) >= 4 and a[0] == b[0] and (
+        _sound(a) == _sound(b) or _one_apart(a, b)
+        or (len(a) == len(b) >= 6 and a[:-1] == b[:-1] and not {a[-1], b[-1]} & set(vowels)))
+    # el diccionario, lo caro, solo para las pocas que se parecen
+    return alike and not (known(a) and known(b) or a.lower() in ENGLISH or b.lower() in ENGLISH)
 
 
 def _apart(a, b):
@@ -348,7 +346,7 @@ def _noted(entries, notes, terms, label, read):
         if read and not {_fold(name), *map(_fold, name.split())} & seen:
             continue
         if n is None:
-            entries.append(CanonEntry(name, "personaje", name, notes=note, first_volume=label[at], source="traduccion"))
+            entries.append(CanonEntry(name, "personaje", name, notes=note, first_volume=label[at], source="notas"))
         else:
             entries[n] = dataclasses.replace(entries[n], kind="personaje", notes=note)
     return entries

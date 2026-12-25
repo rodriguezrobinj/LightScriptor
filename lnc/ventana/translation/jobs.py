@@ -207,6 +207,14 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
         count()
         notes()
 
+    def terms():
+        """El glosario con el que se traduce: el de este tomo y lo que solo dicen los demás de la serie."""
+        return work["series"].glossary(owner.tr_glossary)
+
+    def names():
+        """Cómo debe quedar escrito cada nombre en la traducción, para el informe de calidad."""
+        return [*owner.glossary, *(b for _, b in terms() if b), *work["series"].names]
+
     def check(later=True):
         """Revisa el español de las traducciones de la lista: ortografía (en su proceso) e informe de calidad (en
         un hilo: con un libro entero tarda un segundo y la ventana se quedaría parada). later=False, ya."""
@@ -217,9 +225,9 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
         pairs = list({code: (code, done[code]["text"]) for code, _, _ in rows.values() if code in done}.values())
         send_words(text for _, text in pairs)
         if not later:
-            warn(translate.quality(pairs, owner.glossary))
+            warn(translate.quality(pairs, names()))
             return
-        job, found, glossary = work["check"], queue.Queue(), list(owner.glossary)
+        job, found = work["check"], queue.Queue()
 
         def wait():
             if not shiboken6.isValid(win) or job != work["check"]:
@@ -229,7 +237,7 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
             except queue.Empty:
                 qtk.after(200, wait)
 
-        threading.Thread(target=_report_quality, args=(found, pairs, glossary), daemon=True).start()
+        threading.Thread(target=_report_quality, args=(found, pairs, names()), daemon=True).start()
         qtk.after(200, wait)
 
     def notes():
@@ -245,7 +253,7 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
             fix_box.setPlainText(found["fix"])
         if state == "Dudoso":  # la IA ya lo repasó una vez y sigue así
             lines.append("Dudoso: " + "; ".join(translate.doubts(
-                rows[iid][2], done[rows[iid][0]]["text"], dst.currentData(), owner.tr_glossary)) + ".")
+                rows[iid][2], done[rows[iid][0]]["text"], dst.currentData(), terms())) + ".")
         if iid in rows:
             lines += warnings.get(rows[iid][0], ())
         doubt.setText("\n".join("▲ " + line for line in lines))
@@ -293,7 +301,7 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
         originals = {k: t for k, _, t in rows.values()}
         ai, cloud = info["kind"] in translate.AI, info["kind"] != "google" and not info.get("custom")
         style = {"variant": prefs.get("variant", ""), "honorifics": prefs.get("honorifics", True),
-                 "notes": owner.tr_notes,
+                 "notes": work["series"].notes(owner.tr_notes), "names": work["series"].names, "kept": work["series"].kept,
                  # Lo corregido a mano enseña a la IA el estilo que se quiere
                  "examples": [(originals[k], v["text"]) for k, v in done.items()
                               if v["hand"] and k in originals and 20 <= len(originals[k]) <= 400][-5:]}
@@ -314,7 +322,7 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
                            if ai and cloud and prefs.get("chapter", True) else ""})
         job = {"engine": name, "src": src.currentData(), "dst": dst.currentData(), "key": api_key.text().strip(),
                "model": model.currentText().strip(), "base": base.text().strip() if info.get("custom") else "",
-               "glossary": list(owner.tr_glossary), "groups": groups, "style": style,
+               "glossary": terms(), "groups": groups, "style": style,
                # Google gratis corta con peticiones seguidas y un modelo local va de una en una
                "workers": 3 if cloud else 1}
         keys = {k for group in groups for k, _ in group["items"]}
@@ -366,8 +374,9 @@ def bind_jobs(win, owner, pdf, work, done, rows, index, prefs, sections, spell, 
                                if cloud and prefs.get("chapter", True) else ""})
         job = {"mode": "review", "engine": name, "src": src.currentData(), "dst": dst.currentData(),
                "key": api_key.text().strip(), "model": model.currentText().strip(),
-               "base": base.text().strip() if info.get("custom") else "", "glossary": list(owner.tr_glossary),
-               "groups": groups, "style": {"notes": owner.tr_notes}, "workers": 3 if cloud else 1}
+               "base": base.text().strip() if info.get("custom") else "", "glossary": terms(),
+               "groups": groups, "style": {"notes": work["series"].notes(owner.tr_notes), "names": work["series"].names},
+               "workers": 3 if cloud else 1}
         work.update(stop=threading.Event(), queue=queue.Queue(), count=0, total=len(seen), again=set(),
                     mode="review", langs=None, tokens=[0, 0])
         work["thread"] = threading.Thread(target=_translate_thread, args=(job, work["queue"], work["stop"]),

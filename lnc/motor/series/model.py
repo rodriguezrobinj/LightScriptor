@@ -64,7 +64,8 @@ class VolumeRef:
 @dataclass(frozen=True)
 class CanonEntry:
     """Un nombre o término de la serie. term: el original si se tradujo (glosario de traducción); variants: las otras
-    formas y en qué tomos salen; count: veces que sale en los tomos leídos."""
+    formas y en qué tomos salen; count: veces que sale en los tomos leídos; source: de dónde sale («detectado» en el
+    texto, «glosario», «traduccion» o «notas» de personajes)."""
     term: str
     kind: str
     canonical: str

@@ -13,6 +13,7 @@ from pathlib import Path
 from lnc.motor import convert
 from lnc.motor.series.files import (fingerprint as _fingerprint, read_review as _read_review,  # noqa: F401
                                      review_path as _review_path, same_pdf as _same_pdf)
+from lnc.motor.series.model import volume_number
 from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 
@@ -209,21 +210,32 @@ def _valid_snippets(raw):
     ]
 
 
-def _inherited(pdf, series):
+def _inherited(pdf, series, volume=""):
     """Datos de la serie (INHERITED) de otros tomos de la misma serie en la misma carpeta: cada uno, del más reciente
     que lo tiene (Making Magic: la revisión del EPUB original, sin glosario y más reciente que la del traducido, dejaba
     el tomo 2 sin glosario). Para snippets gana la revisión válida más reciente aunque esté vacía (borrado explícito),
-    validando antes de elegir. Sin ninguno ahí, lo guardado al revisar otro tomo (_remember_series). {} si no hay."""
+    validando antes de elegir. Sin ninguno ahí, lo guardado al revisar otro tomo (_remember_series). {} si no hay.
+    volume: el número de este tomo. De uno posterior no se toman el glosario de traducción ni los personajes: contarían
+    como suyos, llegarían a la IA y destriparían la historia."""
+    mine = volume_number(volume)
+
+    def told(state):
+        """state sin lo que aún no se sabe en este tomo."""
+        number = volume_number(state.get("volume"))
+        if mine is None or number is None or number <= mine:
+            return state
+        return {name: value for name, value in state.items() if name not in ("tr_glossary", "tr_notes")}
+
     found = []
     for path in Path(pdf).parent.glob("*.lnepub.json") if series else ():
         try:
             state = json.loads(path.read_text(encoding="utf-8"))
             if path != _review_path(pdf) and str(state.get("series", "")).strip().lower() == series.strip().lower():
-                found.append((path.stat().st_mtime, path.name, state))
+                found.append((path.stat().st_mtime, path.name, told(state)))
         except (OSError, ValueError, AttributeError):
             continue
     if not found:  # tomo en otra carpeta
-        state = _series_store().get(series.strip().lower(), {}) if series else {}
+        state = told(_series_store().get(series.strip().lower(), {})) if series else {}
         out = {name: state[name] for name in INHERITED if name in state}
         if "snippets" in out:
             raw = out["snippets"]
@@ -272,7 +284,7 @@ def _remember_series(state):
     if not series:
         return
     store = _series_store()
-    store[series] = {name: state[name] for name in INHERITED if name in state}
+    store[series] = {name: state[name] for name in (*INHERITED, "volume") if name in state}  # volume: ver _inherited
     try:
         _series_path().parent.mkdir(parents=True, exist_ok=True)
         sidefiles.write_json(_series_path(), store)
@@ -416,12 +428,13 @@ def restore(pdf, book):
                 sidefiles.write_json(_review_path(pdf), state)
             except OSError:
                 pass  # se vuelve a trasladar la próxima vez
-        vocab = {k: v for k, v in _inherited(pdf, book.series).items() if k in SERIES_VOCAB and v}
+        shared = _inherited(pdf, book.series, state.get("volume") or book.volume)
+        vocab = {k: v for k, v in shared.items() if k in SERIES_VOCAB and v}
         return Restored(state=state, moved=moved, inherited=vocab)
     backup = _set_aside(pdf)
     if saved:
         return Restored(stale=saved, backup=backup)
-    inherited = _inherited(pdf, book.series)
+    inherited = _inherited(pdf, book.series, book.volume)
     if book.origin:  # el EPUB trae sus datos y su aspecto: de la serie, solo su vocabulario
         inherited = {k: v for k, v in inherited.items() if k in SERIES_VOCAB + ("replacements",)}
     if book.author:
