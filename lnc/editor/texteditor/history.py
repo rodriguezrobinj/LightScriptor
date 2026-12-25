@@ -35,16 +35,23 @@ def escaped_tags(text):
     return TAG.sub(lambda m: BARE_AMP.sub("&amp;", m[0]), text)
 
 
+def _object_line(line):
+    """La línea de una ilustración o un separador sin su número ni su archivo, con su subtítulo o su alineación: igual
+    recién puesta que al reabrir el capítulo. "" si es texto."""
+    head = convert.BREAK_PREFIX.match(line)
+    if head or convert.SCENE_BREAK.fullmatch(line):
+        return (same_tags(head[0]) if head and head[1] else "") + "[Separador]"
+    m = convert.object_match(line)
+    return same_tags(line).replace(m[0], "[Separador]" if m[1] == "Separador" else "[Ilustración]") if m else ""
+
+
 def _history_key(text):
     """Clave del texto de un capítulo en editor_history: sin el número de sus marcas («[Separador 7]»), que cambia
     al añadir o quitar párrafos en otro capítulo, y corta, para guardarla en la revisión. Un «* * *» escrito y una
     [Imagen x.jpg] nueva son, al aceptar, un separador y una ilustración del libro (convert.edit_section): la hoja
     los vuelve a abrir como [Separador N] e [Ilustración N], y su deshacer no se encontraba."""
-    def same(line):
-        if m := convert.PICTURE.fullmatch(line):
-            return "[Separador]" if m[1] == "Separador" else "[Ilustración]"
-        return "[Separador]" if convert.SCENE_BREAK.fullmatch(line) else convert.TOKEN.sub(r"[\1]", same_tags(line))
-    plain = "\n\n".join(same(line) for line in _history_lines(text))
+    plain = "\n\n".join(_object_line(line) or convert.TOKEN.sub(r"[\1]", same_tags(line))
+                        for line in _history_lines(text))
     return hashlib.sha1(plain.encode("utf-8")).hexdigest()[:20]
 
 
@@ -108,15 +115,14 @@ def history_firsts(first, versions):
     texto, ilustración con ilustración y separador con separador: el texto escrito donde había una ilustración salía
     como ella cambiada, con su archivo tachado, y con un separador en su sitio no constaba como quitada."""
     def kind(line):
-        m = convert.object_match(line)
-        return "Separador" if convert.SCENE_BREAK.fullmatch(line) or m and m[1] == "Separador" else bool(m)
+        return _object_line(line)[-12:]  # "", "[Separador]" o "Ilustración]"
     old, out = _history_lines(first), {}
     for version in versions:
         new = _history_lines(version)
         for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
-            olds = {k: iter([x for x in old[i1:i2] if kind(x) == k]) for k in (False, True, "Separador")}
+            olds = {k: iter([x for x in old[i1:i2] if kind(x) == k]) for k in set(map(kind, old[i1:i2]))}
             for line in new[j1:j2]:
-                out.setdefault(line, next(olds[kind(line)], None))
+                out.setdefault(line, next(olds.get(kind(line), iter(())), None))
     return out
 
 
