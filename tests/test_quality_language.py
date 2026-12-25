@@ -520,7 +520,7 @@ def test_quality_dictionary_change_typos_and_ocr_span():
     finally:
         assert convert.set_dictionary("")
     assert language._CUSTOM_DICT == "" and found(glued, "glued")
-    assert "_foreign" in convert.report_memos()
+    assert {"_foreign", "_block_names"} <= set(convert.report_memos())  # la ventana los recibe ya hechos
 
     # Errata repetida en el libro con una sola tilde posible: se avisa y se arregla
     repeated = ["La atmosfera era densa.", "La atmosfera pesaba.", "La atmosfera olía a sal."]
