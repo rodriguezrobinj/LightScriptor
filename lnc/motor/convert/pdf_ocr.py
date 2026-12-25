@@ -247,9 +247,9 @@ def _image_lines(page, rows, infos, body):
     found = []
     for b in lines:
         short = b.width < 3 * b.height
-        above = b.y1 < first and abs((b.x0 + b.x1) / 2 - width / 2) < 0.15 * width
-        if (body <= b.height <= 3 * body
-                and (above and b.width >= 2 * b.height or not short and abs(b.x0 - left) < 0.5 * body)
+        centered = b.y1 < first and abs((b.x0 + b.x1) / 2 - width / 2) < 0.15 * width
+        if (body <= b.height <= 3 * body and (centered or abs(b.x0 - left) < 0.5 * body)
+                and (not short or b.y1 < first and b.width >= 2 * b.height)
                 and not any(b.y0 - r.size < r.y < b.y1 + r.size for r in rows)):  # el texto no la pisa
             # Mitsuha 5: título de dos o tres líneas; Farming Life 2 deja un renglón vacío entre ellas
             last = next((line for line in reversed(found) if not line[1]), None)

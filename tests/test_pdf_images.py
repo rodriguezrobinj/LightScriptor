@@ -729,7 +729,7 @@ def test_title_made_of_images_at_left_margin_mid_page():
                 assert abs(x + w / 2 - 595 / 2) < 50, x  # el guion, centrado como en la pág. 199
             doc[-1].insert_image(pymupdf.Rect(x, y, x + w, y + h), pixmap=pix)
             x += w - 2
-    add_page(doc, 2, [(x, 90 + y, t, s, f) for x, y, t, s, f in para] + [(x, 250 + y, t, s, f) for x, y, t, s, f in para])
+    add_page(doc, 2, [(x, 110 + y, t, s, f) for x, y, t, s, f in para] + [(x, 270 + y, t, s, f) for x, y, t, s, f in para])
     pix, w, h = text_image("Extra")
     doc[-1].insert_image(pymupdf.Rect(72, 170, 72 + w, 170 + h), pixmap=pix)
     path = TMP / "titulo-imagen-izquierda.pdf"
