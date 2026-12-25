@@ -39,8 +39,7 @@ def _strip_margins(pages, heights):
     def in_band(r, h):
         # Megami 2: en una lámina apaisada el número va a la misma distancia del borde que en las demás páginas, y en
         # proporción a su altura quedaba fuera de la franja: salía como subtítulo «3»
-        band = max(h, min(usual, 1.5 * h)) * BAND
-        return r.y < band or r.y > h - band
+        return r.y < h * BAND or r.y > h - max(h, min(usual, 1.5 * h)) * BAND
 
     def loose(text):  # "Einherjar Project Prólogo | 11" y "… Capítulo 3 | 25" -> "einherjar project"
         return " ".join(re.sub(r"[\W\d_]+", " ", KEYWORDS.sub(" ", _norm(text).replace("#", " "))).split())
