@@ -254,6 +254,48 @@ def test_websheet_undo_right_after_clicking_the_sheet():
     assert "escrito" not in text, text
 
 
+def test_websheet_redo_of_the_whole_book_brings_back_a_named_style():
+    """Deshacer de todo el libro, desde la hoja web: lo aceptado antes y un estilo nuevo, deshechos, volvían sin la
+    definición del estilo (el párrafo con una clase que no existe) y «Rehacer» seguía encendido sin hacer nada."""
+    from unittest.mock import patch
+
+    from lnc.ventana import app
+    with with_chromium():
+        src = sigil_epub(TMP / "Sigil - Volumen 15 rehacer estilo.epub")
+        root, window = visible_window()
+        try:
+            window.pdf = src
+            window.show_book(convert.analyze(src))
+            window.settings["editor_undo"] = app.UNDO_SCOPES[1]
+            k = window.book.candidates[2]
+            ed = app.TextEditor(window, str(k), *window.section_bounds(k))
+            ed.sheet.document().find("Cuarto").insertText("Antes")
+            ed.save()
+            root.update()
+            ed = web_editor(window, k)
+            ed.web_done()
+            ed.sheet.setTextCursor(ed.sheet.document().find("Antes"))
+            with patch("lnc.qt.qtk.ask_line", return_value="Propio"):
+                ed.new_named_style()
+            whole = editor_dump(ed)
+            for _ in range(9):
+                if ed.undo_btn.isEnabled():
+                    ed.do("undo")
+            undone, styles = editor_dump(ed), ed.named_styles()
+            for _ in range(2):
+                ed.activate_web()
+                wait_for(lambda: ed.web_on and ed.web.loaded and not ed.web_busy)
+                shown = editor_dump(ed)
+                ed.do("redo")
+                wait_for(lambda: editor_dump(ed) != shown and not ed.web_busy, 5)
+            again, back, left = editor_dump(ed), ed.named_styles(), ed.redo_btn.isEnabled()
+            ed.win.done(0)
+        finally:
+            window.close()
+    assert "Antes" not in undone and not styles, (undone, styles)
+    assert again == whole and [s["name"] for s in back] == ["Propio"] and not left, (again, back, left)
+
+
 def test_websheet_click_on_sheet_during_a_ribbon_action():
     """Desde la hoja web, una acción que se hace en la hoja de Qt (Separador) y un clic en la hoja al momento: al
     volver a cargar la web le daba el cursor otra vez (web_on y el foco), y los Ctrl+Z siguientes iban a la web. El
