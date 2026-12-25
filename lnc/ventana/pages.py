@@ -43,15 +43,23 @@ def epub_block_page(book, doc, k):
     return next((i for i in range(start, min(end + 1, doc.page_count)) if doc[i].search_for(words)), start)
 
 
+def first_page(book, doc, k):
+    """Página del original (desde 0) donde empieza lo del bloque k, sin buscar su texto: la suya en un PDF, la primera
+    de su archivo en un EPUB y la de su sección en un Word (Block.page solo cuenta sus saltos de página)."""
+    if pages := getattr(doc, "docx_pages", None):
+        return max((page for first, page in pages if first <= k), default=0)
+    return book.blocks[k].page - 1
+
+
 def docx_block_page(book, doc, k):
     """Página (desde 0) de la vista previa paginada en A4 de un Word (.docx) donde está el bloque k."""
     if doc is None or doc.page_count <= 0:
         return 0
     sec_pages = getattr(doc, "docx_pages", None) or []
-    start, end = 0, doc.page_count
+    start, end, opens = 0, doc.page_count, 0
     for idx, (sec_k, page_no) in enumerate(sec_pages):
         if sec_k <= k:
-            start = page_no
+            start, opens = page_no, sec_k
             end = sec_pages[idx + 1][1] if idx + 1 < len(sec_pages) else doc.page_count
         else:
             break
@@ -59,7 +67,12 @@ def docx_block_page(book, doc, k):
     end = max(start + 1, min(end, doc.page_count))
     block = book.blocks[k]
     if block.kind == "image":
-        return next((i for i in range(start, end) if doc[i].get_image_info()), start)
+        before = sum(b.kind == "image" for b in book.blocks[opens:k])  # la 2.ª de la sección, no otra vez la 1.ª
+        for i in range(start, end):
+            before -= len(doc[i].get_image_info())
+            if before < 0:
+                return i
+        return start
     words = " ".join(source_plain(block).translate(convert.PREVIEW_TABLE).split())[:24]
     if words:
         found = next((i for i in range(start, end) if doc[i].search_for(words)), None)

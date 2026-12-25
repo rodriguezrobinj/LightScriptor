@@ -18,6 +18,7 @@ from lnc.ventana.pages import (
     DEVICES,
     docx_block_page as _docx_block_page,
     epub_block_page as _epub_block_page,
+    first_page as _first_page,
     match_key as _match_key,
     page_pixmap as _page_pixmap,
     source_plain as _source_plain,
@@ -291,12 +292,7 @@ class PreviewMixin:
             return
         index = int(item)
         block = self.book.blocks[index]
-        if self.book.origin:
-            self.pdf_page = _epub_block_page(self.book, self.pdf_doc, index)
-        elif getattr(self.pdf_doc, "docx_pages", None) is not None:
-            self.pdf_page = _docx_block_page(self.book, self.pdf_doc, index)
-        else:
-            self.pdf_page = block.page - 1
+        self.pdf_page = self.original_page(index)
         if self.pdf_doc is not None and self.pdf_doc.page_count:
             self.pdf_page = max(0, min(self.pdf_page, self.pdf_doc.page_count - 1))
         self.highlight = (self.pdf_page, block.rect) if block.rect else None
@@ -527,7 +523,15 @@ class PreviewMixin:
 
     def original_page(self, k):
         """Página del original (desde 0) donde está el bloque k."""
-        return _epub_block_page(self.book, self.pdf_doc, k) if self.book.origin else self.book.blocks[k].page - 1
+        if self.book.origin:
+            return _epub_block_page(self.book, self.pdf_doc, k)
+        if getattr(self.pdf_doc, "docx_pages", None) is not None:
+            return _docx_block_page(self.book, self.pdf_doc, k)
+        return self.book.blocks[k].page - 1
+
+    def first_page(self, k):
+        """Página del original (desde 0) donde empieza lo del bloque k, sin buscarlo (pages.first_page)."""
+        return _first_page(self.book, self.pdf_doc, k)
 
     def block_at_original(self, page):
         """Primer bloque de la sección de la fila que está en la página page del original (o el que viene de la
@@ -537,21 +541,22 @@ class PreviewMixin:
             return None
         start, end = self.section_of(shown)
         blocks = self.book.blocks
-        if self.book.origin and self.pdf_doc:  # un EPUB: el bloque solo sabe la primera página de su archivo
+        flow = self.book.origin or getattr(self.pdf_doc, "docx_pages", None) is not None
+        if flow and self.pdf_doc:  # un EPUB o un Word: del bloque solo se sabe la primera página de su archivo o sección
             text = _match_key(self.pdf_doc[page].get_text())
             # Solo los del archivo de esa página (su page es la primera del archivo): una frase del capítulo 1 que
             # también está en el prólogo dejaba la fila en el capítulo y el EPUB en su final
-            here = max((b.page - 1 for b in blocks if b.page - 1 <= page), default=-1)
+            here = max((p for p in {self.first_page(k) for k in range(len(blocks))} if p <= page), default=-1)
             # el que empieza más arriba; uno corto («Sí.») está en cualquier página: no cuenta
             hits = [(text.find(probe), k) for k in range(start, end) if blocks[k].kind != "image"
-                    and blocks[k].page - 1 == here
+                    and self.first_page(k) == here
                     and len(probe := _match_key(_source_plain(blocks[k]))[:16]) >= 8 and probe in text]
             if hits:
                 k = min(hits)[1]
                 # Un párrafo repetido en el archivo («Ｒｅ：ゼロ…１» al principio y al final de 奥付): el de su orden,
                 # contando las veces que ya salió en las páginas de antes; si no, la 2.ª página volvía a la 1.ª
                 probe = _match_key(_source_plain(blocks[k]))[:16]
-                twins = [j for j in range(start, end) if blocks[j].kind != "image" and blocks[j].page - 1 == here
+                twins = [j for j in range(start, end) if blocks[j].kind != "image" and self.first_page(j) == here
                          and _match_key(_source_plain(blocks[j]))[:16] == probe]
                 if len(twins) > 1:
                     seen = sum(_match_key(self.pdf_doc[n].get_text()).count(probe) for n in range(here, page))
@@ -562,12 +567,12 @@ class PreviewMixin:
                               and self.original_page(k) == page), None)
                 if found is not None:
                     return found
-        on = [k for k in range(start, end) if blocks[k].page - 1 == page]
+        pages = {k: self.first_page(k) for k in range(start, end)}
+        on = [k for k in pages if pages[k] == page]
         if on:
             return on[0]
-        pages = [blocks[k].page - 1 for k in range(start, end)]
-        if pages and min(pages) < page <= max(pages):
-            return max(k for k in range(start, end) if blocks[k].page - 1 < page)
+        if pages and min(pages.values()) < page <= max(pages.values()):
+            return max(k for k in pages if pages[k] < page)
         return None
 
     def reading_rows(self):
@@ -590,7 +595,7 @@ class PreviewMixin:
         page = self.pdf_page
         k = self.block_at_original(page)
         if k is None:
-            item = next((i for i in reversed(self.reading_rows()) if self.book.blocks[int(i)].page - 1 <= page), None)
+            item = next((i for i in reversed(self.reading_rows()) if self.first_page(int(i)) <= page), None)
             if item is None or item == self.shown_row():
                 return
             self.tree.selection_set(item)  # update_preview: la sección, desde su principio
@@ -647,8 +652,11 @@ class PreviewMixin:
         self.thumb_job += 1  # cancela la tanda de un libro anterior
         self.strip.clear()
         self.thumbs = {}
-        titles = {b.page for b in self.book.blocks if b.kind == "heading"}
-        images = {b.page for b in self.book.blocks if b.kind == "image"}
+        kinds = {kind: {self.first_page(k) + 1 for k, b in enumerate(self.book.blocks) if b.kind == kind}
+                 for kind in ("heading", "image")}
+        titles, images = kinds["heading"], kinds["image"]
+        if getattr(self.pdf_doc, "docx_pages", None) is not None:  # sus láminas: las páginas con imagen, al dibujarlas
+            images = None
         qtk.after(10, self.add_thumbs, self.thumb_job, 0, titles, images)
 
     def add_thumbs(self, job, start, titles, images):
@@ -668,7 +676,8 @@ class PreviewMixin:
                 page = self.pdf_doc[n]
                 zoom = THUMB_HEIGHT / page.rect.height
                 image = qtk.qimage(page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom)))
-                kind = "title" if n + 1 in titles else "image" if n + 1 in images else ""
+                art = page.get_image_info() if images is None else n + 1 in images
+                kind = "title" if n + 1 in titles else "image" if art else ""
                 # el color no va solo: la ayuda dice qué es cada borde
                 self.strip.add(n, image, MARK_COLORS.get(kind, ""),
                                f"Página {n + 1}" + (f" · {MARK_TIPS[kind]}" if kind else ""))
@@ -688,7 +697,7 @@ class PreviewMixin:
         """Clic en una miniatura: esa página en la vista previa y, si tiene un título, seleccionarlo."""
         self.pdf_page = n
         self.draw_pdf()
-        item = next((i for i in self.tree.get_children() if self.book.blocks[int(i)].page == n + 1), None)
+        item = next((i for i in self.tree.get_children() if self.first_page(int(i)) == n), None)
         if item is None and n == self.cover_page() and self.tree.exists(COVER):
             item = COVER  # la portada no es un bloque: sin esto, el EPUB seguía con la fila de antes
         elif item is None and n == self.toc_page() and self.tree.exists(CONTENTS):
@@ -698,7 +707,7 @@ class PreviewMixin:
             self.tree.see(item)
             return
         if self.tree.current() in (COVER, CONTENTS):  # desde una fila fija, la sección que tiene esa página
-            item = next((i for i in reversed(self.reading_rows()) if self.book.blocks[int(i)].page - 1 <= n), None)
+            item = next((i for i in reversed(self.reading_rows()) if self.first_page(int(i)) <= n), None)
             if item is None:
                 return
             self.tree.selection_set(item)  # update_preview la abre por su principio: de vuelta a la página n

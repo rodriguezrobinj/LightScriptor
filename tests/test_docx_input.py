@@ -430,6 +430,43 @@ def test_window_opens_docx_and_sources_include_docx():
         root.destroy()
 
 
+def test_word_with_page_breaks_goes_to_the_page_of_its_preview():
+    """Un Word con más saltos de página que páginas tiene su vista previa (aquí, párrafos vacíos con salto): el editor
+    daba «Algo falló: page 41 not in document» al abrir el último capítulo, el clic en una miniatura elegía otro
+    capítulo y la 2.ª ilustración de una sección enseñaba la página de la 1.ª."""
+    jump = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+    title = '<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Capítulo {}</w:t></w:r></w:p>'
+    text = "<w:p><w:r><w:t>Había una vez una novela ligera escrita en Word, parte {}.</w:t></w:r></w:p>"
+    picture = '<w:p><w:r><w:drawing><a:blip r:embed="{}"/></w:drawing></w:r></w:p>'
+    body = "".join([title.format(1), text.format(1), picture.format("rId1"), text.format(2), picture.format("rId2"),
+                    jump * 40, title.format(2), text.format(3), title.format(3), text.format(4)])
+    image = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+    path = _make_docx(TMP / "saltos.docx", body,
+                      rels=[(f"rId{n}", image, f"media/{n}.jpg", None) for n in (1, 2)],
+                      media=[(f"word/media/{n}.jpg", _sample_jpg((90 * n, 80, 40), (600, 800))) for n in (1, 2)])
+    root, window = helpers.visible_window()
+    try:
+        window.open_path(str(path))
+        assert helpers.wait_for(lambda: window.book is not None and not window.done, 15.0)
+        blocks, doc = window.book.blocks, window.pdf_doc
+        chapters = [k for k, b in enumerate(blocks) if b.kind == "heading"]
+        assert blocks[chapters[-1]].page > doc.page_count, (blocks[chapters[-1]].page, doc.page_count)
+        plates = [window.original_page(k) for k, b in enumerate(blocks) if b.kind == "image"]
+        assert len(set(plates)) == 2 and all(doc[n].get_image_info() for n in plates), plates
+        for k in chapters:
+            page = next(n for n in range(doc.page_count) if doc[n].search_for(convert._plain(blocks[k])))
+            window.jump(page)
+            assert window.tree.current() == str(k) and window.pdf_page == page, (k, page, window.tree.current())
+        item = str(chapters[-1])
+        ed = app.TextEditor(window, item, *window.section_bounds(int(item)))
+        root.update()
+        status = ed.status.text()
+        ed.win.done(0)
+        assert status.startswith(f"Página {doc.page_count} del original"), (status, doc.page_count)
+    finally:
+        window.close()
+
+
 def test_native_table_colors_glow_borders_layout_and_cell_bgs():
     """Las tablas nativas <tabla> admiten colores, brillo, estilo de borde, ancho/posición y color por celda en hoja, código, web y EPUB."""
     opts = ["juego", "borde-doble", "ancho-80", "pos-centro", "fondo-050a18", "borde-004fff",
