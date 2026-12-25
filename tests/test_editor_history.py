@@ -1575,7 +1575,8 @@ def test_window_editor_undo_redo_each_step_after_restart():
 
 def test_window_editor_text_written_over_a_removed_picture_is_new_after_accepting():
     """Un párrafo escrito donde había una ilustración o un separador, aceptado: al reabrir, «Mostrar cambios» lo
-    daba por ella cambiada, con «[Ilustración 2]» (o el nombre del archivo) tachado dentro del texto."""
+    daba por ella cambiada, con «[Ilustración 2]» (o el nombre del archivo) tachado dentro del texto. Con un
+    separador en su sitio, la ilustración quitada no constaba en ninguna parte."""
     from lnc.ventana import app
     from lnc.editor import editor as ed
     from PySide6.QtGui import QTextCursor
@@ -1605,6 +1606,26 @@ def test_window_editor_text_written_over_a_removed_picture_is_new_after_acceptin
     window.close()
     assert lines[1:] == ["Uno.", "Escrito a mano.", "Dos."], lines
     assert inside == [] and [ed.removed_text(x) for x in whole] == ["[Ilustración]"], (inside, whole)
+
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."),
+                                      B("image", 1, "", png.tobytes("png")), B("p", 2, "Dos.")], [0])
+    cursor = QTextCursor(editor.sheet.document().findBlockByNumber(2))
+    cursor.movePosition(QTextCursor.MoveOperation.NextBlock, QTextCursor.MoveMode.KeepAnchor)
+    cursor.removeSelectedText()
+    editor.sheet.setTextCursor(QTextCursor(editor.sheet.document().findBlockByNumber(1)))
+    editor.sheet.insert_break()
+    root.update()
+    editor.save()
+    root.update()
+    editor = app.TextEditor(window, "0", *window.section_bounds(0))
+    editor.show_changes_action.setChecked(True)
+    root.update()
+    lines = ed.dump(editor.sheet.document()).split("\n\n")
+    whole = [line for parts in editor.sheet.look.deleted.values() for part in parts for line in part]
+    editor.win.done(0)
+    window.close()
+    assert lines[1:] == ["Uno.", "[Separador 2]", "Dos."], lines
+    assert [ed.removed_text(x) for x in whole] == ["[Ilustración]"], whole
 
 
 def test_window_editor_accept_with_steps_that_change_nothing():

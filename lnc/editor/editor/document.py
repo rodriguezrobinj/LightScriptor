@@ -647,8 +647,9 @@ def compared(block, firsts=None):
     """Línea con que «Mostrar cambios» compara el párrafo: la del principio si se aceptaron cambios otras veces
     (firsts: {línea: la del principio, None si el párrafo es nuevo desde entonces}), si no la cargada."""
     original = original_of(block)
-    if original is not None and convert.object_match(original) and not objects_of(block):
-        return None  # era una ilustración o un separador y ya no la tiene: lo escrito en su sitio es nuevo
+    was = convert.object_match(original) if original is not None else None
+    if was and (was[1] == "Separador") not in [name.startswith("Separador ") for name in objects_of(block)]:
+        return None  # era una ilustración o un separador y ya no la tiene: lo puesto en su sitio es nuevo
     return firsts.get(original, original) if firsts and original is not None else original
 
 
