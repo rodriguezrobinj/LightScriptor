@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import QEvent, QObject, QTimer, Qt
+from PySide6.QtCore import QEvent, QLibraryInfo, QObject, QTimer, QTranslator, Qt
 from PySide6.QtGui import QFont, QPixmap, QTextOption
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
@@ -11,6 +11,15 @@ from PySide6.QtWidgets import (
 )
 
 from lnc.util import registro
+
+
+class _Spanish(QTranslator):
+    """La traducción de Qt, con las teclas como las nombra la app: «Ctrl+Mayús+Z», no «Control+Mayúsculas+Z»."""
+    KEYS = {"Ctrl": "Ctrl", "Shift": "Mayús"}
+
+    def translate(self, context, text, *rest):
+        key = self.KEYS.get(text) if context == "QShortcut" else None
+        return key or super().translate(context, text, *rest)
 
 
 def app():
@@ -23,7 +32,12 @@ def app():
     # calidad, la ortografía), Windows alarga los 5 ms de serie hasta 15 por evento, y pintar una lista paraba la
     # ventana más de 3 s. Por debajo de 1 ms no espera: el informe tarda algo más y la ventana responde
     sys.setswitchinterval(0.0005)
-    return QApplication([])
+    qt = QApplication([])
+    # Lo que escribe Qt («OK» y «Cancel» al pedir un nombre, «Copy» y «Paste» con el botón derecho), en español
+    spanish = _Spanish(qt)
+    if spanish.load("qtbase_es", QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        qt.installTranslator(spanish)
+    return qt
 
 
 class ActionLog(QObject):

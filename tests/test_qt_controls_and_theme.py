@@ -856,6 +856,29 @@ def test_window_guide_names_serious_warnings_and_colors_follow_theme():
     assert one == "1 grave" and two == "2 graves · 1 menor", (one, two)
 
 
+def test_qt_own_texts_are_spanish():
+    """Los textos que escribe Qt salían en inglés: «OK» y «Cancel» al renombrar una versión o pedir una furigana, y
+    «Undo», «Copy», «Paste» en el menú del botón derecho de cada casilla."""
+    from PySide6.QtWidgets import QLineEdit, QPushButton
+
+    from lnc.qt import qtk
+
+    seen = []
+
+    def look():
+        dialog = qtk.app().activeModalWidget()
+        seen.extend(b.text() for b in dialog.findChildren(QPushButton))
+        dialog.reject()
+    qtk.app()
+    qtk.after(50, look)
+    assert qtk.ask_line(None, "Renombrar versión", "Nuevo nombre:", "x") is None
+    box = QLineEdit("x")
+    popup = box.createStandardContextMenu()
+    menu = [a.text().replace("&", "") for a in popup.actions()]
+    assert seen == ["Aceptar", "Cancelar"], seen
+    assert "Copiar\tCtrl+C" in menu and "Pegar\tCtrl+V" in menu and "Seleccionar todo\tCtrl+A" in menu, menu
+
+
 def test_qtk_dialog_filters():
     from lnc.qt import qtk
 
