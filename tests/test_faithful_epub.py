@@ -1143,33 +1143,84 @@ def test_faithful_read_epub_zip_bomb_rejection():
 
 
 def test_epub_of_a_book_without_cover_opens_again():
-    """Un libro sin portada (Word sin imagen) sale con cover.jpg vacío, que check_epub acepta; ese EPUB, o uno con la
-    portada dañada, se vuelve a abrir (fallaba con «No se pudo abrir la imagen»)."""
-    book = convert.Book("Sin portada", "", b"", [convert.Block("heading", 1, "Capítulo 1"),
-                                                  convert.Block("p", 1, "Un párrafo.")], [0])
-    out = TMP / "sin-portada.epub"
+    """Un libro sin portada (Markdown, Word sin imagen) sale con la que anuncia la ventana, una con su título: cover.jpg
+    iba vacío y check_epub callaba. Un EPUB con la portada vacía (los de antes), dañada o cortada se abre y se vuelve a
+    escribir con una que se ve, su primera ilustración o la del título: fallaba con «No se pudo abrir la imagen»."""
+    from lnc.motor import faithful
+
+    B = convert.Block
+    text = [B("heading", 1, "Capítulo 1"), B("p", 1, "Un párrafo.")]
+    out, broken, written = (TMP / f"{name}.epub" for name in ("sin-portada", "portada-danada", "portada-salida"))
+    book = convert.Book("Sin portada", "", b"", text, [0])
     convert.write_epub(book, [(0, "Capítulo 1")], out)
-    assert convert.check_epub(str(out)) == []
-    again = convert.analyze(str(out))
-    assert again.cover == b"" and any(b.html == "Un párrafo." for b in again.blocks), again.blocks
-    broken = TMP / "portada-danada.epub"
-    with zipfile.ZipFile(out) as src, zipfile.ZipFile(broken, "w") as dst:
-        for item in src.infolist():
-            dst.writestr(item, b"no es una imagen" if item.filename.endswith("cover.jpg") else src.read(item))
-    assert convert.analyze(str(broken)).cover == b""
-    # la portada con el CRC mal en el zip (descarga cortada): abre y se vuelve a escribir, sin esa imagen
-    book.cover = jpeg(60, 80)
-    convert.write_epub(book, [(0, "Capítulo 1")], out)
-    data = bytearray(out.read_bytes())
-    with zipfile.ZipFile(out) as z:
-        info = next(i for i in z.infolist() if i.filename.endswith("cover.jpg"))
-    data[info.header_offset + 30 + len(info.filename.encode()) + len(info.extra) + 100] ^= 0xFF
-    broken.write_bytes(bytes(data))
-    again = convert.analyze(str(broken))
-    assert again.cover == b"" and any(b.html == "Un párrafo." for b in again.blocks), again.blocks
-    written = TMP / "portada-crc-salida.epub"
-    convert.write_epub(again, [(0, "Capítulo 1")], written)
-    assert any(b.html == "Un párrafo." for b in convert.analyze(str(written)).blocks)
+    titled = convert.text_cover(book)
+    assert faithful.cover_data(out) == titled and convert.check_epub(out) == []
+
+    picture = jpeg(80, 120)
+    for blocks, expected in ((text, titled), ([*text, B("image", 1, image=picture)], picture)):
+        convert.write_epub(convert.Book("Sin portada", "", jpeg(60, 80), blocks, [0]), [(0, "Capítulo 1")], out)
+        for bad in (b"", b"no es una imagen", None):
+            if bad is None:  # el CRC mal en el zip: una descarga cortada
+                data = bytearray(out.read_bytes())
+                with zipfile.ZipFile(out) as z:
+                    info = next(i for i in z.infolist() if i.filename.endswith("cover.jpg"))
+                data[info.header_offset + 30 + len(info.filename.encode()) + len(info.extra) + 100] ^= 0xFF
+                broken.write_bytes(bytes(data))
+            else:
+                with zipfile.ZipFile(out) as src, zipfile.ZipFile(broken, "w") as dst:
+                    for item in src.infolist():
+                        dst.writestr(item, bad if item.filename.endswith("cover.jpg") else src.read(item))
+                assert any("cover.jpg" in problem for problem in convert.check_epub(broken)), bad
+            again = convert.analyze(str(broken))
+            assert any(b.html == "Un párrafo." for b in again.blocks), again.blocks
+            convert.write_epub(again, faithful_chapters(again), written)
+            assert faithful.cover_data(written) == expected and convert.check_epub(written) == [], (bad, expected[:20])
+
+
+def test_faithful_epub_without_a_declared_cover_takes_the_chosen_one():
+    """Un EPUB de entrada que no declara portada sale con la elegida en la ventana, en la primera página y declarada para
+    la biblioteca del lector: se perdía sin avisar. Sin ninguna imagen, con la del título. Sin elegir nada, igual que entró."""
+    from lnc.motor import faithful
+
+    B, chosen = convert.Block, jpeg(80, 120)
+    out = TMP / "sin-declarar-salida.epub"
+    plain = {"typography": False, "style": convert.ORIGINAL, "separator": "Imagen del original", "contents": False}
+    for epub2 in (False, True):
+        made, bare = TMP / "sin-declarar-antes.epub", TMP / "sin-declarar.epub"
+        convert.write_epub(convert.Book("Libro", "", jpeg(60, 90), [B("heading", 1, "Uno"), B("p", 1, "Hola.")], [0]),
+                           [(0, "Uno")], made, epub2=epub2)
+        with zipfile.ZipFile(made) as src, zipfile.ZipFile(bare, "w") as dst:
+            for item in src.infolist():
+                data = src.read(item)
+                if item.filename.endswith(".opf"):
+                    data = re.sub(rb' properties="cover-image"|<meta name="cover"[^>]*/>', b"", data)
+                dst.writestr(item, data)
+        book = convert.analyze(str(bare))
+        convert.write_epub(book, faithful_chapters(book), out, **plain)
+        with zipfile.ZipFile(bare) as a, zipfile.ZipFile(out) as b:
+            assert all(a.read(n) == b.read(n) for n in b.namelist()), "sin elegir portada debía salir igual"
+        book.cover = chosen
+        convert.write_epub(book, faithful_chapters(book), out, **plain)
+        with zipfile.ZipFile(out) as z:
+            _, _, items, order, _ = faithful.package(z)
+            assert b'src="portada.jpg"' in z.read(items[order[0]][0]), items[order[0]]
+        opf = epub_file(out, "OEBPS/content.opf")
+        assert faithful.cover_data(out) == chosen and ('properties="cover-image"' in opf) is not epub2, opf
+        assert convert.check_epub(out) == [], convert.check_epub(out)
+    source = TMP / "solo-texto.epub"
+    cont = '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="a.opf"/></rootfiles></container>'
+    with zipfile.ZipFile(source, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml", cont)
+        z.writestr("a.opf", '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="i"><metadata '
+                   'xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Solo texto</dc:title><dc:identifier id="i">x'
+                   '</dc:identifier><dc:language>es</dc:language></metadata><manifest><item id="c" href="c.xhtml" '
+                   'media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>')
+        z.writestr("c.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><h1>Uno</h1>'
+                   '<p>Hola.</p></body></html>')
+    book = convert.analyze(str(source))
+    convert.write_epub(book, faithful_chapters(book), out, **plain)
+    assert faithful.cover_data(out) == convert.text_cover(book)
 
 
 def test_faithful_separator_subtitle_round_trip_without_duplicates():

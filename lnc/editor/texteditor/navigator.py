@@ -1,5 +1,6 @@
 """Navegación por el capítulo y los archivos del libro."""
 
+import copy
 import hashlib
 import html
 import json
@@ -606,12 +607,13 @@ class NavigatorMixin:
     def write_files(self, path):
         """El EPUB de un PDF como se generará con las opciones de ahora, sin reducir imágenes pero con las fuentes
         reducidas (su peso real en «Tipos de letra»), con el cursor de espera. Devuelve lo de write_epub."""
-        book = self.app.book
+        book = copy.copy(self.app.book)
         chapters, removed, breaks = _plan(book, self.app.rows())
         options = self.app.write_options(breaks)
         options.update(shrink=False, size_budget_mb=0, trim=False, gray=False, kepub=False, preview=True, subset_fonts=True)
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
+            book.cover = book.cover or convert.text_cover(book)  # la vista previa no la dibuja
             return convert.write_epub(book, chapters, path, removed=removed, **options)
         finally:
             QApplication.restoreOverrideCursor()

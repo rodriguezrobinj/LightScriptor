@@ -104,9 +104,10 @@ class TypesetOptions:
 
     def epub_options(self):
         """Los argumentos de write_epub para el libro de paso del que sale el HTML."""
-        # El PDF va siempre con HTML de EPUB 3 sin adaptar a un lector, y las ilustraciones a página las pone el motor
+        # El PDF va siempre con HTML de EPUB 3 sin adaptar a un lector, y las ilustraciones a página las pone el motor.
+        # Sin portada, empieza en el texto: la del título es para la biblioteca del lector
         forced = {"endnotes": self.footnote_mode == "end", "kepub": False, "epub2": False, "full_page": False,
-                  "target": "epub3", "size_budget_mb": 0}
+                  "target": "epub3", "size_budget_mb": 0, "title_cover": False}
         return {**self.book, "font": self.font, "heading_font": self.heading_font, "template": self.template,
                 "style": self.style, "box_style": self.box_style, "separator_color": self.separator_color,
                 "whole_words": self.whole_words, "hyphenate": self.hyphenate, **forced}
