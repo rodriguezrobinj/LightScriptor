@@ -2502,12 +2502,13 @@ def test_scanned_comic_keeps_its_pages_as_pictures():
     with pymupdf.open(scanned("novela-escaneada.pdf", ["Ella camino despacio hacia la casa de su tia"] * 4)) as novel:
         assert not convert.is_comic(novel)
 
-    # una novela con una lámina en cada página par: solo se miraban las láminas
-    mixed = pymupdf.open()
-    for n in range(24):
-        with pymupdf.open(TMP / ("Vinetas - Volumen 03.pdf" if n % 2 == 0 else "novela-escaneada.pdf")) as part:
-            mixed.insert_pdf(part, from_page=0, to_page=0)
-    assert not convert.is_comic(mixed)
+    # una novela con una lámina en cada página par, o dos seguidas cada tres páginas: solo se miraban las láminas
+    for pages, every in ((24, 2), (18, 3)):
+        mixed = pymupdf.open()
+        for n in range(1, pages + 1):
+            with pymupdf.open(TMP / ("Vinetas - Volumen 03.pdf" if n % every else "novela-escaneada.pdf")) as part:
+                mixed.insert_pdf(part, from_page=0, to_page=0)
+        assert not convert.is_comic(mixed), pages
     assert convert.duplicate_images(comic) == []  # dos páginas iguales de un cómic son dos páginas
 
 

@@ -1254,12 +1254,14 @@ def test_epub_rebuilt_keeps_pictures_in_the_text_and_its_links():
                                 '<h1>Uno</h1><p><img src="icono.png" alt="image"/> Vida<a href="#n1">1</a></p>'
                                 '<p><span>\ufffc</span><span><img src="lamina.png" alt="Image 1"/></span></p>'
                                 '<p>Mapa <img src="mapa.png" alt=""/></p><div id="n1"><p>La nota.</p></div>'
-                                '<p><a href="#nada">Perdida</a></p>')
+                                '<p><a href="#nada">Perdida</a></p><p>Dos <img src="lamina.png" alt=""/>'
+                                '<img src="mapa.png" alt=""/></p><p>Ver <a href="#uno">el principio</a></p>'
+                                .replace("<h1>", '<h1 id="uno">', 1), nav='<li><a href="c.xhtml">UNO</a></li>')
     with zipfile.ZipFile(src, "a") as z:
         for name, size in (("icono", (30, 32)), ("lamina", (300, 400)), ("mapa", (301, 400))):
             z.writestr(f"{name}.png", drawing(*size))
     book = convert.analyze(src)
-    assert [b.kind for b in book.blocks] == ["heading", "p", "image", "p", "p", "p"]
+    assert [b.kind for b in book.blocks] == ["heading", "p", "image", "p", "p", "p", "p", "p"]
     out, word = TMP / "iconos-2.epub", TMP / "iconos.docx"
     write_minimal_faithful(book, out, epub2=True)
     problems = convert.check_epub(out)
@@ -1267,14 +1269,16 @@ def test_epub_rebuilt_keeps_pictures_in_the_text_and_its_links():
     with zipfile.ZipFile(out) as z:
         text = "".join(z.read(n).decode() for n in z.namelist() if "/sec" in n)
         sizes = {Image.open(io.BytesIO(z.read(f"OEBPS/{name}"))).size for name in re.findall(r'src="(img/[^"]+)"', text)}
-    assert sizes == {(30, 32), (300, 400), (301, 400)}, sizes
+    assert sizes == {(30, 32), (300, 400), (301, 400), (301, 800)}, sizes  # dos en un párrafo: una debajo de otra
+    start = re.search(r'Ver <a href="#([^"]+)">', text)  # el título es el del índice, y el enlace sigue llevando a él
+    assert start and re.search(rf'<h1[^>]*><span id="{start[1]}"></span>UNO</h1>', text), text
     call, note = re.search(r'class="icono"[^>]*/> Vida<a href="#([^"]+)">1</a>', text), text.index("La nota.")
     assert call and 0 < note - text.index(f'id="{call[1]}"') < 80, text
     assert "<a >Perdida</a>" in text or "<p>Perdida</p>" in text, text
     convert.write_docx(book, faithful_chapters(book), word)
     with zipfile.ZipFile(word) as z:
         body = re.sub(r"<[^>]+>", "", z.read("word/document.xml").decode())
-        assert "image" not in body and sum("/media/" in n for n in z.namelist()) == 3, body
+        assert "image" not in body and sum("/media/" in n for n in z.namelist()) == 4, body
 
 
 def test_scene_break_in_a_heading_or_in_the_index_is_not_a_chapter():
@@ -1380,14 +1384,16 @@ def test_faithful_new_title_and_author_keep_the_other_ones():
     """Al cambiar el título, el subtítulo ocupaba su sitio al reabrir el EPUB; al cambiar el autor se iba el narrador, y
     un id de la app ya usado por otro elemento se repetía."""
     src = minimal_faithful_epub(TMP / "creditos.epub", "<p>Texto.</p>")
-    data = ('<dc:title id="title">Libro</dc:title><dc:title id="lnc-title">Subtítulo</dc:title>'
+    data = ('<dc:title id="t">Libro</dc:title><dc:title id="lnc-title">Subtítulo</dc:title>'
             '<dc:language>es</dc:language><dc:creator id="a">Ana</dc:creator>'
             '<meta refines="#a" property="role" scheme="marc:relators">aut</meta>'
             '<dc:contributor id="n">Narradora</dc:contributor>'
             '<meta refines="#n" property="role" scheme="marc:relators">nrt</meta><dc:source id="title2">x</dc:source>')
     with zipfile.ZipFile(src) as z:
         files = {n: z.read(n).decode() for n in z.namelist()}
-    files["book.opf"] = files["book.opf"].replace("<dc:title>Libro</dc:title><dc:language>es</dc:language>", data)
+    files["book.opf"] = files["book.opf"].replace("<dc:title>Libro</dc:title><dc:language>es</dc:language>", data).replace(
+        "</manifest>", '<item id = "title" href="d.css" media-type="text/css"/></manifest>')
+    files["d.css"] = ""
     with zipfile.ZipFile(src, "w") as z:
         for name, text in files.items():
             z.writestr(name, text)
@@ -1399,7 +1405,7 @@ def test_faithful_new_title_and_author_keep_the_other_ones():
     again = convert.analyze(out)
     assert (again.title, again.author, again.original_title) == ("Libro nuevo", "Eva", "本"), opf
     assert "Subtítulo" in opf and "Narradora" in opf and ">nrt<" in opf and "Ana" not in opf, opf
-    ids = re.findall(r'\bid="([^"]+)"', opf)
+    ids = re.findall(r'\bid ?= ?"([^"]+)"', opf)
     assert len(ids) == len(set(ids)), ids
 
 

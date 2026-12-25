@@ -322,11 +322,13 @@ class ChapterSessionMixin:
         if styles != self.opened_named_styles:
             state["named_styles"] = styles
         # Lo aceptado sin poder guardar la revisión: tras una página nueva las hojas son otras y el borrador siguiente lo borraba
-        kept = {_history_key(x["text"]): x for x in self.kept_draft.get("pages", ())}
+        kept = list(self.kept_draft.get("pages", ()))
         for x in pages:  # editado otra vez: frente a lo que dice la revisión, que es lo de antes
-            if old := kept.pop(_history_key("\n\n".join(x["lines"])), None):
+            before = _history_key("\n\n".join(x["lines"]))
+            if old := next((y for y in kept if _history_key(y["text"]) == before), None):
+                kept.remove(old)
                 x.update({key: old[key] for key in ("start", "end", "lines")})
-        pages += kept.values()
+        pages += kept
         shells += [x for x in self.kept_draft.get("shells", ()) if x[:2] not in [y[:2] for y in shells]]
         state = {**{k: v for k, v in self.kept_draft.items() if k == "named_styles"}, **state}
         self.drafted = state

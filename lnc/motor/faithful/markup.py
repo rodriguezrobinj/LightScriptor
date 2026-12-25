@@ -11,8 +11,10 @@ import zipfile
 from dataclasses import replace
 from pathlib import Path
 
+from PIL import Image
+
 from lnc.motor import artwork, convert
-from lnc.motor.artwork.raster import fitted, load, png
+from lnc.motor.artwork.raster import fitted, has_alpha, lighter_jpeg, load, png
 
 # Etiqueta, comentario, CDATA o instrucción: el resto es texto
 TOKEN = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[?!][^>]*>|<(/?)([A-Za-z][\w:.-]*)((?:\s+[^\s=>/<]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'))?)*)\s*(/?)>",
@@ -215,6 +217,17 @@ PICTURE = re.compile(r"<(?:\w+:)?(?:img|image)\b[^>]*>")
 ICON_SIDE = 120  # px: hasta aquí, un dibujo dentro de un párrafo es un icono del texto; más grande, una lámina
 
 
+def _stacked(plates):
+    """Las láminas de un mismo párrafo en una sola imagen, una debajo de otra: el bloque solo lleva una."""
+    images = [load(data).convert("RGBA") for data in plates]
+    out = Image.new("RGBA", (max(im.width for im in images), sum(im.height for im in images)), (255, 255, 255, 0))
+    top = 0
+    for im in images:
+        out.paste(im, ((out.width - im.width) // 2, top))
+        top += im.height
+    return lighter_jpeg(png(out if any(map(has_alpha, images)) else out.convert("RGB")))
+
+
 def with_pictures(book):
     """Copia de un libro de EPUB con los dibujos de sus párrafos dentro del bloque, para sacarlo sin su original (EPUB 2,
     Word…): los iconos («♥ Vida») en el texto, como los de un PDF; una lámina, en Block.image del párrafo. Se perdían."""
@@ -249,8 +262,8 @@ def with_pictures(book):
                     large.extend([plate] if plate else [])
                     return icon
                 b = replace(b, html=PICTURE.sub(place, b.html))
-                if large and b.kind == "p":  # shortcut: solo la primera; ningún libro visto lleva dos en un párrafo
-                    b = replace(b, image=large[0])
+                if large and b.kind == "p":
+                    b = replace(b, image=large[0] if len(large) == 1 else _stacked(large))
             out.blocks.append(b)
     return out
 

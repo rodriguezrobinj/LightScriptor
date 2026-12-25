@@ -1615,3 +1615,21 @@ def test_accept_waits_for_a_paste_already_taken_from_the_web():
         name, done = asked.pop(0)
         done({"takePasted": "pegado", "take": "", "dump": "volcado"}.get(name))
     assert order == ["pegado", "volcado", "aceptar"], order
+
+    # el sondeo lo pide después de que Aceptar pida el volcado, pero contesta antes
+    order.clear()
+    editor.flush_web(lambda: order.append("aceptar"))
+    editor.web_wanted("paste")
+    while asked:
+        name, done = asked.pop(0)
+        done({"takePasted": "pegado", "take": "", "dump": "volcado"}.get(name))
+    assert order == ["pegado", "volcado", "aceptar"], order
+
+    # un paso de on_sheet en marcha no espera al pegado, que lo espera a él: no acababa ninguno
+    order.clear()
+    editor.web_busy = editor.web_pasting = True
+    editor.flush_web(lambda: order.append("paso"), step=True)
+    while asked:
+        name, done = asked.pop(0)
+        done({"take": "", "dump": "volcado"}.get(name))
+    assert order == ["volcado", "paso"], order
