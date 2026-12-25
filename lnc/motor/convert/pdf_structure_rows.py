@@ -145,13 +145,13 @@ def mark_headings(i, rows, hits, body, bookmarks, frames, widths, heights, toc_p
 
 def _banner_titles(doc, image_lines, marked_pages, cache=None):
     # Varias portadillas pueden ocupar el mismo sitio. Solo entonces hace falta comparar sus imágenes.
-    spots = collections.Counter(tuple(round(v) for v in b) for boxes in image_lines for b in boxes)
+    spots = collections.Counter(tuple(round(v) for v in b) for boxes in image_lines for b, _ in boxes)
     wanted = {tuple(round(v) for v in b) for i, boxes in enumerate(image_lines, 1) if i not in marked_pages
-              for b in boxes}
+              for b, _ in boxes}
     bands, counts = [], collections.Counter()
     for i, boxes in enumerate(image_lines):
         infos = None
-        for b in boxes:
+        for b, short in boxes:
             spot = tuple(round(v) for v in b)
             if spot not in wanted:
                 continue
@@ -160,9 +160,9 @@ def _banner_titles(doc, image_lines, marked_pages, cache=None):
                     infos = doc[i].get_image_info(hashes=True)
                 spot = spot, tuple(info["digest"] for info in infos if b.contains(pymupdf.Rect(info["bbox"])))
             counts[spot] += 1
-            bands.append((i, b, spot))
-    return [(i, b, text) for i, b, spot in bands if i + 1 not in marked_pages and counts[spot] <= 2
-            and (text := ocr_title(doc[i], b, cache, reader=_image_title))]
+            bands.append((i, b, short, spot))
+    return [(i, b, text) for i, b, short, spot in bands if i + 1 not in marked_pages and counts[spot] <= 2
+            and (text := ocr_title(doc[i], b, cache, reader=_image_title)) and (not short or KEYWORDS.match(text))]
 
 
 def _vector_titles(doc, pages, drawings, tables, frames, body, marked_pages, toc_pages, cache):
