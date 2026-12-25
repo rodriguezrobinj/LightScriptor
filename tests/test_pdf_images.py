@@ -143,6 +143,54 @@ def test_pdf_full_page_plate_with_illustration_section_label_is_kept():
         assert [(b.kind, plain(b.html), b.keep) for b in blocks] == [("heading", heading, True), ("image", "", True)]
 
 
+def test_pdf_plate_over_or_beside_its_title_is_kept():
+    """Leadale 6: la lámina de cada capítulo tapa su «Capítulo 1». Oukoku e Tsuzuku Michi 5: el título va encima de la
+    ilustración. Las dos salían descartadas, como el fondo que va debajo de la letra (ese sigue fuera)."""
+    art = painted(60, 80, (30, 90, 150))
+    for box, over, keep in (((0, 0, 600, 800), True, True), ((85, 160, 527, 700), True, True),
+                            ((85, 160, 527, 700), "encima", True), ((0, 0, 600, 800), False, False)):
+        doc = pymupdf.open()
+        _figure_page(doc)
+        page = doc.new_page(width=600, height=800)
+        page.insert_text((120, 740 if over == "encima" else 115), "Capitulo 57: La imaginacion", fontsize=20)
+        page.insert_image(pymupdf.Rect(box), pixmap=art, keep_proportion=False, overlay=bool(over))
+        path = TMP / "lamina-con-titulo.pdf"
+        doc.save(path)
+        blocks = [b for b in convert.analyze(path).blocks if b.page == 2]
+        assert [(b.kind, plain(b.html), b.keep) for b in blocks] == [
+            ("heading", "Capitulo 57: La imaginacion", True), ("image", "", keep)], (box, over)
+    # 86, cuento especial: «Portada» escrito bajo la portada era un capítulo vacío
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=800)
+    page.insert_text((120, 115), "Portada", fontsize=20)
+    page.insert_image(page.rect, pixmap=art, keep_proportion=False)
+    _figure_page(doc).insert_text((72, 75), "Capitulo 1: Inicio", fontsize=20)
+    doc.set_toc([[1, "Portada", 1], [1, "Capitulo 1: Inicio", 2]])
+    path = TMP / "portada-con-titulo.pdf"
+    doc.save(path)
+    book = convert.analyze(path)
+    assert [plain(book.blocks[k].html) for k in book.candidates] == ["Capitulo 1: Inicio"] and book.cover
+
+
+def test_pdf_picture_beside_its_text_is_kept():
+    """Leadale 3-8: en las fichas de personajes, el retrato va a la derecha del texto y salía descartado. Si el párrafo
+    sigue por debajo (texto que rodea la imagen), meterla ahí lo partiría: descartada, como antes."""
+    for lines, keep in ((9, True), (30, False)):
+        doc = pymupdf.open()
+        _figure_page(doc)
+        page = doc.new_page(width=600, height=800)
+        for n in range(lines):
+            words = "El jugador del Reino Negro siguio su camino hasta la torre del norte sin mirar atras".split()
+            text = " ".join(words[(n * 5 + k) % len(words)] for k in range(5 if n < 24 else 10))
+            page.insert_text((72, 90 + 16 * n), text,
+                             fontname="cour", fontsize=11)
+        page.insert_image(pymupdf.Rect(300, 80, 560, 460), pixmap=painted(60, 80, (30, 90, 150)), keep_proportion=False)
+        path = TMP / "ficha-de-personaje.pdf"
+        doc.save(path)
+        blocks = [b for b in convert.analyze(path).blocks if b.page == 2]
+        assert blocks[-1].kind == "image" and blocks[-1].keep == keep, (lines, [(b.kind, b.keep) for b in blocks])
+
+
 def test_pdf_midpage_illustration_stays_between_paragraphs():
     doc = pymupdf.open()
     page = _figure_page(doc)

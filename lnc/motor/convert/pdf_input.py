@@ -54,6 +54,7 @@ from .pdf_pictures import (
     _ReadingSpace,
     _caption,
     _drawn,
+    _hidden,
     _illustration,
     _image_coverage,
     _image_info,
@@ -265,7 +266,12 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             label = rows[0].text.strip() if len(rows) == 1 else ""
             plate = coverage >= 0.85 and (ART_SECTION.fullmatch(label)
                                           or ART_SHEET.match(label) and not KEYWORDS.match(label))
-            if covered and rows and not page_tables and len(headings) == len(rows) and (repeat_title or plate):
+            # Leadale 6: la lámina de cada capítulo tapa su «Capítulo 1», y se descartaba como fondo del título
+            hidden = covered and headings and len(headings) == len(rows) and _hidden(page, _rect(headings))
+            if hidden and not i and not repeat_title and not KEYWORDS.match(label):  # «Portada» bajo la portada
+                blocks.append(Block("image", num, image=_render(page, crop=True, images=images)))
+                continue
+            if covered and rows and not page_tables and len(headings) == len(rows) and (repeat_title or plate or hidden):
                 group = _first_group(rows)
                 blocks.append(Block("heading", num, html.escape(" ".join(r.text for r in group)), rect=_rect(group)))
                 if any(r.from_ocr for r in group):
@@ -325,7 +331,9 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                     key = id(inside[id(r)])
                     lo, hi = edges.get(key, (r.x0, r.x1))
                     edges[key] = (min(lo, r.x0), max(hi, r.x1))
-            figures, overlay = _illustration(page, images, rows) if not heading_only else ([], None)
+            figures, overlay = _illustration(page, images, rows)
+            if heading_only:  # lo que va debajo de la letra es el fondo del título, y lo pequeño, un logo
+                figures, overlay = [p for p in figures if p.share >= 0.25], None
             prev = None
             column = None
             # Las piezas del borde discontinuo de una tabla (el Archivista de Lunaria) no separan escenas
@@ -351,7 +359,8 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
 
             items = collections.deque(sorted(
                 [(place(y, pymupdf.Rect(o["bbox"])), o) for y, o in ornaments[:end]]
-                + [(place(p.box.y1, p.box), p) for p in figures]
+                # la página es del título: su lámina, detrás de él aunque esté encima (si no, iría al capítulo anterior)
+                + [((0, heights[i]) if heading_only else place(p.box.y1, p.box), p) for p in figures]
                 + [(place(t.box.y0, t.box), t) for t in page_tables], key=lambda item: item[0]))
             figure = None  # la ilustración cuyo pie se está leyendo: un pie puede tener varias líneas
             for r in [*rows, None]:
