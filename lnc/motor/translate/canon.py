@@ -1,0 +1,87 @@
+"""Lo que otros tomos de la serie ya decidieron y sirve para traducir este: cómo se traduce cada término, cómo se escribe
+cada nombre y cómo es cada personaje. Lo que diga el propio tomo manda. De los tomos posteriores no entra nada: una nota
+suya («en realidad es la princesa») cambiaría el género o el trato y destriparía la historia. En un tomo sin número no se
+sabe cuáles son: solo cuentan los términos y nombres que salen en su texto."""
+import dataclasses
+import re
+
+from lnc.motor import series
+
+from .segments import CJK
+
+MANY = 40  # nombres y personajes que se enseñan a la IA como mucho: van en cada petición
+
+
+@dataclasses.dataclass(frozen=True)
+class SeriesTerms:
+    """Lo de la serie para un texto. pairs: ((original, traducción, tomo)…) de sus glosarios de traducción; people:
+    ((personaje, nota, tomo)…); names: nombres y términos como los escriben los tomos en el idioma de destino; kept: los
+    que este original ya escribe igual (la IA los deja como están; a Google y DeepL hay que decírselo); numbered: falso si
+    el tomo no tiene número."""
+    pairs: tuple = ()
+    people: tuple = ()
+    names: tuple = ()
+    kept: tuple = ()
+    numbered: bool = True
+
+    def new_pairs(self, own):
+        """Los términos sobre los que el glosario del tomo ([[original, traducción]]) no dice nada."""
+        have = {a.strip().casefold() for a, _ in own}
+        return [p for p in self.pairs if p[0].casefold() not in have]
+
+    def new_people(self, own):
+        """Los personajes que no están en las notas del tomo («Nombre: nota», una por línea)."""
+        return [p for p in self.people if not re.search(rf"^\s*{re.escape(p[0])}\s*:", own, re.M | re.I)]
+
+    def glossary(self, own):
+        """El glosario con el que se traduce: el del tomo y, detrás, lo que solo dice la serie."""
+        return [*own, *([a, b] for a, b, _ in self.new_pairs(own))]
+
+    def notes(self, own):
+        """Las notas con las que se traduce: las del tomo y, detrás, los personajes que solo conoce la serie."""
+        return "\n".join(filter(None, [own.strip(), *(f"{a}: {b}" for a, b, _ in self.new_people(own))]))
+
+
+def from_series(record, path, volume, text, dst):
+    """SeriesTerms de la serie record (None si no hay) para traducir text, del tomo path, al idioma dst. volume: el número
+    del tomo, hasta el que se cuenta."""
+    if record is None:
+        return SeriesTerms()
+    numbered = series.volume_number(volume) is not None
+
+    # sin este tomo: lo suyo lo tiene la ventana, al día
+    others = {k: d for k, d in record.digests.items() if k != series.path_key(path)}
+    ready = {k: d for k, d in others.items() if (d["meta"]["lang"] or "es").split("-")[0].lower() == dst}
+
+    def entries(digests):
+        """El canon de digests hasta este tomo, o el de toda la serie si no tiene número."""
+        return series.build_canon(dataclasses.replace(record, digests=digests), volume if numbered else None).entries
+
+    def here(*forms):
+        """Sale en el texto alguna de las formas, o una palabra suya («Natsuki» de «Natsuki Subaru»)."""
+        return any(word in text for form in forms for word in (form, *form.split()) if len(word) > 2 or word == form)
+
+    known = entries(others)
+    shared = known if ready == others else entries(ready)  # los nombres, solo de los tomos que ya están en el idioma de destino
+    pairs = tuple((e.term, e.canonical, e.first_volume) for e in known if e.source == "traduccion" and e.term in text)
+    lower = set(re.findall(r"(?<![^\W\d_])[a-zà-ÿ]+(?![^\W\d_])", text))
+
+    def stays(form):
+        """El texto lo escribe igual, y no es una palabra corriente: «Will» y «Rose» salen también en minúscula."""
+        return (form[:1].isupper() and form in text and (" " in form or form.lower() not in lower)
+                and re.search(rf"(?<!\w){re.escape(form)}(?!\w)", text))
+
+    kept = tuple(dict.fromkeys(form for e in shared if e.source != "traduccion" for form in (
+        e.canonical, *(w for w in e.canonical.split() if e.kind == "personaje" and len(w) > 2)) if stays(form)))
+    if not numbered:
+        return SeriesTerms(pairs, kept=kept, numbered=False)
+
+    # un nombre romanizado no sale tal cual en el original japonés: no se descarta
+    foreign = len(CJK.findall(text)) > len(text) / 3
+    people = [(e.canonical, e.notes, e.first_volume) for e in known
+              if e.notes and (foreign or here(e.canonical, e.term, *e.variants))]
+    # Uno que sale igual en el original no hace falta aquí (la IA ya deja los nombres como están), ni un término del que se
+    # sabe el original y en este texto no sale
+    names = [e.canonical for e in shared if e.canonical not in text and e.term not in text
+             and (e.source != "traduccion" or bool(CJK.search(e.term)) != foreign)]
+    return SeriesTerms(pairs, tuple(people[:MANY]), tuple(names[:MANY]), kept)

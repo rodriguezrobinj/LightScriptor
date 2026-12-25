@@ -6,6 +6,7 @@ from lnc.editor import texteditor
 from lnc.editor.texteditor import EXACT, TextEditor
 from lnc.motor import convert, translate
 from lnc.qt.qtk import Dialog, button as _button, messagebox, row as _row
+from lnc.sesion import series as series_jobs
 from lnc.util.sidefiles import images as _images
 from lnc.ventana import translation
 from lnc.ventana.rows import OFF, SEP, SEP_SUB
@@ -244,6 +245,11 @@ class EditingMixin:
         starts = sorted({0, *heads})
         return [(a, b, self.tree.set(str(a), "title") if a in heads else "Inicio del libro")
                 for a, b in zip(starts, starts[1:] + [len(self.book.blocks)])]
+
+    def series_terms(self, text, dst):
+        """Lo que los demás tomos de la serie, hasta este, ya decidieron sobre los términos y personajes de text: para
+        «Traducir» y el asistente del editor. No se copia en este tomo: si cambia en el suyo, aquí también."""
+        return series_jobs.terms(self.pdf, self.series_var.get().strip(), self.volume_var.get().strip(), text, dst)
 
     def apply_translation(self, done, dst):
         """Cambia cada párrafo del libro que tiene traducción en done ({clave: {"text"}}) de una vez (un Ctrl+Z lo

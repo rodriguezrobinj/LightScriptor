@@ -1,11 +1,11 @@
 """Los trabajos de una serie en el proceso de trabajo: comprobar la coherencia de sus tomos (leyendo su texto si hace
-falta) y cambiar varias revisiones a la vez."""
+falta) y cambiar varias revisiones a la vez. Y lo que de ella sirve para traducir un tomo (terms)."""
 
 import dataclasses
 import logging
 from pathlib import Path
 
-from lnc.motor import convert, series
+from lnc.motor import convert, series, translate
 
 from .conversion import _cached_analysis
 from .profiles import _threshold
@@ -61,6 +61,15 @@ def people(name, volume):
     """[(personaje, nota, tomo en el que aparece)] de la serie hasta ese volumen: nada de los posteriores."""
     record = series.load_series(name)
     return [(e.canonical, e.notes, e.first_volume) for e in series.characters(record, volume)] if record else []
+
+
+def terms(path, name, volume, text, dst):
+    """translate.SeriesTerms: lo que los demás tomos de la serie name, hasta volume, ya decidieron y sirve para traducir text
+    al idioma dst. Cuentan los tomos de la carpeta de path y los que el índice conoce de otras."""
+    key = series.series_id(name)
+    here = series.discover_series((), (Path(path).parent,)) if key else ()
+    record = next((r for r in here if r.series_id == key), None) or series.load_series(name)
+    return translate.from_series(record, path, volume, text, dst)
 
 
 def sync(name, recent, folder, source, targets, vocab=False, replace_styles=False):

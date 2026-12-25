@@ -151,7 +151,7 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
         pairs = list({code: (code, text, done[code]["text"])
                       for _, _, text in translate.units(owner.book, 0, len(owner.book.blocks))
                       if (code := translate.key(text)) in done}.values())
-        found = translate.inconsistent(pairs, owner.tr_glossary)
+        found = translate.inconsistent(pairs, work["series"].glossary(owner.tr_glossary))
         if not found:
             messagebox.showinfo("Coherencia", "No se ve ningún término traducido de varias formas."
                                 if pairs else "Aún no hay nada traducido que comparar.", parent=win)
@@ -218,6 +218,10 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
         box, inner = owner.dialog("Glosario y estilo de traducción", modal=True)
         box.resize(820, 600)
         whole = "\n".join(t for _, _, t in translate.units(owner.book, 0, len(owner.book.blocks)))
+        # Lo de otros tomos se ve y se usa sin copiarlo en este: {nombre: (traducción o nota, tomo)}
+        series = work["series"]
+        lent_terms = {a: (b, volume) for a, b, volume in series.new_pairs(owner.tr_glossary)}
+        lent_people = {a: (b, volume) for a, b, volume in series.new_people(owner.tr_notes)}
         tabs = QTabWidget()
         inner.addWidget(tabs, 1)
 
@@ -288,9 +292,28 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
             grid.editItem(grid.item(n, 0))
 
         def remove(grid):
+            lent, rows_now, kept = lent_terms if grid is terms else lent_people, cells(grid), False
             for n in sorted({i.row() for i in grid.selectedIndexes()}, reverse=True):
-                grid.removeRow(n)
+                if borrowed(lent, *rows_now[n]):
+                    kept = True
+                else:
+                    grid.removeRow(n)
+            if kept:
+                note.setText("Lo que viene en cursiva es de otro tomo y no se quita aquí: cámbialo y este tomo usará lo tuyo.")
             titles()
+
+        def borrowed(lent, a, b):
+            """La fila (a, b) está como la dejó otro tomo."""
+            return a in lent and lent[a][0] == b
+
+        def lend(grid, n, volume):
+            """Marca la fila n como de otro tomo."""
+            for c in (0, 1):
+                item = grid.item(n, c)
+                font = item.font()
+                font.setItalic(True)
+                item.setFont(font)
+                item.setToolTip(f"Viene del tomo {volume}. Se usa sin copiarlo en este; si lo cambias, el cambio es de este.")
 
         def import_csv():
             chosen = filedialog.askopenfilename(filetypes=[("CSV o TSV", "*.csv *.tsv *.txt")], parent=box)
@@ -361,9 +384,18 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
                 fill()
             status.setText(f"Memoria TMX: {convert.counted(added, 'párrafo importado', 'párrafos importados')}.")
 
-        tabs.addTab(page(explain("Cada término se traduce siempre así («Witch Cult» → «Culto de la Bruja»). Lo usa "
-                                 "la IA; Google y DeepL no. Pasa a los demás tomos de la serie. Doble clic en una "
-                                 "celda para cambiarla."),
+        others = ""
+        if series.names:
+            others = (" La IA ve además cómo escriben ellos " + convert.counted(len(series.names), "nombre") + ": "
+                      + ", ".join(series.names[:6]) + ("…" if len(series.names) > 6 else "."))
+        elif not series.numbered:
+            others = (" Este tomo no tiene número: de los demás solo valen los términos y nombres que salen en él, no las notas "
+                      "de personajes. Ponlo en «Editar datos».")
+        tabs.addTab(page(explain("Cada término se traduce siempre así («Witch Cult» → «Culto de la Bruja»). Un nombre que "
+                                 "debe quedar igual, igual en las dos columnas. Pasa a los tomos siguientes de la serie. "
+                                 "Doble clic en una celda para cambiarla."
+                                 + ("" if not lent_terms else " En cursiva, los de otros tomos hasta este."
+                                    if series.numbered else " En cursiva, los de otros tomos.") + others),
                          qtk.row(term_search, 1, qtk.button("Añadir término", lambda: new_row(terms, add_term)),
                               qtk.button("Quitar", lambda: remove(terms)),
                               qtk.button("Importar CSV…", import_csv), qtk.button("Exportar CSV…", export_csv),
@@ -388,8 +420,9 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
             return n
 
         people.itemChanged.connect(lambda item: people.resizeRowToContents(item.row()))
-        tabs.addTab(page(explain("Una fila por personaje: así la IA no equivoca el género ni el trato. Pasa a los "
-                                 "demás tomos de la serie."),
+        tabs.addTab(page(explain("Una fila por personaje: así la IA no equivoca el género ni el trato (Google y DeepL no "
+                                 "las leen). Pasa a los tomos siguientes de la serie." + (" En cursiva, los de otros tomos hasta este."
+                                                                    if lent_people else "")),
                          qtk.row(1, qtk.button("Añadir personaje", lambda: new_row(people, add_person)),
                               qtk.button("Quitar", lambda: remove(people))), people), "")
 
@@ -425,6 +458,9 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
                 general.appendPlainText(line.strip())
         for a, b in owner.tr_glossary:
             add_term(a, b)
+        for grid, add, lent in ((terms, add_term, lent_terms), (people, add_person, lent_people)):
+            for a, (b, volume) in lent.items():
+                lend(grid, add(a, b), volume)
 
         def cells(grid):
             return [[(grid.item(n, c).text() if grid.item(n, c) else "").strip() for c in (0, 1)]
@@ -433,13 +469,14 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
         def pairs():
             out = {}
             for a, b in cells(terms):
-                if a and b:
+                if a and b and not borrowed(lent_terms, a, b):
                     out.setdefault(a, b)
             return [[a, b] for a, b in out.items()]
 
         def notes():
             lines = [line.strip() for line in general.toPlainText().splitlines() if line.strip()]
-            return "\n".join(lines + [f"{a}: {b}" for a, b in cells(people) if a and b])
+            return "\n".join(lines + [f"{a}: {b}" for a, b in cells(people)
+                                      if a and b and not borrowed(lent_people, a, b)])
 
         def titles():
             tabs.setTabText(0, f"Glosario ({terms.rowCount()})")
@@ -550,6 +587,7 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
             owner.save_settings()
             owner.save_review()  # glosario y personajes van con la serie: que no dependan de otro guardado
             refresh(set(done))  # un término nuevo del glosario puede dejar traducciones en «Dudoso»
+            win.parts["show_hint"]()  # lo que aún viene de otros tomos
             box.close()
 
         suggest_btn = qtk.button("Proponer con la IA", suggest)

@@ -223,18 +223,21 @@ def show(owner):
                           qtk.button("Cerrar", lambda: close())))
     # only: claves que se dejan a la vista (las de «Coherencia…»), hasta que se pulsa un filtro
     work = {"thread": None, "stop": None, "queue": None, "shown": None, "again": set(), "engine": "", "count": 0,
-            "total": 0, "closing": False, "langs": None, "only": None, "check": 0, "quality": {}}
+            "total": 0, "closing": False, "langs": None, "only": None, "check": 0, "quality": {},
+            "series": translate.SeriesTerms()}
     warnings = {}  # clave -> avisos de español de su traducción (informe de calidad y ortografía)
     # Proceso de ortografía (arranca con la primera traducción al español), lo que ya dijo y lo que se le pidió
     spell = {"proc": None, "unknown": set(), "checked": set(), "suggestions": {}}
     rows = {}  # fila (índice del bloque) -> (clave, prefijo, texto original)
     index = {}  # clave -> sus filas: un lote no recorre la lista entera (miles de párrafos)
+    again = " Un párrafo sin los términos del glosario se pide otra vez con ellos"
     hints = {"google": "Gratis y sin cuenta, frase a frase: los diálogos salen más literales. Si Google corta por "
-                       "exceso de peticiones, la traducción espera y lo vuelve a intentar.",
+                       "exceso de peticiones, la traducción espera y lo vuelve a intentar." + again + ".",
              "gcloud": "La API oficial de Google: no corta por exceso de peticiones y trae 500.000 caracteres "
-                       "gratis al mes; pide una clave de Google Cloud con la facturación activada.",
+                       "gratis al mes; pide una clave de Google Cloud con la facturación activada."
+                       + again + ", y gasta esos caracteres.",
              "deepl": "Más natural que Google, frase a frase. La clave gratuita (acaba en «:fx») trae 500.000 "
-                      "caracteres al mes. No usa el glosario.",
+                      "caracteres al mes." + again + ", y gasta esos caracteres.",
              "openai": "La IA traduce varios capítulos a la vez viendo el capítulo entero, el glosario y la ficha de "
                        "personajes de «Glosario y estilo…», y repasa sola lo dudoso. Se paga por uso con tu clave.",
              "custom": "Modelo en tu equipo (Ollama, LM Studio): gratis y privado, lento sin una buena tarjeta "
@@ -258,6 +261,25 @@ def show(owner):
         owner.settings["translate"] = prefs
         owner.save_settings()
 
+    def ask_series():
+        """Lo que los otros tomos de la serie saben de los términos y personajes que salen en este."""
+        whole = "\n".join(t for _, _, t in translate.units(owner.book, 0, len(owner.book.blocks)))
+        work["series"] = owner.series_terms(whole, dst.currentData())
+
+    def show_hint():
+        """Qué da el motor elegido y lo que además recibe de la serie: las notas de personajes, solo una IA."""
+        info, known = translate.ENGINES[engine.currentText()], work["series"]
+        text = hints["custom" if info.get("custom") else "gateway" if info.get("gateway")
+                     else "openai" if "model" in info else info["kind"]]
+        ai = info["kind"] in translate.AI
+        lent = [convert.counted(len(found), one) for found, one in (
+            (known.new_pairs(owner.tr_glossary), "término"), (ai and known.new_people(owner.tr_notes), "personaje"),
+            (known.names if ai else known.kept, "nombre")) if found]
+        if lent:
+            whose = "otros tomos de la serie, hasta este" if known.numbered else "los demás tomos de la serie"
+            text += f" De {whose}: {', '.join(lent)}."
+        hint.setText(text)
+
     def show_engine():
         name = work["engine"] = engine.currentText()
         info = translate.ENGINES[name]
@@ -266,8 +288,7 @@ def show(owner):
         api_key.setText(translate.unprotect(prefs["keys"].get(name, "")))
         base.setText(prefs.get("base") or info.get("base", ""))
         api_key.setPlaceholderText("Opcional" if info.get("custom") else "Clave API")
-        hint.setText(hints["custom" if info.get("custom") else "gateway" if info.get("gateway")
-                           else "openai" if "model" in info else info["kind"]])
+        show_hint()
         missing = info.get("key") and not api_key.text().strip()
         summary.setText(f"Motor: {name}" + (f" · {model.currentText().strip()}" if "model" in info else "")
                         + (" · falta la clave" if missing else ""))
@@ -289,14 +310,14 @@ def show(owner):
         found = entry.get("review")
         return found if found and found.get("for") == translate.key(entry["text"]) else None
 
-    def state_of(k, text, texts):
+    def state_of(k, text, texts, glossary):
         if k in done:
             if done[k]["hand"]:
                 return "A mano"
             found = reviewed(k)
             if found and found.get("problem"):
                 return "Con fallos"
-            if translate.doubts(text, done[k]["text"], done[k].get("dst", dst.currentData()), owner.tr_glossary):
+            if translate.doubts(text, done[k]["text"], done[k].get("dst", dst.currentData()), glossary):
                 return "Dudoso"
             return "Revisado" if found else "De la serie" if done[k].get("memory") else "Traducido"
         return "Aplicado" if " ".join(text.split()) in texts else "Pendiente"
@@ -307,7 +328,7 @@ def show(owner):
         table.delete(*table.get_children())
         rows.clear()
         index.clear()
-        texts, taken = applied(), 0
+        texts, taken, glossary = applied(), 0, work["series"].glossary(owner.tr_glossary)
         for start, end, _ in sections if scope.currentData() is None else [sections[scope.currentData()]]:
             for k, prefix, text in translate.units(owner.book, start, end):
                 code = translate.key(text)
@@ -322,7 +343,7 @@ def show(owner):
                 index.setdefault(code, []).append(str(k))
                 table.insert("", "end", iid=str(k), values=(("# " if prefix == "# " else "") + text,
                                                              done.get(code, {}).get("text", ""),
-                                                             state_of(code, text, texts)))
+                                                             state_of(code, text, texts, glossary)))
                 mark_langs(str(k))
         if taken:
             save()
@@ -397,11 +418,11 @@ def show(owner):
             translation_box.setFocus()
 
     def refresh(keys):
-        texts = applied()
+        texts, glossary = applied(), work["series"].glossary(owner.tr_glossary)
         for k in keys:
             for iid in index.get(k, ()):
                 table.set(iid, "trans", done.get(k, {}).get("text", ""))
-                table.set(iid, "state", state_of(k, rows[iid][2], texts))
+                table.set(iid, "state", state_of(k, rows[iid][2], texts, glossary))
                 mark_langs(iid)
                 if iid == work["shown"]:
                     translation_box.setPlainText(done.get(k, {}).get("text", ""))
@@ -562,10 +583,11 @@ def show(owner):
     table.selected.connect(pick)
     engine.activated.connect(lambda _: (remember(), show_engine()))
     scope.activated.connect(lambda _: fill())
-    dst.activated.connect(lambda _: fill())  # con lo de la serie que esté traducido a ese idioma
+    dst.activated.connect(lambda _: (ask_series(), show_hint(), fill()))  # con lo de la serie que esté en ese idioma
+    ask_series()
     show_engine()
     fill()
-    win.parts = {"summary": summary, "engine_btn": engine_btn, "reload": reload,
+    win.parts = {"summary": summary, "engine_btn": engine_btn, "reload": reload, "hint": hint, "show_hint": show_hint,
                  "table": table, "run": run, "apply": apply, "translation": translation_box, "engine": engine,
                  "scope": scope, "dst": dst, "src": src, "key": api_key, "status": status, "work": work, "done": done,
                  "glossary": edit_glossary, "close": close, "merge": merge, "merge_review": merge_review, "pdf": pdf, "book": owner.book,

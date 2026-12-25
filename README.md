@@ -86,7 +86,7 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 
 ### Traducción integrada párrafo a párrafo
 - **Múltiples motores**: **Google Translate** (gratuito, sin clave), **Google Cloud**, **DeepL**, **OpenAI (ChatGPT)**, **DeepSeek**, **Claude**, **Gemini**, **OpenRouter** y servidores locales compatibles con OpenAI (**Ollama**, **LM Studio**, etc.).
-- **Pensada para novelas ligeras**: envía lotes con contexto de párrafos anteriores, protege etiquetas HTML e iconos en línea, aplica el glosario de la serie, permite pausar y reanudar guardando cada lote en disco y crea automáticamente una instantánea en **Versiones** antes de aplicar cambios.
+- **Pensada para novelas ligeras**: envía lotes con contexto de párrafos anteriores, protege etiquetas HTML e iconos en línea, aplica el glosario, los personajes y los nombres que ya decidieron los tomos anteriores de la serie (nunca los posteriores), le devuelve a la IA lo que el informe de calidad ve mal, a Google y DeepL les repite con el término ya puesto el párrafo que no respeta el glosario, permite pausar y reanudar guardando cada lote en disco y crea automáticamente una instantánea en **Versiones** antes de aplicar cambios.
 
 ### Gestión de series, automatización y envío
 - **Memoria de series y AniList**: hereda automáticamente autor, ilustrador, traductor, glosario, diccionario personalizado, reglas de reemplazo, personajes y estilos entre volúmenes; incluye **Panel de serie** y búsqueda de metadatos en **AniList**.
@@ -263,7 +263,7 @@ El código está en el paquete [`lnc/`](lnc/), por áreas; en la raíz quedan el
 | Archivo / Carpeta | Responsabilidad |
 | :--- | :--- |
 | [`main.py`](main.py) | Arranque de la app: `python main.py [libro]`. |
-| [`lnc/motor/`](lnc/motor/) | Sin interfaz. `convert/`: análisis de PDF, generación de EPUB 3 / EPUB 2 / KEPUB / PDF, OCR, limpieza tipográfica, ortografía e informe de calidad. `faithful/`: lectura y escritura fiel de EPUB de entrada parcheando solo lo que cambió. `translate.py`: traducción por lotes (Google, DeepL, OpenAI, DeepSeek, Claude, Gemini, OpenRouter y APIs locales). `grammar.py` (LanguageTool) y `upscale.py` (Real-ESRGAN). |
+| [`lnc/motor/`](lnc/motor/) | Sin interfaz. `convert/`: análisis de PDF, generación de EPUB 3 / EPUB 2 / KEPUB / PDF, OCR, limpieza tipográfica, ortografía e informe de calidad. `faithful/`: lectura y escritura fiel de EPUB de entrada parcheando solo lo que cambió. `translate/`: traducción por lotes (Google, DeepL, OpenAI, DeepSeek, Claude, Gemini, OpenRouter y APIs locales). `grammar.py` (LanguageTool) y `upscale.py` (Real-ESRGAN). |
 | [`lnc/ventana/`](lnc/ventana/) | `app/`: ventana principal (`core` con la ventana y un *mixin* por tema), series, lotes, ómnibus, QR, EPUBCheck y proceso trabajador aislado. Sus diálogos: `options.py` (**Opciones**), `versions.py`, `illustrations.py`, `translation/`, `palette.py` (paleta de comandos) y `report.py` (gráficos del informe de calidad); `rows.py` y `pages.py`, piezas compartidas con el editor. |
 | [`lnc/editor/`](lnc/editor/) | **Editar texto…**: `texteditor/` (la ventana), `editor/` (hoja tipo Word y **Código HTML**), `websheet/` (**Hoja web**), `webview.py` (Chromium: vista previa del EPUB) y `speech.py` (lectura en voz alta). |
 | [`lnc/qt/`](lnc/qt/) | `qtk/`: widgets Qt reutilizables y registro de acciones. `theme.py`: paletas Fluent claro/oscuro y QSS. |

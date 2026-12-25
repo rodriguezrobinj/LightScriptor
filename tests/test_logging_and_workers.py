@@ -726,7 +726,7 @@ def test_runner_changes_pick_their_area_and_timings_rank_the_slowest():
     assert patterns_for({"README.md", "docs/x.png"}) == "test_architecture"
     assert patterns_for({"lnc/editor/websheet/diff.py", "tests/test_pdf_images.py"}) == \
         "test_architecture,test_pdf_images,test_web_*"
-    assert "test_translation" in patterns_for({"lnc/motor/translate.py"})
+    assert "test_translation" in patterns_for({"lnc/motor/translate/tasks.py"})
     assert "test_pdf_*" in patterns_for({"lnc/motor/convert/pdf_layout.py"})
     assert patterns_for({"lnc/qt/theme.py"}) is None
     assert patterns_for({"tests/helpers.py"}) is None
