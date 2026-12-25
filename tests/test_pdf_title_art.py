@@ -581,6 +581,8 @@ def test_regression_english_word_numbers_in_card_labels_and_chapter_number():
     drawn = [(box + (0, 60 * n, 0, 60 * n), 36, text) for n, text in enumerate(
         ["El Mundo de los Demonios", "La Marca De Una Santa", "La Santa No Puede Morir", "Epílogo", "El Valle Dormido"])]
     assert pdf_ocr._parse_card_labels(drawn, 595) == "" != pdf_ocr._parse_card_labels(drawn[2:], 595)
+    drawn[3] = (*drawn[3][:2], "CAPÍTULO 5")  # con su número es una portadilla con carteles encima
+    assert pdf_ocr._parse_card_labels(drawn, 595) == "Capítulo 5: El Valle Dormido"
     assert convert.numbered("Chapter Three: The Bridge") == "Chapter 3: The Bridge"
     assert convert.numbered("Chapter Twenty-One: Dawn") == "Chapter 21: Dawn"
 

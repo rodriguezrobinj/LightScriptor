@@ -1302,7 +1302,8 @@ def test_regex_replacements_keep_entities_groups_and_tags_safe():
     el principio y el final del párrafo o del verso, no los de cada trozo en cursiva."""
     for rule, before, after in ((("re:^", "—"), "<i>Hola</i>, Ana.<br/>Adiós.", "<i>—Hola</i>, Ana.<br/>—Adiós."),
                                 ((r"re:^\s+|\s+$", ""), " Hola <i>Ana</i> vino. ", "Hola <i>Ana</i> vino."),
-                                (("re:(?<=Hola)", "!"), "<i>Hola</i>, Ana.", "<i>Hola!</i>, Ana."),
+                                (("re:(?<=Hola)", "!"), "<i>Hola</i><b>, Ana.</b>", "<i>Hola!</i><b>, Ana.</b>"),
+                                ((r"re:(Ana$)|(Ana)", r"\2"), "<i>Ana</i> llegó.", "<i>Ana</i> llegó."),
                                 (("re:Ana$|A", "X"), "<i>Ana</i> llegó.", "<i>Ana</i> llegó."),
                                 (("re:^$", "Pendiente"), "", "Pendiente")):
         assert convert._replace(before, convert._rules([rule])) == after, rule

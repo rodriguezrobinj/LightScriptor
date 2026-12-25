@@ -375,14 +375,14 @@ def _parse_card_labels(labels, page_width):
         if not m:
             phrases += paper is not None and len(re.findall(r"[^\W\d_]{2,}", text)) >= 3
             continue
-        if phrases >= 3:  # Megami 2: índice dibujado del que el OCR lee los nombres y solo la etiqueta «Epílogo»
-            return ""
         number = m[2] or ""
         en_num = re.sub(r"[\s-]+", "-", bare(number).lower())
         # «CAPÍTULO DOS», «CHAPTER THREE», «CAPÍTULO FINAL»; en «PRÓLOGO LA LLEGADA» lo de detrás ya es el nombre
         if not (re.fullmatch(r"\d+(?:[.,]\d+)?", number) or _fold(number) in NUMBER_WORDS or en_num in EN_NUMBER_WORDS
                 or _roman(number) or _fold(number) in CARD_WORDS):
             number = ""
+        if phrases >= 3 and not number:  # Megami 2: índice dibujado; el OCR lee los nombres y solo un «Epílogo»
+            return ""
         name = re.sub(r"^\W+|[\s\-–—:.|]+$", "", text[m.end(1) + (m.end() - m.end(1) if number else 0):])
         last = box
         for other, gray, more in labels[k + 1:] if not name else ():  # el nombre: los recuadros de debajo, seguidos

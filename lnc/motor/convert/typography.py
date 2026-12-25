@@ -175,8 +175,9 @@ def _regex_hits(pattern, parts):
                 # Lo que solo vale porque el trozo acaba ahí, o ya se puso al final del trozo anterior, no cuenta
                 whole = m if end == len(text) else pattern.match(text, m.start())
                 if whole and whole.end() >= m.end() > last:
-                    found.append(m)
-            last = end if found and found[-1].end() == found[-1].start() == end else -1
+                    found.append(whole if whole.end() == m.end() else m)  # sus grupos son los de la línea
+            if piece:  # entre dos etiquetas seguidas no hay nada que olvide lo ya puesto
+                last = end if found and found[-1].end() == found[-1].start() == end else -1
             hits.append((text, start, end, found))
             start = end
     return hits
