@@ -20,9 +20,7 @@ from lnc.qt import qtk
 from lnc.util import sidefiles
 from lnc.qt import theme
 from lnc.qt.qtk import button as _button, label as _label, row as _row
-from lnc.ventana.pages import (
-    DEVICES,
-)
+from lnc.ventana.pages import DEVICES, is_flow as _is_flow
 from lnc.qt.theme import MARK_COLORS
 
 from .settings import CONTENTS, COVER, WEB_TAB
@@ -613,8 +611,8 @@ class SidePanelMixin:
             else:
                 view.step(delta)
             return
-        if self.app.book.origin and self.app.pdf_doc is not None:
-            # Un EPUB: sus bloques solo saben la primera página de su archivo, y con ella ◀ ▶ saltaban de capítulo
+        if self.app.pdf_doc is not None and _is_flow(self.app.book, self.app.pdf_doc):
+            # Un EPUB o un Word: sus bloques no saben su página, y con la primera de su archivo ◀ ▶ saltaban de capítulo
             order = [k for _, start, end, _ in self.sections for k in range(start, end)]
             k = self.source_block()
             here, i = self.source_page(k), order.index(k) if k in order else 0
@@ -639,9 +637,9 @@ class SidePanelMixin:
 
     def page_by_page(self):
         """◀ ▶ del original van página a página por todo el PDF: portada e índice incluidos, que no son párrafos
-        del libro. No con un Word (sus páginas no son las de los bloques) ni sin página a la vista."""
+        del libro. No con un EPUB o un Word (sus páginas no son las de los bloques) ni sin página a la vista."""
         doc = self.app.pdf_doc
-        return (doc is not None and not self.app.book.origin and getattr(doc, "docx_pages", None) is None
+        return (doc is not None and not _is_flow(self.app.book, doc)
                 and not self.scroll.isHidden() and bool(self.shown) and self.shown[0] in ("page", "image")
                 and 0 <= self.page < doc.page_count)
 

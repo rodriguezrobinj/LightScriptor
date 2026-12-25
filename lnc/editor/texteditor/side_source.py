@@ -16,6 +16,8 @@ from lnc.ventana.pages import (
     cjk_box as _cjk_box,
     docx_block_page as _docx_block_page,
     epub_block_page as _epub_block_page,
+    first_page as _first_page,
+    is_flow as _is_flow,
     page_pixmap as _page_pixmap,
 )
 from lnc.ventana.pages import source_plain as _source_plain
@@ -87,9 +89,9 @@ class SideSourceMixin:
             scale = min(self.panel_width() * self.pdf_zoom / pix.width, 1.5)
             if scale != 1:
                 pix = pymupdf.Pixmap(pix, max(1, round(pix.width * scale)), max(1, round(pix.height * scale)), None)
-            self.shown, self.box, self.more, self.page = ("image", k), None, None, block.page - 1
+            self.shown, self.box, self.more, self.page = ("image", k), None, None, self.source_page(k)
             self.put(pix)
-            self.page_label.setText(f"Ilustración · pág. {block.page}")
+            self.page_label.setText(f"Ilustración · pág. {self.page + 1}")
         elif self.app.pdf_doc is None:
             self.shown, self.box, self.more = None, None, None
             size = (self.panel_width(), int(self.panel_width() * 1.4))
@@ -114,10 +116,10 @@ class SideSourceMixin:
                 self.box |= box
             # El párrafo que sigue en la página siguiente (Backstabbed 1, pág. 96): esa página va debajo y su
             # trozo también se recuadra. En un EPUB o Word las páginas son de MuPDF, no del libro: no se busca
-            is_flow = bool(self.app.book.origin or getattr(self.app.pdf_doc, "docx_pages", None) is not None)
-            more = None if is_flow else self.continuation(([block] + [blocks[j] for j in joined])[-1])
+            flow = _is_flow(self.app.book, self.app.pdf_doc)
+            more = None if flow else self.continuation(([block] + [blocks[j] for j in joined])[-1])
             self.more = (block.page, more) if more else None
-            lines = () if is_flow else self.paragraph_lines(self.sheet.textCursor().block(), key)
+            lines = () if flow else self.paragraph_lines(self.sheet.textCursor().block(), key)
             if lines:  # las líneas del PDF que ocupa el párrafo de la hoja: exacto aunque se partiera o cruce de página
                 # el trozo partido justo en el salto de página empieza en la siguiente: esa se enseña, no la de su bloque
                 index = lines[0][0] - 1 if not _union(lines, index + 1) else index
@@ -127,7 +129,7 @@ class SideSourceMixin:
             elif stray := key[3] and self.find_box(page, convert.Block("p", block.page,
                                                                           html.escape(key[3], quote=False))):
                 self.box, self.more = stray, None  # el párrafo tal como está en la hoja: el de su bloque recuadraba otro
-            if key[-1] and not is_flow:
+            if key[-1] and not flow:
                 self.source_changes = self.changes_on_source(index)
             self.show_page(index)
         self.update_status()
@@ -242,28 +244,25 @@ class SideSourceMixin:
         return convert.piece_lines(blocks, wholes, at, at + len(part))[0]
 
     def source_page(self, k):
-        """Página (desde 0) del original en la que está el bloque k. En un PDF, la suya. Un bloque de un EPUB solo
-        sabe la primera página de su archivo (faithful._first_pages): su texto se busca en las de ese archivo."""
-        block, doc = self.app.book.blocks[k], self.app.pdf_doc
-        start = block.page - 1
+        """Página (desde 0) del original en la que está el bloque k. En un PDF, la suya. De un bloque de un EPUB o de un
+        Word solo se sabe la primera página de su archivo o sección (pages.first_page): su texto se busca en las de
+        ese archivo."""
+        book, doc = self.app.book, self.app.pdf_doc
+        block, start = book.blocks[k], _first_page(book, doc, k)
         if doc is None:
             return start
-        if getattr(doc, "docx_pages", None) is not None:
-            if k not in self.page_cache:
-                self.page_cache[k] = _docx_block_page(self.app.book, doc, k)
-            return self.page_cache[k]
-        if not self.app.book.origin:
+        if not _is_flow(book, doc):
             return max(0, min(start, doc.page_count - 1)) if doc.page_count else 0
         if block.kind not in ("p", "heading"):  # ilustración o separador: la página del párrafo que le sigue
             if k not in self.page_cache:
-                self.page_cache[k] = _epub_block_page(self.app.book, doc, k)
+                self.page_cache[k] = (_epub_block_page if book.origin else _docx_block_page)(book, doc, k)
             return self.page_cache[k]
         if k not in self.page_cache:
             if self.file_starts is None:  # primera página de cada archivo, en orden
-                self.file_starts = sorted({b.page for b in self.app.book.blocks})
-            after = next((p - 1 for p in self.file_starts if p > block.page), doc.page_count)
+                self.file_starts = sorted({_first_page(book, doc, j) for j in range(len(book.blocks))})
+            after = next((p for p in self.file_starts if p > start), doc.page_count)
             # desde la del párrafo anterior del mismo archivo: van en orden
-            near = self.page_cache.get(k - 1, start) if k and self.app.book.blocks[k - 1].page == block.page else start
+            near = self.page_cache.get(k - 1, start) if k and _first_page(book, doc, k - 1) == start else start
             self.page_cache[k] = next((i for i in range(near, min(after, doc.page_count))
                                        if self.find_box(doc[i], block)), start)
         return self.page_cache[k]
@@ -296,7 +295,7 @@ class SideSourceMixin:
         """¿En el PDF el título es una imagen? Su recuadro no tiene texto (lo leyó el OCR) o, sin recuadro (lo
         puso el marcador del PDF, Witch 1), su texto no está en la página y la página lleva imágenes."""
         if (self.app.pdf_doc is None or block.kind != "heading"
-                or getattr(self.app.pdf_doc, "docx_pages", None) is not None):  # un Word: su título siempre es texto
+                or not self.app.book.origin and _is_flow(self.app.book, self.app.pdf_doc)):  # en un Word, siempre texto
             return False
         page = self.app.pdf_doc[block.page - 1]
         if block.rect:
@@ -404,18 +403,19 @@ class SideSourceMixin:
                     return
                 line = line.next()
             return
-        if self.app.book.origin:  # un EPUB: el párrafo cuyo texto lleva la línea pulsada
+        if _is_flow(self.app.book, self.app.pdf_doc):  # un EPUB o un Word: el párrafo cuyo texto lleva la línea pulsada
             every = page.get_text("words")  # (x0, y0, x1, y1, palabra, bloque, línea, n)
             hit = min(every, key=lambda w: abs((w[1] + w[3]) / 2 - point.y), default=None)
             line = [w for w in every if hit and w[5:7] == hit[5:7]]  # la línea más cercana al clic, entera
             words = " ".join(w[4] for w in sorted(line, key=lambda w: w[0])[:5])
             if words:
                 found = [k for _, start, end, _ in self.sections for k in range(start, end)
-                         if blocks[k].kind in ("p", "heading") and blocks[k].page <= index + 1
+                         if blocks[k].kind in ("p", "heading") and self.app.first_page(k) <= index
                          and words in " ".join(convert._plain(blocks[k]).split())]
                 # del archivo de esa página (el de primera página más alta); si la línea se repite («—Sí.»), el que
                 # en esta página se recuadra donde se pulsó
-                found = [k for k in found if blocks[k].page == max(blocks[j].page for j in found)]
+                last = max(map(self.app.first_page, found), default=0)
+                found = [k for k in found if self.app.first_page(k) == last]
                 k = next((k for k in found if (box := self.find_box(page, blocks[k]))
                           and (box + (-4, -4, 4, 4)).contains(point)), found[0] if found else None)
                 if k is not None:

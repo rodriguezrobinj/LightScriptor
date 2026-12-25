@@ -6,6 +6,7 @@ from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem, QStyledItemDelegate
 from lnc.motor import convert
+from lnc.ventana.pages import is_flow as _is_flow
 
 
 class _FindHits(QStyledItemDelegate):
@@ -142,6 +143,8 @@ class SearchMixin:
     def show_match(self, k, page, term):
         """Selecciona el título de la sección donde está el bloque k y lleva las vistas previas al texto."""
         item = next((str(j) for j in range(k, -1, -1) if self.tree.exists(str(j)) and self.is_title(str(j))), None)
+        if self.pdf_doc is not None and _is_flow(self.book, self.pdf_doc):  # la suya, no la primera de su archivo
+            page = self.original_page(k) + 1
         self.find_target = (page, term)
         if item is None:
             self.show_found(page, term)
