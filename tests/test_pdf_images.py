@@ -435,6 +435,24 @@ def test_ornament_image_between_paragraphs_is_a_scene_break():
     assert kinds == [["heading", "p", "break", "p"], ["p", "p"], ["p", "break", "p"]], kinds
 
 
+def test_scene_picture_in_the_page_margins_is_a_scene_break():
+    """El adorno que separa escenas en medio de una página también lo hace al pie (Kage 6, pág. 42) y arriba, aunque dos
+    escenas seguidas abran página (Kage 2, pág. 208). El que va al pie de casi todas las páginas es su marca."""
+    doc = pymupdf.open()
+    ornament, logo = painted(20, 32, (40, 40, 40)), painted(24, 30, (90, 90, 90))
+    for n in range(1, 13):
+        page = add_page(doc, n, [(92, 150, line(f"Primer parrafo de la escena {n}", 57), 11, "cour"), (72, 164, "fin.", 11, "cour"),
+                                 (92, 700, line(f"Otro parrafo de la escena {n}", 57), 11, "cour"), (72, 714, "fin.", 11, "cour")])
+        at = {2: 400, 4: 760, 7: 62, 8: 62}.get(n)
+        if at:
+            page.insert_image(pymupdf.Rect(290, at, 305, at + 24), pixmap=ornament)
+        page.insert_image(pymupdf.Rect(288, 300 if n == 10 else 780, 307, 324 if n == 10 else 804), pixmap=logo)
+    path = TMP / "adorno-en-los-margenes.pdf"
+    doc.save(path)
+    pages = [b.page for b in convert.analyze(path).blocks if b.kind == "break"]
+    assert pages == [2, 4, 7, 8, 10], pages
+
+
 def test_page_full_of_strokes_is_analyzed_quickly():
     """Una ilustración vectorial de miles de trazos tardaba decenas de segundos en agruparse: no es un separador."""
     import time

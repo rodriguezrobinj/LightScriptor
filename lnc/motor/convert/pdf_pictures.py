@@ -170,10 +170,29 @@ def _covered_width(row, boxes):
     return width
 
 
-def _ornaments(page, rows, infos, before=()):
+def _picture(info):
+    """Identidad de una imagen sin decodificarla, la misma en todas las páginas. Un dibujo de trazos no tiene."""
+    return info.get("width"), info.get("height"), info.get("size")
+
+
+def _scene_pictures(doc, pages, page_infos, digests):
+    """Las imágenes que separan escenas en medio de alguna página: también lo hacen al pie o arriba (Kage 6, pág. 42;
+    Strange Grief 2, pág. 183). No la que va en el mismo sitio en una de cada cuatro páginas: cabecera o pie."""
+    known, places = set(), collections.Counter()
+    for i, (rows, infos) in enumerate(zip(pages, page_infos)):
+        places.update({(_picture(info), *map(round, info["bbox"][:2])) for info in infos})
+        if rows and any(info["bbox"][3] - info["bbox"][1] < 0.1 * doc[i].rect.height for info in infos):
+            page = doc[i]
+            height, first = page.rect.height, min(r.y for r in rows)
+            known |= {_picture(info) for y, info in _ornaments(page, rows, _image_info(page, digests, infos))
+                      if y > first and BAND * height < y < (1 - BAND) * height}
+    return known - {picture for (picture, *_), n in places.items() if n >= len(pages) / 4}
+
+
+def _ornaments(page, rows, infos, before=(), known=()):
     """Posición vertical de los adornos que hacen de separador de escena (Kage, Nageki): imágenes
     pequeñas, centradas, con texto debajo y solas en su altura; con texto encima, fuera de los márgenes. before:
-    los bbox de las imágenes de la página anterior."""
+    los bbox de las imágenes de la página anterior. known: las de _scene_pictures, que valen también en los márgenes."""
     width, height = page.rect.width, page.rect.height
     found = []
     for info in infos:
@@ -195,11 +214,12 @@ def _ornaments(page, rows, infos, before=()):
         # bajo un título («Afterword», pág. 246) o pegada bajo su línea (el enlace de los créditos de Re Zero 6)
         # es su subrayado. Una calavera de 23 pt pegada a la línea de arriba no lo es (The Dirty Way 1 y 2: 35 perdidas)
         underline = above and (above.heading or y0 - above.y < 0.5 * above.size and y1 - y0 < above.size)
+        edge = _picture(info) in known and (above and not underline or not above and first and not first.heading)
         # Mitsuha 4, pág. 190: «Ilustrador», título dorado hecho imagen, ancho. Los adornos son grises o negros
         title = x1 - x0 >= 2.5 * (y1 - y0) and info["xref"] and _colorful(page.parent, info["xref"])
         if (x1 - x0 < 0.3 * width and y1 - y0 < 0.1 * height and abs((x0 + x1) / 2 - width / 2) < 0.15 * width
                 and not title
-                and (top or BAND * height < (y0 + y1) / 2 < (1 - BAND) * height and above and not underline)
+                and (top or edge or BAND * height < (y0 + y1) / 2 < (1 - BAND) * height and above and not underline)
                 # The World's Strongest Witch: la flecha de «Lv. 2 → Lv. 3» y el ♡ o ♪ al final de una línea corta son
                 # imágenes en la línea (una línea base cruza su altura); la línea que empieza justo debajo de un adorno
                 # (Kage 5, pág. 99) no cuenta
