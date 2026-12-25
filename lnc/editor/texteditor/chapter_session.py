@@ -643,7 +643,7 @@ class ChapterSessionMixin:
         self.pages, self.renamed, self.shells = {}, {}, {}
         self.book_undo, self.book_redo = [], []
         self.named_style_undo, self.named_style_redo = [], []
-        self.page_cache, self.file_starts = {}, None
+        self.picked_pages = {}
         self.web_section, self.source_drawn, self.source_fast_key = None, None, None  # la web y el original, de nuevo
         self.load_issues()
         self.item, self.current = item, None

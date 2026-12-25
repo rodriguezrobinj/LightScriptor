@@ -589,6 +589,12 @@ class PreviewMixin:
                 until = self.section_of(i)[1]
         return items
 
+    def row_at_original(self, page):
+        """La fila que se lee en la página page del original: la que empieza más tarde sin pasarse. Con un capítulo
+        movido, no es la última de la lista."""
+        starts = [(self.first_page(int(i)), n, i) for n, i in enumerate(self.reading_rows())]
+        return max((s for s in starts if s[0] <= page), default=(0, 0, None))[2]
+
     def follow_original(self):
         """El original cambió de página: el EPUB, a la página con ese texto; si es de otra sección, a la fila de la
         lista que la tiene."""
@@ -597,7 +603,7 @@ class PreviewMixin:
         page = self.pdf_page
         k = self.block_at_original(page)
         if k is None:
-            item = next((i for i in reversed(self.reading_rows()) if self.first_page(int(i)) <= page), None)
+            item = self.row_at_original(page)
             if item is None or item == self.shown_row():
                 return
             self.tree.selection_set(item)  # update_preview: la sección, desde su principio
@@ -709,7 +715,7 @@ class PreviewMixin:
             self.tree.see(item)
             return
         if self.tree.current() in (COVER, CONTENTS):  # desde una fila fija, la sección que tiene esa página
-            item = next((i for i in reversed(self.reading_rows()) if self.first_page(int(i)) <= n), None)
+            item = self.row_at_original(n)
             if item is None:
                 return
             self.tree.selection_set(item)  # update_preview la abre por su principio: de vuelta a la página n

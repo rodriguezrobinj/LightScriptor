@@ -12,6 +12,7 @@ from PySide6.QtGui import QTextCursor
 from lnc.editor import editor, websheet
 from lnc.motor import convert
 from lnc.ventana import app
+from lnc.ventana.rows import ON
 from tests import helpers
 
 TMP = None
@@ -501,11 +502,12 @@ def test_word_preview_follows_repeated_text_and_edited_chapters():
     último párrafo de varias páginas."""
     title = '<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Capítulo {}</w:t></w:r></w:p>'
     para = "<w:p><w:r><w:t>{}</w:t></w:r></w:p>"
+    twin = para.format("La campana sonó otra vez.")
     filler = "".join(para.format(f"Relleno {n}, una frase cualquiera de la novela.") for n in range(60))
     same = "Estas seis palabras siempre se repiten"
     picture = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' * 40 + '<w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r></w:p>'
     body = "".join([title.format(1), para.format(f"{same} al abrir."), filler, para.format(f"{same} con el Zafiro."), filler,
-                    title.format(2), para.format("Dos."), title.format(3), para.format("Tres."), picture,
+                    twin, filler, twin, title.format(2), para.format("Dos."), title.format(3), para.format("Tres."), picture,
                     title.format(4), para.format("Las palabras de un párrafo que no acaba. " * 400)])
     path = _make_docx(TMP / "repetidos.docx", body,
                       rels=[("rId1", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
@@ -529,12 +531,25 @@ def test_word_preview_follows_repeated_text_and_edited_chapters():
         stuck = ed.next_page.isEnabled(), ed.page, doc.page_count
         ed.win.done(0)
 
+        twins = [k for k, b in enumerate(window.book.blocks) if "La campana" in b.html]
+        chimes = [window.original_page(k) for k in twins]
+        chapter = window.section_bounds(twins[0])
+        text = convert.section_text(window.book, *chapter).split("\n\n")
+        text.remove("La campana sonó otra vez.")
+        convert.edit_section(window.book, *chapter, "\n\n".join(text), exact=True)
+        left = window.original_page(next(k for k, b in enumerate(window.book.blocks) if "La campana" in b.html))
+
         plate = next(k for k, b in enumerate(window.book.blocks) if b.kind == "image")
         key, plate_page = convert.image_key(window.book.blocks[plate].image), window.original_page(plate)
         for heading in (3, 1):  # el 3 sin su lámina, el 1 casi vacío
             at = next(k for k, b in enumerate(window.book.blocks) if convert._plain(b) == f"Capítulo {heading}")
             end = next(k for k, b in enumerate(window.book.blocks) if convert._plain(b) == f"Capítulo {heading + 1}")
             convert.edit_section(window.book, at, end, f"# Capítulo {heading}\n\nSolo queda esto.", exact=True)
+        window.fill_tree({str(k): (ON, convert._plain(b)) for k, b in enumerate(window.book.blocks) if b.kind == "heading"})
+        window.move_row(window.tree.get_children()[-1], 0)  # el 4, delante de todos y editado allí
+        convert.edit_section(window.book, 0, 2, "# Capítulo 4\n\nDe otra manera.", exact=True)
+        window.jump(chimes[0])
+        row = window.tree.set(window.tree.current(), "title")
         heads = {convert._plain(b): window.original_page(k) for k, b in enumerate(window.book.blocks) if b.kind == "heading"}
         window.set_cover(("image", key))
         cover = window.cover_page()
@@ -545,6 +560,7 @@ def test_word_preview_follows_repeated_text_and_edited_chapters():
     with convert.open_pdf(path) as doc:
         real = {name: next(n for n in range(doc.page_count) if name in doc[n].get_text()) for name in heads}
     assert len(heads) == 4 and heads == real, (heads, real)
+    assert chimes[0] < chimes[1] and left == chimes[1] and row == "Capítulo 1", (chimes, left, row)
     assert cover == plate_page, (cover, plate_page)
 
 
