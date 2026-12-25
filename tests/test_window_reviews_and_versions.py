@@ -1288,6 +1288,15 @@ def test_review_anchors_refuse_ambiguous_short_lines_and_build_incrementally():
     assert rm.build_anchors(book, pristine, {}, seq[:1], None, cache=cache) == \
         rm.build_anchors(book, pristine, {}, seq[:1], None)
     assert cache["work"] is not work
+    # Por tandas (el autoguardado tras «Reemplazar todo»), también tras deshacer: lo mismo que de una vez
+    many = [[k, k + 1, f"Línea {n} cambiada."] for n in range(40) for k in (1, 2, 3, 4)]
+    for wanted in (many, many[:70]):
+        turns = 1
+        while rm.advance_anchors(book, pristine, wanted, cache, seconds=0):
+            turns += 1
+        assert turns == -(-len(wanted) // 50), turns
+        assert rm.build_anchors(book, pristine, {}, wanted, None, cache=cache) == \
+            rm.build_anchors(book, pristine, {}, wanted, None)
     # el libro de la ventana no se toca
     assert [convert._plain(b) for b in book.blocks][1:] == list(texts)
 

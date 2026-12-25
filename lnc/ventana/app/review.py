@@ -15,6 +15,7 @@ from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 from lnc.ventana import versions
 from lnc.sesion.fields import FIELD_DEFAULTS, clean_fields
+from lnc.sesion.migrate import advance_anchors
 from lnc.sesion.review import (_fingerprint, _fit_review, _grammar_path, _inherited, _match_review,
                                _migrate_dropped, _migrate_review, _read_review, _remember_series, _replay,
                                _review_for, _review_path, _same_pdf, _series_path, _series_store, _set_aside,
@@ -49,8 +50,17 @@ class ReviewMixin:
 
     def autosaved(self):
         self.autosave_timer = None
-        if not self.closed:
-            self.save_review()
+        if self.closed:
+            return
+        if advance_anchors(self.book, self.pristine_blocks(), self.edits, self.anchor_cache):
+            self.autosave_timer = qtk.after(1, self.autosaved)  # la ventana responde entre tanda y tanda
+            return
+        self.save_review()
+
+    def pristine_blocks(self):
+        """Los bloques del análisis, sin los cambios de la revisión: sobre ellos se cuentan las anclas."""
+        raw = getattr(self, "pristine", None)
+        return raw[0] if isinstance(raw, (tuple, list)) and raw else ()
 
     def update_reviewed(self):
         """Cabecera de la columna ✓: capítulos revisados de los que hay («✓ 12/30»). De paso, las flechas de
@@ -150,10 +160,8 @@ class ReviewMixin:
                 "named_styles": convert.clean_named_styles(self.text_editor.opened_named_styles if self.text_editor
                                                           else getattr(self.book, "named_styles", None)),
                 "score": self.book_score, "template": self.template}
-        raw_pristine = getattr(self, "pristine", None)
-        pristine = raw_pristine[0] if isinstance(raw_pristine, (tuple, list)) and raw_pristine else ()
         state = build_state({name: var.get() for name, var in self.fields().items()}, data, self.book,
-                            self.analyzed, pristine, self.anchor_cache)
+                            self.analyzed, self.pristine_blocks(), self.anchor_cache)
         if self.epub_output:
             state["epub_output"] = output_entry(self.pdf, self.epub_output)
         if self.unused_removed:
