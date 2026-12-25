@@ -217,6 +217,17 @@ LINK_CONTRAST_JS = """(function (dark) {
 })"""
 
 
+def test_html_heading_ids_are_unique_when_a_title_matches_a_suffix():
+    titles = ["A", "A", "A-1", "A-1-1", "A"]
+    book = Book("Libro", "", b"", [Block("heading", 1, title) for title in titles], list(range(len(titles))))
+    out = TMP / "anclas.html"
+    convert.write_html(book, list(enumerate(titles)), out)
+    markup = out.read_text(encoding="utf-8")
+    ids = re.findall(r'<h1 id="([^"]+)">', markup)
+    assert ids[:2] == ["a", "a-1"] and len(set(ids)) == len(ids) == len(titles), ids
+    assert all(f'href="#{anchor}"' in markup for anchor in ids)
+
+
 def test_html_links_stay_readable_on_coloured_boxes():
     """En claro y en oscuro, ningún enlace ni llamada de nota se pierde sobre el fondo de su recuadro (salían azul
     claro sobre azul claro, 1,8:1). Solo un navegador sabe qué regla de color gana."""

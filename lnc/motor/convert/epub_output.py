@@ -9,8 +9,6 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-import pymupdf
-
 from lnc.motor import artwork
 from lnc.util import registro
 
@@ -59,8 +57,10 @@ from .fonts import (
     _subset_font,
     font_data,
     inline_font_faces,
+    restricted_font_options,
+    screen_epub_fonts,
 )
-from .images import SHRINK, _gray, _jpeg, _rgb, _shrink, _spread, _trim, image_key
+from .images import SHRINK, _gray, _shrink, _spread, _trim, image_extension, image_key, to_jpeg
 from .language import reading_minutes
 from .markup import (
     BAD_XML,
@@ -72,6 +72,7 @@ from .markup import (
     NOTE,
     OPENING,
     TAGS,
+    WORD_BOOKMARK,
     _plain,
     box_border,
     box_kind,
@@ -105,6 +106,19 @@ OUTPUT_PROFILES = {
     "Lector antiguo (EPUB 2)": {"gray": False, "shrink": True, "shrink_size": 1400, "epub2": True, "kepub": False,
                                 "hyphenate": False},
 }
+
+
+class _SectionStarts(dict):
+    """Conserva los avisos de fuentes para la maquetación del PDF de paso."""
+
+    def __init__(self, firsts, restricted_fonts):
+        super().__init__(firsts)
+        self.restricted_fonts = restricted_fonts
+
+
+_WORD_ID = re.compile(rf'\bid="({WORD_BOOKMARK}[0-9a-f]+)"')
+_WORD_HREF = re.compile(rf'\bhref="#({WORD_BOOKMARK}[0-9a-f]+)"')
+_IMAGE_MEDIA = {"jpg": "image/jpeg", "png": "image/png", "gif": "image/gif", "svg": "image/svg+xml"}
 
 
 @registro.timed
@@ -170,8 +184,10 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     if book.origin and Path(book.origin).is_file():
         from lnc.motor import faithful
         if not epub2:
-            return faithful.write_faithful(book, chapters, out_path, **{
-                k: v for k, v in locals().items() if k not in ("book", "chapters", "out_path", "faithful", "epub2", "before")})
+            options = {k: v for k, v in locals().items()
+                       if k not in ("book", "chapters", "out_path", "faithful", "epub2", "before")}
+            options.update(dict.fromkeys(restricted_font_options(font, heading_font), ""))
+            return faithful.write_faithful(book, chapters, out_path, **options)
         book = faithful.flattened(book)
     rules = _rules(replacements)
     hyphenate = hyphenate and not whole_words and lang.split("-")[0].lower() == "es"
@@ -208,6 +224,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     if sections and not sections[0][1] and sections[0][2] and all(b.kind == "image" for _, b in sections[0][2]):
         sections[0][0] = "Ilustraciones"  # las láminas a color del principio, con su nombre en el índice
     files, images, kinds = {}, {}, {}  # kinds: archivo -> (materia, epub:type, role)
+    svg_images = {} if epub2 else None
     note_mark = NOTE_STYLES.get(note_style, "{}").format
     all_notes = []  # con endnotes: (número, html, archivo de la llamada)
 
@@ -240,7 +257,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
         if n in drawn:  # el dibujo del PDF en lugar del texto; el nombre queda para el índice y los lectores de voz
             k, data = drawn[n]
             data = title_picture(data, title)  # traducido o corregido: el dibujo dice el título de ahora
-            src = f"img/t{k + first:05d}.{'png' if data[:4] == b'\x89PNG' else 'jpg'}"
+            src = f"img/t{k + first:05d}.{image_extension(data, gif=epub2)}"
             images[src] = data
             parts = [f'<h1 class="imagen" id="titulo"><img src="{src}" alt="{html.escape(title)}"/></h1>']
         if stamp and is_chapter:  # el título del capítulo es su primer bloque
@@ -326,15 +343,15 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                 for i, data in enumerate(_spread(b.image, b.layout) if b.layout else [b.image]):
                     if limit or gray or size_budget_mb:  # antes de darle nombre: el manifiesto dice el tipo por él
                         data = artwork.lighter_jpeg(data)
-                    ext = "png" if data[:4] == b"\x89PNG" else "jpg"  # PNG si trae transparencia
+                    ext = image_extension(data, gif=epub2)
                     src = f"img/b{k + first:05d}{'_' + str(i) if b.layout else ''}.{ext}"  # por bloque: una página puede tener varias
                     centered = b.align not in ("left", "right", "justify")
-                    if full_page and stamp and centered:  # la pestaña EPUB del editor: un archivo, sin partir
+                    if full_page and stamp and centered and not epub2:  # la pestaña EPUB del editor: un archivo, sin partir
                         images[src] = data
                         parts.append(_full_page_block(src, data, alt))
                         continue
                     if full_page and centered:
-                        if trim:  # recortada ya aquí: su página lleva el tamaño de la imagen que va en el libro
+                        if trim and ext != "gif":  # su página lleva el tamaño de la imagen que va en el libro
                             data = _trim(data)
                             trimmed.add(src)
                         images[src] = data
@@ -351,7 +368,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                     parts.append(f'<div class="{cls}"><img src="{src}" alt="{html.escape(alt)}"{sized}/></div>')
             elif b.kind == "break" or k in breaks:
                 sep_html = _separator(b if b.kind == "break" else Block("break", b.page), k + first, style, separator, images,
-                                      separator_icon, separator_color)
+                                      separator_icon, separator_color, svg_images)
                 if b.kind == "break" and not is_rule(b) and b.title:
                     anchor = f"t{k + first}"
                     sep_html = re.sub(r"<([a-zA-Z][\w:.-]*)\b", lambda m: f'<{m[1]} id="{anchor}"', sep_html, count=1)
@@ -428,7 +445,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                  and image_key(b.image) == title_image), b"") if credits else b""
     if data:
         data = artwork.lighter_jpeg(data) if limit or gray or size_budget_mb else data
-        title_src = f"img/titulo.{'png' if data[:4] == b'\x89PNG' else 'jpg'}"
+        title_src = f"img/titulo.{image_extension(data, gif=epub2)}"
         images[title_src] = data
     if logo:
         try:
@@ -464,8 +481,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     manifest += [f'<item id="{ids[name]}p{j}" href="{where}" media-type="application/xhtml+xml"'
                  f'{" properties=\"svg\"" if not epub2 and "<svg" in page else ""}/>'
                  for name in files for j, (where, page) in enumerate(more.get(name, ()), 1)]
-    manifest += [f'<item id="i{k}" href="{src}" media-type="image/{"png" if src.endswith(".png") else "jpeg"}"/>'
-                 for k, src in enumerate(images)]
+    manifest += [f'<item id="i{k}" href="{src}" media-type="{_IMAGE_MEDIA[src.rsplit(".", 1)[1]]}"/>'
+                 for k, src in enumerate((*images, *(svg_images or ())))]
     eff_target = "epub2" if epub2 else target
     faces, fonts = font_faces(font, heading_font)
     css = sheet_css(
@@ -506,6 +523,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
         css = inline_css + css
         fonts.update(inline_fonts)
 
+    css, denied_fonts, whole_fonts = screen_epub_fonts(fonts, css)
     manifest += [f'<item id="f{k}" href="{src}" media-type="application/vnd.ms-opentype"/>' for k, src in enumerate(fonts)]
     # Orden de la referencia (Sigil): portada, sinopsis, láminas, página de título, logo, índice, lectura, notas
     front = [next(iter(files))] if sections and sections[0][0] == "Ilustraciones" else []
@@ -679,6 +697,12 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     # Solo se escriben estas páginas: sus caracteres (y los del índice y las notas) son los que necesita la fuente.
     pieces = dict(files)  # todos los archivos de las secciones, los que siguen a una ilustración incluidos
     pieces.update((where, page) for name in files for where, page in more.get(name, ()))
+    bookmark_files = {key: name for name, page in pieces.items() for key in _WORD_ID.findall(page)}
+    if bookmark_files:
+        for name, page in pieces.items():
+            pieces[name] = _WORD_HREF.sub(
+                lambda m: f'href="{bookmark_files[m[1]]}#{m[1]}"'
+                if m[1] in bookmark_files and bookmark_files[m[1]] != name else m[0], page)
     written = [cover, nav, *pieces.values()]
     if contents:
         written.append(contents_page)
@@ -709,8 +733,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             z.writestr("OEBPS/style.css", css)
             z.writestr("OEBPS/cover.xhtml", mine("OEBPS/cover.xhtml", cover))
             cover_data = book.cover or (artwork.text_cover(book) if title_cover and not preview else b"")
-            if cover_data[:4] == b"\x89PNG":  # ilustración con transparencia como portada: cover.jpg es JPEG
-                cover_data = _jpeg(_rgb(pymupdf.Pixmap(cover_data), alpha=False), 90)
+            if cover_data.startswith(b"\x89PNG") or (epub2 and image_extension(cover_data, gif=True) == "gif"):
+                cover_data = to_jpeg(cover_data)
             if not size_budget_mb:
                 z.writestr("OEBPS/cover.jpg", _shrink(cover_data, limit) if limit and cover_data else cover_data)
             total, done = len(pieces) + len(images) + 1, 1
@@ -722,7 +746,15 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                 done += 1
                 if progress:
                     progress(done, total)
-            for src, original in images.items():
+            for src, original in list(images.items()):
+                if src.endswith(".gif"):  # las operaciones de preprensa descartarían los fotogramas
+                    z.writestr(f"OEBPS/{src}", original)
+                    if size_budget_mb:
+                        del images[src]
+                    done += 1
+                    if progress:
+                        progress(done, total)
+                    continue
                 data = _trim(original) if trim and src not in trimmed else original
                 data = _gray(data) if gray else data
                 if size_budget_mb:  # al final: cuánto les toca depende de lo que pese todo lo demás
@@ -732,6 +764,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                 done += 1
                 if progress:
                     progress(done, total)
+            for src, data in (svg_images or {}).items():
+                z.writestr(f"OEBPS/{src}", data)
             do_subset = (not preview) if subset_fonts is None else bool(subset_fonts)
             reduced = {}  # una misma fuente puede servir de texto y de títulos: reducirla una sola vez
             for src, font_target in fonts.items():
@@ -739,7 +773,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                 key = (path, ttc_idx)
                 if key not in reduced:
                     # la vista previa no se lleva a ningún lector: reducir eran ~0,3 s por fuente cada vez
-                    reduced[key] = font_data(path, ttc_idx, chars if do_subset else None)
+                    reduced[key] = font_data(path, ttc_idx, chars if do_subset and src not in whole_fonts else None)
                 z.writestr(f"OEBPS/{src}", reduced[key])
             if size_budget_mb:
                 (ready, _), _ = artwork.limit_book(
@@ -754,6 +788,6 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
         if os.path.exists(tmp):
             os.remove(tmp)
         raise
-    return firsts
+    return _SectionStarts(firsts, denied_fonts) if denied_fonts else firsts
 
 

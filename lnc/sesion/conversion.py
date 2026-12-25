@@ -284,10 +284,14 @@ def _unused_listing(out, files=(), rules=()):
 
 def _write_book_epub(book, chapters, out, removed, options, unused_removed, progress=None):
     """Valida la salida limpia y calcula el recuento para el diálogo del libro."""
-    convert.write_epub(book, chapters, out, removed=removed, progress=progress, **options)
+    firsts = convert.write_epub(book, chapters, out, removed=removed, progress=progress, **options)
     report_errors = UNUSED_ERRORS
     problems = ["EPUB 2 no admite el HTML del EPUB original: el libro se rehízo con el aspecto de la app."
                 ] if book.origin and options.get("epub2") else []
+    denied = {**convert.restricted_font_options(options.get("font"), options.get("heading_font")),
+              **getattr(firsts, "restricted_fonts", {})}
+    problems += [f"La fuente «{family}» no permite ir dentro de un EPUB: lleva otra en su lugar."
+                 for family in sorted(set(denied.values()), key=str.casefold)]
     if unused_removed:
         try:
             _clean_unused(out, unused_removed)

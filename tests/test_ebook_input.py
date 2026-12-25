@@ -22,7 +22,7 @@ TITLES = ["Capítulo 1: La puerta", "Capítulo 2: El archivo"]
 def _fb2():
     def image(color):
         out = io.BytesIO()
-        Image.new("RGB", (32, 48), color).save(out, "PNG")
+        Image.new("RGBA", (32, 48), color).save(out, "PNG")
         return base64.b64encode(out.getvalue()).decode("ascii")
 
     return f"""<?xml version="1.0" encoding="UTF-8"?>
@@ -49,8 +49,8 @@ def _fb2():
     </section>
     <section><title><p>{TITLES[1]}</p></title><p>Nadie respondió.</p></section>
   </body>
-  <binary content-type="image/png" id="portada">{image("red")}</binary>
-  <binary content-type="image/png" id="mapa">{image("blue")}</binary>
+  <binary content-type="image/png" id="portada">{image((255, 0, 0, 0))}</binary>
+  <binary content-type="image/png" id="mapa">{image((0, 0, 255, 128))}</binary>
 </FictionBook>"""
 
 
@@ -105,6 +105,7 @@ def test_ebook_input_mobi_with_unmatched_printed_toc():
     folder.mkdir()
     path = folder / "book.html"
     path.write_text('<p>Prólogo.</p><a id="indice"></a><p>Índice impreso</p>'
+                    '<p><a href="#capitulo">Ir al capítulo</a></p><p>Para Ana.</p>'
                     '<h1 id="capitulo">Capítulo 1</h1><p>La novela continúa aquí.</p>', encoding="utf-8")
     (folder / "content.opf").write_text(
         '<package xmlns="http://www.idpf.org/2007/opf"><metadata/><guide>'
@@ -119,6 +120,8 @@ def test_ebook_input_mobi_with_unmatched_printed_toc():
         paragraphs = [convert._plain(block) for block in book.blocks if block.kind == "p"]
         assert paragraphs[0] == "Prólogo." and paragraphs[-1] == "La novela continúa aquí."
         assert ("Índice impreso" in paragraphs) == (anchor != "capitulo")
+        assert ("Ir al capítulo" in paragraphs) == (anchor != "capitulo")
+        assert "Para Ana." in paragraphs
 
 
 def test_ebook_input_fb2_and_zip():
@@ -135,7 +138,9 @@ def test_ebook_input_fb2_and_zip():
         assert book.description == "Una anotación.\nDos párrafos."
         assert book.cover.startswith(b"\xff\xd8")
         images = [b.image for b in book.blocks if b.kind == "image"]
-        assert len(images) == 1 and images[0].startswith(b"\xff\xd8") and images[0] != book.cover
+        assert len(images) == 1 and images[0].startswith(b"\x89PNG")
+        assert Image.open(io.BytesIO(images[0])).getpixel((0, 0)) == (0, 0, 255, 128)
+        assert min(Image.open(io.BytesIO(book.cover)).getpixel((0, 0))) >= 250
         assert any(b.opening == "<h2>" and b.html == "El pasillo" for b in book.blocks)
         assert any("<b>cuidado</b>" in b.html for b in book.blocks)
         assert sum(b.kind == "break" for b in book.blocks) == 1

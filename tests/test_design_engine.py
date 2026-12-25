@@ -296,9 +296,12 @@ def test_design_degrade_by_target_idempotent_and_deterministic():
         "table.tabla th { background-color: rgba(128, 128, 128, 0.16); }\n"
         "p.oscuro { color: #111111; }\n"
         "div.panel { background-color: #eeeeee; }\n"
+        "div.sombra { box-shadow: 0 0 4px rgba(0,0,0,.6), 0 0 8px red; }\n"
+        "div.rgb { box-shadow: rgb(10, 20, 30) 0 0 2px; }\n"
     )
     assert design.degrade(sample, "epub3") == sample
-    assert design.degrade(sample, "preview") == sample.replace("rgba(128, 128, 128, 0.16)", "#ebebeb")
+    assert design.degrade(sample, "preview") == sample.replace("rgba(128, 128, 128, 0.16)", "#ebebeb").replace(
+        "rgba(0,0,0,.6)", "#666666")
 
     kindle = design.degrade(sample, "kindle")
     assert "box-shadow" not in kindle and "text-shadow" not in kindle
@@ -312,6 +315,8 @@ def test_design_degrade_by_target_idempotent_and_deterministic():
     epub2 = design.degrade(sample, "epub2")
     assert "rgba(" not in epub2 and "::first-letter" not in epub2 and ":first-letter" in epub2
     assert "box-shadow" not in epub2 and "border: 1px solid #00219b" in epub2
+    assert "div.sombra { border: 1px solid #666666; }" in epub2
+    assert "div.rgb { border: 1px solid rgb(10, 20, 30); }" in epub2
 
     kobo = design.degrade(sample, "kobo")
     assert "h1 + p::first-letter" in kobo and "float: left" in kobo

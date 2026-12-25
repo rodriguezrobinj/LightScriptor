@@ -74,7 +74,7 @@ class _Builder:
         self.styles = [ParagraphStyle(s["id"], s["name"], **s["props"]) for s in clean_named_styles(book.named_styles)]
         self.style_ids = {s.id for s in self.styles}
         self.nodes, self.notes = [], []
-        self.anchors, self.chapters = {}, {}  # ancla -> veces usada; título de capítulo -> su ancla
+        self.anchors, self.chapters = {}, {}  # ancla emitida -> último sufijo; título de capítulo -> su ancla
         self.linked = []  # fragmentos con un enlace a otro capítulo, por resolver al final
 
     def fix(self, text, dashes=False):
@@ -101,9 +101,14 @@ class _Builder:
 
     def anchor(self, text):
         base = _slug(text)
-        used = self.anchors.get(base, -1) + 1
-        self.anchors[base] = used
-        return f"{base}-{used}" if used else base
+        anchor = base
+        suffix = self.anchors.get(base, 0)
+        while anchor in self.anchors:
+            suffix += 1
+            anchor = f"{base}-{suffix}"
+        self.anchors[base] = suffix
+        self.anchors.setdefault(anchor, 0)
+        return anchor
 
     def heading(self, level, runs, hidden=False):
         text = " ".join(plain_text(runs).split())

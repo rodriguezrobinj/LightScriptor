@@ -138,6 +138,26 @@ def test_footnotes_at_the_foot_of_their_page():
         assert not any("Aclaración1 " in text and "Llamada1a" in text for text in texts)
 
 
+def test_pdf_page_footnotes_keep_unreferenced_note_in_flow():
+    blocks = [
+        B("heading", 1, ONE), B("p", 1, '<a href="sec002.xhtml#llamada">Llamada</a> desde otro capítulo.'),
+        B("heading", 2, TWO), B("p", 2, '<p>Antes.</p><aside epub:type="footnote" id="suelta"><p>Nota suelta.</p></aside>'
+          '<p>Después.</p><aside epub:type="footnote" id="llamada"><p>Nota con llamada.</p></aside>', opening="<div>"),
+    ]
+    book = convert.Book("Novela", "", jpeg(40, 60), blocks, [0, 2])
+    src, out = TMP / "notas-sueltas.epub", TMP / "notas-sueltas.pdf"
+    convert.write_epub(book, [(0, ONE), (2, TWO)], src)
+    opened = convert.analyze(src)
+    convert.write_pdf(opened, [(k, convert._plain(opened.blocks[k])) for k in opened.candidates], out, footnote_mode="page")
+    with pymupdf.open(out) as pdf:
+        pages = [page.get_text() for page in pdf]
+    call_page = next(page for page in pages if "desde otro capítulo" in page)
+    assert "Nota con llamada." in call_page
+    flow = next(page for page in pages if "Después." in page)
+    assert re.search(r"Antes\.\s+Nota suelta\.\s+Después\.", flow), flow
+    assert "\n".join(pages).count("Nota suelta.") == 1
+
+
 def test_subtitles_and_paragraph_lines_do_not_hang_and_contents_is_exact():
     """Ningún subtítulo queda al pie sin texto debajo, ni una línea suelta de un párrafo arriba o abajo de la página.
     «Contenido» da la página de cada título, también con dos iguales, y su enlace lleva a él."""

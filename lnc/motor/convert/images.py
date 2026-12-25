@@ -84,6 +84,19 @@ def load_picture(path):
         data = Path(path).read_bytes()
     except OSError as e:
         raise BookError(f"No se pudo abrir la imagen: {e}") from e
+    return to_picture(data)
+
+
+def image_extension(data, gif=False):
+    if data.startswith(b"\x89PNG"):
+        return "png"
+    if gif and data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    return "jpg"
+
+
+def to_picture(data):
+    """Conserva el PNG de una ilustración para mantener su transparencia."""
     return data if data[:8] == b"\x89PNG\r\n\x1a\n" else to_jpeg(data)
 
 
@@ -95,7 +108,11 @@ def to_jpeg(data):
         pix = pymupdf.Pixmap(data)
     except Exception as e:
         raise BookError(f"No se pudo abrir la imagen: {e}") from e
-    return _jpeg(_rgb(pix, alpha=False), 90)
+    if pix.alpha:
+        from lnc.motor.artwork.raster import jpeg, load
+
+        return jpeg(load(data))
+    return _jpeg(_rgb(pix), 90)
 
 
 def crop_image(data, box):

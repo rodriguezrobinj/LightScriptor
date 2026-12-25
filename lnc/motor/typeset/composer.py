@@ -17,7 +17,7 @@ from xml.etree import ElementTree
 import pymupdf
 
 from lnc.motor.convert.epub_output import write_epub
-from lnc.motor.convert.fonts import _sfnt_family_name, embedded_system_fonts, find_system_font
+from lnc.motor.convert.fonts import _sfnt_family_name, embedded_system_fonts, find_system_font, restricted_font_options
 from lnc.motor.convert.named_styles import clean_named_styles
 from lnc.motor.convert.storage import decode_xml
 from lnc.motor.design.compile_css import degrade
@@ -230,7 +230,11 @@ def compose(book, chapters, options, folder, progress=lambda share: None):
     """TypesetDocument del libro. folder: carpeta temporal del EPUB de paso. progress(0..1)."""
     epub = Path(folder) / "libro.epub"
     book = options.styled(book)
-    firsts = write_epub(book, chapters, epub, **options.epub_options(),
+    epub_options = options.epub_options()
+    restricted = (restricted_font_options(options.font, options.heading_font)
+                  if book.origin and Path(book.origin).is_file() else {})
+    epub_options.update(dict.fromkeys(restricted, ""))
+    firsts = write_epub(book, chapters, epub, **epub_options,
                         progress=lambda done, total: progress(0.8 * done / total))
     # En memoria: recién escrito, Windows (el antivirus) a veces no deja abrirlo dos veces
     source = io.BytesIO(epub.read_bytes())
@@ -239,6 +243,8 @@ def compose(book, chapters, options, folder, progress=lambda share: None):
         document = _split(z, book, dict(chapters), firsts, options, styles, progress)
         document.fonts = [font for font in embedded_system_fonts(z) if not document.locked.keys() & set(font.files)]
     document.source = source
+    document.locked.update(restricted)
+    document.locked.update(getattr(firsts, "restricted_fonts", {}))
     document.missing = sorted({s["props"]["font_family"] for s in styles if "font_family" in s["props"]
                                and not find_system_font(s["props"]["font_family"])}, key=str.casefold)
     return document
@@ -268,6 +274,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
     if geometry.line_height:
         own_css += f"body {{ line-height: {geometry.line_height}; }}\n"
     sheets, pages, notes = {}, [], {}
+    bodies, called = {}, set()
 
     @lru_cache(maxsize=None)
     def full_css(css):
@@ -289,17 +296,15 @@ def _split(z, book, chapters, firsts, options, styles, progress):
         body = _SVG_IMAGE.sub(lambda m: f'<img src="{m[1]}" alt=""/>', found[2])
         body = _IMG_SRC.sub(lambda m: f'{m[1]}"{html_lib.escape((resolve(file, html_lib.unescape(m[2])) or ("",))[0])}"', body)
         opening = f"<body{found[1]}>"
-        if options.footnote_mode == "page":
-            whole = f"<body>{body}</body>"
-            texts, spans = extract_notes(whole, parse(whole))
-            for start, end in sorted(spans, reverse=True):
-                whole = whole[:start] + whole[end:]
-            body = whole[6:-7]
-            for key, note in texts.items():
-                marked, kinds, readings = mark(note)
-                notes[file, key] = Flow(f'<html lang="{lang}">{opening}{marked}</body></html>', css, kinds, readings)
         # El índice que escribe la app (contenido.xhtml, en un EPUB de entrada) o su nav, si se lee como una página más
         index = posixpath.basename(file) in ("contents.xhtml", "contenido.xhtml") or "nav" in props.split()
+        if options.footnote_mode == "page":
+            whole = f"<body>{body}</body>"
+            extracted, links = extract_notes(whole, parse(whole))
+            if extracted:
+                bodies[file] = extracted
+            if not index:
+                called.update(resolve(file, href) for href in links)
         pages.append((file, css, lang, opening, body, index))
 
     document = TypesetDocument([], toc, notes, archive,
@@ -323,6 +328,14 @@ def _split(z, book, chapters, firsts, options, styles, progress):
         elif is_chapter:
             chapter = title
         document.sections.append(section)
+        if file in bodies:
+            whole = f"<body>{body}</body>"
+            for key, (start, end, note) in sorted(bodies[file].items(), key=lambda item: item[1][0], reverse=True):
+                if (file, key) in called:
+                    whole = whole[:start] + whole[end:]
+                    marked, kinds, readings = mark(note)
+                    notes[file, key] = Flow(f'<html lang="{lang}">{opening}{marked}</body></html>', css, kinds, readings)
+            body = whole[len("<body>"):-len("</body>")]
         marked, kinds, readings = mark(body)
         wrap = lambda part: f'<html lang="{lang}">{opening}{part}</body></html>'
         whole = f"<body>{marked}</body>"
