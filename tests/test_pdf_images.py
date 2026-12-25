@@ -170,6 +170,22 @@ def test_pdf_plate_over_or_beside_its_title_is_kept():
     doc.save(path)
     book = convert.analyze(path)
     assert [plain(book.blocks[k].html) for k in book.candidates] == ["Capitulo 1: Inicio"] and book.cover
+    # La capa de OCR de una página escaneada no la hace lámina: el título ya va escrito. Dos portadillas seguidas del
+    # mismo capítulo, un solo título
+    for pages, expected in ((((True, 3),), [("heading", True), ("image", False)]),
+                            (((False, 0), (True, 0)), [("heading", True), ("image", True), ("image", True)])):
+        doc = pymupdf.open()
+        first = _figure_page(doc)
+        for k in range(8):
+            first.insert_text((72, 200 + 16 * k), f"El grupo cruzo el valle numero {k} del norte.", fontname="cour", fontsize=11)
+        for n, (over, mode) in enumerate(pages):
+            page = doc.new_page(width=600, height=800)
+            page.insert_text((120, 115 + 90 * n), "Capitulo 2: Segundo", fontsize=20, render_mode=mode)
+            page.insert_image(page.rect, pixmap=painted(60, 80, (30, 90, 150 + n)), keep_proportion=False, overlay=over)
+        path = TMP / "portadillas-seguidas.pdf"
+        doc.save(path)
+        got = [(b.kind, b.keep) for b in convert.analyze(path).blocks if b.page > 1]
+        assert got == expected, (pages, got)
 
 
 def test_pdf_picture_beside_its_text_is_kept():

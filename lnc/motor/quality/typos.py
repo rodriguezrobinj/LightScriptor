@@ -552,17 +552,18 @@ TYPOS = (  # (tipo, título, arreglo de la línea, por qué, solución): erratas
 )
 
 
-_ATTRS = re.compile(r"(<[A-Za-z][\w:-]*)(\s[^<>]*?)(/?>)")
-_HIDDEN = "\ue000"  # uso privado: ocupa el sitio de los atributos mientras se aplica la regla
+_ATTRS = re.compile(r"(<[A-Za-z][\w:-]*)(\s[^<>]*?)(/?>)|&#?\w+;")
+_HIDDEN = "\ue000"  # uso privado: ocupa el sitio de los atributos y entidades mientras se aplica la regla
 
 
 def _beside_attrs(fix, text):
-    """fix(texto) sin ver los atributos de sus etiquetas: «class="realizar que"» no es texto del libro.
+    """fix(texto) sin ver los atributos de sus etiquetas: «class="realizar que"» no es texto del libro. Ni el punto y
+    coma de las entidades: a un «<sup>1</sup>» escrito tal cual en el PDF se le ponía un espacio, «< sup>».
     Si la regla toca la marca que los guarda, no se arregla nada."""
-    if "=" not in text or _HIDDEN in text:
+    if "=" not in text and "&" not in text or _HIDDEN in text:
         return fix(text)
     saved = []
-    masked = _ATTRS.sub(lambda m: saved.append(m[2]) or m[1] + _HIDDEN + m[3], text)
+    masked = _ATTRS.sub(lambda m: saved.append(m[2] or m[0]) or (m[1] or "") + _HIDDEN + (m[3] or ""), text)
     fixed = fix(masked)
     if fixed.count(_HIDDEN) != len(saved):
         return text

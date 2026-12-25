@@ -1678,6 +1678,9 @@ def test_epub_toc_advanced_configuration():
     assert convert.check_epub(out2) == [], convert.check_epub(out2)
     toc2, nav2 = epub_file(out2, "OEBPS/contents.xhtml"), epub_file(out2, "OEBPS/nav.xhtml")
     assert toc2.count(">Ilustraciones<") == nav2.count(">Ilustraciones</a>") == 1, (toc2, nav2)
+    convert.write_epub(book, [(1, "Ilustraciones adicionales"), (7, "Capítulo 2: Final")], out2, contents=True)
+    nav2 = epub_file(out2, "OEBPS/nav.xhtml")  # otro nombre: las láminas del principio siguen a mano
+    assert ">Ilustraciones</a>" in nav2 and ">Ilustraciones adicionales</a>" in nav2, nav2
 
     # 3) Disposiciones con raya y viñeta, y validación CSS de todas las combinaciones de toc_css
     for layout, mark in (("Con raya (—)", "— "), ("Con viñeta (•)", "• ")):

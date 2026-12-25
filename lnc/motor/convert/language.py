@@ -39,15 +39,16 @@ def _block_names(block_html):
 
 def _name_forms(book):
     """(formas con mayúscula y sus veces, claves _fold de las palabras que salen en minúscula, claves de las que
-    van con mayúscula a mitad de frase, como los nombres propios)."""
-    forms, common, proper = collections.Counter(), set(), set()
+    van con mayúscula a mitad de frase, como los nombres propios). Un nombre en minúscula una vez entre cientos sigue
+    siendo un nombre: por un «soy lorna» en un chat, el informe cambiaba 229 veces «Lorna» por «Loma»."""
+    forms, common, proper = collections.Counter(), collections.Counter(), collections.Counter()
     for b in book.blocks:
         if b.kind in ("p", "heading"):
             f, c, p = _block_names(b.html)
             forms.update(f)
-            common |= c
-            proper |= p
-    return forms, common, proper
+            common.update(c)
+            proper.update(p)
+    return forms, {k for k, n in common.items() if proper[k] < 50 * n}, set(proper)
 
 
 def proper_names(book):

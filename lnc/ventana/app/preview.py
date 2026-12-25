@@ -169,8 +169,8 @@ class PreviewMixin:
                            if self.is_title(i) and self.tree.set(i, "inc") == ON), len(self.book.blocks))
         before = [b for b in self.book.blocks[:first_chap] if b.kind != "image" or b.keep]
         # si lo que sigue es ya un capítulo «Ilustraciones», el índice no lleva otra entrada con ese nombre
-        named = first_chap < len(self.book.blocks) and convert.ART_SECTION.fullmatch(
-            self.tree.set(str(first_chap), "title").strip())
+        named = (first_chap < len(self.book.blocks)
+                 and self.tree.set(str(first_chap), "title").strip().casefold() == "ilustraciones")
         front_imgs = bool(before) and all(b.kind == "image" for b in before) and not named
         has_notes = any(b.kind != "image" and convert.NOTE.search(b.html) for b in self.book.blocks)
         return {

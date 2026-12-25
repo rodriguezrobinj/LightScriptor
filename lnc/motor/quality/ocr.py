@@ -322,7 +322,7 @@ def _ocr_spanish_scan(text):
                             fixed = _ocr_rn_fix(tok, lex)
                             if fixed and ("ocr", tok) not in seen:
                                 seen.add(("ocr", tok))
-                                hits.append(("ocr", tok, fixed, False))
+                                hits.append(("ocr", tok, fixed, True))
                     elif not tok.isdigit() and _OCR_MIXED_TOKEN.fullmatch(tok):
                         # 4a. Confusión dígito/letra en minúsculas («c1ase» → «clase», «0jos» → «ojos»/«Ojos»)
                         fixed = _ocr_digit_fix(tok, _token_sentence_start(raw, prev_raw), lex)
@@ -462,7 +462,7 @@ def check_ocr(ctx, k, b, text, line=None, link=None, broken=None, english=None, 
             continue
         if needs_proper:
             proper = _ctx_proper(ctx)
-            if raw in proper or raw.lower() in proper:
+            if not proper.isdisjoint((raw, raw.lower(), raw.capitalize())):  # «soy lorna», en un chat
                 continue
         fixed = _replace_fragment(line, raw, fixed_word)
         edit = (k, k + 1, fixed) if fixed != line else None
