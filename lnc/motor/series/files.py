@@ -101,16 +101,15 @@ def saved_output(pdf):
 
 
 def volume_epub(pdf, output=None):
-    """El EPUB de un tomo: el último generado, aunque esté en otra carpeta (output, el "epub_output" de su revisión;
-    None lo lee de ella), o el que hay junto al libro, el normal o el de Kobo. Una ruta de red no se mira: con solo
-    tocarla Windows se conecta al servidor, y la revisión puede ser de otro."""
+    """El EPUB de un tomo: el último generado entre el que guarda su revisión, aunque esté en otra carpeta (output, su
+    "epub_output"; None lo lee de ella), y los que hay junto al libro, el normal y el de Kobo: tras pasar a Kobo seguía
+    contando el de antes, desfasado. Una ruta de red no se mira: con solo tocarla Windows se conecta al servidor, y la
+    revisión puede ser de otro."""
     output = saved_output(pdf) if output is None else output
-    if output and not re.match(r"[\\/]{2}", str(output)):
-        made = output_path(pdf, output)
-        if made and os.path.isfile(made):
-            return Path(made)
-    epub = Path(epub_name(out_base(pdf), False))
-    return epub if epub.exists() else Path(epub_name(out_base(pdf), True))
+    beside = [epub_name(out_base(pdf), kepub) for kepub in (False, True)]
+    made = output_path(pdf, output) if output and not re.match(r"[\\/]{2}", str(output)) else ""
+    found = [path for path in (made, *beside) if path and os.path.isfile(path)]
+    return Path(max(found, key=os.path.getmtime) if found else beside[1])
 
 
 def in_cloud(path):

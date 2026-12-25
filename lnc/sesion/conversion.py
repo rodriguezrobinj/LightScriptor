@@ -414,17 +414,17 @@ def stale_notes(state, out, source=None):
     return [label + STALE, *lost]
 
 
-def _batch_out(pdf, kepub, saved=False):
-    """El EPUB que escribe _batch: junto al libro o, con saved («Regenerar desfasados»), encima del que el tomo ya tiene
-    en otra carpeta: es el que mira la biblioteca, y seguía desfasado."""
-    made = volume_epub(pdf) if saved else None
+def _batch_out(pdf, kepub, saved=()):
+    """El EPUB que escribe _batch: junto al libro o, si está en saved («Regenerar desfasados»), encima del que el tomo ya
+    tiene en otra carpeta: es el que mira la biblioteca, y seguía desfasado."""
+    made = volume_epub(pdf) if str(pdf) in saved else None
     if made and made.is_file() and made.name.lower().endswith(".kepub.epub") == bool(kepub) \
             and not sidefiles.same_file(made, pdf):
         return str(made)
     return _epub_name(_out(pdf), kepub)
 
 
-def _batch_partials(pdfs, saved=False):
+def _batch_partials(pdfs, saved=()):
     """Los EPUB a medio escribir que _batch puede dejar junto a cada PDF (normal o KEPUB, según su revisión)."""
     return [convert.partial_path(_batch_out(pdf, kepub, saved)) for pdf in pdfs for kepub in (False, True)]
 
@@ -457,7 +457,7 @@ def _batch_sources(paths):
     return [path for path, target in targets.items() if chosen.get(target) == path], omitted, generated
 
 
-def _batch(pdfs, options, saved=False, progress=None):
+def _batch(pdfs, options, saved=(), progress=None):
     """Convierte varios PDF, cada uno junto a su EPUB (ver _prepare; saved: ver _batch_out). Devuelve [(nombre del PDF,
     error o "", problemas del EPUB según check_epub)]."""
     pdfs, omitted, _ = _batch_sources(pdfs)

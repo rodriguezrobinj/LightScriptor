@@ -561,9 +561,10 @@ class FilesMixin:
         if not pdfs:
             return
         self.save_review()
-        self.run(_batch, ([str(p) for p in pdfs], self.new_book_options(), True),
+        saved = library.own_outputs(pdfs, self.library_memo)
+        self.run(_batch, ([str(p) for p in pdfs], self.new_book_options(), saved),
                  lambda results: (self.batch_done(results, title=f"Serie · {series}"), self.fill_recent()),
-                 report=True, busy="Convirtiendo…", partial=_batch_partials(pdfs, True))
+                 report=True, busy="Convirtiendo…", partial=_batch_partials(pdfs, saved))
 
     def align_series(self, series, source, volumes):
         """Copia el diseño de un tomo a los demás de la serie (library.align); sus EPUB quedan desfasados."""
