@@ -413,6 +413,9 @@ def test_review_field_lists_agree():
         def rows(self):
             return {}
 
+        def pristine_blocks(self):
+            return ()
+
     fields = Window().fields()
     state = set(app.App.review_state(Window()))
     assert all(var.get() == f"{key}_var" for key, var in fields.items())  # BOOK_FIELDS se leen como <campo>_var

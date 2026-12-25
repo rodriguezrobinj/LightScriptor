@@ -201,9 +201,10 @@ class RibbonMixin(RibbonTabsMixin):
     def apply_indent_rule(self):
         """La hoja dibuja la sangría con la regla del libro de ahora («Sangría en todos», estilo): sus capítulos
         abiertos también."""
-        self.sheet.indent_rule = self.indent_rule()
+        rule = self.indent_rule()
+        ruled, self.sheet.indent_rule = rule != self.sheet.indent_rule, rule
         for page in self.pages.values():
-            self.sheet.refresh_indents(page["doc"])
+            self.sheet.refresh_indents(page["doc"], ruled)
         self.update_tools()
 
     def heading_style(self):

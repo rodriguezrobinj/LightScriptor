@@ -197,12 +197,13 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         """¿Lo que cambia en la hoja es suyo (sangría, título, origen de un párrafo) y no una edición?"""
         return self.indenting or self.heading_styling or self.relinking
 
-    def refresh_indents(self, document=None):
+    def refresh_indents(self, document=None, ruled=False):
         """La sangría de primera línea de cada párrafo como saldrá en el EPUB (document.first_line_indent), en el
-        último paso de deshacer: con la regla del libro nueva (indent_rule) o tras un cambio."""
+        último paso de deshacer: con la regla del libro nueva (ruled: indent_rule) o tras un cambio."""
         document = document or self.document()
-        # shortcut: con algo por rehacer no se pone (Qt lo borraría); la toma con la próxima edición
-        if self.adjusting() or document.isRedoAvailable():
+        # Con algo por rehacer no se pone (Qt lo borraría): la toma con la próxima edición. Una regla nueva la eligió
+        # el usuario y se ve al momento
+        if self.adjusting() or document.isRedoAvailable() and not ruled:
             return
         changes = indent_changes(document, *self.indent_rule)
         if not changes:
