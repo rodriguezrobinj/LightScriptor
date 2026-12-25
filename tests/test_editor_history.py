@@ -1966,6 +1966,42 @@ def test_book_wide_undo_redoes_what_was_accepted_before():
     assert edited[0].endswith("Uno. a b c") and edited[1].endswith("Dos. d") and again == edited, (edited, again)
 
 
+def test_undo_next_to_a_moved_paragraph_keeps_the_redo():
+    """Un párrafo repetido más abajo y borrado de su sitio, y algo escrito en él. Al deshacer, la hoja le devolvía su
+    bloque del libro como un cambio nuevo: Ctrl+Y ya no rehacía nada y «Aceptar», que recorre el deshacer para
+    guardarlo, perdía lo escrito."""
+    from PySide6.QtGui import QTextCursor
+    B = convert.Block
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("p", 1, "Dos."),
+                                      B("p", 1, "Tres.")], [0])
+    try:
+        doc = editor.sheet.document()
+        end = QTextCursor(doc)
+        end.movePosition(QTextCursor.MoveOperation.End)
+        end.insertBlock()
+        end.insertText("Dos.")
+        gone = QTextCursor(doc.find("Uno."))
+        gone.setPosition(gone.selectionEnd())
+        gone.setPosition(doc.find("Dos.").selectionEnd(), QTextCursor.MoveMode.KeepAnchor)
+        gone.removeSelectedText()
+        end.movePosition(QTextCursor.MoveOperation.End)
+        end.insertText(" escrito")
+        written = editor.sheet.dumped(doc)
+        editor.do("undo")
+        undone, more = editor.sheet.dumped(doc), doc.isRedoAvailable()
+        editor.do("redo")
+        again = editor.sheet.dumped(doc)
+        end.movePosition(QTextCursor.MoveOperation.End)
+        end.insertText(" más")
+        editor.save()
+        saved = [b.html for b in window.book.blocks]
+    finally:
+        window.close()
+    assert written.endswith("Tres.\n\nDos. escrito") and undone.endswith("Tres.\n\nDos."), (written, undone)
+    assert saved[-1].startswith("Dos. escrito") and saved[-1].endswith("más"), saved
+    assert more and again == written, (more, again)
+
+
 def test_editor_draft_written_while_spelling_repaints():
     """La ortografía repinta la hoja y avisa de cambios sin parar mientras revisa el libro: el borrador se escribe
     igual a los 5 s del primer cambio, no espera a que la hoja se quede quieta (con ella, nunca se escribía)."""
