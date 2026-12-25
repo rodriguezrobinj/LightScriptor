@@ -192,8 +192,8 @@ def _ornaments(page, rows, infos, before=()):
         above = max((r for r in rows if r.y < y0), key=lambda r: r.y, default=None)
         # Eminence 7: el adorno puede cerrar la página (la escena sigue en la siguiente, pág. 58); la raya justo
         # bajo un título («Afterword», pág. 246) o pegada bajo su línea (el enlace de los créditos de Re Zero 6)
-        # es su subrayado
-        underline = above and (above.heading or y0 - above.y < 0.5 * above.size)
+        # es su subrayado. Una calavera de 23 pt pegada a la línea de arriba no lo es (The Dirty Way 1 y 2: 35 perdidas)
+        underline = above and (above.heading or y0 - above.y < 0.5 * above.size and y1 - y0 < above.size)
         # Mitsuha 4, pág. 190: «Ilustrador», título dorado hecho imagen, ancho. Los adornos son grises o negros
         title = x1 - x0 >= 2.5 * (y1 - y0) and info["xref"] and _colorful(page.parent, info["xref"])
         if (x1 - x0 < 0.3 * width and y1 - y0 < 0.1 * height and abs((x0 + x1) / 2 - width / 2) < 0.15 * width
