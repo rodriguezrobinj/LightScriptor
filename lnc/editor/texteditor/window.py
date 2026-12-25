@@ -482,6 +482,7 @@ class TextEditor(
         self.unsaved = False  # aceptado sin poder guardar la revisión: el borrador no se borra al cerrar
         self.drafted, self.kept_draft = {}, {}  # el último borrador y el de lo aceptado que aún no está en la revisión
         self.named_style_undo, self.named_style_redo, self.named_style_busy = [], [], False
+        self.styles_seen = {s["id"] for s in self.opened_named_styles}  # también los borrados y los deshechos
         self.fill_named_styles()
         self.renamed = {}  # {bloque: título} renombrado en una hoja: las demás lo toman al abrirse (enter_titles)
         self.stepping = False  # deshacer de todo el libro abriendo otro capítulo: no se le añade nada

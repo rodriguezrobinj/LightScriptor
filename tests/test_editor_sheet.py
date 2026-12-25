@@ -171,7 +171,7 @@ def test_sheet_deleted_paragraphs_fast_with_repeated_lines():
 def test_sheet_italic_on_illustration_is_noop():
     from PySide6.QtGui import QTextCursor
 
-    sheet = visual_sheet([(0, "[Ilustración 1]")])
+    sheet = visual_sheet([(1, "[Ilustración 1]")])
     cursor = sheet.textCursor()
     cursor.select(QTextCursor.SelectionType.Document)
     sheet.setTextCursor(cursor)

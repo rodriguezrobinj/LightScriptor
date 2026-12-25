@@ -86,7 +86,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         self.origins = {}  # documento -> [(bloque, línea)] tal como se cargó
         self.known = {}  # documento -> {párrafo: (revisión, ¿cambiado?)} de changed_blocks, hasta que cambie
         self.lines_known = {}  # documento -> {párrafo: (revisión, [líneas])} de all_lines, hasta que cambie
-        self.halfway = {}  # documento -> pasos de deshacer donde no se para (joined)
+        self.halfway = {}  # documento -> {paso de deshacer donde no se para: dónde acaba lo unido} (joined)
         self.trails, self.last_edit = {}, {}  # documento -> {párrafo: [cómo quedó en cada vuelta]} y el último tocado
         self.trail_hold = False  # lo de la hoja web: sus vueltas las apunta TextEditor.web_trail
         self.paints = collections.deque(maxlen=60)  # últimos repintados (zona, desplazamiento), para diagnose
@@ -188,7 +188,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         if self.adjusting():
             return
         now = document.availableUndoSteps()
-        self.halfway[document] = {n for n in self.halfway.get(document, ()) if n < now}  # los demás: lo deshecho
+        self.halfway[document] = {n: end for n, end in self.halfway.get(document, {}).items() if n < now}  # sin lo deshecho
         self.refresh_indents(document)
         self.refresh_headings(document)
 
