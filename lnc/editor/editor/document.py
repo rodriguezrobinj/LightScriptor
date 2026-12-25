@@ -3,6 +3,7 @@
 import base64
 import bisect
 import binascii
+import contextlib
 import difflib
 import html
 import re
@@ -893,12 +894,24 @@ class DocumentMixin:
         if lines and trail[-1:] != [lines]:
             trail.append(lines)
 
+    @contextlib.contextmanager
+    def joined(self, document):
+        """Un cambio que va con el último paso de deshacer. Qt no lo une a lo recién tecleado y queda como otro paso,
+        que Ctrl+Z gastaba sin que se viera nada: se apunta dónde empieza y _step no se para ahí."""
+        self.halfway.setdefault(document, set()).add(document.availableUndoSteps())
+        cursor = QTextCursor(document)
+        cursor.joinPreviousEditBlock()
+        try:
+            yield cursor
+        finally:
+            cursor.endEditBlock()
+
     def relink(self, document, loaded, pos, added):
         """Al partir un párrafo, el nuevo copia el formato del de arriba y con él su origen. Si el trozo nuevo
         vuelve a ser un párrafo cargado cuyo bloque ya no tiene párrafo (se unió y se vuelve a separar),
         recupera ese bloque: el PDF lo recuadra a él y se guarda tal cual. En el mismo paso de deshacer. Al deshacer
         (queda algo por rehacer), no: cada párrafo vuelve con el suyo, y un cambio más borraba lo que quedaba."""
-        if getattr(self, "relinking", False) or document.isRedoAvailable():
+        if self.relinking or document.isRedoAvailable():
             return
         block, last = document.findBlock(pos), document.findBlock(pos + added)
         before = source_of(block.previous()) if block.previous().isValid() else None
@@ -920,12 +933,11 @@ class DocumentMixin:
                     f.setProperty(SOURCE, match[0])
                     f.setProperty(ORIGINAL, match[1])
                     f.setProperty(CANON, text)
-                    cursor = QTextCursor(block)
                     self.relinking = True
                     try:
-                        cursor.joinPreviousEditBlock()
-                        cursor.setBlockFormat(f)
-                        cursor.endEditBlock()
+                        with self.joined(document) as cursor:
+                            cursor.setPosition(block.position())
+                            cursor.setBlockFormat(f)
                     finally:
                         self.relinking = False
             before = k

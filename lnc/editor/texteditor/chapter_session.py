@@ -26,6 +26,11 @@ from .history import (_history_key, _history_lines, escaped_tags, history_add, h
 from .settings import CHAPTER_WIDTHS, CONTENTS, COVER, COVER_PAGE, FRONT, LOG, TOC_PAGE
 
 
+def _steps(doc):
+    """Dónde está el deshacer de doc. Qt da 0 pasos por rehacer con uno solo pendiente: se mira también si lo hay."""
+    return doc.availableUndoSteps(), doc.availableRedoSteps(), doc.isRedoAvailable()
+
+
 class ChapterSessionMixin:
     """Mantiene los capítulos editados y guarda sus cambios."""
 
@@ -130,7 +135,7 @@ class ChapterSessionMixin:
             page = self.pages[(start, end)] = {"doc": doc, "look": look, "lines": lines, "levels": levels}
             if start >= 0:
                 self.replay_history(doc, lines, look, levels)
-            page["mark"] = (doc.availableUndoSteps(), doc.availableRedoSteps())  # sin tocar: keep_history lo salta
+            page["mark"] = _steps(doc)  # sin tocar: keep_history lo salta
             self.mark_writing_base(page)
             # Tras el historial de otras veces: ese queda en su capítulo, por detrás de lo de hoy en los demás
             doc.undoCommandAdded.connect(lambda key=(start, end): self.note_step(key))
@@ -658,7 +663,7 @@ class ChapterSessionMixin:
         """Al aceptar: el deshacer y el rehacer de cada capítulo tocado van a la revisión (replay_history)."""
         for (start, _), page in self.pages.items():
             doc = page["doc"]
-            if start < 0 or page.get("mark") == (doc.availableUndoSteps(), doc.availableRedoSteps()):
+            if start < 0 or page.get("mark") == _steps(doc):
                 continue
             loaded = "\n\n".join(line for _, line in page["lines"])
             versions, at = undo_versions(doc, self.sheet.dumped)
@@ -679,7 +684,7 @@ class ChapterSessionMixin:
             for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, fixed, lines, autojunk=False).get_opcodes():
                 if op != "equal":
                     lines[j1:j2] = [self.object_line(x) for x in lines[j1:j2]]
-            return "\n\n".join(lines)
+            return self.without_gone_styles("\n\n".join(lines))
         return keep
 
     def object_line(self, line):
@@ -694,6 +699,8 @@ class ChapterSessionMixin:
         if not m or not 0 <= int(m[2]) < len(blocks):
             return line
         block = blocks[int(m[2])]
+        if block.kind != ("break" if m[1] == "Separador" else "image"):  # escrito a mano: es texto
+            return line
         if block.image:
             prefix = sub_pfx if block.kind == "break" else convert.IMAGE_ALIGNS.get(img_align, "")
             return f"{prefix}[{'Separador' if block.kind == 'break' else 'Imagen'} {self.sheet.store_picture(block.image)}]"

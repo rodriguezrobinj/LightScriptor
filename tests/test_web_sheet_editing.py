@@ -289,11 +289,14 @@ def test_websheet_redo_of_the_whole_book_brings_back_a_named_style():
                 ed.do("redo")
                 wait_for(lambda: editor_dump(ed) != shown and not ed.web_busy, 5)
             again, back, left = editor_dump(ed), ed.named_styles(), ed.redo_btn.isEnabled()
+            focus = ed.win.focusWidget()  # con el cursor aún en la web, que ya no se mira, se perdía lo escrito
+            on_sheet = focus is ed.sheet
             ed.win.done(0)
         finally:
             window.close()
     assert "Antes" not in undone and not styles, (undone, styles)
     assert again == whole and [s["name"] for s in back] == ["Propio"] and not left, (again, back, left)
+    assert on_sheet, focus
 
 
 def test_websheet_click_on_sheet_during_a_ribbon_action():

@@ -491,7 +491,7 @@ class CodeViewMixin:
     def note_step(self, key):
         """Un paso nuevo en el deshacer del capítulo key: el último del libro. Lo rehecho de antes ya no se rehace,
         como en Word (Qt ya lo quitó de ese capítulo)."""
-        if self.named_style_busy:
+        if self.named_style_busy or self.sheet.adjusting():  # la sangría y el margen van en el paso de la edición
             return
         self.named_style_redo.clear()
         if self._batch_undo is not None:

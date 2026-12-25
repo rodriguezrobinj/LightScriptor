@@ -1,5 +1,6 @@
 """Edición de los estilos de párrafo del libro."""
 
+import re
 from collections import Counter
 from contextlib import contextmanager
 
@@ -253,8 +254,12 @@ class NamedStylesMixin:
         stack.pop()
         self.app.book.named_styles = after if redo else before
         editor.use_named_styles(self.app.book.named_styles)
-        for d, _, _ in edges:
-            (d.redo if redo else d.undo)()
+        self.sheet.relinking = True  # como Sheet._step
+        try:
+            for d, _, _ in edges:
+                (d.redo if redo else d.undo)()
+        finally:
+            self.sheet.relinking = False
         other.append((before, after, edges, doc, doc.availableUndoSteps(), len(self.book_undo)))
         self.refresh_named_styles()
         self.sync_undo()
@@ -292,6 +297,21 @@ class NamedStylesMixin:
             if len(repaint) > 1:
                 self.breathe()
         self.refresh_named_styles()
+
+    def without_gone_styles(self, text):
+        """Para el historial: text sin las clases de los estilos creados o borrados aquí que el libro ya no tiene. Al
+        reabrir y rehacer (o deshacer) volvía la clase sin su definición."""
+        had = [self.opened_named_styles]
+        for before, after, *_ in self.named_style_undo + self.named_style_redo:
+            had += [before, after]
+        gone = {s["id"] for styles in had for s in styles} - {s["id"] for s in self.named_styles()}
+        if not any(key in text for key in gone):
+            return text
+
+        def clean(m):
+            opening = convert.change_style_classes(m[0], dict.fromkeys(gone, ""))
+            return "" if opening == "<p>" and not self.app.book.origin else opening
+        return re.sub(r"<(?:p|h[1-6])\b[^>]*>", clean, text)
 
     def refresh_named_styles(self):
         self.fill_named_styles()
