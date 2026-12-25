@@ -162,7 +162,9 @@ def test_pdf_prose_starts_in_white_margin_of_illustration():
         _figure_page(doc)
         page = doc.new_page(width=600, height=800)
         page.insert_image(pymupdf.Rect(0, 0, 400, 800), pixmap=painted(80, 40, (90, 40, 70)), keep_proportion=False)
-        page.insert_text((340, 600), "El faro, visto desde el puerto.", fontsize=11)
+        # con un dibujo encima: el trozo que tapan los dos se contaba dos veces
+        page.insert_image(pymupdf.Rect(300, 500, 400, 700), pixmap=painted(40, 80, (20, 90, 70)), keep_proportion=False)
+        page.insert_text((325, 600), "El faro, visto desde el puerto.", fontsize=11)
         page.set_rotation(angle)
         path = TMP / f"lamina-cruzada-{angle}.pdf"
         doc.save(path)

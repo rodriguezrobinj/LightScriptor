@@ -161,6 +161,15 @@ def _image_coverage(page, boxes):
     return area / abs(page.rect)
 
 
+def _covered_width(row, boxes):
+    """Ancho de la línea que tapan las cajas a su altura, sin sumar dos veces un solape."""
+    end, width = row.x0, 0
+    for box in sorted((b for b in boxes if b.y0 <= row.y <= b.y1), key=lambda b: b.x0):
+        width += max(0, min(row.x1, box.x1) - max(end, box.x0))
+        end = max(end, box.x1)
+    return width
+
+
 def _ornaments(page, rows, infos, before=()):
     """Posición vertical de los adornos que hacen de separador de escena (Kage, Nageki): imágenes
     pequeñas, centradas, con texto debajo y solas en su altura; con texto encima, fuera de los márgenes. before:
