@@ -515,12 +515,15 @@ class CodeViewMixin:
 
     def book_step(self, redo):
         """Deshacer (o rehacer) de todo el libro: el último cambio, en el capítulo que sea; si es otro, se abre. Sin
-        nada apuntado, lo de este capítulo."""
+        nada apuntado, lo de este capítulo (el deshacer guardado al aceptar otra vez), que se apunta para rehacerlo en
+        su orden: si no, tras lo de otro capítulo se quedaba sin rehacer."""
         source, target = (self.book_redo, self.book_undo) if redo else (self.book_undo, self.book_redo)
         n = self.book_pending(source, redo)
         if n is None:
-            (self.sheet.redo if redo else self.sheet.undo)()
-            return
+            source.append(self.current)
+            n = len(source) - 1
+            if not redo and self.sheet.document().isUndoAvailable():  # al rehacerlo habrá un paso más debajo de los estilos ya deshechos
+                self.named_style_redo = [(*style, steps + 1) for *style, steps in self.named_style_redo]
         entry = source[n]
         del source[n:]  # los de detrás ya no se podían deshacer
         keys = entry if isinstance(entry, list) else [entry]
