@@ -11,7 +11,7 @@ from lnc.util import updater
 
 from .conversion import (_batch_sources, _export_options, _pdf_options, _prepare, _write_book_epub, _write_docx,
                          _write_html, _write_options, _write_pdf, join, stale_notes)
-from .review import unused_entries
+from .review import book_data, issue_key, series_data, unused_entries
 from .series import audit
 
 CLI_COMMANDS = frozenset({"convertir", "lote", "calidad", "omnibus", "--ayuda", "-h", "--help", "--version"})
@@ -20,7 +20,6 @@ CLI_COMMANDS = frozenset({"convertir", "lote", "calidad", "omnibus", "--ayuda", 
 PROFILES = {"movil": "Móvil", "tinta": "E-reader de tinta", "tablet": "Tablet", "kindle": "Kindle", "kobo": "Kobo",
             "antiguo": "Lector antiguo (EPUB 2)"}
 
-SOURCE_EXTS = (".pdf", ".docx", ".txt", ".md", ".markdown", ".html", ".htm", ".epub")
 OUT_EXTS = {"epub": ".epub", "kepub": ".kepub.epub", "epub2": ".epub", "pdf": ".pdf", "docx": ".docx", "html": ".html",
             "md": ".md", "txt": ".txt"}
 EPUBS = (None, "epub", "kepub", "epub2")  # None: sin --formato, el EPUB que diga la revisión del libro
@@ -140,7 +139,7 @@ def _convert_one(src, out=None, fmt=None, profile=None, asked=None, pdf_size=Non
 
 def _common(args):
     """Lo que comparten los subcomandos que escriben un libro. Se comprueba antes de convertir nada."""
-    return {"fmt": args.formato, "profile": args.perfil, "asked": _asked(args)}
+    return {"fmt": args.formato, "profile": args.perfil, "asked": _asked(args), "pdf_size": args.tamano_pdf}
 
 
 def _done(text, problems):
@@ -164,8 +163,23 @@ def _check_series(folder):
 
 
 def _cmd_convertir(args):
-    _done(*_convert_one(args.entrada, out=args.salida, pdf_size=args.tamano_pdf, **_common(args)))
+    _done(*_convert_one(args.entrada, out=args.salida, **_common(args)))
     return 0
+
+
+def _batch_files(folder, fmt):
+    """Los originales de la carpeta, sin lo que la app sacó de ellos. Devuelve (libros, omitidos), como _batch_sources."""
+    texts = [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in convert.TEXT_EXTS]
+    found = [f for f in sorted({*series.sources(folder, include_outputs=True), *texts})
+             if not f.stem.endswith(" (LNC)") and not f.name.lower().endswith(".kepub.epub")]
+
+    def alone(f):
+        return not any(other != f and other.stem.casefold() == f.stem.casefold() for other in found)
+    # El Word exportado de un EPUB saldría encima de ese EPUB, que puede ser el original
+    found = [f for f in found if alone(f) or series.review_path(f).exists() or series.files.exported_volume(f) is None]
+    # Un EPUB o un archivo del formato de salida junto a otro libro del mismo nombre es la salida de un lote anterior
+    made = {".epub", "." + OUT_EXTS[fmt or "epub"].rsplit(".", 1)[1]}
+    return _batch_sources([f for f in found if f.suffix.lower() not in made or alone(f)])[:2]
 
 
 def _cmd_lote(args):
@@ -173,15 +187,7 @@ def _cmd_lote(args):
     if not folder.is_dir():
         print(f"Error: «{folder}» no es una carpeta.", file=sys.stderr)
         return 1
-    candidates = [f for f in sorted(folder.iterdir()) if f.is_file() and f.suffix.lower() in SOURCE_EXTS
-                  and not f.stem.endswith(" (LNC)") and not f.name.lower().endswith(".kepub.epub")]
-    stems = {}
-    for f in candidates:
-        stems.setdefault(f.stem.casefold(), set()).add(f.suffix.lower())
-    # Un EPUB o un archivo del formato de salida junto a otro libro del mismo nombre es la salida de un lote anterior
-    made = {".epub", "." + OUT_EXTS[args.formato or "epub"].rsplit(".", 1)[1]}
-    files, omitted, _ = _batch_sources([f for f in candidates if not (f.suffix.lower() in made
-                                                                      and len(stems[f.stem.casefold()]) > 1)])
+    files, omitted = _batch_files(folder, args.formato)
     if not files:
         print("No se encontraron archivos compatibles en la carpeta.", file=sys.stderr)
         return 1
@@ -201,19 +207,23 @@ def _cmd_lote(args):
 
 
 def _cmd_calidad(args):
-    book = _prepare(args.entrada, UNREVIEWED)[0]
-    issues = convert.quality_report(book)
+    book, chapters, _, state = _prepare(args.entrada, UNREVIEWED)
+    # Como App.report_args, con lo que guarda la revisión; los ajustes de la ventana no cambian la salida de la orden
+    own, ignored = series_data(state, {"words": [], "glossary": []}), book_data(state)["ignored"]
+    issues = [i for i in convert.quality_report(
+        book, glossary=tuple(own["glossary"]), lang=_write_options(state)["lang"], known=tuple(own["words"]),
+        titles=tuple(title for _, title in chapters), chapters=tuple(k for k, _ in chapters)) if issue_key(i) not in ignored]
     if args.json:
         payload = {
             "titulo": book.title,
             "bloques": len(book.blocks),
-            "capitulos": len(book.candidates),
+            "capitulos": len(chapters),
             "avisos": [{"tipo": i.kind, "nivel": i.level, "pagina": i.page, "titulo": i.title,
                         "problema": i.problem, "solucion": i.solution} for i in issues],
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
-        print(f"{book.title}: {len(book.candidates)} capítulos · {len(issues)} avisos")
+        print(f"{book.title}: {len(chapters)} capítulos · {len(issues)} avisos")
         for i in issues:
             print(f"  [{i.level}] p.{i.page} · {i.title}: {i.problem}")
     return 0
@@ -223,9 +233,10 @@ def _cmd_omnibus(args):
     if any(_same_file(args.salida, src) for src in args.entradas):
         raise convert.BookError("La salida es uno de los tomos de entrada: elige otro nombre con -o.")
     common = _common(args)
+    size = common.pop("pdf_size")
     book, chapters, removed, state, notes = join(args.entradas, UNREVIEWED, args.titulo)
     _done(args.salida, notes + _write(book, chapters, removed, state, args.salida, _options(state, **common),
-                                      args.formato))
+                                      args.formato, size))
     return 0
 
 
@@ -251,6 +262,8 @@ def build_parser():
     def add_common(p):
         p.add_argument("--formato", "--export", choices=tuple(OUT_EXTS), default=None,
                        help="Formato de salida; por defecto EPUB, o KEPUB o EPUB 2 si lo dice la revisión.")
+        p.add_argument("--tamano-pdf", default=None, choices=list(convert.PDF_SIZES),
+                       help="Tamaño de página para salida PDF; por defecto el de la revisión o A5.")
         p.add_argument("--perfil", choices=tuple(PROFILES), default=None, help="Lector para el que se prepara.")
         p.add_argument("--tema", "--theme", metavar="TEMA",
                        help=f"Tema de diseño: un archivo .lnstyle o uno de la galería ({', '.join(design.GALLERY)}).")
@@ -263,10 +276,9 @@ def build_parser():
         p.add_argument("--sangria-todos", action="store_true", help="Sangría también tras título y separador.")
 
     p_conv = sub.add_parser("convertir", help="Convierte un libro a EPUB, PDF, Word, página web, Markdown o TXT.")
-    p_conv.add_argument("entrada", help="Archivo PDF, EPUB, DOCX, TXT, MD, HTML o carpeta de capítulos.")
+    p_conv.add_argument("entrada", help="Archivo PDF, EPUB, DOCX, MOBI, AZW, AZW3, FB2, TXT, MD, HTML o "
+                                        "carpeta de capítulos.")
     p_conv.add_argument("-o", "--salida", default=None, help="Ruta del archivo de salida.")
-    p_conv.add_argument("--tamano-pdf", default=None, choices=list(convert.PDF_SIZES),
-                        help="Tamaño de página para salida PDF; por defecto el de la revisión o A5.")
     add_common(p_conv)
 
     p_lote = sub.add_parser("lote", help="Convierte todos los libros compatibles de una carpeta, cada uno con su "

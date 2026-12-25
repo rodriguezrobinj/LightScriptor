@@ -252,6 +252,90 @@ def test_cli_keeps_the_corrections_of_a_reviewed_book():
     assert code == 0 and "AVISO: Su revisión" in said and "versión nueva" in read(epub), said
 
 
+def test_cli_batch_takes_ebooks_and_never_its_own_exports():
+    """lote convierte lo mismo que «Convertir carpeta…», también Kindle y FB2, y no toma por libro lo que exportó la app:
+    el PDF «Libro (A5)», ni el Word junto a su EPUB, que salía elegido y pisaba el EPUB original. --tamano-pdf vale
+    también en lote y omnibus."""
+    import io
+    import zipfile
+    from contextlib import redirect_stderr, redirect_stdout
+
+    import pymupdf
+    from lnc.sesion import cli
+    from tests.test_ebook_input import _fb2
+
+    folder, out = (TMP / f"{n}-{time_ns()}" for n in ("cli-lote", "cli-lote-salida"))
+    folder.mkdir()
+    (folder / "ruso.fb2").write_text(_fb2(), encoding="utf-8")
+    with zipfile.ZipFile(folder / "zip.fb2.zip", "w") as z:
+        z.writestr("zip.fb2", _fb2())
+    (folder / "tomo.md").write_text("# Uno\n\nHola.\n", encoding="utf-8")
+    (folder / "tomo (A5).pdf").write_bytes(b"un PDF que genero la app")
+    (folder / "suelto.txt").write_text("Capítulo 1\n\nHola.\n", encoding="utf-8")
+    book = convert.analyze(folder / "tomo.md")
+    original = folder / "original.epub"
+    convert.write_epub(book, [(0, "Uno")], original)
+    for name in ("original.docx", "tomo.docx"):
+        convert.write_docx(book, [(0, "Uno")], folder / name)
+    before = original.read_bytes()
+
+    def run(*args):
+        said = io.StringIO()
+        with redirect_stdout(said), redirect_stderr(said):
+            code = cli.main([*map(str, args)])
+        return code, said.getvalue()
+
+    code, said = run("lote", folder)
+    made = {line[4:].split(" -> ")[0] for line in said.splitlines() if line.startswith("OK: ")}
+    assert code == 0 and made == {"ruso.fb2", "zip.fb2.zip", "tomo.md", "suelto.txt", "original.epub"}, said
+    assert original.read_bytes() == before and (folder / "original (LNC).epub").is_file(), said
+
+    single = folder / "solo"
+    single.mkdir()
+    (single / "tomo.md").write_bytes((folder / "tomo.md").read_bytes())
+    assert run("lote", single, "-o", out, "--formato", "pdf", "--tamano-pdf", "A4")[0] == 0
+    assert run("omnibus", single / "tomo.md", single / "tomo.md", "-o", out / "dos.pdf", "--formato", "pdf",
+               "--tamano-pdf", "A4")[0] == 0
+    for name in ("tomo.pdf", "dos.pdf"):
+        with pymupdf.open(out / name) as doc:
+            assert round(doc[0].rect.width) == 595, (name, doc[0].rect)
+
+
+def test_cli_quality_uses_the_saved_review():
+    """calidad da los avisos de la ventana: con el diccionario, el idioma y los capítulos de la revisión, y sin los
+    ignorados."""
+    import io
+    import json
+    from contextlib import redirect_stdout
+    from lnc.motor import series
+    from lnc.sesion import cli
+
+    folder = TMP / f"cli-calidad-{time_ns()}"
+    folder.mkdir()
+    src = folder / "tomo.md"
+    src.write_text("# Capítulo 1\n\nLa vieja brujula del barco apuntaba siempre al norte.\n\n# Capítulo 3\n\n"
+                   "She was walking with the others and they were very tired of it.\n", encoding="utf-8")
+
+    def report(**state):
+        if state:
+            series.review_path(src).write_text(json.dumps({
+                "pdf": series.files.fingerprint(src), "blocks": 4, "edits": [],
+                "rows": {"0": ["Capítulo", "Capítulo 1", ""], "2": ["Capítulo", "Capítulo 3", ""]}, **state}), encoding="utf-8")
+        said = io.StringIO()
+        with redirect_stdout(said):
+            assert cli.main(["calidad", str(src), "--json"]) == 0
+        found = json.loads(said.getvalue())
+        return found["capitulos"], {i["tipo"] for i in found["avisos"]}
+
+    plain = report()
+    assert plain[0] == 2 and {"unknown-word", "english", "gap"} <= plain[1], plain
+    assert "unknown-word" not in report(words=["brujula"])[1]
+    assert "english" not in report(lang="en")[1]
+    assert "gap" not in report(ignored=[["gap", "Capítulo 3"]])[1]
+    count, kinds = report(rows={"0": ["Capítulo", "Capítulo 1", ""], "2": ["Subtítulo", "Capítulo 3", ""]})
+    assert count == 1 and "gap" not in kinds, (count, kinds)
+
+
 def test_custom_dictionary_and_cover_tools():
     """Diccionario Hunspell propio (.dic + .aff), recorte de portada 2:3 y estilos de portada con título."""
     import pymupdf

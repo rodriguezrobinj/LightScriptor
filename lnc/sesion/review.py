@@ -387,6 +387,11 @@ def series_data(state, base):
     return out
 
 
+def issue_key(issue):
+    """Cómo se recuerda un aviso ignorado: por su tipo y su texto (o su página); el bloque cambia al editar."""
+    return [issue.kind, issue.text or issue.page]
+
+
 def book_data(state):
     """Lo del tomo que se toma de su revisión, validado (el .json se edita a mano)."""
     at, work = state.get("editor_at"), state.get("work") if isinstance(state.get("work"), dict) else {}
