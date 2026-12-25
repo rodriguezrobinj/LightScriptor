@@ -14,11 +14,11 @@ from pathlib import Path
 from lnc.motor import convert
 from lnc.util import sidefiles
 
-from .files import epub_state, path_key, review_path, sources, volume_status
+from .files import epub_state, exported_volume, path_key, review_path, sources, volume_status
 from .model import DESIGN, SeriesRecord, VolumeRef, volume_number
 
 LOG = logging.getLogger("series")
-FORMAT = 1  # de digest: al cambiarlo, lo guardado por otra versión se vuelve a leer
+FORMAT = 2  # de digest: al cambiarlo, lo guardado por otra versión se vuelve a leer
 CHAPTER = "Capítulo"  # tipo de las filas que son capítulo en la revisión (sesion.rows.ON)
 META = ("author", "illustrator", "translator", "lang")  # lo que debe coincidir en toda la colección
 RESERVED = re.compile(r"(?:con|prn|aux|nul|com\d|lpt\d)", re.I)  # Windows no deja llamar así a un archivo
@@ -186,6 +186,13 @@ def gather(recent, memo, folders=()):
             if key in groups or key and place in new:
                 groups.setdefault(key, {})[path_key(book)] = info
     for key, found in groups.items():
+        # El Word exportado de un tomo, si se abrió en la app, tiene su revisión: no es otro tomo, va suelto
+        copies = [k for k, info in found.items() if exported_volume(info["path"]) is not None]
+        have = {_place(info) for k, info in found.items() if k not in copies}
+        for k in copies:
+            if _place(found[k]) in have:
+                loose += [path for path in recent if path_key(path) == k]
+                del found[k]
         record = _saved(key, memo)
         have = {_place(info) for info in found.values()}
         for ref in record.volumes if record else ():

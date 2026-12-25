@@ -106,6 +106,7 @@ class WorkerMixin:
         self.gen_btn.setEnabled(False)
         self.pdf_btn.setEnabled(False)
         self.done, self.busy, self.partial = done, busy, list(partial)
+        self.status_before = self.status.text()
         self.progress.setRange(0, 0)  # barra animada mientras arranca el proceso o en tareas sin porcentaje
         self.update_chrome()  # sin libro, la barra de abajo aparece para el progreso
         # Los datos van en un archivo: por la tubería del proceso nuevo, la ventana esperaba a que arrancara
@@ -217,6 +218,9 @@ class WorkerMixin:
             self.stack.setCurrentIndex(0)
             self.update_header()
         if event[0] == "done":
+            # Quien no dice nada al acabar (panel de serie, peso) dejaba «Comprobando los tomos… 100 %» para siempre
+            if self.busy and self.status.text().startswith(self.busy):
+                self.status.setText(self.status_before)
             done(event[1])
         elif event[0] == "cancel":
             self.status.setText("Cancelado")

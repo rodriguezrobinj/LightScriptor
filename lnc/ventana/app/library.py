@@ -23,7 +23,7 @@ def shelves(recent, memo):
         if len(found) > 1:
             shelf.append((found[-1]["series"], found))
         else:
-            loose.append(next(p for p in recent if _key(p) == _key(found[0]["path"])))
+            loose += [p for p in recent if _key(p) == _key(found[0]["path"])]
     keep = {p: n for n, p in enumerate(recent)}
     return shelf, sorted(loose, key=lambda p: keep.get(p, len(keep)))
 
@@ -42,10 +42,11 @@ def differences(volumes):
 
 def align(source, targets):
     """Copia el diseño (DESIGN) de la revisión de source a las de targets, guardando antes cada una en .bak, y lo fija
-    como el de la serie. Devuelve los tomos cambiados; uno sin revisión se salta (al abrirlo ya hereda de la serie)."""
+    como el de la serie. Devuelve (tomos cambiados, los que no se pudo); uno sin revisión se salta (al abrirlo ya hereda
+    de la serie)."""
     try:
-        changed = series.sync_design(source, targets).changed
+        result = series.sync_design(source, targets)
     except (OSError, ValueError):
-        return []
+        return [], targets
     series.pin_design(source)
-    return changed
+    return result

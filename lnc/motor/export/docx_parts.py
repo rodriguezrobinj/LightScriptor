@@ -4,6 +4,7 @@ import re
 from datetime import datetime, timezone
 
 from lnc.motor.convert.docx_styles import HEADING_ID, MONO, OWN_FRAMES, OWN_TABLES, R_NS, W_NS
+from lnc.util.sidefiles import APP_NAME
 
 from .files import escape
 from .tables import SIDES, default_border
@@ -246,12 +247,14 @@ def root_relationships():
 
 
 def core_xml(doc):
-    """docProps/core.xml: lo que Word enseña en «Propiedades». La serie va en la categoría: no tiene campo propio."""
+    """docProps/core.xml: lo que Word enseña en «Propiedades». La serie va en la categoría: no tiene campo propio.
+    «Modificado por» deja de ser la app en cuanto alguien lo guarda en Word: hasta entonces es una copia de su libro
+    (series.files.exported_volume)."""
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     series = f"{doc.series}, volumen {doc.volume}" if doc.series and doc.volume else doc.series
     fields = "".join(f"<{tag}>{escape(value)}</{tag}>" for tag, value in (
         ("dc:title", doc.title), ("dc:creator", doc.author), ("dc:subject", doc.subjects), ("cp:category", series),
-        ("dc:description", doc.description), ("dc:language", doc.language)) if value)
+        ("dc:description", doc.description), ("dc:language", doc.language), ("cp:lastModifiedBy", APP_NAME)) if value)
     return (f'{XML}<cp:coreProperties xmlns:cp="{PACKAGE}/metadata/core-properties" '
             'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
             f'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">{fields}'

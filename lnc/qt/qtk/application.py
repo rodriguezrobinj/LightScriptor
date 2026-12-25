@@ -390,7 +390,14 @@ class Dialog(QDialog):
         return (handled, result) if handled else super().nativeEvent(kind, message)
 
     def showEvent(self, event):
+        # Tamaño automático (sin resize() propio): Qt lo midió sin la barra. Al ponerla, la ventana solo crecía hasta su
+        # mínimo, que cuenta una línea por texto, y a los de varias se les cortaba el final
+        measured = self.caption is None and not self.testAttribute(Qt.WidgetAttribute.WA_Resized)
+        height = self.height()
         use_caption(self)  # barra de título del tema, con los botones que tenga la ventana
+        if measured and self.caption:
+            self.resize(self.width(), height + CAPTION)
+            self.setAttribute(Qt.WidgetAttribute.WA_Resized, False)  # sigue siendo automático si se vuelve a mostrar
         if self.layout():  # con el alto de la barra ya sumado: si no, se medía sin ella y luego crecía 32 px
             self.layout().activate()
         super().showEvent(event)

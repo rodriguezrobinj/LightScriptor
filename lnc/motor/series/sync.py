@@ -14,7 +14,7 @@ from lnc.util import sidefiles
 
 from .canon import NOTE
 from .catalog import digest
-from .files import outdate_epub, review_path
+from .files import in_cloud, outdate_epub, read_review, review_path
 from .model import DESIGN, ISSUES, KINDS, VOCAB
 
 LOG = logging.getLogger("series")
@@ -39,6 +39,8 @@ def _rewrite(targets, change):
         path = review_path(pdf)
         try:
             state = _load(pdf)
+            if not in_cloud(pdf) and read_review(pdf) is None:
+                raise ValueError("la revisión es de otro archivo: al abrir el tomo se aparta")
             new = change(state, pdf)
             if new == state:
                 continue

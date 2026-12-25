@@ -480,6 +480,7 @@ class MetadataMixin:
         if not characters and not known:
             messagebox.showinfo("Página de personajes", "AniList no tiene personajes de esta serie.")
             return
+        self.close_tools(["characters_window"])
         win, column = self.dialog("Personajes")
         column.addWidget(_label(("" if included else "Solo vienen marcados los principales: los demás pueden destripar la "
                                  "historia. ") + "Escribe los nombres como en la traducción: «0 veces» es que no salen así en el libro.",
@@ -543,6 +544,7 @@ class MetadataMixin:
                               _button("Cancelar", win.close)))
         win.parts = {"rows": rows, "save": save, "known": known_btn}
         win.show()
+        self.characters_window = win
 
     def add_page(self, parent=None, choices=None, done=None):
         """Página propia (créditos del grupo, agradecimientos, nota del traductor) como capítulo nuevo: desde el
@@ -583,7 +585,7 @@ class MetadataMixin:
 
     def edit_more_data(self):
         """«Más datos…»: lo de la página de título y del catálogo que no cabe en el panel. Aceptar lo guarda."""
-        if not self.book:
+        if not self.book or self.raise_tool("more_window"):
             return
         win, column = self.dialog("Más datos del libro")
         column.addWidget(_label("Salen en la página de título (Opciones → Páginas) y en los datos del EPUB que leen "

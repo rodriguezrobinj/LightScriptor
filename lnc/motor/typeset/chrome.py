@@ -3,6 +3,7 @@ completa; y que las versalitas se copien y se busquen en el PDF."""
 
 import collections
 import io
+import logging
 import re
 
 import pymupdf
@@ -238,3 +239,12 @@ def restore_small_caps(pdf):
                          for n in range(0, len(rows), 100))
         head, tail = cmap[:cmap.index("endcodespacerange") + 17], cmap[cmap.index("endcmap"):]
         pdf.update_stream(stream, f"{head}\n{body}\n{tail}".encode("latin-1"))
+
+
+def trim_fonts(pdf):
+    """Cada fuente, solo con las letras que usa el libro: las de reserva de MuPDF (japonés, símbolos) pesan 3 MB y las
+    del equipo van enteras. No cambia lo que se ve ni lo que se copia. Después de restore_small_caps, que las lee."""
+    try:
+        pdf.subset_fonts()
+    except Exception as e:  # una fuente rara: enteras, como estaban
+        logging.getLogger("typeset").info("Fuentes del PDF sin reducir: %s", e)

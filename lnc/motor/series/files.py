@@ -5,10 +5,13 @@ import hashlib
 import json
 import os
 import re
+import zipfile
 from pathlib import Path
 
 from lnc.motor import convert
 from lnc.util import sidefiles
+
+from .model import volume_number
 
 DONE, STALE, IN_PROGRESS, FRESH = ("EPUB generado", "EPUB anterior a la revisión", "En curso, sin EPUB",
                                    "Sin empezar")  # estado de un tomo (volume_status)
@@ -123,20 +126,46 @@ def ebook_kind(path):
     return ""
 
 
+# Lo que la app añade al nombre del libro en los PDF que genera: «PDF ▾» y «PDF anotado con las correcciones»
+OWN_PDF = tuple(f" ({kind}).pdf" for kind in (*convert.PDF_SIZES, "correcciones"))
+
+
+def exported_volume(path):
+    """El volumen («» si no lo dice) de un Word que exportó la app y nadie ha vuelto a guardar; None si es un original."""
+    path = Path(path)
+    if path.suffix.lower() != ".docx" or in_cloud(path):  # abrirlo lo descargaría
+        return None
+    try:
+        with zipfile.ZipFile(path) as z:
+            core = z.read("docProps/core.xml").decode("utf-8")
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+    if f"<cp:lastModifiedBy>{sidefiles.APP_NAME}<" not in core:
+        return None
+    found = re.search(r", volumen ([^<]*)</cp:category>", core)
+    return found[1] if found else ""
+
+
 def documents(folder):
-    """PDF, Word (.docx) y EPUB de la carpeta que se pueden convertir. Un EPUB que es la salida de otro archivo no lo es:
-    acaba en «(LNC)» o .kepub.epub, o hay un PDF o Word con su nombre."""
-    found = []
-    for path in sorted(Path(folder).iterdir()):
+    """PDF, Word (.docx) y EPUB de la carpeta que se pueden convertir. Lo que la app generó de otro archivo no lo es: lo
+    que acaba en «(LNC)»; un EPUB .kepub.epub, o con un PDF o Word de su nombre; un PDF «Libro (A5)» o «Libro
+    (correcciones)» junto a su libro; un Word exportado con otro nombre junto a un original de ese volumen."""
+    found, files = [], sorted(Path(folder).iterdir())
+    for path in files:
         suffix = path.suffix.lower()
+        if path.stem.endswith(" (LNC)"):
+            continue
         if suffix in (".pdf", ".docx", ".md", ".markdown") or (
-            suffix == ".epub" and not path.stem.endswith(" (LNC)")
-            and not path.name.lower().endswith(".kepub.epub")
+            suffix == ".epub" and not path.name.lower().endswith(".kepub.epub")
             and not any(path.with_suffix(ext).exists()
                         for ext in (".pdf", ".PDF", ".docx", ".DOCX", ".md", ".MD"))
         ):
             found.append(path)
-    return [path for path in found if path.is_file()]
+    names = {out_base(path).name for path in files if path in found or ebook_kind(path)}
+    copies = {path: volume_number(volume) for path in found if (volume := exported_volume(path)) is not None}
+    volumes = {volume_number(convert._series_volume(path.stem, "")[1]) for path in found if path not in copies}
+    return [path for path in found if path.is_file() and not (path in copies and copies[path] in volumes)
+            and not any(path.name.endswith(tail) and path.name.removesuffix(tail) in names for tail in OWN_PDF)]
 
 
 def sources(folder, *, include_outputs=False):

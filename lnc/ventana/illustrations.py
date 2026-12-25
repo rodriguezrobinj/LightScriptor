@@ -349,6 +349,15 @@ def show(owner):
         finally:
             QApplication.restoreOverrideCursor()
 
+    def refresh():
+        """Un Ctrl+Z en la ventana principal con el diálogo abierto: seguían la ilustración y la nota de antes."""
+        order[:] = owner.image_blocks()
+        if not order:  # la única la había puesto el paso deshecho
+            win.close()
+            return
+        fill(max(0, listing.currentRow()))
+        note.setText("")
+
     def kind_of(k):
         """«Color · Doble» y si parece media lámina. Solo de la elegida: mirarlas todas serían segundos al abrir."""
         data = owner.book.blocks[k].image
@@ -456,7 +465,9 @@ def show(owner):
             if shiboken6.isValid(win):
                 fill(row)
                 note.setText("Ilustración limpia · Ctrl+Z en la ventana principal para deshacer" if count
-                             else "La ilustración sigue como estaba")
+                             else "La ilustración sigue como estaba" if count == 0
+                             else "Ya estaba limpia y sin trama de puntos que suavizar" if descreen
+                             else "Ya estaba limpia: no hay nada que cambiar")
 
         if owner.clean_images([order[row]], win, finished, descreen=descreen) is False:
             note.setText(BUSY)
@@ -516,6 +527,6 @@ def show(owner):
                  "describe": describe_one, "export_all": export_all, "export_one": export_one,
                  "replace_one": replace_one, "replace_folder": replace_folder, "crop_one": crop_one,
                  "improve_btn": improve_btn, "improve_menu": improve_menu,
-                 "tags": tags, "fill": fill, "join": join, "clean": clean, "prepare_menu": prepare_menu,
+                 "tags": tags, "fill": fill, "refresh": refresh, "join": join, "clean": clean, "prepare_menu": prepare_menu,
                  "optimize": lambda: owner.optimize_weight(win)}
     owner.images_window = win

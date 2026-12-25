@@ -8,6 +8,7 @@ RULE_SHARE = 0.35  # filete: parte del ancho de la caja
 MAX_SHARE = 0.35   # parte del alto de la caja que se guarda para lo que queda de una nota larga
 RULE_GAP = 1.1     # em entre el texto y la primera nota, con el filete en medio
 NOTE_GAP = 0.25    # em entre notas
+KEEP = 2           # líneas de una nota partida, como poco, en cada página: una nota corta no se parte
 
 NOTE_CSS = (f"div.lnc-nota {{ font-size: {NOTE_SCALE}em; line-height: 1.35; margin: 0; padding: 0; border: 0; }}\n"
             "div.lnc-nota p { margin: 0; text-indent: 0; }\n")
@@ -49,9 +50,9 @@ class NotePart:
         return self.segment.atoms[self.last].y1 - self.segment.atoms[self.first].y0
 
 
-def allot(waiting, room, em):
+def allot(waiting, room, em, keep=KEEP):
     """Reparte las notas en espera [(clave, segmento, primera línea)] en un hueco de room puntos. Devuelve
-    ([NotePart], las que quedan, alto usado con el filete)."""
+    ([NotePart], las que quedan, alto usado con el filete). keep: líneas que no se separan de una nota partida."""
     parts, used = [], RULE_GAP * em
     for n, (key, segment, first) in enumerate(waiting):
         top, last = segment.atoms[first].y0, None
@@ -60,6 +61,10 @@ def allot(waiting, room, em):
             if used + gap + segment.atoms[k].y1 - top > room:
                 break
             last = k
+        left = len(segment.atoms) - 1
+        if last is not None and last < left:
+            last = min(last, left - keep)
+            last = None if last - first + 1 < keep else last
         if last is None:
             return parts, list(waiting[n:]), used if parts else 0
         parts.append(NotePart(key, segment, first, last))

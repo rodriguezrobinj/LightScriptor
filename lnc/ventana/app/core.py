@@ -188,6 +188,7 @@ class App(
         self.wide = set()                      # filas de ilustraciones dobles (apaisadas)
         self.history = []                      # para deshacer: [(fila, tipo, título) de antes] o copia antes de editar texto
         self.busy = ""                         # qué dice la barra de estado mientras avanza el trabajo
+        self.status_before = ""                # y qué decía antes de empezar
         self.edits, self.analyzed = [], 0      # textos editados [(inicio, fin, texto)] y bloques del análisis
         self.anchor_cache = {}  # libro de trabajo de las anclas de la revisión (review_migrate._edit_anchors)
         self.find_target = None                # (página, texto) que la vista previa debe mostrar tras buscar

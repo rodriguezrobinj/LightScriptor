@@ -98,12 +98,13 @@ def test_chapters_start_on_odd_pages():
 
 def test_footnotes_at_the_foot_of_their_page():
     """footnote_mode="page": cada nota está entera o empieza en la página de su llamada, más pequeña, entre el texto y el
-    número, sin pisarlos; la que no cabe sigue en la siguiente. La llamada enlaza con su nota. Ni se pierde ni se
-    repite ninguna, y sin la opción siguen al final del capítulo."""
+    número, sin pisarlos; la que no cabe sigue en la siguiente, con dos líneas como poco a cada lado: una corta no se
+    parte. La llamada enlaza con su nota. Ni se pierde ni se repite ninguna, y sin la opción siguen al final del
+    capítulo."""
     blocks = [B("heading", 1, ONE)]
     for n in range(1, 31):
-        note = (f"Aclaración{n} del grupo sobre este término. " + ("Sigue explicando detalles de la obra. " * 90 if n in (9, 30) else "")
-                + f"Final{n}.")
+        note = (f"Aclaración{n} del grupo sobre este término. "
+                + "Sigue explicando detalles de la obra. " * (90 if n in (9, 30) else n % 4) + f"Final{n}.")
         blocks.append(B("p", 1, f'{TEXT * 2}Llamada{n}a<span class="nota">{note}</span> y más texto. {TEXT * 2}'))
     blocks += [B("p", 1, TEXT * 9) for _ in range(20)]  # sin más llamadas: el texto no puede aplazar la nota 30 hasta el final
     with _render("notas-pie", blocks, (0,), footnote_mode="page", size="Bunkobon", hyphenate=False) as pdf:
@@ -115,6 +116,8 @@ def test_footnotes_at_the_foot_of_their_page():
             assert page_of(f"Aclaración{n} ") == page_of(f"Llamada{n}a"), (n, page_of(f"Aclaración{n} "), page_of(f"Llamada{n}a"))
         for n in (9, 30):
             assert page_of(f"Llamada{n}a") < page_of(f"Final{n}.") <= page_of(f"Llamada{n}a") + 4, n
+        split = [n for n in range(1, 31) if n not in (9, 30) and page_of(f"Aclaración{n} ") != page_of(f"Final{n}.")]
+        assert not split, f"notas de dos o tres líneas partidas: {split}"
         for number, page in enumerate(pdf, 1):
             lines = _lines(page)
             sizes = {round(s["size"], 1) for b in page.get_text("dict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"]}
@@ -172,8 +175,9 @@ def test_subtitles_and_paragraph_lines_do_not_hang_and_contents_is_exact():
             assert not re.search(r"Cierra\d+\.$", lines[0]), (page.number, lines[0])
 
 
-def _variable_font(path):
-    """Fuente variable mínima con un eje de ancho: «Condensed» mide 300 por letra; la normal, 900."""
+def _variable_font(path, family="Mi Variable", rights=0):
+    """Fuente variable mínima con un eje de ancho: «Condensed» mide 300 por letra; la normal, 900. rights=2: prohíbe
+    incrustarla."""
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.ttGlyphPen import TTGlyphPen
     from fontTools.ttLib.tables.TupleVariation import TupleVariation
@@ -190,34 +194,36 @@ def _variable_font(path):
     builder.setupGlyf({name: box if name in "abcde" else TTGlyphPen(None).glyph() for name in names})
     builder.setupHorizontalMetrics({name: (900, 50 if name in "abcde" else 0) for name in names})
     builder.setupHorizontalHeader(ascent=800, descent=-200)
-    builder.setupNameTable({"familyName": "Mi Variable", "styleName": "Regular"})
+    builder.setupNameTable({"familyName": family, "styleName": "Regular"})
     builder.setupFvar([("wdth", 50, 100, 100, "Width")], [{"stylename": "Condensed", "location": {"wdth": 50}}])
     narrow = [(0, 0), (-600, 0), (-600, 0), (0, 0), (0, 0), (-600, 0), (0, 0), (0, 0)]
     builder.setupGvar({name: [TupleVariation({"wdth": (-1, -1, 0)}, narrow if name in "abcde" else [(0, 0), (-600, 0), (0, 0), (0, 0)])]
                        for name in names})
-    builder.setupOS2()
+    builder.setupOS2(fsType=rights)
     builder.setupPost()
     builder.save(path)
 
 
 def test_named_style_fonts_are_embedded_once():
     """Las fuentes de los estilos con nombre (una del equipo y una instancia de fuente variable) se ven en el PDF y van
-    dentro una sola vez aunque salgan en 50 páginas; el aviso dice cuáles son. Una que no está en el equipo no impide
-    el PDF: se avisa."""
+    dentro una sola vez aunque salgan en 50 páginas; el aviso dice cuáles son. Una que no está en el equipo o que prohíbe
+    incrustarse no impide el PDF ni se lleva su texto: se avisa."""
     fonts_mod = sys.modules[convert.find_system_font.__module__]
-    variable = TMP / "variable.ttf"
+    variable, closed = TMP / "variable.ttf", TMP / "cerrada.ttf"
     _variable_font(variable)
+    _variable_font(closed, "Mi Cerrada", rights=2)
     before = fonts_mod._SYSTEM_INDEX
     fonts_mod._SYSTEM_INDEX = {"mi consola": [(convert.FONT_DIR / "liberation-400-normal.ttf", 0, 400, False)],
-                               "mi variable": [(variable, 0, 400, False)]}
-    styles = [{"id": f"est-{key}", "name": key, "props": {"font_family": family}}
-              for key, family in (("con", "Mi Consola"), ("var", "Mi Variable Condensed"), ("no", "No Existe"))]
+                               "mi variable": [(variable, 0, 400, False)], "mi cerrada": [(closed, 0, 400, False)]}
+    styles = [{"id": f"est-{key}", "name": key, "props": {"font_family": family}} for key, family in (
+        ("con", "Mi Consola"), ("var", "Mi Variable Condensed"), ("no", "No Existe"), ("cer", "Mi Cerrada"))]
 
     def write(name, repeat):
         blocks = [B("heading", 1, ONE)]
         for _ in range(repeat):
             blocks += [B("p", 1, TEXT * 12, opening='<p class="est-con">'), B("p", 1, "abcde " * 12, opening='<p class="est-var">'),
                        B("p", 1, TEXT * 12, opening='<p class="est-no">')]
+        blocks += [B("p", 1, "decada", opening='<p class="est-cer">'), B("p", 1, "Y nada.")]
         book = convert.Book("Mi novela", "Autora X", b"", blocks, [0], named_styles=styles)
         out = TMP / f"{name}.pdf"
         return out, convert.write_pdf(book, [(0, ONE)], out, size="Bunkobon", contents=False)
@@ -232,7 +238,7 @@ def test_named_style_fonts_are_embedded_once():
             for font in page.get_fonts():
                 used[font[3]].add(font[0])
         spans = [s for b in pdf[0].get_text("dict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"]]
-        pages = len(pdf)
+        pages, end = len(pdf), pdf[-1].get_text().split()
     consola = [s for s in spans if "Liberation" in s["font"]]
     narrow = next(s for s in spans if s["text"].startswith("abcde"))
     assert pages >= 50 and all(len(xrefs) == 1 for xrefs in used.values()), (pages, used)
@@ -243,6 +249,7 @@ def test_named_style_fonts_are_embedded_once():
     # 60 veces el texto, pero las fuentes una: muy lejos de crecer página a página
     assert out.stat().st_size < short.stat().st_size + pages * 6000, (short.stat().st_size, out.stat().st_size)
     assert any("«No Existe»" in note for note in notes) and any("Mi Consola" in note and "PDF" in note for note in notes), notes
+    assert {"decada", "nada."} <= set(end) and any("«Mi Cerrada»" in note for note in notes), (end, notes)
 
 
 def test_furigana_frames_and_text_are_not_repeated():
@@ -256,10 +263,59 @@ def test_furigana_frames_and_text_are_not_repeated():
         words = [word for page in pdf for word in page.get_text(clip=pymupdf.INFINITE_RECT()).split()]
         raw = [ch for page in pdf for span in page.get_texttrace() for ch in span["chars"]]
         base, reading = pdf[0].search_for("東京")[0], pdf[0].search_for("とうきょう")[0]
+        low = {s["text"].strip(): (s["origin"][1], s["size"]) for b in pdf[0].get_text("dict")["blocks"]
+               for ln in b.get("lines", ()) for s in ln["spans"]}
+        fonts = {font[3]: len(pdf.extract_font(font[0])[3]) for font in pdf[0].get_fonts()}
     assert all(words.count(f"palabra{n}") == 1 for n in range(900)), "palabras repetidas o perdidas"
     assert sum(words.count(f"Dato{n}:") for n in range(60)) == 60
     assert len(raw) < 1.15 * sum(map(len, words)) + len(words), (len(raw), sum(map(len, words)))
     assert reading.y1 < base.y1 - 4 and abs((reading.x0 + reading.x1) - (base.x0 + base.x1)) < 6, (base, reading)
+    (under, size), (over, _) = low["東京"], low["とうきょう"]
+    assert 0.83 * size < under - over < 0.95 * size, "la lectura no toca su palabra ni la línea de arriba"
+    assert max(fonts.values()) < 1_000_000, f"la letra japonesa de reserva, entera: {fonts}"
+
+
+def test_table_cells_keep_their_line_and_their_shading():
+    """Una tabla con «Filas alternas»: la negrita de una celda va en la misma línea que el resto de su texto, y la cabecera
+    y las filas pares llevan su fondo."""
+    blocks = [B("heading", 1, ONE), B("p", 1, "Clase | Daño", align="table-head:cebra")]
+    blocks += [B("p", 1, f"Mago{n} | Golpe{n} <b>doble{n}</b> si ataca", align="table:cebra") for n in range(4)]
+    with _render("tabla", blocks, (0,), cover=False, contents=False) as pdf:
+        lines = {}
+        for block in pdf[0].get_text("dict")["blocks"]:
+            for line in block.get("lines", ()):
+                for span in line["spans"]:
+                    lines[span["text"].strip()] = span["origin"][1]
+        fills = [d["rect"] for d in pdf[0].get_drawings() if d.get("fill") and min(d["fill"]) > 0.8 and d["rect"].height > 8]
+    for n in range(4):
+        assert abs(lines[f"Golpe{n}"] - lines[f"doble{n}"]) < 0.1, (n, lines)
+    shaded = {text for text, y in lines.items() if any(r.y0 < y < r.y1 for r in fills)}
+    assert {"Clase", "Mago1", "Mago3"} <= shaded and not {"Mago0", "Mago2"} & shaded, (shaded, fills)
+
+
+def test_text_fills_its_page_before_an_illustration():
+    """El texto no se corta donde hay una ilustración: llena su página y la ilustración va en la siguiente (cada una
+    dejaba una página casi vacía delante). Ni el texto ni las ilustraciones cambian de orden ni se pierden: la de antes
+    del título sigue abriendo el capítulo, y la del final, cerrándolo."""
+    pictures = [jpeg(600 + 10 * n, 900) for n in range(5)]
+    blocks = [B("image", 1, image=pictures[0]), B("heading", 1, ONE)]
+    for n in range(12):
+        blocks.append(B("p", 1, f"Párrafo{n}a. {TEXT * 4}"))
+        blocks += [B("image", 1, image=pictures[i]) for i, after in ((1, 1), (2, 6), (3, 6), (4, 11)) if after == n]
+    with _render("ilustraciones", blocks, (1,), cover=False, contents=False, size="Bunkobon", hyphenate=False) as pdf:
+        height = pdf[0].rect.height
+        ends = [max((box.y1 for box in _body(page)), default=0) for page in pdf]
+        order = [page.get_image_info()[0]["width"] - 600 if page.get_images() else
+                 [int(n) for n in re.findall(r"Párrafo(\d+)a", page.get_text())] for page in pdf]
+    shown = [item for item in order if isinstance(item, int)]
+    assert shown == [0, 10, 20, 30, 40] and order[0] == 0 and order[-1] == 40, order
+    assert sum((item for item in order if isinstance(item, list)), []) == list(range(12)), order
+    full = max(ends)
+    before = [ends[n - 1] for n, item in enumerate(order) if item in (10, 20)]
+    assert min(before) > full - 0.12 * height, (before, full, order)
+    for picture, after in ((10, 1), (20, 6), (30, 6)):
+        seen = [n for item in order[:order.index(picture)] if isinstance(item, list) for n in item]
+        assert after in seen, (picture, order)
 
 
 def test_epub_input_numbers_its_own_contents_and_frames_keep_their_border():

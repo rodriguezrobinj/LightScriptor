@@ -9,18 +9,32 @@ import re
 import unicodedata
 
 from lnc.motor import convert
-from lnc.motor.convert.language import HONORIFICS, _fold, _honorific_key
+from lnc.motor.convert.language import HONORIFICS, _fold, _honorific_key, _one_edit
 from lnc.motor.convert.markup import TAGS
+from lnc.motor.convert.memo import _memo
 from lnc.motor.quality import ENGLISH, _name_variants, _one_apart, known
+from lnc.motor.quality.lemma import verb_lemma
+from lnc.motor.quality.spelling import _is_stutter
 
 from .files import path_key
 from .model import Canon, CanonEntry, volume_number
 
 OFTEN = 5  # veces desde las que un nombre que nadie puso en un glosario entra en el canon
-PLACE = {"en", "hacia", "desde"}  # antes de un nombre, casi siempre es un lugar
-GROUP = {"gremio", "clan", "orden", "compañía", "escuadrón", "academia", "ejército", "secta", "facción", "hermandad"}
+LANDS = "aldea ciudad pueblo reino imperio país isla"
+TITLES = ("lord lady sir señor señora señorita sr sra srta don doña dama majestad alteza excelencia rey reina príncipe "
+          "princesa emperador emperatriz conde condesa duque duquesa marqués marquesa barón baronesa vizconde vizcondesa "
+          "capitán capitana maestro maestra").split()  # no son nombres; el que los lleva delante es un personaje
+# Lo que dice de un nombre la palabra de antes, y la de antes de «de»: «en Aincrad», «miembros de Grieving Souls»
+HINTS = dict.fromkeys(TITLES, "honorifico") | {word: hint for hint, words in {
+    "lugar": f"en hacia desde {LANDS}",
+    "grupo": "gremio clan orden compañía escuadrón academia ejército secta facción hermandad",
+    "articulo": "el la los las un una unos unas al del este esta estos estas ese esa esos esas aquel aquella su sus mi mis "
+                "tu tus nuestro nuestra nuestros nuestras cada otro otra otros otras"}.items() for word in words.split()}
+OF_HINTS = dict.fromkeys(f"{LANDS} capital frontera norte sur este oeste".split(), "lugar") | dict.fromkeys(
+    "miembro miembros integrante integrantes líder".split(), "grupo")
+CLITIC = frozenset("se le lo la les los las me te nos no ya".split())  # entre un nombre y su verbo: «Liz se rio»
 WORD = r"[^\W\d_]+(?:-[^\W\d_]+)*"
-BEFORE = re.compile(rf"({WORD}) (?=({WORD}))")
+PHRASE = re.compile(rf"{WORD}(?: {WORD})*")  # palabras seguidas, sin puntuación
 QUOTED = re.compile(r"«([^«»]{3,40})»|“([^“”]{3,40})”")
 BOXED = re.compile(r"\[([^\[\]]{3,40})\]|【([^【】]{3,40})】|『([^『』]{3,40})』")
 CAPS = re.compile(r"<sc>([^<]{3,40})</sc>")
@@ -39,24 +53,77 @@ def _is_skill(text, boxed):
     return all(w[:1].isupper() for w in words if len(w) > 3) if len(words) > 1 else not known(text)
 
 
+@_memo
+def _is_verb(word):
+    return word.islower() and word not in ("como", "entre", "sobre", "una", "para") and (
+        word.endswith("ó") or bool(verb_lemma(word)))
+
+
+def _join(runs):
+    """Une en runs [([nombres seguidos], …)] los que casi siempre van juntos («Grieving Souls»): la pareja es al menos la
+    mitad de las veces que sale uno de los dos. Nombre y apellido no: «Krai» va casi siempre sin «Andrey». Devuelve las
+    veces de cada nombre."""
+    while True:
+        counts, alone, pairs = collections.Counter(), collections.Counter(), collections.Counter()
+        for names, *_ in runs:
+            counts.update(names)
+            alone.update(names if len(names) == 1 else ())
+            pairs.update(zip(names, names[1:]))
+        fixed = {(a, b) for (a, b), n in pairs.items()
+                 if n > 1 and 2 * n >= min(counts[a], counts[b]) and 2 * alone[a] <= counts[a]}
+        if not fixed:
+            return counts
+        for names, *_ in runs:
+            for at in range(len(names) - 1, 0, -1):
+                if (names[at - 1], names[at]) in fixed:
+                    names[at - 1:at + 1] = [f"{names[at - 1]} {names[at]}"]
+
+
+def _kind(n, seen, usual):
+    """Tipo de un nombre que sale n veces, por lo que lleva alrededor (seen). Un personaje hace cosas: lleva un verbo casi
+    tan a menudo como el resto de nombres del tomo (usual), y no lleva artículo («la Reliquia»)."""
+    if seen["honorifico"]:
+        return "personaje"
+    if seen["grupo"] > 1 and seen["grupo"] >= .03 * n:
+        return "organizacion"
+    if seen["lugar"] > 1 and seen["lugar"] >= .03 * n and seen["lugar"] + seen["de"] >= .4 * n:
+        return "lugar"
+    return "personaje" if seen["verbo"] >= .6 * usual * n and seen["verbo"] and seen["articulo"] < .4 * n else "termino"
+
+
 def names_in(book):
     """Lo que el texto de un tomo dice de sus nombres: {forma: [veces, tipo]}. El honorífico no cuenta como parte del
     nombre («Kaito-senpai» es «Kaito»), pero sus dos grafías se apuntan aparte."""
-    counts, votes, skills = collections.Counter(), collections.defaultdict(collections.Counter), collections.Counter()
-    for form, n in convert.proper_names(book).items():
+    names, votes, skills = {}, collections.defaultdict(collections.Counter), collections.Counter()
+    for form in convert.proper_names(book):
+        form = unicodedata.normalize("NFKC", form)  # «Inﬁnite» del PDF
         base, _, tail = form.rpartition("-")
         if base and tail.lower() in HONORIFICS:
-            votes[base]["personaje"] += n
-            form = base
-        counts[form] += n
+            votes[base]["honorifico"] += 1
+        else:
+            base = form
+        # «Onee-sama» y «Lord» no son un nombre; «T-Tino» y «Su-ba-ru», unificados, perderían cómo se dicen
+        if base.lower() not in {*HONORIFICS, *TITLES} and not _is_stutter(base.split("-")) and base.count("-") < 2:
+            names[form] = base
+    runs = []  # [([nombres seguidos], qué dice de ellos lo de antes, ¿hacen algo?, ¿acaba ahí el nombre?)]
     for block in book.blocks:
         if block.kind not in ("p", "heading"):
             continue
-        plain = unicodedata.normalize("NFKC", html.unescape(TAGS.sub("", block.html)))  # «Inﬁnite» del PDF
-        for before, name in BEFORE.findall(plain):
-            if name in counts:
-                low = before.lower()
-                votes[name]["lugar" if low in PLACE else "organizacion" if low in GROUP else ""] += 1
+        plain = unicodedata.normalize("NFKC", html.unescape(TAGS.sub("", block.html)))
+        for phrase in PHRASE.findall(plain):
+            words, at = phrase.split(" "), 0
+            while at < len(words):
+                end = at
+                while end < len(words) and words[end] in names:
+                    end += 1
+                if end > at:
+                    before, of = [w.lower() for w in (["", ""] + words[:at])[-2:]][::-1]
+                    after = next((w for w in words[end:] if w not in CLITIC), "")
+                    runs.append(([names[w] for w in words[at:end]],
+                                 OF_HINTS.get(of, "de") if before == "de" else HINTS.get(before),
+                                 at == 1 and _is_verb(before) or _is_verb(after),  # «—dijo Liz», «Liz se rio»
+                                 not after[:1].isupper() or not after.strip("IVX")))  # «Alexandro I» acaba en Alexandro
+                at = end + 1
         for word in re.findall(WORD, plain):
             low = word.lower().rpartition("-")[2]
             if low in SPELLED:
@@ -66,14 +133,22 @@ def names_in(book):
                 name = " ".join((found if isinstance(found, str) else next(filter(None, found))).split())
                 if _is_skill(name, pattern is not QUOTED):
                     skills[html.unescape(name), "termino" if pattern is QUOTED else "habilidad"] += 1
-    out = {}
-    for name, n in counts.items():
-        seen = votes[name]
-        kind = next((k for k in ("organizacion", "lugar") if seen[k] > 1 and seen[k] >= .3 * n), "personaje")
-        out[name] = [n, "personaje" if seen["personaje"] else kind]
+    counts = _join(runs)
+    for found, hint, verb, ends in runs:
+        votes[found[0]][hint] += 1
+        votes[found[-1]]["verbo"] += verb
+        votes[found[-1]]["final"] += ends
+    usual = sum(verb for _, _, verb, _ in runs) / max(1, sum(counts.values()))
+    # «High», siempre delante de otra palabra con mayúscula, no es un nombre
+    out = {name: [n, _kind(n, votes[name], usual)] for name, n in counts.items() if votes[name]["final"]}
+    surnames = collections.Counter(b for found, *_ in runs for a, b in zip(found, found[1:])
+                                   if out.get(a, ("", ""))[1] == "personaje" and b in out)
+    for name, n in surnames.items():
+        if 2 * n >= out[name][0]:
+            out[name][1] = "personaje"
     for (name, kind), n in skills.items():
-        if name not in out and (n > 1 or name in SPELLED):
-            out[name] = [n, kind]
+        if out.get(name, [0, "termino"])[1] == "termino" and (n > 1 or name in SPELLED):
+            out[name] = [max(n, *out.get(name, [0])[:1]), kind]
     # Una errata suelta dentro de un mismo tomo ya la da su informe de calidad con su arreglo
     for issue in _name_variants(book.blocks):
         out.pop(issue.text, None)
@@ -128,6 +203,18 @@ def _apart(a, b):
     Si un tomo usa las dos a menudo son dos personajes («Kaito» y «Kairo»)."""
     return all(min(a[v], b[v]) <= 3 and max(a[v], b[v]) >= 8 * min(a[v], b[v]) for v in a.keys() & b.keys()
                if a[v] and b[v])
+
+
+def _typo(form, best, counts):
+    """Una forma que sale 3 veces o menos en toda la serie solo puede ser una errata de best si ese nombre ya había salido o
+    sale en el tomo siguiente («Krais», del tomo 1, no es «Kris», que llega en el 3). Si las dos están en un tomo, cambia
+    una letra o, en un nombre largo, su grafía: «Lucci» no es «Lucy»."""
+    mine, other = [{at for at, n in counts[name].items() if n} for name in (form, best)]
+    keys = _fold(form), _fold(best)
+    if not mine or sum(counts[form].values()) > 3 or keys[0] == keys[1]:
+        return True
+    return bool(other) and min(other) <= max(mine) + 1 and (
+        not mine & other or _one_edit(*keys) or min(map(len, keys)) > 5 and _sound(form) == _sound(best))
 
 
 class _Terms:
@@ -221,7 +308,10 @@ def _grouped(terms, translated, label):
     for form in sorted(terms.counts, key=rank):
         key = _fold(form)[:1]
         mine = terms.glossary.get(form, set())
-        best = next((c for c in by_letter[key] if same_term(form, c) and _apart(terms.counts[form], terms.counts[c])
+        # «María» y «Maria» son la misma aunque convivan en un tomo (Oukoku 2: 34 y 7 veces)
+        best = next((c for c in by_letter[key] if same_term(form, c)
+                     and (_fold(form) == _fold(c) or _apart(terms.counts[form], terms.counts[c]))
+                     and _typo(form, c, terms.counts)
                      and not mine & terms.glossary.get(c, set())), None)  # las dos en un glosario: las dos valen
         if best:
             groups[best].append(form)
@@ -252,7 +342,7 @@ def _noted(entries, notes, terms, label, read):
     """Las entradas con las notas de personajes. Un tomo hereda las notas de otro posterior: si ya se leyó el texto y el
     nombre no sale en él, el personaje aún no ha aparecido."""
     by_name = {_fold(form): n for n, e in reversed(list(enumerate(entries))) for form in (e.canonical, e.term, *e.variants)}
-    seen = {_fold(form) for form, counts in terms.counts.items() if sum(counts.values())}
+    seen = {_fold(word) for form, counts in terms.counts.items() if sum(counts.values()) for word in (form, *form.split())}
     for name, (at, note) in notes.items():
         n = by_name.get(_fold(name))
         if read and not {_fold(name), *map(_fold, name.split())} & seen:

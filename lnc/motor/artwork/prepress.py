@@ -1,7 +1,7 @@
 """Preprensa de las ilustraciones: recortar lo que dejó el escáner, limpiar el fondo y el dorso, gris para tinta
 electrónica. Cada operación recibe bytes y devuelve bytes; una receta (apply_recipe) las repite siempre desde la
 imagen original, para que limpiar dos veces no degrade dos veces."""
-from PIL import Image, ImageChops, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
 from . import raster
 from .analyze import dark_edges, has_pure_white, ink_box, inspect_image, is_neutral, paper_level
@@ -69,6 +69,31 @@ def _near_ink(tone, limit):
     return near.filter(ImageFilter.GaussianBlur(1)).resize(tone.size, Image.Resampling.BILINEAR)
 
 
+def _dot_screen(tone, smooth, ink, paper):
+    """Dónde hay trama de puntos: máscara a un cuarto de tamaño, o None si no la hay. Las letras, el rayado y el grano de
+    arena también saltan de un píxel a otro, pero no son puntos regulares: suavizarlos solo los desenfoca."""
+    near, reach = ImageFilter.GaussianBlur(2), paper - ink
+    # El tono medio de la zona no es ni papel ni negro…
+    low, high = ink + 0.15 * reach, ink + 0.93 * reach
+    zone = tone.reduce(4).filter(near).point([255 if low < v < high else 0 for v in range(256)])
+    # y además salta de un píxel a otro: un sombreado digital es liso
+    jumps = ImageChops.difference(tone, smooth).reduce(4).filter(near)
+    zone = ImageChops.multiply(zone, jumps.point([255 if v > 0.08 * reach else 0 for v in range(256)]))
+    # Un trazo suelto también da un tono medio a su alrededor: solo cuentan las zonas de más de unos 45 píxeles
+    zone = zone.filter(ImageFilter.MinFilter(11)).filter(ImageFilter.MaxFilter(11))
+    if not zone.getbbox():
+        return None
+    # Vistos de lejos, los puntos se funden en un gris liso y lo demás sigue marcado. En 46 novelas, lo que queda es del
+    # 14 al 25 % en las tramas de puntos y del 29 % en adelante en todo lo demás
+    far, around = tone.filter(ImageFilter.GaussianBlur(3)), ImageFilter.GaussianBlur(12)
+    dots = ImageChops.difference(tone, far).reduce(4).filter(around)
+    left = ImageChops.difference(far, tone.filter(ImageFilter.GaussianBlur(8))).reduce(4).filter(around)
+    if ImageStat.Stat(left, zone).sum[0] > 0.28 * ImageStat.Stat(dots, zone).sum[0]:
+        return None
+    marked = ImageChops.subtract(left, dots.point([round(0.45 * v) for v in range(256)]))  # letras junto a la trama
+    return ImageChops.multiply(zone, marked.point([0 if v else 255 for v in range(256)]))
+
+
 def clean_bw_illustration(data, *, black_point=0.02, white_point=0.92, reduce_bleed=True, descreen=False):
     """Ilustración en blanco y negro lista para tinta: papel blanco, trazo negro y un solo canal. reduce_bleed borra
     lo que se transparenta del dorso: grises claros sin tinta cerca (los del sombreado la tienen). descreen suaviza los
@@ -80,18 +105,11 @@ def clean_bw_illustration(data, *, black_point=0.02, white_point=0.92, reduce_bl
     histogram = tone.histogram()
     source, (ink, paper, has_paper) = tone, _levels(histogram, black_point)
     if descreen:
-        # Hay trama donde el tono medio de la zona no es ni papel ni negro…
-        low, high = ink + 0.15 * (paper - ink), ink + 0.93 * (paper - ink)
-        zone = tone.reduce(4).filter(ImageFilter.GaussianBlur(2)).point(
-            [255 if low < v < high else 0 for v in range(256)])
-        # y además el tono salta de un píxel a otro: un sombreado digital es liso y suavizarlo solo lo desenfoca
         smooth = tone.filter(ImageFilter.GaussianBlur(1.6))
-        jumps = ImageChops.difference(tone, smooth).reduce(4).filter(ImageFilter.GaussianBlur(2))
-        zone = ImageChops.multiply(zone, jumps.point([255 if v > 0.08 * (paper - ink) else 0 for v in range(256)]))
-        # Un trazo suelto también da un tono medio a su alrededor: solo cuentan las zonas de más de unos 45 píxeles
-        zone = zone.filter(ImageFilter.MinFilter(11)).filter(ImageFilter.MaxFilter(11)).filter(ImageFilter.GaussianBlur(1))
-        tone = Image.composite(smooth, tone,
-                               zone.resize(tone.size, Image.Resampling.BILINEAR))
+        zone = _dot_screen(tone, smooth, ink, paper)
+        if zone:
+            tone = Image.composite(smooth, tone, zone.filter(ImageFilter.GaussianBlur(1)).resize(
+                tone.size, Image.Resampling.BILINEAR))
     clean = _curve(ink, paper, black_point, white_point)
     out = tone.point(clean)
     if reduce_bleed and has_paper and not has_pure_white(histogram):
@@ -154,7 +172,10 @@ def auto_color_to_gray(data):
 WORTH, WORTH_BYTES = 0.9, 32_768
 
 
-def shrink(data, limit, quality=75):
+SHRINK_QUALITY = 75
+
+
+def shrink(data, limit, quality=SHRINK_QUALITY):
     """Imagen más ligera: lado mayor de limit píxeles como mucho, un canal si no tiene color, y JPEG (PNG si tiene
     transparencia). La original si no gana nada."""
     size = raster.open_image(data).size

@@ -24,6 +24,7 @@ _CLASS = re.compile(r"""(?:^|\s)class\s*=\s*["']([^"']*)["']""")
 _RUBY = re.compile(r"<ruby\b[^>]*>(.*?)</ruby>", re.S)
 _RT = re.compile(r"(.*?)<rt\b[^>]*>(.*?)</rt>", re.S)
 _TAGS = re.compile(r"<[^>]*>")
+_CELL_END = re.compile(r"</(?:[\w.-]+:)?t[dh]\s*>", re.I)
 OWN_ID = "lnc-t"  # prefijo de los id que pone el motor: no son anclas del libro
 
 
@@ -41,7 +42,9 @@ def _kind(tag, classes):
 def mark(html, start=0):
     """(html, {id: papel}, {id: lectura}) con un id en cada elemento que el paginado debe localizar. Las etiquetas
     vacías de XHTML (<a id="x"/>) se cierran: Story lee HTML 5 y las dejaría abiertas. La lectura de un <ruby> sale
-    del texto y se pinta encima (MuPDF la escribe al lado); si es mucho más ancha que su base, se queda al lado."""
+    del texto y se pinta encima (MuPDF la escribe al lado); si es mucho más ancha que su base, se queda al lado. Lo de
+    dentro de una celda va en un <div>: MuPDF aplica el vertical-align de la celda también a su texto suelto, pero no
+    a la negrita ni a la cursiva, que quedaban más abajo que el resto de la línea."""
     kinds, readings, count = {}, {}, start
 
     def new_id():
@@ -73,9 +76,9 @@ def mark(html, start=0):
                 attrs = f' id="{ident}"{attrs}'
         if empty and name not in _VOID:
             return f"<{m[1]}{attrs}></{m[1]}>"
-        return f"<{m[1]}{attrs}{empty}>"
+        return f"<{m[1]}{attrs}{empty}>" + "<div>" * (name in ("td", "th"))
 
-    return _TAG.sub(tag, _RUBY.sub(ruby, html)), kinds, readings
+    return _TAG.sub(tag, _CELL_END.sub(r"</div>\g<0>", _RUBY.sub(ruby, html))), kinds, readings
 
 
 @dataclass
@@ -178,7 +181,7 @@ class Segment:
     width: float
     atoms: list
     lines: list
-    anchors: dict  # id del libro -> altura
+    anchors: dict  # id -> altura; los que empiezan por OWN_ID no son del libro
     links: list    # (href, Rect), uno por línea
     readings: list  # (lectura, Rect de su base, color)
     sizes: dict    # id de imagen -> (ancho, alto)
@@ -261,8 +264,7 @@ def _segment(drawing, events, width, em, room, kinds, readings):
         middle = pymupdf.Point((rect.x0 + rect.x1) / 2, (rect.y0 + rect.y1) / 2)
         shown.append((readings[ident], rect, next((color for box, color in spans if middle in box), 0)))
     atoms = _atoms(lines, images, boxes, paths, shown, kinds, em, room)
-    return Segment(drawing, width, atoms, lines, {k: y for k, y in anchors.items() if not k.startswith(OWN_ID)},
-                   links, shown, sizes)
+    return Segment(drawing, width, atoms, lines, anchors, links, shown, sizes)
 
 
 def _atoms(lines, images, boxes, paths, readings, kinds, em, room):

@@ -2,6 +2,7 @@
 
 import base64
 import io
+import json
 import re
 import xml.etree.ElementTree as ET
 import zipfile
@@ -13,6 +14,8 @@ from PIL import Image
 from lnc.motor import convert, export
 from lnc.motor.convert.docx_styles import W
 from lnc.motor.convert.model import Block, Book
+
+from tests.helpers import js, wait_for, with_chromium
 
 TMP = None
 
@@ -29,7 +32,7 @@ def _picture(color, kind="JPEG", size=(60, 90)):
     return data.getvalue()
 
 
-PHOTO, COVER, ICON, ORNAMENT = _picture("navy"), _picture("darkred"), _picture("green", "PNG", (16, 16)), _picture("gray")
+PHOTO, COVER, ICON, ORNAMENT = _picture("navy", size=(120, 60)), _picture("darkred"), _picture("green", "PNG", (16, 16)), _picture("gray")
 
 
 def _rich_book():
@@ -123,6 +126,8 @@ def test_docx_is_rich_and_comes_back_whole():
     tags = [el.tag.removeprefix(W) for el in document.iter()]
     assert tags.count("tbl") == 2 and "gridSpan" in tags and tags.count("vMerge") == 2 and "ruby" in tags
     assert any(el.get("descr") == 'Un "mapa" & su leyenda' for el in document.iter() if el.tag.endswith("docPr"))
+    shapes = {round(int(el.get("cx")) / int(el.get("cy")), 2) for el in document.iter() if el.tag.endswith("}extent")}
+    assert shapes == {0.67, 1.0, 2.0}, f"cada imagen con sus proporciones, no estirada: {shapes}"
 
     back = convert.analyze(out)
     assert (back.title, back.author, back.series, back.volume) == (book.title, book.author, "Serie: X", "3")
@@ -193,6 +198,44 @@ def test_html_page_is_self_contained():
     convert.write_html(book, chapters, out, embed_images=False, theme_toggle=False)
     page = ET.fromstring(out.read_text(encoding="utf-8"))
     assert all((out.parent / el.get("src")).is_file() for el in page.iter("img")) and page.find(".//label") is None
+
+
+# El contraste de cada enlace con el primer fondo que tiene detrás: el peor de la página y dónde está
+LINK_CONTRAST_JS = """(function (dark) {
+  document.getElementById("oscuro").checked = dark;
+  function rgba(c) { return c.match(/[\\d.]+/g).map(Number); }
+  function light(c) {
+    c = rgba(c).slice(0, 3).map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  }
+  return JSON.stringify([...document.querySelectorAll("main a")].map(a => {
+    let box = a, back;
+    while (rgba(back = getComputedStyle(box).backgroundColor)[3] === 0) box = box.parentElement;
+    const [low, high] = [light(back), light(getComputedStyle(a).color)].sort((x, y) => x - y);
+    return [(high + 0.05) / (low + 0.05), (dark ? "oscuro" : "claro") + " " + box.tagName + "." + box.className];
+  }).sort((x, y) => x[0] - y[0]));
+})"""
+
+
+def test_html_links_stay_readable_on_coloured_boxes():
+    """En claro y en oscuro, ningún enlace ni llamada de nota se pierde sobre el fondo de su recuadro (salían azul
+    claro sobre azul claro, 1,8:1). Solo un navegador sabe qué regla de color gana."""
+    from lnc.qt import qtk
+    text = 'Va <a href="https://example.com/">enlace</a> y nota<span class="nota">Con <a href="https://example.org/">web</a>.</span>'
+    looks = ["", "frame:juego", "frame:carta", "frame:nota", "frame:redondeado", "frame:sin-borde fondo-e8f0ff"]
+    book = Book("Enlaces", "Autor", b"", [Block("heading", 1, "Uno")] + [Block("p", 1, text, align=a) for a in looks], [0])
+    out = TMP / f"enlaces-{time_ns()}.html"
+    convert.write_html(book, [(0, "Uno")], out)
+    with with_chromium() as webview:
+        qtk.app()
+        view, loaded = webview.EpubView(), []
+        view.loadFinished.connect(loaded.append)
+        view.setHtml(out.read_text(encoding="utf-8"))
+        assert wait_for(lambda: loaded) and loaded[0]
+        seen = [json.loads(js(view, f"{LINK_CONTRAST_JS}({dark})")) for dark in ("false", "true")]
+        view.close()
+    assert all(len(links) > 2 * len(looks) for links in seen), seen
+    assert min(seen[0][0][0], seen[1][0][0]) >= 4.5, [links[:3] for links in seen]
 
 
 def test_failed_export_keeps_the_previous_file():

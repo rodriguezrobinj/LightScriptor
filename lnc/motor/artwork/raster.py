@@ -21,8 +21,9 @@ def check_size(width, height):
 def _from_mupdf(data):
     """Lo que Pillow no lee o convierte mal (CMYK con perfil, 16 bits, JPX raro), con MuPDF."""
     try:
-        info = pymupdf.image_profile(data)
-        width, height = info["width"], info["height"]
+        # pymupdf.image_profile, que hacía justo esto, falla siempre en PyMuPDF 2.2
+        image = pymupdf.mupdf.fz_new_image_from_buffer(pymupdf.mupdf.fz_new_buffer_from_copied_data(data))
+        width, height = image.w(), image.h()
     except Exception as e:
         raise ArtworkError("No se pudo leer la imagen.") from e
     check_size(width, height)
