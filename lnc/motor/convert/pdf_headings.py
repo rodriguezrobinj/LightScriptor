@@ -337,7 +337,8 @@ def repeats_title(title, rows):
     """¿Dicen rows otra vez el título, sin nada más (en otro tamaño o en mayúsculas)? Si no, son texto de la página."""
     words = lambda group: re.findall(r"\w+", _strip_accents(" ".join(r.text for r in group)).lower())
     said, again = words(title), words(rows)
-    return set(again) <= set(said) or "".join(again) in "".join(said)  # «CAPITULO1» es «Capítulo 1»
+    joined = {"".join(said[a:b]) for a in range(len(said)) for b in range(a + 1, len(said) + 1)}
+    return set(again) <= set(said) or "".join(again) in joined  # «CAPITULO1» es «Capítulo 1»; «Ida» no es «Despedida»
 
 
 def printed_contents(blocks):

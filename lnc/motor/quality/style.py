@@ -4,7 +4,7 @@ import collections
 import os
 import re
 
-from lnc.motor.convert.markup import SCENE_BREAK, TAGS, _line, _plain
+from lnc.motor.convert.markup import SCENE_BREAK, _line, _plain, line_text
 from lnc.motor.convert.memo import _memo
 
 from .lemma import match_case
@@ -134,7 +134,7 @@ def _in_mark(line, pos):
 
 def _preview_pair(line, fixed, old_len, new_len):
     """(antes, después) alrededor del primer punto en que difieren line y fixed sin etiquetas."""
-    before_plain, after_plain = TAGS.sub("", line), TAGS.sub("", fixed)
+    before_plain, after_plain = line_text(line), line_text(fixed)
     pos = len(os.path.commonprefix([before_plain, after_plain]))
     return _around(before_plain, pos, pos + old_len), _around(after_plain, pos, pos + new_len)
 

@@ -101,12 +101,12 @@ class WebMixin:
         """El proceso de Chromium murió (memoria, GPU): se sigue en la hoja, que ya tiene lo escrito en la web hasta su
         último volcado, y la web se vuelve a cargar. Antes Aceptar y Cancelar esperaban su respuesta para siempre."""
         LOG.warning("Editor: la hoja web se cerró (Chromium); se sigue en la hoja")
+        waiting = self.web_waiting  # Aceptar o salir de la web esperaban a lo que ella tenía a medias: siguen ya
         if self.web_on:
             self.web_done()
             self.sheet.setFocus()
-        waiting, self.leaving = self.leaving or [], None  # se estaba saliendo de ella: lo pulsado, en la hoja
-        for name, args in waiting:
-            self.do(name, *args)
+        if waiting:
+            waiting()
         self.tell("Chromium se cerró: lo escrito en la hoja web sigue en la hoja")
         self.later("webview", 1000, self.refresh_web)  # cuando se pueda (WebSheet.recovering)
 
@@ -463,9 +463,7 @@ class WebMixin:
                 if not convert.object_match(line):
                     text = block.text()
                     for issue in self.block_issues(block):
-                        start, end = issue.span or (0, len(text))
-                        start, end = min(start, len(text)), min(end, len(text))
-                        start, end = (start, end) if end > start else (0, len(text))
+                        start, end = self.issue_letters(text, issue)
                         piece = text[start:end].replace(editor.VOID_CHAR, "").replace(editor.LINE_BREAK, "")
                         self.web_issues[len(self.web_issues)] = issue
                         issues.append({"id": len(self.web_issues) - 1, "i": n, "text": piece, "at": qtk.u16(text, start),

@@ -131,7 +131,7 @@ def test_pdf_prose_starts_in_white_margin_of_illustration():
 def test_pdf_full_page_plate_with_illustration_section_label_is_kept():
     """Strongest Exorcist: la primera lámina tapa la etiqueta de su sección, que se guarda como título. 86: la hoja de
     personajes se descartaba como fondo de su título."""
-    for heading in ("Ilustraciones Adicionales Sin Texto", "Presentación de Personajes"):
+    for heading in ("Ilustraciones Adicionales Sin Texto", "Presentación de Personajes:"):
         doc = pymupdf.open()
         _figure_page(doc)
         page = doc.new_page(width=600, height=800)

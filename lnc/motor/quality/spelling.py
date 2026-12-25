@@ -6,7 +6,7 @@ import re
 import unicodedata
 
 from lnc.motor.convert.language import CJK, HONORIFICS, _fold, proper_names
-from lnc.motor.convert.markup import TAGS, _line, _plain
+from lnc.motor.convert.markup import _line, _plain, line_text
 from lnc.motor.convert.memo import _memo
 
 from .lexicon import LOANWORDS, _accents, _has_accent, _morph_only, known, words
@@ -292,7 +292,7 @@ def check_spelling(ctx, k, b, text, link=None, broken=None, english=None, japane
             fixed = _replace_word(line, word, suggestion)
             if fixed != line:
                 edit = (k, k + 1, fixed)
-                before_plain, after_plain = TAGS.sub("", line), TAGS.sub("", fixed)
+                before_plain, after_plain = line_text(line), line_text(fixed)
                 pos = len(os.path.commonprefix([before_plain, after_plain]))
                 before = _around(before_plain, pos, pos + len(word))
                 after = _around(after_plain, pos, pos + len(suggestion))

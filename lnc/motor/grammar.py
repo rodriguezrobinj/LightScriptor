@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 from lnc.motor import convert
-from lnc.motor.convert.markup import LITERAL_LT, TAGS
+from lnc.motor.convert.markup import LINE_MARK, LITERAL_LT, mark_text
 
 LT_VERSION = "6.6"
 LT_URL = f"https://languagetool.org/download/LanguageTool-{LT_VERSION}.zip"
@@ -136,13 +136,13 @@ def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, d
 def _replace_visible(line, start, wrong, replacement):
     """Cambia un solo nodo de texto para conservar las etiquetas y sus atributos."""
     raw = visible = 0
-    gaps = [(tag.start(), tag.end()) for tag in TAGS.finditer(line)] + [(len(line), len(line))]
-    for end, next_raw in gaps:
+    gaps = [(m.start(), m.end(), len(mark_text(m[0]))) for m in LINE_MARK.finditer(line)] + [(len(line), len(line), 0)]
+    for end, next_raw, seen in gaps:
         at = raw + start - visible
         stop = at + len(wrong)
         if raw <= at and stop <= end and line[at:stop] == wrong:
             return line[:at] + LITERAL_LT.sub("&lt;", replacement) + line[stop:]
-        visible += end - raw
+        visible += end - raw + seen
         raw = next_raw
     return None
 

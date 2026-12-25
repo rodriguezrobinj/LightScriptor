@@ -105,23 +105,27 @@ def test_grammar_issues_fix_only_when_safe():
     from lnc.motor import grammar
 
     blocks = [convert.Block("p", 3, "Ellos fue a la casa."), convert.Block("p", 4, "el llegó y vio el <i>jardín</i>"),
-              convert.Block("p", 5, "Es <i>tu</i> casa hoy."),convert.Block("p", 6, "Lo siento pero no.")]
+              convert.Block("p", 5, "Es <i>tu</i> casa hoy."),convert.Block("p", 6, "Lo siento pero no."),
+              convert.Block("p", 7, "&lt;Estado&gt; Ellos<br/>fue a la casa.")]  # «<Estado>» es texto, no una etiqueta
     texts = [convert._plain(b).strip() for b in blocks]
     found = {grammar.key(texts[0]): [[6, 3, "Concordancia.", ["fueron"], "AGREEMENT", "GRAMMAR"]],
              grammar.key(texts[1]): [[0, 2, "Tilde.", ["él"], "EL_TILDE", "GRAMMAR"]],
              grammar.key(texts[2]): [[3, 7, "Tilde.", ["tú casa"], "TU", "GRAMMAR"]],
-             grammar.key(texts[3]): [[9, 5, "Coma.", [", pero", " pero,"], "COMMA_PERO", "PUNCTUATION"]]}
+             grammar.key(texts[3]): [[9, 5, "Coma.", [", pero", " pero,"], "COMMA_PERO", "PUNCTUATION"]],
+             grammar.key(texts[4]): [[15, 3, "Concordancia.", ["fueron"], "AGREEMENT", "GRAMMAR"]]}
     issues = grammar.issues(blocks, found)
     assert [(i.kind, i.level, i.block) for i in issues] == [
         ("grammar", "Revisar", 0), ("grammar", "Revisar", 1), ("grammar", "Revisar", 2),
-        ("grammar-style", "Menor", 3)], issues
+        ("grammar-style", "Menor", 3), ("grammar", "Revisar", 4)], issues
     first = issues[0]
     assert first.edit == (0, 1, "Ellos fueron a la casa.") and first.title == "Gramática: «fue»", first
     assert convert._issue_span(first, blocks) == (6, 9), convert._issue_span(first, blocks)
     assert issues[1].edit == (1, 2, "él llegó y vio el <i>jardín</i>"), issues[1]
     assert issues[2].edit is None, issues[2]  # cruza la cursiva
     assert issues[3].edit == (3, 4, "Lo siento, pero no.") and "« pero,»" in issues[3].solution, issues[3]
-    edited = [convert.Block("p", 3, "Ellos fueron a la casa.")] + blocks[1:]
+    assert issues[4].edit == (4, 5, "<Estado> Ellos<br/>fueron a la casa."), issues[4]
+    assert convert._issue_span(issues[4], blocks) == (15, 18), convert._issue_span(issues[4], blocks)
+    edited = [convert.Block("p", 3, "Ellos fueron a la casa.")] + blocks[1:4]
     assert [i.block for i in grammar.issues(edited, found) if i.kind == "grammar"] == [1, 2]
 
 

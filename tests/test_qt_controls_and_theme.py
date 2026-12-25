@@ -387,7 +387,8 @@ def test_text_editor_ribbon_fits_the_screen():
     125 %, cada nivel de fit_ribbon la estrecha (iconos, botón de capítulo más corto) y se elige el
     primero que cabe; el texto queda en la ayuda. (Sin pantalla las letras miden más que en Windows: el
     ancho real se mira con /verificar-ventana.)"""
-    from PySide6.QtCore import QEvent
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
     from PySide6.QtWidgets import QApplication
     B = convert.Block
     root, window, editor = editor_on([B("heading", 1, "Capítulo 1: Un título largo para la cinta"),
@@ -413,6 +414,11 @@ def test_text_editor_ribbon_fits_the_screen():
     root.update()
     design, bottom = editor.ribbon_pages.widget(2), editor.status_bar
     asked = design.widget().minimumSizeHint().width(), design.widget().width(), design.width()
+    # dos dedos de lado en el panel táctil: solo traen giro horizontal
+    QApplication.sendEvent(design.viewport(), QWheelEvent(QPointF(9, 9), QPointF(9, 9), QPoint(), QPoint(-120, 0),
+                                                          Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                                                          Qt.ScrollPhase.NoScrollPhase, False))
+    slid = design.horizontalScrollBar().value()
     editor.toggle_focus()
     root.update()
     bar = bottom.layout().minimumSize().width()
@@ -424,8 +430,8 @@ def test_text_editor_ribbon_fits_the_screen():
     # miden igual: solo se pide que ninguno ensanche y que el último estreche
     assert widths == sorted(widths, reverse=True) and widths[0] > widths[-1], widths
     assert widths[0] <= 1366, widths  # repartida en pestañas cabe con el nombre de cada botón
+    assert slid > 0, slid
     assert level == next((n for n, w in enumerate(widths) if w <= room), len(widths) - 1), (level, widths, room)
-    from PySide6.QtCore import Qt
     assert level == 0 or undo == Qt.ToolButtonStyle.ToolButtonIconOnly, (level, undo)  # solo el glifo ↶
     assert "Deshacer" in tip, tip
     assert asked[2] < asked[0] <= asked[1], asked

@@ -189,15 +189,19 @@ class ReviewsMixin:
         self.next_issue()
 
     @staticmethod
-    def issue_range(block, issue):
-        """(inicio, fin) del problema dentro del párrafo de la hoja, en posiciones de Qt (un emoji ocupa dos); sin
-        posición, todo el párrafo."""
-        text = block.text()
-        size = len(text)
-        start, end = issue.span or (0, size)
-        start, end = min(start, size), min(end, size)
-        start, end = (start, end) if end > start else (0, size)
-        return qtk.u16(text, start), qtk.u16(text, end)
+    def issue_letters(text, issue):
+        """(inicio, fin) del problema en text, el párrafo de la hoja; sin posición, todo. La marca invisible de una
+        etiqueta vacía (<a id="…"></a>) no es letra para el informe."""
+        at = [n for n, c in enumerate(text) if c != editor.VOID_CHAR]
+        start, end = issue.span or (0, 0)
+        end = min(end, len(at))
+        return (at[start], at[end - 1] + 1) if start < end else (0, len(text))
+
+    @classmethod
+    def issue_range(cls, block, issue):
+        """(inicio, fin) del problema dentro del párrafo de la hoja, en posiciones de Qt (un emoji ocupa dos)."""
+        start, end = cls.issue_letters(block.text(), issue)
+        return qtk.u16(block.text(), start), qtk.u16(block.text(), end)
 
     def design_change_entry(self):
         """(color_inicial, color_actual) si cambió el color de separadores en esta sesión, o None."""
@@ -422,7 +426,7 @@ class ReviewsMixin:
     @staticmethod
     def fix_preview(issue):
         """El texto con el arreglo, alrededor de lo que cambia: «…estoy seguro de que se…»."""
-        after = re.sub(r"\s+", " ", convert.TAGS.sub("", issue.edit[2]))
+        after = re.sub(r"\s+", " ", convert.line_text(issue.edit[2]).removeprefix("# "))
         start = issue.span[0] if issue.span else 0
         left = max(0, after.rfind(" ", 0, max(start - 12, 0)) + 1)
         right = after.find(" ", min(start + 36, len(after)))

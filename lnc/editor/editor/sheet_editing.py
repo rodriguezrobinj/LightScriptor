@@ -86,7 +86,7 @@ class EditingMixin:
         for j in order[order.index(k) + 1:]:
             if j in present:
                 break
-            start = _strip(convert.TAGS.sub("", lines[j])).strip()[:25]
+            start = _strip(convert.line_text(lines[j])).strip()[:25]
             # detrás del texto propio: un «—Sí.» borrado no se une a otro «—Sí.» igual que queda
             if start and here.find(start, 1) > 0:
                 found.append(j)

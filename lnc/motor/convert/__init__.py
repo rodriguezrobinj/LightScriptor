@@ -304,6 +304,7 @@ from .markup import (
     group_table_blocks,
     is_raw_table,
     is_rule,
+    line_text,
     line_unescape,
     link_targets,
     move_section,
