@@ -105,16 +105,18 @@ def history_add(history, versions, at, first, loaded=None, row=None):
 def history_firsts(first, versions):
     """{línea de cada versión: su línea en first, None si es un párrafo nuevo desde entonces}, para «Mostrar
     cambios» frente al principio (editor.compared). Los párrafos que cambian a la vez se emparejan en orden, texto con
-    texto y objeto con objeto: el escrito donde había una ilustración salía como ella cambiada, con su archivo tachado."""
-    def is_object(line):
-        return bool(convert.object_match(line) or convert.SCENE_BREAK.fullmatch(line))
+    texto, ilustración con ilustración y separador con separador: el texto escrito donde había una ilustración salía
+    como ella cambiada, con su archivo tachado, y con un separador en su sitio no constaba como quitada."""
+    def kind(line):
+        m = convert.object_match(line)
+        return "Separador" if convert.SCENE_BREAK.fullmatch(line) or m and m[1] == "Separador" else bool(m)
     old, out = _history_lines(first), {}
     for version in versions:
         new = _history_lines(version)
         for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
-            texts, objects = [iter([x for x in old[i1:i2] if is_object(x) == kind]) for kind in (False, True)]
+            olds = {k: iter([x for x in old[i1:i2] if kind(x) == k]) for k in (False, True, "Separador")}
             for line in new[j1:j2]:
-                out.setdefault(line, next(objects if is_object(line) else texts, None))
+                out.setdefault(line, next(olds[kind(line)], None))
     return out
 
 
