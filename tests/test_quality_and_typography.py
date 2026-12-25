@@ -264,12 +264,13 @@ def test_quality_report():
 
     # una sección de láminas no es un título mal detectado; un cartel sobre una lámina de un PDF, sí puede serlo
     B = convert.Block
-    blocks = [b for title in ("Ilustraciones A Color", "Personajes", "El mapa perdido", "Contenido", "Capítulo 1")
+    blocks = [b for title in ("Ilustraciones A Color", "Personajes", "El mapa perdido", "Contenido", "Ilustracionistas",
+                              "Capítulo 1")
               for b in (B("heading", 1, title), B("image", 1, image=b"x"))]
     del blocks[7]  # el índice, sin nada
-    book = convert.Book("Libro", "", b"", blocks + [B("p", 2, "Texto normal. " * 40)], [0, 2, 4, 6, 7])
+    book = convert.Book("Libro", "", b"", blocks + [B("p", 2, "Texto normal. " * 40)], [0, 2, 4, 6, 7, 9])
     short = lambda: [i.text for i in convert.quality_report(book) if i.kind == "short"]
-    assert short() == ["El mapa perdido", "Contenido"], short()
+    assert short() == ["El mapa perdido", "Contenido", "Ilustracionistas"], short()
     book.origin = "libro.epub"  # aquí los títulos son los del índice del EPUB
     assert short() == [], short()
 
@@ -1297,7 +1298,9 @@ def test_regex_replacements_and_counts():
 
 def test_regex_replacements_keep_entities_groups_and_tags_safe():
     """Una regex con «\\g<1>» funciona; «;» no rompe «&amp;»; una plantilla «\\074script\\076» no mete
-    etiquetas; «\\2» con un solo grupo se avisa y se salta en vez de parar la conversión."""
+    etiquetas; «\\2» con un solo grupo se avisa y se salta en vez de parar la conversión; «^» delante de una cursiva
+    se cumple una sola vez."""
+    assert convert._replace("<i>Hola.</i>", convert._rules([("re:^", "—")])) == "<i>—Hola.</i>"
     book = convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Cap 1"),
                                            convert.Block("p", 1, "Tom &amp; Jerry; Rem-kun.")], [0])
     rules = [(r"re:(\w+)-kun", r"\g<1>-san"), ("re:;", ","), ("re:Jerry", r"\074script\076"), (r"re:(Tom)", r"\2")]

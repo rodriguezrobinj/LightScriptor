@@ -57,7 +57,7 @@ FRONT_MATTER = re.compile(
 )
 # Títulos de secciones solo de láminas (Strongest Exorcist 1–6).
 ART_SECTION = re.compile(
-    r"(?:ilustraci[oó]n(?:es)?|illustrations?)(?:\s+(?:adicional(?:es)?|sin texto|extra|bonus))*",
+    r"(?:ilustraci[oó]n(?:es)?|illustrations?)(?:\s+(?:adicional(?:es)?|sin texto|extra|bonus))*\b",
     re.I,
 )
 # Una lámina a página completa con solo este rótulo es el contenido de su sección, no el fondo de un título

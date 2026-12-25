@@ -166,7 +166,7 @@ def _replace(html_text, rules):
             # La regex ve el texto sin entidades («;» no rompe «&amp;») y lo que sale se escapa:
             # una plantilla «\074script\076» no mete etiquetas en el EPUB
             plain = html.unescape(parts[k])
-            if pattern.search(plain):
+            if plain and pattern.search(plain):  # junto a una etiqueta queda un trozo vacío: «^» también lo cumple
                 parts[k] = html.escape(pattern.sub(new, plain), quote=False)
     return "".join(parts)
 
