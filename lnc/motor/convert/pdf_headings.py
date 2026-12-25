@@ -85,7 +85,28 @@ def _strip_margins(pages, heights):
         return (page_number(r, h) or (_norm(r.text) in repeated - {"#"} and not big(r))
                 or bool(footer and loose_repeated and loose(r.text).startswith(loose_repeated)))
 
-    return [[r for r in rows if not margin(r, h)] for rows, h in zip(pages, heights)]
+    # Isekai Relaxed Island 1: el título del libro en cinco líneas; la última cae fuera de la franja y salía 279 veces en
+    # el texto. Sigue a lo quitado la línea pegada a ello que se repite igual y en el mismo sitio
+    spots = collections.Counter()
+    for rows, h in zip(pages, heights):
+        spots.update({(r.text, round(r.y)) for r in rows if not in_band(r, h) and not KEYWORDS.match(r.text)})
+
+    def body_rows(rows, h):
+        gone = {id(r) for r in rows if margin(r, h)}
+        for down in (True, False):
+            side = sorted((r for r in rows if (r.y < h / 2) == down), key=lambda r: r.y, reverse=not down)
+            edge = None
+            for r in side:
+                if id(r) in gone:
+                    edge = r.y
+                elif edge is not None and not (abs(r.y - edge) < 2 * r.size and spots[r.text, round(r.y)] >= least):
+                    break
+                elif edge is not None:
+                    gone.add(id(r))
+                    edge = r.y
+        return [r for r in rows if id(r) not in gone]
+
+    return [body_rows(rows, h) for rows, h in zip(pages, heights)]
 
 
 def _is_heading(r, body):
