@@ -564,7 +564,7 @@ class FilesMixin:
         if not pdfs:
             return
         self.save_review()
-        saved, shared = library.own_outputs(pdfs, self.library_memo, self.new_book_options())
+        saved, shared = library.own_outputs(pdfs, self.library_memo)
         pdfs = [str(p) for p in pdfs if str(p) not in shared]
         kept = [(Path(p).name, "su EPUB es también el de otro tomo y no se ha tocado: abre el libro y guárdalo con otro "
                  "nombre", []) for p in shared]

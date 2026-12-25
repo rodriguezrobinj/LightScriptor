@@ -41,10 +41,11 @@ def differences(volumes):
     return {path: names for path, names in found.items() if names}
 
 
-def own_outputs(pdfs, memo, options):
+def own_outputs(pdfs, memo):
     """(saved, shared) para «Regenerar desfasados»: los de pdfs que se escriben encima de su último EPUB y los que no se
     tocan, porque tanto ese como el de junto a su libro son también los de otro tomo conocido. Los demás salen junto a
-    su libro. options: las de un libro sin revisión que valga."""
+    su libro. Se miran el EPUB y el KEPUB: cuál sale no se sabe hasta analizar el libro (la revisión puede no valer, y
+    entonces cuentan las opciones y la serie)."""
     def beside(pdf):
         return {_key(epub_name(out_base(pdf), kepub)) for kepub in (False, True)}
 
@@ -54,11 +55,9 @@ def own_outputs(pdfs, memo, options):
     for pdf in map(str, pdfs):
         own = beside(pdf)  # el PDF y su Word salen en el mismo EPUB: es el mismo libro (_batch_sources)
         others = set().union(*(names | made for names, made in owners if names != own))
-        # si la revisión ya no cuadra con el libro (se sabe al analizarlo), sale con options: se miran los dos destinos
-        kepubs = {bool(state.get("kepub")) for state in (options, series.read_review(pdf) or options)}
-        if others.isdisjoint(_key(_batch_out(pdf, kepub, [pdf])) for kepub in kepubs):
+        if others.isdisjoint(_key(_batch_out(pdf, kepub, [pdf])) for kepub in (False, True)):
             saved.append(pdf)
-        elif not others.isdisjoint(_key(_batch_out(pdf, kepub)) for kepub in kepubs):
+        elif not others.isdisjoint(own):
             shared.append(pdf)
     return saved, shared
 
