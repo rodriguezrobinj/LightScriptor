@@ -5,6 +5,7 @@ los demás. Lo hace lnc.motor.series; aquí, lo que la ventana (files.py, home.p
 from lnc.motor import series
 from lnc.motor.series import DESIGN, STALE  # noqa: F401
 from lnc.motor.series.files import epub_name, out_base, output_path, path_key as _key
+from lnc.sesion.conversion import _batch_out
 
 
 def volume(pdf, memo):
@@ -40,10 +41,10 @@ def differences(volumes):
     return {path: names for path, names in found.items() if names}
 
 
-def own_outputs(pdfs, memo):
-    """(saved, shared) para «Regenerar desfasados»: los de pdfs cuyo EPUB, el último generado, no es de ningún otro tomo
-    conocido (se escribe encima) y los que no pueden salir ni junto a su libro, porque ahí guardó otro el suyo (no se
-    tocan). Los demás salen junto a su libro."""
+def own_outputs(pdfs, memo, options):
+    """(saved, shared) para «Regenerar desfasados»: los de pdfs que se escriben encima de su último EPUB y los que no se
+    tocan, porque tanto ese como el de junto a su libro son también los de otro tomo conocido. Los demás salen junto a
+    su libro. options: las de un libro sin revisión que valga."""
     def beside(pdf):
         return {_key(epub_name(out_base(pdf), kepub)) for kepub in (False, True)}
 
@@ -52,11 +53,12 @@ def own_outputs(pdfs, memo):
     saved, shared = [], []
     for pdf in map(str, pdfs):
         own = beside(pdf)  # el PDF y su Word salen en el mismo EPUB: es el mismo libro (_batch_sources)
-        others = [names | made for names, made in owners if names != own]
-        if any(own & other for other in others):
-            shared.append(pdf)
-        elif not any(_key(series.volume_epub(pdf)) in other for other in others):
+        others = set().union(*(names | made for names, made in owners if names != own))
+        kepub = bool((series.read_review(pdf) or options).get("kepub"))
+        if _key(_batch_out(pdf, kepub, [pdf])) not in others:
             saved.append(pdf)
+        elif _key(_batch_out(pdf, kepub)) in others:
+            shared.append(pdf)
     return saved, shared
 
 
