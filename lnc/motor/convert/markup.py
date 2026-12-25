@@ -5,6 +5,7 @@ import collections
 import collections.abc
 import difflib
 import html
+import itertools
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -814,7 +815,9 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             new.append(Block("break", page, _inline(bare_sep) if bare_sep else "* * *", title=sep_title))
         elif line in same:
             # el suyo; una copia, el de la que tiene al lado o uno libre, sin quitárselo a otra que sigue en su sitio
-            was = next((equal[i] for i in (j, j + 1, j - 1) if i in equal and lines[i] == line),
+            near = itertools.chain.from_iterable(itertools.takewhile(lambda i: lines[i] == line, side)
+                                                 for side in (range(j, len(lines)), range(j - 1, -1, -1)))
+            was = next((equal[i] for i in near if i in equal),
                        next((b for b in same[line] if id(b) not in held), same[line][0]))
             if len(same[line]) > 1 and (j in equal or id(was) not in held):  # el último sirve a las copias de más
                 same[line] = [b for b in same[line] if b is not was]
