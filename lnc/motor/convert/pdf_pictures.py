@@ -185,7 +185,7 @@ def _scene_pictures(doc, pages, page_infos, digests):
         small = [info for info in infos if info["xref"] and info["bbox"][3] - info["bbox"][1] < 0.1 * height]
         for info in small:  # la misma imagen puede ir incrustada en cada página con otra xref
             if info["xref"] not in streams:
-                streams[info["xref"]] = doc.xref_stream_raw(info["xref"])
+                streams[info["xref"]] = info["width"], info["height"], doc.xref_stream_raw(info["xref"])
         places.update({(streams[info["xref"]], *map(round, info["bbox"][:2])) for info in small})
         known |= {streams[info["xref"]] for y, info in _ornaments(page, rows, infos)
                   if info["xref"] and y > first and BAND * height < y < (1 - BAND) * height}
@@ -208,7 +208,7 @@ def _ornaments(page, rows, infos, before=(), known=()):
         # el mismo sitio de la página anterior (cabecera), una imagen ancha (título hecho imagen de Mitsuha, logo
         # de J-Novel: los adornos son de ancho/alto ≤ 1,22) ni otra con una imagen entre ella y el texto
         first = min(below, key=lambda r: r.y) if below else None
-        top = (first and not first.heading and not any(r.y < y0 for r in rows) and x1 - x0 <= 1.5 * (y1 - y0)
+        top = (first and not first.heading and not any(r.y < y0 for r in rows) and (scene or x1 - x0 <= 1.5 * (y1 - y0))
                # (el sombreado del texto, dibujado detrás de su primera línea, no está entre los dos: Nageki 6, pág. 386)
                and not any(other is not info and y1 - 1 <= other["bbox"][1] < first.y
                            and not (other.get("drawn") and other["bbox"][3] >= first.y

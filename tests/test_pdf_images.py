@@ -440,15 +440,15 @@ def test_scene_picture_in_the_page_margins_is_a_scene_break():
     escenas seguidas abran página (Kage 2, pág. 208). El que va al pie de casi todas las páginas es su marca, y otra
     imagen del mismo tamaño no es el adorno."""
     doc = pymupdf.open()
-    ornament, logo, other = (painted(*size, (k, k, k)) for size, k in (((20, 32), 40), ((24, 30), 90), ((20, 32), 90)))
+    ornament, logo, other = (painted(*size, (k, k, k)) for size, k in (((40, 20), 40), ((24, 30), 90), ((40, 20), 90)))
     for n in range(1, 13):
         page = add_page(doc, n, [(92, 150, line(f"Primer parrafo de la escena {n}", 57), 11, "cour"), (72, 164, "fin.", 11, "cour"),
                                  (92, 700, line(f"Otro parrafo de la escena {n}", 57), 11, "cour"), (72, 714, "fin.", 11, "cour")])
         at = {2: 400, 4: 760, 7: 62, 8: 62}.get(n)
         if at:
-            page.insert_image(pymupdf.Rect(290, at, 305, at + 24), pixmap=ornament)
+            page.insert_image(pymupdf.Rect(275, at, 319, at + 22), pixmap=ornament)
         if n == 6:
-            page.insert_image(pymupdf.Rect(290, 750, 305, 774), pixmap=other)
+            page.insert_image(pymupdf.Rect(275, 750, 319, 772), pixmap=other)
         page.insert_image(pymupdf.Rect(288, 300 if n == 10 else 780, 307, 324 if n == 10 else 804), pixmap=logo)
     path = TMP / "adorno-en-los-margenes.pdf"
     doc.save(path)
