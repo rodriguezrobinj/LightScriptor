@@ -110,7 +110,7 @@ Ve a la sección de [**Releases**](https://github.com/rodriguezrobinj/LightScrip
 1. Descarga **`LightScriptor_<versión>_x64-setup.exe`** y ejecútalo.
 2. Por defecto instala para tu usuario (sin pedir permisos de administrador), crea el acceso directo en el Menú Inicio y registra la app en **«Abrir con…»** para archivos PDF, EPUB y Word (`.docx`).
 3. Tus preferencias, memoria de series y cachés se guardan en `%APPDATA%\LightScriptor` (migrando automáticamente desde `%APPDATA%\PDF a EPUB` si actualizas desde una versión anterior) y se conservan al actualizar.
-4. **Actualizaciones automáticas**: la aplicación comprueba una vez al día si hay una versión nueva en GitHub (configurable en **Opciones › Inicio** y manual en **Herramientas › Buscar actualizaciones…**), verifica su suma `SHA-256` contra `SHA256SUMS.txt` y aplica el instalador automáticamente.
+4. **Actualizaciones automáticas**: la aplicación comprueba una vez al día si hay una versión nueva en GitHub (configurable en **Opciones › Inicio** y manual en **Ayuda › Buscar actualizaciones…**), verifica su suma `SHA-256` contra `SHA256SUMS.txt` y aplica el instalador automáticamente.
 
 ### Versión portable (sin instalación)
 1. Descarga **`LightScriptor-portable.zip`** y descomprime la carpeta completa en cualquier ubicación (incluida una memoria USB), manteniendo `LightScriptor.exe` junto a su carpeta `_internal`.
@@ -251,7 +251,7 @@ La suite incluye más de 700 pruebas automatizadas en [`tests/`](tests/), un arc
 
 ### Diagnóstico y registro
 
-La aplicación guarda un registro rotativo en `registro.log` (junto a los ajustes), accesible desde **Herramientas › Registro de la aplicación**. Para imprimir un resumen de auditoría (errores, congelamientos y operaciones lentas) desde consola:
+La aplicación guarda un registro rotativo en `registro.log` (junto a los ajustes), accesible desde **Ayuda › Registro de la aplicación**. Para imprimir un resumen de auditoría (errores, congelamientos y operaciones lentas) desde consola:
 
 ```powershell
 .venv\Scripts\python.exe -m lnc.util.registro
@@ -284,7 +284,7 @@ LightScriptor es gratuito y de código abierto. Si te resulta útil, puedes apoy
 [![GitHub Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-Apoyar-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/rodriguezrobinj)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Invitar%20un%20café-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/rodriguezrobinj)
 
-Dentro de la aplicación: **Herramientas › Apoyar el proyecto**.
+Dentro de la aplicación: **Ayuda › Apoyar el proyecto**.
 
 ---
 

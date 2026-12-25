@@ -465,21 +465,27 @@ def test_window_options_are_only_in_options():
 
 
 def test_window_support_menu_opens_donation_pages():
-    """Herramientas → «Apoyar el proyecto» abre GitHub Sponsors y Ko-fi en el navegador, sin libro abierto."""
+    """«Apoyar el proyecto» abre GitHub Sponsors y Ko-fi en el navegador, sin libro abierto, y con libro los menús de la
+    barra caben en un portátil de 768 px: estaba al final de Herramientas, tapado por la barra de tareas."""
     import webbrowser
     from PySide6.QtWidgets import QToolButton
     root, window = visible_window()
-    tools = next(b.menu() for b in window.root.findChildren(QToolButton) if b.text() == "Herramientas")
-    support = next(a.menu() for a in tools.actions() if a.text() == "Apoyar el proyecto")
+    menus = {b.text(): b.menu() for b in window.root.findChildren(QToolButton) if b.menu()}
+    support = next(a.menu() for menu in menus.values() for a in menu.actions() if a.text() == "Apoyar el proyecto")
     opened, real = [], webbrowser.open
     webbrowser.open = opened.append
     try:
         for action in support.actions():
             action.trigger()
+        window.show_book(convert.Book("Libro", "", b"", [convert.Block("p", 1, "Texto.")], []))
+        root.update()
+        heights = {name: menu.sizeHint().height() for name, menu in menus.items()}
     finally:
         webbrowser.open = real
         window.close()
     assert opened == ["https://github.com/sponsors/rodriguezrobinj", "https://ko-fi.com/rodriguezrobinj"], opened
+    # Bajo la barra de título y la superior (72 px) y sobre la de tareas (40)
+    assert max(heights.values()) <= 768 - 72 - 40, heights
 
 
 def test_window_options_new_pages_and_effects():
@@ -992,7 +998,7 @@ def test_window_recent_long_title_keeps_format_badge_inside():
 
 
 def test_window_top_bar_buttons_same_height_and_strip_no_flicker():
-    """Los botones de la barra superior (Abrir, Convertir, Recientes, Herramientas) tienen exactamente el mismo alto;
+    """Los botones de la barra superior (Abrir, Convertir, Recientes, Herramientas, Ayuda) tienen exactamente el mismo alto;
     la tira de miniaturas solo marca/desplaza una vez su página actual y no parpadea al añadir tandas siguientes."""
     from lnc.ventana import app
 
@@ -1001,7 +1007,8 @@ def test_window_top_bar_buttons_same_height_and_strip_no_flicker():
         window.pdf = make_novel()
         window.show_book(convert.analyze(window.pdf))
         app.qtk.app().processEvents()
-        heights = {b.text(): b.height() for b in (window.open_btn, window.batch_btn, window.tools_btn, window.recent_btn)}
+        heights = {b.text(): b.height() for b in (window.open_btn, window.batch_btn, window.tools_btn, window.recent_btn,
+                                                      window.help_btn)}
         assert len(set(heights.values())) == 1, heights
         assert window.pdf_btn.height() == window.gen_btn.height(), (
             window.pdf_btn.height(), window.gen_btn.height())
