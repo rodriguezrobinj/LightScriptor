@@ -441,7 +441,7 @@ class HomeMixin:
             self.home_last.addWidget(self.last_book(last, infos[last]), 1)
         others = [p for p in recent if p != last]
         self.home_hero.setVisible(bool(last))
-        self.home_space.setVisible(bool(last))
+        self.home_content.layout().setStretchFactor(self.home_space, int(bool(last)))  # oculto, pegaba las tarjetas al borde
         self.recent_empty.setVisible(not last)
         self.home_recent.setVisible(bool(recent))
         self.home_shelf.fill([self.recent_tile(p, infos.get(p)) for p in others])
