@@ -1,3 +1,4 @@
+import contextlib
 import os
 import pickle
 import re
@@ -1297,6 +1298,19 @@ def test_review_anchors_refuse_ambiguous_short_lines_and_build_incrementally():
         assert turns == -(-len(wanted) // 50), turns
         assert rm.build_anchors(book, pristine, {}, wanted, None, cache=cache) == \
             rm.build_anchors(book, pristine, {}, wanted, None)
+    # Una imagen bloqueada a mitad: el guardado siguiente no lleva anclas repetidas (al reabrir, se perdía la revisión)
+    rm.build_anchors(book, pristine, {}, many[:10], None, cache=cache)
+    edit_section, calls = convert.edit_section, []
+
+    def blocked(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 3:
+            raise PermissionError(13, "en uso")
+        return edit_section(*args, **kwargs)
+    with patch.object(convert, "edit_section", blocked), contextlib.suppress(PermissionError):
+        rm.build_anchors(book, pristine, {}, many[:20], None, cache=cache)
+    assert len(calls) == 3 and rm.build_anchors(book, pristine, {}, many[:20], None, cache=cache) == \
+        rm.build_anchors(book, pristine, {}, many[:20], None)
     # el libro de la ventana no se toca
     assert [convert._plain(b) for b in book.blocks][1:] == list(texts)
 

@@ -194,6 +194,7 @@ def _edit_anchors(book, pristine_blocks, edits, cache, replaced=None):
     if _follows(cache, pristine_blocks, edits):
         work, anchors, stopped = cache["work"], cache["anchors"], cache["stopped"]
         start = len(cache["edits"])
+        cache.clear()  # vuelve entera al acabar: con una imagen bloqueada a mitad, el libro y las anclas no casaban
     else:
         work = dataclasses.replace(book, blocks=[dataclasses.replace(b) for b in pristine_blocks],
                                    candidates=list(book.candidates))
