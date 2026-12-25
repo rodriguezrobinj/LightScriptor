@@ -236,6 +236,7 @@ def test_grammar_server_stops_with_the_process_it_launched():
     1 GB de memoria, en cada sesión que revisó la gramática. Aquí, un Python que abre otro."""
     import subprocess
     import sys
+    from unittest.mock import patch
 
     from lnc.motor import grammar
 
@@ -256,6 +257,13 @@ def test_grammar_server_stops_with_the_process_it_launched():
         assert wait_for(released, 5)
     finally:
         proc.kill()
+    alone = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        with patch.object(grammar.subprocess, "run"):  # taskkill bloqueado en el equipo
+            grammar.stop(alone)
+        assert alone.wait(5) is not None
+    finally:
+        alone.kill()
 
 
 def test_grammar_download_is_checked_and_replaced_whole():

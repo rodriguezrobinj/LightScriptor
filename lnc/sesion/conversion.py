@@ -303,8 +303,11 @@ def _write_book_epub(book, chapters, out, removed, options, unused_removed, prog
     if unused_removed is not None:
         with contextlib.suppress(*report_errors):
             unused = convert.unused_files(out)
-            if not book.origin:  # la hoja es la de la app, con 54 reglas sin uso en cada libro: solo las del usuario
-                own = " ".join("".join((book.css_overrides or {}).values()).split())
+            # la hoja es la de la app, con 54 reglas sin uso en cada libro: solo las del usuario. En una hoja entera
+            # (FULL_CSS) las suyas no se distinguen de las de la app
+            if not book.origin:
+                own = " ".join("".join(css for css in (book.css_overrides or {}).values()
+                                       if not css.startswith(convert.FULL_CSS)).split())
                 unused["rules"] = [(name, rule) for name, rule in unused["rules"] if " ".join(rule.split()) in own]
             total = sum(map(len, unused.values()))
     return problems, total
