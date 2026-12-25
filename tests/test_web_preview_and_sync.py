@@ -52,7 +52,7 @@ def test_web_preview_full_page_illustration_fills_its_own_page():
                                     "window.lncMarked.tagName.toLowerCase()])") or "[]")
         # el cursor en el párrafo de antes: su página, como el lector, no centrado con media ilustración debajo
         view.mark("", "#ff8800", line=1)
-        wait_for(lambda: js(view, "window.lncMarked && window.lncMarked.tagName == 'P' ? 1 : 0") == 1)
+        wait_for(lambda: js(view, "window.lncMarked && window.lncMarked.tagName == 'p' ? 1 : 0") == 1)
         before = js(view, "document.scrollingElement.scrollTop / innerHeight")
         # la letra incrustada llega tarde y alarga el texto de antes: al ir a la ilustración se recoloca
         js(view, "document.querySelector('p').style.paddingTop = '37px'")
@@ -69,6 +69,52 @@ def test_web_preview_full_page_illustration_fills_its_own_page():
     assert abs(wide - width) < 1 and paged[0] >= 2, (box, paged)  # sin los márgenes del texto
     assert abs(before - round(before)) < 0.01, before
     assert abs(late[0]) <= 1 and abs(late[1] - round(late[1])) < 0.01, late
+
+
+def test_view_left_blank_by_the_graphics_card_says_so_and_changes_how_it_draws():
+    """Hay gráficas con las que la página carga pero no se pinta, y un panel en blanco no se entiende: tras varias
+    capturas lisas la vista dice qué pasa y queda guardado que la próxima vez dibuje el procesador. Una sola no basta:
+    en un equipo lento la página tarda en pintarse."""
+    import io
+    import os
+    from unittest.mock import patch
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QPixmap
+
+    from lnc.qt import qtk
+    from lnc.util import sidefiles
+
+    settings = TMP / f"ajustes-{time_ns()}.json"
+    settings.write_text('{"accent": "Verde"}', encoding="utf-8")
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("a.xhtml", '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>a</title></head><body><p>Hola</p>'
+                   "</body></html>")
+    with with_chromium() as webview:
+        qtk.app()
+        from lnc.editor.webview import runtime, view as views
+        with (patch.object(sidefiles, "SETTINGS", settings), patch.object(runtime, "draws", None),
+              patch.object(views, "DRAWN_MS", (100, 20, 20))):
+            view = webview.EpubView()
+            view.resize(300, 400)
+            view.show()
+            blank, real = QPixmap(300, 400), view.grab
+            blank.fill(Qt.GlobalColor.white)
+            late = [blank]
+            view.grab = lambda: late.pop() if late else real()
+            view.show_file(data.getvalue(), "a.xhtml", (300, 400))
+            assert wait_for(lambda: runtime.draws is not None)
+            assert runtime.draws and not late and not view.cover.isVisible()
+            assert "web_software" not in settings.read_text(encoding="utf-8")
+            runtime.draws, view.grab = None, lambda: blank
+            view.show_file(data.getvalue(), "a.xhtml", (300, 400))
+            assert wait_for(lambda: runtime.draws is False)
+            assert view.cover.isVisible() and "tarjeta gráfica" in view.cover.text(), view.cover.text()
+            assert json.loads(settings.read_text(encoding="utf-8")) == {"accent": "Verde", "web_software": True}
+            with patch.dict(os.environ, QT_QPA_PLATFORM="windows"):
+                assert webview.software()
+            view.close()
 
 
 def test_web_preview_paginates_with_the_whole_css():
@@ -131,7 +177,9 @@ def test_editor_epub_tab_follows_what_is_written():
             cursor.insertText(" Final escrito ahora.")
             found = wait_for(lambda: (js(ed.side_web, "document.body.innerText.indexOf('Final escrito ahora')")
                                       or -1) >= 0)
-            # la llamada a nota sale como nota emergente (su archivo de notas va en la vista previa), sin salir de la página
+            # la llamada a nota sale como nota emergente (su archivo de notas va en la vista previa), sin salir de la página.
+            # Destapada: antes de eso quien mira no puede pulsarla, y su guion aún no está puesto
+            wait_for(lambda: not ed.side_web.cover.isVisible())
             js(ed.side_web, "(function(){var a=document.querySelector('a[href*=\"#nt1\"]');"
                             "if(a)a.click();return !!a;})()")
             note = wait_for(lambda: "nota" in (js(ed.side_web, "(function(){var n=document.getElementById('lnc-note');"
@@ -1122,30 +1170,37 @@ def test_websheet_preserves_head_style_cdata_and_comments():
 
 
 def test_epub_view_reload_uses_the_new_stylesheet():
-    """La misma ruta con otro style.css (otro color de separadores, otro diseño): la vista enseña el nuevo, no el de la
-    carga de antes que Chromium guardaba en memoria."""
+    """La misma ruta con otro style.css (otro color de separadores, otro diseño) y otra ilustración: la vista enseña lo
+    nuevo, no lo de la carga de antes que Chromium guardaba en memoria; y nada, si el EPUB ya no trae la hoja."""
     import io
+    from lnc.qt import qtk
 
-    def book(color):
+    def book(color, width):
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as z:
             z.writestr("mimetype", "application/epub+zip")
-            z.writestr("OEBPS/style.css", f"p {{ color: {color}; }}")
+            z.writestr("OEBPS/i.svg", f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="9"/>')
+            if color != "rgb(0, 0, 0)":  # el capítulo sin hoja: letra negra
+                z.writestr("OEBPS/style.css", f"p {{ color: {color}; }}")
             z.writestr("OEBPS/a.xhtml", '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head>'
-                       '<link rel="stylesheet" href="style.css"/></head><body><p id="x">Hola</p></body></html>')
+                       '<link rel="stylesheet" href="style.css"/></head><body><p id="x">Hola</p>'
+                       '<img id="i" src="i.svg" alt=""/></body></html>')
         return data.getvalue()
 
-    color_js = "(function(){var p=document.getElementById('x');return p?getComputedStyle(p).color:'';})()"
+    look = ("(function(){var p=document.getElementById('x'),i=document.getElementById('i');"
+            "return p&&i?getComputedStyle(p).color+' '+i.naturalWidth:'';})()")
+    books = [("rgb(255, 0, 0)", 10), ("rgb(0, 0, 255)", 20), ("rgb(0, 0, 0)", 20), ("rgb(0, 128, 0)", 30)]
     seen = []
     with with_chromium() as webview:
+        qtk.app()
         view = webview.EpubView()
         view.resize(400, 500)
         view.show()
         try:
-            for color in ("rgb(255, 0, 0)", "rgb(0, 0, 255)", "rgb(0, 128, 0)"):
-                view.show_file(book(color), "OEBPS/a.xhtml", (300, 400))
-                wait_for(lambda c=color: js(view, color_js) == c, 10)
-                seen.append(js(view, color_js))
+            for color, width in books:
+                view.show_file(book(color, width), "OEBPS/a.xhtml", (300, 400))
+                wait_for(lambda want=f"{color} {width}": js(view, look) == want, 10)
+                seen.append(js(view, look))
         finally:
             view.close()
-    assert seen == ["rgb(255, 0, 0)", "rgb(0, 0, 255)", "rgb(0, 128, 0)"], seen
+    assert seen == [f"{color} {width}" for color, width in books], seen

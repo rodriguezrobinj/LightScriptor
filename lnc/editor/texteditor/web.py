@@ -68,8 +68,6 @@ class WebMixin:
         if self.web is None or self.closed:
             return
         self.web_rev = None
-        if hasattr(self.web, "profile_"):
-            self.web.profile_.clearHttpCache()  # evita reutilizar la hoja .css anterior de la caché en memoria
         if not self.web_tab() or not self.current or self.current[0] < 0:
             return
         if self.web_on:

@@ -163,6 +163,9 @@ OPTIONS = (
            "Dónde propone guardar «Generar EPUB». Sin ninguna, junto al PDF."),
     Option("Vista previa", "device", "choice", "Dispositivo al abrir", "Tamaño de página de la vista previa del EPUB."),
     Option("Vista previa", "dark", "check", "Modo oscuro al abrir", "Las vistas previas en claro sobre negro."),
+    Option("Vista previa", "web_software", "check", "Dibujar sin la tarjeta gráfica",
+           "Para equipos en los que las pestañas «EPUB» y «Hoja web» del editor salen en blanco o parpadean: las dibuja el "
+           "procesador, y se desplazan a saltos. Cuenta desde la próxima vez que se abre la aplicación."),
     Option("Editor", "editor_undo", "choice", "Deshacer y rehacer",
            "«Por capítulo»: cada capítulo con su propio deshacer, como hasta ahora. «Todo el libro»: Ctrl+Z deshace "
            "el último cambio, en el capítulo que sea, y lo abre si es otro, como en Word."),

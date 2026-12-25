@@ -1054,7 +1054,8 @@ def test_window_options_copy_to_new_books_label_and_tooltip():
 
 def test_two_windows_keep_each_others_settings():
     """Con dos ventanas, la que guardaba escribía todas sus preferencias leídas al abrir: lo que la otra había
-    cambiado (Recientes, carpeta vigilada) se perdía. De lo guardado se toma lo que esta no tocó."""
+    cambiado (Recientes, carpeta vigilada) se perdía. De lo guardado se toma lo que esta no tocó, tampoco al aceptar
+    unas «Opciones» que se abrieron antes de ese cambio."""
     settings = TMP / "ajustes-dos-ventanas.json"
     settings.write_text("{}", encoding="utf-8")
     _, first = visible_window(settings)
@@ -1063,12 +1064,16 @@ def test_two_windows_keep_each_others_settings():
         first.settings["watch"] = "C:/vigilada"
         first.save_settings()
         second.settings["out_folder"] = "C:/salida"
-        second.save_settings()
+        shown = second.app_values()
+        first.settings["web_software"] = True
+        first.save_settings()
+        second.accept_options(second.settings["defaults"], shown)
         saved = json.loads(settings.read_text(encoding="utf-8"))
     finally:
         second.close()
         first.close()
     assert saved.get("watch") == "C:/vigilada" and saved.get("out_folder") == "C:/salida", saved
+    assert saved.get("web_software") is True, saved
     assert not list(settings.parent.glob("ajustes-dos-ventanas.json*.tmp")), "quedó un temporal"
 
 
