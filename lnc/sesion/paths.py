@@ -62,6 +62,8 @@ def _disk_error(e):
     if e.errno == errno.ENOSPC:
         return f"No queda espacio en el disco para escribir{where}."
     if isinstance(e, FileNotFoundError):
+        if where and not Path(str(e.filename)).parent.exists():  # guardar en un USB que ya no está
+            return f"No se encontró la carpeta de{where}: elige otra o conecta el disco."
         return f"No se encontró{where}: puede que se haya movido o borrado."
     return f"No se pudo leer o escribir{where}: {e.strerror or e}."
 

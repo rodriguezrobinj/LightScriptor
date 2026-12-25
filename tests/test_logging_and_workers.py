@@ -705,7 +705,9 @@ def test_worker_disk_errors_are_in_spanish():
     # El archivo que eligió el usuario, no el temporal con el que se escribe
     assert "solo lectura" in said and "«Libro.epub»" in said and "Errno" not in said, said
     assert "espacio" in app._disk_error(OSError(errno.ENOSPC, "No space left on device", "x.epub"))
-    assert "No se encontró" in app._disk_error(FileNotFoundError(errno.ENOENT, "No such file", "y.pdf"))
+    assert "No se encontró «y.pdf»" in app._disk_error(FileNotFoundError(errno.ENOENT, "No such file", "y.pdf"))
+    missing = FileNotFoundError(errno.ENOENT, "No such file", str(TMP / "sin-disco" / "x.epub.tmp"))
+    assert "No se encontró la carpeta de «x.epub»" in app._disk_error(missing)
 
 
 def test_runner_solo_takes_names_modules_and_patterns():
