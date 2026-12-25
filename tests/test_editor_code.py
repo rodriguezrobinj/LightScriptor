@@ -1634,3 +1634,11 @@ def test_last_view_tab_pressed_wins_over_a_late_web_reply():
     CodeViewMixin.show_view(ed, 1)
     late.pop()()
     assert toggled == [1]
+    # «Código HTML», «Hoja» y «Código HTML» antes de la primera respuesta: la segunda volvía a la hoja
+    toggled.clear()
+    ed.code.isVisible = lambda: bool(toggled)
+    for index in (1, 0, 1):
+        CodeViewMixin.show_view(ed, index)
+    for reply in list(late):
+        reply()
+    assert toggled == [1]

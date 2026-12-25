@@ -2743,14 +2743,26 @@ def test_editor_draft_stays_when_the_review_cannot_be_saved():
     try:
         window.save_review = lambda: False
         QTextCursor(editor.sheet.document().lastBlock()).insertText("Nuevo. ")
+        # «Página nueva»: guarda, y el editor sigue con otras hojas; el borrador de lo que se escribe después no borra este
+        editor.save(lambda: editor.reload_book(str(window.insert_page("Créditos", ["De todos."], at=2))), stay=True)
+        QTextCursor(editor.sheet.document().lastBlock()).insertText("Gracias. ")
+        editor.write_draft()
+        both = json.loads(path.read_text(encoding="utf-8"))["pages"]
+        editor.open_section(0, 2, 0)
+        QTextCursor(editor.sheet.document().lastBlock()).insertText("Más. ")  # otra vez el primero
+        editor.write_draft()
+        again = json.loads(path.read_text(encoding="utf-8"))["pages"]
         editor.save()
         kept = path.read_text(encoding="utf-8") if path.exists() else ""
         in_book = convert._plain(window.book.blocks[1])
     finally:
         window.save_review, app.messagebox.showwarning = save, warn
         window.close()
-    assert "Nuevo. Uno." in kept and in_book == "Nuevo. Uno.", (kept, in_book)
-    assert len(warned) == 1 and "borrador" in warned[0], warned
+    assert [p["text"].split("\n\n")[1] for p in both] == ["Gracias. De todos.", "Nuevo. Uno."], both
+    first = next(p for p in again if "Capítulo 1" in p["text"])  # frente a lo que hay en la revisión
+    assert first["text"].endswith("Más. Nuevo. Uno.") and first["lines"][1] == "Uno.", again
+    assert "Más. Nuevo. Uno." in kept and in_book == "Más. Nuevo. Uno.", (kept, in_book)
+    assert len(warned) == 2 and "borrador" in warned[0], warned
 
 
 def test_reopened_undo_belongs_to_its_own_chapter():

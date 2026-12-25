@@ -479,6 +479,7 @@ class TextEditor(
         self.writing_initial_words = self.writing_book_words[-1]
         self.opened_named_styles = self.named_styles()
         self.unsaved = False  # aceptado sin poder guardar la revisión: el borrador no se borra al cerrar
+        self.drafted, self.kept_draft = {}, {}  # el último borrador y el de lo aceptado que aún no está en la revisión
         self.named_style_undo, self.named_style_redo, self.named_style_busy = [], [], False
         self.fill_named_styles()
         self.renamed = {}  # {bloque: título} renombrado en una hoja: las demás lo toman al abrirse (enter_titles)
@@ -500,6 +501,7 @@ class TextEditor(
         self.web_dirty, self.web_then, self.web_home = False, None, None
         self.web_busy, self.web_queue = False, []  # on_sheet en curso y lo pulsado mientras tanto
         self.web_waiting = None  # lo que flush_web hará al acabar on_sheet
+        self.web_pasting = False  # un pegado pedido a la web que aún no llegó a la hoja de Qt
         # Lo que la web volcó al cargar (sin tocar), su capítulo y la versión de la hoja que enseña
         self.web_base, self.web_section, self.web_rev, self.web_gen = None, None, None, 0
         self.web_lines, self.web_objects, self.web_page = None, {}, ""  # lo que enseña la hoja web (sync_web_live)
