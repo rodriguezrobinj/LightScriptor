@@ -96,13 +96,18 @@ def _epubcheck(jar, epub):
         java = shutil.which("java")
         if not java:
             raise RuntimeError("EPUBCheck necesita Java, que no está instalado en este equipo.")
+        # Java recibe los nombres en la página de códigos de Windows: uno japonés le llega como «????», no lo encuentra
+        # y su informe sale sin errores
+        if not str(epub).isascii():
+            epub = shutil.copyfile(epub, Path(tmp) / "libro.epub")
         run = subprocess.run([java, "-jar", jar, str(epub), "--json", str(report), "--locale", "es"],
                              capture_output=True, timeout=600,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # sin consola negra
-        if not report.is_file():
+        found = _epubcheck_messages(json.loads(report.read_text(encoding="utf-8"))) if report.is_file() else []
+        if not report.is_file() or run.returncode and not found:  # sin errores que contar y mal acabado: no lo leyó
             detail = (run.stderr or run.stdout).decode("utf-8", "replace").strip().splitlines()[-1:]
             raise RuntimeError("EPUBCheck no pudo revisar el libro." + (f"\n{detail[0]}" if detail else ""))
-        return _epubcheck_messages(json.loads(report.read_text(encoding="utf-8")))
+        return found
 
 
 class EpubCheckMixin:

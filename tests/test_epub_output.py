@@ -1,11 +1,14 @@
 import html
 import io
+import json
 import posixpath
 import re
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 import pymupdf
 from lnc.motor import convert
 
@@ -737,6 +740,30 @@ def test_epubcheck_messages_in_spanish():
                          {"severity": "FATAL", "message": "Roto"}]}
     assert app._epubcheck_messages(data) == [("Error", "OEBPS/sec001.xhtml, línea 12", "Falta el atributo «alt»."),
                                              ("Advertencia", "OEBPS/content.opf", "Aviso"), ("Error grave", "", "Roto")]
+
+
+def test_epubcheck_reads_a_book_with_a_japanese_name():
+    """Java no abre un nombre fuera de la página de códigos de Windows, y su informe vacío se tomaba por un libro sin
+    errores: «cumple el estándar» sin haberlo leído."""
+    from lnc.ventana import app
+
+    epub = TMP / "小説 1.epub"
+    epub.write_bytes(b"libro")
+
+    def java(args, **_):  # como Java en Windows: lo que no está en su página de códigos es «?»
+        path = Path(args[3].encode("cp1252", "replace").decode("cp1252").replace("?", "_"))
+        found = [{"severity": "ERROR", "message": "Mal"}] if path.is_file() and path.read_bytes() == b"libro" else []
+        Path(args[args.index("--json") + 1]).write_text(json.dumps({"messages": found}), encoding="utf-8")
+        return subprocess.CompletedProcess(args, 1, b"No se encuentra el archivo", b"")
+    with patch.object(app.epubcheck.shutil, "which", return_value="java"), \
+            patch.object(app.epubcheck.subprocess, "run", java):
+        assert app._epubcheck("epubcheck.jar", epub) == [("Error", "", "Mal")]
+        try:
+            app._epubcheck("epubcheck.jar", TMP / "no-esta.epub")
+        except RuntimeError as e:
+            assert "No se encuentra" in str(e), e
+        else:
+            raise AssertionError("un libro que no se pudo leer no cumple el estándar")
 
 
 def test_window_epubcheck_asks_before_downloading():
