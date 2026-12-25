@@ -36,5 +36,5 @@ from .prepress import (
     optimize_for_eink,
     shrink,
 )
-from .raster import MAX_IMAGE_PIXELS, ArtworkError, in_format, lighter_jpeg
+from .raster import MAX_IMAGE_PIXELS, ArtworkError, in_format, lighter_jpeg, portable
 from .spreads import rotate_spread, split_spread, stitch_orders, stitch_spread

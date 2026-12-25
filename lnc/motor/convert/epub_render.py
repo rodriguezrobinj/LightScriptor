@@ -349,7 +349,7 @@ def _separator(block, index, style, choice, images, icon="", color="", svg_image
         choice = "Imagen del original"
     if choice == "Imagen del original":
         if block.image:
-            ext = image_extension(block.image, gif=svg_images is not None)
+            ext = image_extension(block.image)
             src = f"img/b{index:05d}.{ext}"
             images[src] = block.image
             return f'<div class="brk-img"><img src="{src}" alt="* * *"/></div>'

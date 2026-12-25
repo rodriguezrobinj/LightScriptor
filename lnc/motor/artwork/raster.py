@@ -7,6 +7,7 @@ from PIL import Image
 MAX_IMAGE_PIXELS = 75_000_000  # píxeles máximos para proteger contra bombas de imagen
 PNG = b"\x89PNG\r\n\x1a\n"
 JPEG = b"\xff\xd8\xff"
+GIF = b"GIF8"
 
 
 class ArtworkError(ValueError):
@@ -18,8 +19,24 @@ def check_size(width, height):
         raise ArtworkError(f"La imagen es demasiado grande para abrirla con seguridad ({width}×{height} píxeles).")
 
 
+def _from_svg(data):
+    """Un dibujo SVG, sobre transparente. Al triple de su tamaño: suele ser un adorno de pocos píxeles."""
+    try:
+        with pymupdf.open(stream=data, filetype="svg") as doc:
+            width, height = doc[0].rect.width * 3, doc[0].rect.height * 3
+            check_size(width, height)
+            pix = doc[0].get_pixmap(matrix=pymupdf.Matrix(3, 3), alpha=True)
+        return Image.frombytes("RGBA", (pix.width, pix.height), pix.samples, "raw", "RGBa", pix.stride, 1)
+    except ArtworkError:
+        raise
+    except Exception as e:
+        raise ArtworkError("No se pudo leer la imagen.") from e
+
+
 def _from_mupdf(data):
-    """Lo que Pillow no lee o convierte mal (CMYK con perfil, 16 bits, JPX raro), con MuPDF."""
+    """Lo que Pillow no lee o convierte mal (CMYK con perfil, 16 bits, JPX raro, SVG), con MuPDF."""
+    if b"<svg" in data[:4096]:
+        return _from_svg(data)
     try:
         # pymupdf.image_profile, que hacía justo esto, falla siempre en PyMuPDF 2.2
         image = pymupdf.mupdf.fz_new_image_from_buffer(pymupdf.mupdf.fz_new_buffer_from_copied_data(data))
@@ -105,11 +122,26 @@ def png(im, **options):
 
 def lighter_jpeg(data):
     """Un PNG sin transparencia, en JPEG si así pesa menos (una lámina en color; un dibujo a línea suele pesar más).
-    Lo demás, igual."""
-    if data[:8] != PNG or has_alpha(im := load(data)):
+    Lo demás, igual, y también uno ilegible."""
+    try:
+        if data[:8] != PNG or has_alpha(im := load(data)):
+            return data
+    except ArtworkError:
         return data
     out = jpeg(im, 92)
     return out if len(out) < len(data) else data
+
+
+def portable(data):
+    """La imagen en un formato que enseñan Word y cualquier lector: SVG, WebP o TIFF pasan a PNG, o a JPEG si no tienen
+    transparencia. Una ilegible, igual."""
+    if data.startswith((JPEG, PNG, GIF)):
+        return data
+    try:
+        im = load(data)
+    except ArtworkError:
+        return data
+    return png(im) if has_alpha(im) else jpeg(im)
 
 
 def in_format(new, old):

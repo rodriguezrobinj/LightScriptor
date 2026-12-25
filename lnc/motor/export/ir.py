@@ -52,6 +52,7 @@ def plain_text(runs):
 
 def image_node(data, alt="", caption="", align=""):
     """Imagen con su tamaño en píxeles, leído de la cabecera."""
+    data = raster.portable(data)
     try:
         width, height = raster.open_image(data).size
     except raster.ArtworkError:  # ilegible: el tamaño de una página, como hacía la exportación a Word
