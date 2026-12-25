@@ -68,12 +68,15 @@ class SearchMixin:
         close.setToolTip("Cerrar (Esc)")
         all_btn = self.find_all_btn = _button("Ver todos", self.show_all_matches)
         all_btn.setToolTip("Lista de todos los resultados del libro")
-        bar.setLayout(_row(self.find_entry, qtk.ArrowButton(-1, lambda: self.find(-1), "Anterior"),
-                           qtk.ArrowButton(1, lambda: self.find(1), "Siguiente"),
-                           all_btn, self.whole_box, self.case_box, self.regex_box, self.saved_btn,
-                           self.replace_entry, _button("Reemplazar", self.replace_one),
-                           _button("Reemplazar todo", self.replace_everywhere), self.find_info, 1, close,
-                           margins=(10, 6, 10, 6)))
+        # en dos filas, como la de la ventana: en una sola, con el zoom al 150 % los dos campos quedaban en 28 px
+        rows = QVBoxLayout(bar)
+        rows.setContentsMargins(10, 6, 10, 6)
+        rows.setSpacing(4)
+        rows.addLayout(_row(self.find_entry, qtk.ArrowButton(-1, lambda: self.find(-1), "Anterior"),
+                            qtk.ArrowButton(1, lambda: self.find(1), "Siguiente"),
+                            all_btn, self.whole_box, self.case_box, self.regex_box, self.saved_btn, close))
+        rows.addLayout(_row(self.replace_entry, _button("Reemplazar", self.replace_one),
+                            _button("Reemplazar todo", self.replace_everywhere), self.find_info))
         self.escape_closes(bar, self.find_entry, self.replace_entry)
         bar.hide()
         return bar
