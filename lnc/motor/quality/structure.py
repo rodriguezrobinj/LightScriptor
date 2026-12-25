@@ -529,7 +529,7 @@ def check_short_chapter(ctx, k, nxt, title):
     # Solo láminas: la portadilla de Farming Life 1, «Ilustraciones»… y, en un EPUB, la que sea: el título es de su índice
     epub = bool(ctx.book.origin)
     if not letters and (any(b.kind == "image" and b.keep for b in blocks[k + 1:nxt])
-                        and (epub or CARD_TITLE.match(title) or ART_SECTION.fullmatch(title) or ART_SHEET.match(title))
+                        and (epub or CARD_TITLE.match(title) or ART_SECTION.match(title) or ART_SHEET.match(title))
                         or epub and TOC_TITLE.fullmatch(title)):  # su página de índice, que la app no edita
         return []
     return [Issue("short", k, blocks[k].page, "Revisar", f"Capítulo muy corto ({counted(letters, 'letra')})",

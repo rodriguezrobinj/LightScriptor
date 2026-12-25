@@ -264,7 +264,7 @@ def test_quality_report():
 
     # una sección de láminas no es un título mal detectado; un cartel sobre una lámina de un PDF, sí puede serlo
     B = convert.Block
-    blocks = [b for title in ("Ilustraciones", "Personajes", "El mapa perdido", "Contenido", "Capítulo 1")
+    blocks = [b for title in ("Ilustraciones A Color", "Personajes", "El mapa perdido", "Contenido", "Capítulo 1")
               for b in (B("heading", 1, title), B("image", 1, image=b"x"))]
     del blocks[7]  # el índice, sin nada
     book = convert.Book("Libro", "", b"", blocks + [B("p", 2, "Texto normal. " * 40)], [0, 2, 4, 6, 7])
