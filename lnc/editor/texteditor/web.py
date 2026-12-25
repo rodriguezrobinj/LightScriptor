@@ -463,7 +463,7 @@ class WebMixin:
                 if not convert.object_match(line):
                     text = block.text()
                     for issue in self.block_issues(block):
-                        start, end = self.issue_letters(text, issue)
+                        start, end = self.issue_letters(block, issue)
                         piece = text[start:end].replace(editor.VOID_CHAR, "").replace(editor.LINE_BREAK, "")
                         self.web_issues[len(self.web_issues)] = issue
                         issues.append({"id": len(self.web_issues) - 1, "i": n, "text": piece, "at": qtk.u16(text, start),

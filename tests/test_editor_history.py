@@ -2773,9 +2773,10 @@ def test_editor_draft_keeps_two_chapters_that_end_up_equal():
 
     B = convert.Block
     # una página nueva detrás, o delante: esta los corre, y el primero queda donde estaba el segundo
-    for at, edited, expected in ((4, 2, (2, "ual.")), (0, 2, (0, "al."))):
-        blocks = [B("heading", 1, "Interludio"), B("p", 1, "al."), B("heading", 2, "Interludio"), B("p", 2, "ual.")]
-        _, window, editor = editor_on(blocks, [0, 2])
+    for at, edits, expected in ((4, [2], [(2, "ual.")]), (0, [2, 4], [(0, "al."), (2, "ual.")])):
+        blocks = [B("heading", 1, "Interludio"), B("p", 1, "al."), B("heading", 2, "Interludio"), B("p", 2, "ual."),
+                  B("heading", 3, "Interludio"), B("p", 3, "gual.")]
+        _, window, editor = editor_on(blocks, [0, 2, 4])
         save, warn = window.save_review, app.messagebox.showwarning
         app.messagebox.showwarning = lambda *a, **kw: None
         try:
@@ -2783,21 +2784,24 @@ def test_editor_draft_keeps_two_chapters_that_end_up_equal():
             QTextCursor(editor.sheet.document().lastBlock()).insertText("Igu")
             editor.open_section(2, 4, 2)
             QTextCursor(editor.sheet.document().lastBlock()).insertText("Ig")
+            editor.open_section(4, 6, 4)
+            QTextCursor(editor.sheet.document().lastBlock()).insertText("I")
             editor.save(lambda: editor.reload_book(str(window.insert_page("Créditos", ["De todos."], at=at))), stay=True)
             editor.write_draft()
             saved = lambda: json.loads(sidefiles.draft_path(window.pdf).read_text(encoding="utf-8"))["pages"]
             pages = saved()
-            editor.open_section(edited, edited + 2, edited)
-            QTextCursor(editor.sheet.document().lastBlock()).insertText("Otra vez: ")
+            for edited in edits:
+                editor.open_section(edited, edited + 2, edited)
+                QTextCursor(editor.sheet.document().lastBlock()).insertText("Otra vez: ")
             editor.write_draft()
             again = saved()
             editor.win.done(0)
         finally:
             window.save_review, app.messagebox.showwarning = save, warn
             window.close()
-        assert sorted(p["lines"][1] for p in pages if p["text"].endswith("Igual.")) == ["al.", "ual."], pages
+        assert sorted(p["lines"][1] for p in pages if p["text"].endswith("Igual.")) == ["al.", "gual.", "ual."], pages
         # y lo escrito después en uno es de ese, no del otro que dice lo mismo
-        assert [(p["start"], p["lines"][1]) for p in again if p["text"].endswith("Otra vez: Igual.")] == [expected], again
+        assert sorted((p["start"], p["lines"][1]) for p in again if p["text"].endswith("Otra vez: Igual.")) == expected, again
 
 
 def test_reopened_undo_belongs_to_its_own_chapter():

@@ -514,7 +514,7 @@ class QualityMixin:
         # El aviso primero y sin columna de gravedad: la dice el color, y el grupo la nombra (antes cada fila
         # repetía «● Menor» y el grupo ponía «N avisos» bajo «Dónde»: parecía otra fila más)
         table = qtk.RowList(("title", "where", "page"), {"title": "Aviso", "where": "Dónde", "page": "Pág."},
-                            {"where": 118, "page": 42})
+                            {"where": 152, "page": 42})  # «CAPÍTULO 3 · párr. 391»: con 118, todas las filas decían «párr. …»
         table.setMinimumWidth(300)  # con 380 el informe pedía 1164 px y no cabía en 1093 (125 %)
         for level, color in levels.items():
             table.tag_configure(level, foreground=color)

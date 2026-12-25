@@ -125,6 +125,9 @@ def test_grammar_issues_fix_only_when_safe():
     assert issues[3].edit == (3, 4, "Lo siento, pero no.") and "« pero,»" in issues[3].solution, issues[3]
     assert issues[4].edit == (4, 5, "<Estado> Ellos<br/>fueron a la casa."), issues[4]
     assert convert._issue_span(issues[4], blocks) == (15, 18), convert._issue_span(issues[4], blocks)
+    literal = [convert.Block("p", 8, "Pulsa &lt;smal&gt; y ya.")]  # «<small>» sería una etiqueta: se perdía
+    [typo] = grammar.issues(literal, {grammar.key("Pulsa <smal> y ya."): [[7, 4, "Falta.", ["small"], "X", "TYPOS"]]})
+    assert typo.edit is None, typo
     edited = [convert.Block("p", 3, "Ellos fueron a la casa.")] + blocks[1:4]
     assert [i.block for i in grammar.issues(edited, found) if i.kind == "grammar"] == [1, 2]
 

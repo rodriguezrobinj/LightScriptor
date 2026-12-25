@@ -279,6 +279,14 @@ def test_tall_running_header_leaves_nothing_in_the_text():
     book = convert.analyze(TMP / "encabezado-alto.pdf")
     text = " ".join(convert._plain(b) for b in book.blocks)
     assert "DONCELLAS" not in text and text.count("Capítulo") == 3, text[:300]
+    # bajo un número de página, la frase que abre todas las páginas es del texto
+    doc = pymupdf.open()
+    for n in range(1, 7):
+        add_page(doc, n, [(525, 88, f"{n}", 10, "helv"), (72, 112, "Cada puerta lleva a otro lugar.", 14, "helv")] + [
+            (72, 152 + 16 * i, f"Era la tarde {n} de aquel largo verano y la viajera siguió {i}", 12, "helv") for i in range(8)])
+    doc.save(TMP / "numero-arriba.pdf")
+    text = " ".join(convert._plain(b) for b in convert.analyze(TMP / "numero-arriba.pdf").blocks)
+    assert text.count("Cada puerta lleva a otro lugar.") == 6, text[:300]
 
 
 def test_chapter_title_in_header_band_is_not_its_running_header():
