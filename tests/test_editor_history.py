@@ -1926,6 +1926,46 @@ def test_editor_draft_keeps_types_contents_and_page_header():
     assert head and "Parte 2" in head[1], head
 
 
+def test_book_wide_undo_redoes_what_was_accepted_before():
+    """Deshacer de todo el libro, tras aceptar un capítulo y reabrir el editor: Ctrl+Z hasta el principio y Ctrl+Y hasta
+    el final dejaban sin rehacer lo de la otra vez, porque lo último rehecho era de otro capítulo."""
+    from PySide6.QtGui import QTextCursor
+    from lnc.ventana import app
+    B = convert.Block
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("heading", 2, "Capítulo 2"),
+                                      B("p", 2, "Dos.")], [0, 2])
+
+    def write(words):
+        for word in words:  # cada una, un paso del deshacer
+            cursor = QTextCursor(editor.sheet.document().lastBlock())
+            cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+            cursor.insertText(word)
+
+    def texts():
+        return [editor.sheet.dumped(page["doc"]) for _, page in sorted(editor.pages.items())]
+    try:
+        window.settings["editor_undo"] = app.UNDO_SCOPES[1]
+        write((" a", " b"))
+        editor.save()
+        root.update()
+        editor = app.TextEditor(window, "0", *window.section_bounds(0))
+        write((" c",))
+        editor.open_section(*window.section_bounds(2))
+        write((" d",))
+        edited, start = texts(), None
+        for name, button in (("undo", editor.undo_btn), ("redo", editor.redo_btn)):
+            for _ in range(20):
+                if button.isEnabled():
+                    editor.do(name)
+            start = start or texts()
+        again = texts()
+        editor.win.done(0)
+    finally:
+        window.close()
+    assert start[0].endswith("Uno.") and start[1].endswith("Dos."), start
+    assert edited[0].endswith("Uno. a b c") and edited[1].endswith("Dos. d") and again == edited, (edited, again)
+
+
 def test_editor_draft_written_while_spelling_repaints():
     """La ortografía repinta la hoja y avisa de cambios sin parar mientras revisa el libro: el borrador se escribe
     igual a los 5 s del primer cambio, no espera a que la hoja se quede quieta (con ella, nunca se escribía)."""
