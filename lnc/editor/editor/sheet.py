@@ -188,7 +188,8 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         if self.adjusting():
             return
         now = document.availableUndoSteps()
-        self.halfway[document] = {n: end for n, end in self.halfway.get(document, {}).items() if n < now}  # sin lo deshecho
+        # sin lo unido que ya no está debajo de este paso (deshecho, o puesto al abrir la hoja)
+        self.halfway[document] = {n: end for n, end in self.halfway.get(document, {}).items() if end < now}
         self.refresh_indents(document)
         self.refresh_headings(document)
 
