@@ -355,7 +355,7 @@ def _prepare(pdf, options):
     else:
         # como la ventana: el idioma que declara el libro (EPUB, MOBI, FB2) antes que el de las opciones
         state = {**options, **(EPUB_DEFAULTS if book.origin else {}),
-                 **({"lang": book.language} if book.language else {}), **_inherited(pdf, book.series)}
+                 **({"lang": book.language} if book.language else {}), **_inherited(pdf, book.series, book.volume)}
         state["author"] = book.author or state.get("author", "")
         book.named_styles = convert.clean_named_styles(state.get("named_styles"))
         chapters = [(k, _block_title(book.blocks[k])) for k in book.candidates]
@@ -388,17 +388,18 @@ STALE = "Su revisión guardada ya no encaja con el libro: sale sin tus correccio
 COVER_LOST = "No se encontró la portada elegida: sale con la del libro."
 
 
-def stale_notes(state, out):
+def stale_notes(state, out, source=None):
     """Los avisos de un libro de _prepare al que le falta algo de su revisión. Si ya no encaja y out existe, BookError:
-    puede ser el que llevaba las correcciones, y el nuevo saldría sin ellas."""
-    lost = [COVER_LOST] if state["_cover_lost"] else []
+    puede ser el que llevaba las correcciones, y el nuevo saldría sin ellas. source: el tomo que hay que nombrar."""
+    label = f"{Path(source).name}: " if source else ""
+    lost = [label + COVER_LOST] if state["_cover_lost"] else []
     if not state["_stale"]:
         return lost
-    if Path(out).exists():
+    if out and Path(out).exists():
         raise convert.BookError(
-            f"su revisión guardada ya no encaja con el libro y «{Path(out).name}» puede llevar tus correcciones: no se "
-            "ha tocado. Abre el libro en la ventana para revisarlo, o cambia de nombre ese archivo.")
-    return [STALE, *lost]
+            f"{label}su revisión guardada ya no encaja con el libro y «{Path(out).name}» puede llevar tus correcciones: "
+            "no se ha tocado. Abre el libro en la ventana para revisarlo, o cambia de nombre ese archivo.")
+    return [label + STALE, *lost]
 
 
 def _batch_partials(pdfs):
@@ -478,7 +479,7 @@ def _ready(folder, sizes, skip):
     return ready, now
 
 
-def join(pdfs, options, title="", progress=None):
+def join(pdfs, options, title="", progress=None, *, out=None):
     """Los tomos, en el orden dado y cada uno con su revisión, en un solo libro (convert.combine). Devuelve lo mismo que
     _prepare, con el state del primer tomo y los reemplazos y descripciones de ilustración de todos, y los avisos."""
     parts, states, notes = [], [], []
@@ -486,10 +487,9 @@ def join(pdfs, options, title="", progress=None):
         book, chapters, removed, state = _prepare(pdf, options)
         parts.append((book, chapters, removed, state["_breaks"]))
         states.append(state)
-        if state["_stale"]:
-            notes.append(f"{Path(pdf).name}: {STALE}")
-        if state["_cover_lost"] and n == 0:  # el recopilatorio lleva la del primer tomo
-            notes.append(f"{Path(pdf).name}: {COVER_LOST}")
+        if n:
+            state["_cover_lost"] = False  # el recopilatorio lleva la portada del primer tomo
+        notes += stale_notes(state, out, pdf)
         if progress:
             progress(n + 1, len(pdfs) + 1)
     first, last = parts[0][0], parts[-1][0]
@@ -510,7 +510,7 @@ def join(pdfs, options, title="", progress=None):
 def _omnibus(pdfs, out, options, progress=None):
     """Recopilatorio: los tomos, en el orden dado, en un solo EPUB (ver join). Las opciones son las de la ventana; los
     datos del libro, los del primer tomo. Devuelve los problemas del EPUB."""
-    book, chapters, removed, state, notes = join(pdfs, options, progress=progress)
+    book, chapters, removed, state, notes = join(pdfs, options, progress=progress, out=out)
     rules = dict.fromkeys(map(tuple, [*(options.get("replacements") or []), *state["replacements"]]))
     written = _write_options({**options, "alts": state["alts"], "replacements": list(rules)}, state["_breaks"])
     problems = _write_checked(book, chapters, out, removed, written)

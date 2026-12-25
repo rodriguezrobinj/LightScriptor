@@ -158,7 +158,7 @@ def names_in(book):
 def unread(record):
     """Los tomos cuyo texto falta por leer o cambió desde que se leyó."""
     return [ref for ref in record.volumes
-            if (d := record.digests.get(path_key(ref.path), {})).get("names_key", "") != d.get("text_key")]
+            if (d := record.digests.get(path_key(ref.path))) and d.get("names_key", "") != d["text_key"]]
 
 
 def refresh_names(record, book_loader, progress=None, save=None):
@@ -242,15 +242,16 @@ def _notes(text):
     return [(m[1], m[2].strip()) for m in found if m and len(m[1].split()) <= 4]
 
 
-def build_canon(record, until=None):
+def build_canon(record, until=None, *, variant_paths=False):
     """El canon de la serie. until: el volumen hasta el que contar (incluido): de los tomos posteriores no entra nada, ni
-    nombres ni notas, para no destripar la historia."""
+    nombres ni notas, para no destripar la historia. variant_paths: rutas para aplicar los avisos al tomo correcto."""
     volumes = [(ref, record.digests[path_key(ref.path)]) for ref in record.volumes if path_key(ref.path) in record.digests]
     if until is not None:
         last = volume_number(until)
         volumes = [(ref, d) for ref, d in volumes
                    if (ref.number is not None and ref.number <= last if last is not None else ref.volume == until)]
     label = {n: ref.volume or ref.label for n, (ref, _) in enumerate(volumes)}
+    places = {n: ref.path for n, (ref, _) in enumerate(volumes)} if variant_paths else label
     terms, translated, notes = _Terms(), collections.defaultdict(lambda: collections.defaultdict(list)), {}
     read = False
     for at, (_, d) in enumerate(volumes):
@@ -269,11 +270,11 @@ def build_canon(record, until=None):
                 translated[source.strip()][target.strip()].append(at)
         for name, note in _notes(d["vocab"]["tr_notes"]):
             notes.setdefault(name, (at, note))  # la del primer tomo que la tiene
-    entries = _translated(translated, terms, label)
+    entries = _translated(translated, terms, label, places)
     for entry in entries:  # la traducción acordada manda sobre las formas parecidas del texto
         terms.add(entry.canonical, min(terms.counts.get(entry.canonical) or {0: 0}))
         terms.glossary[entry.canonical].update(range(len(volumes)))
-    entries = _grouped(terms, entries, label)
+    entries = _grouped(terms, entries, label, places)
     return Canon(tuple(sorted(_noted(entries, notes, terms, label, read),
                               key=lambda e: (-e.count, e.canonical.casefold()))))
 
@@ -282,7 +283,7 @@ def _first(places, label):
     return label[min(places)] if places else ""
 
 
-def _translated(translated, terms, label):
+def _translated(translated, terms, label, locations):
     """Las entradas de los glosarios de traducción: la traducción de más tomos (a igualdad, la primera) es la buena."""
     out = []
     for source, targets in translated.items():
@@ -290,13 +291,13 @@ def _translated(translated, terms, label):
         places = {at for found in targets.values() for at in found}
         kinds = terms.kinds.get(best)
         out.append(CanonEntry(source, kinds.most_common(1)[0][0] if kinds else "termino", best,
-                              {t: [label[at] for at in found] for t, found in targets.items() if t != best},
+                              {t: [locations[at] for at in found] for t, found in targets.items() if t != best},
                               first_volume=_first(places, label), source="traduccion",
                               count=sum(terms.counts[best].values()) if best in terms.counts else 0))
     return out
 
 
-def _grouped(terms, translated, label):
+def _grouped(terms, translated, label, locations):
     """translated y las entradas de los glosarios y de los nombres del texto, con las formas de otros tomos juntas."""
     def rank(form):
         counts = terms.counts[form]
@@ -324,7 +325,7 @@ def _grouped(terms, translated, label):
             continue
         kinds = sum((terms.kinds[f] for f in (best, *others) if f in terms.kinds), collections.Counter())
         seen = {at for f in (best, *others) for at, n in terms.counts[f].items() if n} or set(counts)
-        variants = {o: [label[at] for at, n in sorted(terms.counts[o].items()) if n or at in terms.glossary.get(o, ())]
+        variants = {o: [locations[at] for at, n in sorted(terms.counts[o].items()) if n or at in terms.glossary.get(o, ())]
                     for o in others}
         if best in settled:
             n = settled[best]

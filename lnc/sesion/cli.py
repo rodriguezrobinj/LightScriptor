@@ -4,14 +4,19 @@ sesion y no en motor porque aplica temas y comprueba series como la ventana, con
 import argparse
 import json
 import sys
+import zipfile
+from collections import Counter
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
 
-from lnc.motor import artwork, convert, design, series
-from lnc.util import updater
+import pymupdf
+
+from lnc.motor import artwork, convert, design, faithful, series
+from lnc.util import sidefiles, updater
 
 from .conversion import (_batch_sources, _export_options, _pdf_options, _prepare, _write_book_epub, _write_docx,
                          _write_html, _write_options, _write_pdf, join, stale_notes)
-from .review import book_data, issue_key, series_data, unused_entries
+from .review import _review_path, book_data, issue_key, series_data, unused_entries
 from .series import audit
 
 CLI_COMMANDS = frozenset({"convertir", "lote", "calidad", "omnibus", "--ayuda", "-h", "--help", "--version"})
@@ -59,9 +64,45 @@ def _default_output(src, fmt=None, kepub=False, out_dir=None):
 
 def _same_file(a, b):
     try:
-        return Path(a).resolve() == Path(b).resolve()
+        return Path(a).resolve() == Path(b).resolve() or Path(a).samefile(b)
     except OSError:
         return False
+
+
+def _own_export(path):
+    """¿Lo sacó la app y nadie lo ha revisado después? Lo llevan escrito el EPUB, el PDF y el Word; de un texto no se sabe."""
+    if _review_path(path).exists() or series.files.in_cloud(path):  # abrirlo lo descargaría
+        return False
+    kind = path.suffix.lower()
+    if kind == ".docx":
+        return series.files.exported_volume(path) is not None
+    try:
+        if kind == ".pdf":
+            with pymupdf.open(path) as doc:
+                return doc.metadata["creator"] == sidefiles.APP_NAME
+        if kind == ".epub":
+            with zipfile.ZipFile(path) as z:
+                _, opf, *_ = faithful.package(z)
+            return any(e.tag.rsplit("}", 1)[-1] == "meta" and e.get("name") == "generator"
+                       and e.get("content", "").startswith(sidefiles.APP_NAME + " ") for e in opf.iter())
+    except (OSError, ValueError, KeyError, StopIteration, RuntimeError, ParseError, zipfile.BadZipFile):
+        pass  # dañado: no se sabe de quién es, así que no se pisa
+    return False
+
+
+def _output_path(src, fmt, kepub, out_dir, taken):
+    """Dónde sale src sin pisar un original con su nombre. taken: los libros de entrada y lo ya escrito en este lote."""
+    target = _default_output(src, fmt, kepub, out_dir)
+    if not target.exists() or _own_export(target) and not any(_same_file(target, p) for p in (src, *taken)):
+        return target
+    ext = ".kepub.epub" if target.name.lower().endswith(".kepub.epub") else target.suffix
+    stem = target.name.removesuffix(ext).removesuffix(" (LNC)")
+    free, n = target.with_name(stem + " (LNC)" + ext), 1
+    # « (LNC)» es la marca de la app: lo que sacó otro día se renueva, salvo que se haya abierto y revisado
+    while _review_path(free).exists() or any(_same_file(free, p) for p in (src, *taken)):
+        n += 1
+        free = target.with_name(f"{stem} {n} (LNC){ext}")
+    return free
 
 
 def _theme(text):
@@ -97,8 +138,8 @@ def _options(state, fmt=None, profile=None, asked=None):
     state = {**state, **chosen}  # como al elegir el perfil en la ventana
     if chosen:
         state["profile"] = PROFILES[profile]
-    if fmt and fmt in EPUBS:
-        state |= {kind: fmt == kind or chosen.get(kind, False) for kind in ("kepub", "epub2")}
+    if fmt is not None:
+        state |= {kind: fmt == kind for kind in ("kepub", "epub2")}
     options = {**_write_options(state, state["_breaks"]), **(asked or {})}
     options["hyphenate"] = options["hyphenate"] or chosen.get("hyphenate", False)
     return options
@@ -126,13 +167,13 @@ def _write(book, chapters, removed, state, target, options, fmt=None, pdf_size=N
     return problems
 
 
-def _convert_one(src, out=None, fmt=None, profile=None, asked=None, pdf_size=None, out_dir=None):
+def _convert_one(src, out=None, fmt=None, profile=None, asked=None, pdf_size=None, out_dir=None, taken=()):
     """Convierte un libro con su revisión, si la tiene, como «Convertir carpeta…». Devuelve (archivo, avisos)."""
     if out and _same_file(out, src):
         raise convert.BookError(f"La salida «{Path(out).name}» es el archivo original: elige otro nombre con -o.")
     book, chapters, removed, state = _prepare(src, UNREVIEWED)
     options = _options(state, fmt, profile, asked)
-    target = Path(out) if out else _default_output(src, fmt, options["kepub"], out_dir)
+    target = Path(out) if out else _output_path(src, fmt, options["kepub"], out_dir, taken)
     notes = stale_notes(state, target)
     return target, notes + _write(book, chapters, removed, state, target, options, fmt, pdf_size)
 
@@ -172,12 +213,14 @@ def _batch_files(folder, fmt):
     texts = [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in convert.TEXT_EXTS]
     found = [f for f in sorted({*series.sources(folder, include_outputs=True), *texts})
              if not f.stem.endswith(" (LNC)") and not f.name.lower().endswith(".kepub.epub")]
-
-    def alone(f):
-        return not any(other != f and other.stem.casefold() == f.stem.casefold() for other in found)
-    # Un EPUB o un archivo del formato de salida junto a otro libro del mismo nombre es la salida de un lote anterior
-    made = {".epub", "." + OUT_EXTS[fmt or "epub"].rsplit(".", 1)[1]}
-    return _batch_sources([f for f in found if f.suffix.lower() not in made or alone(f)])[:2]
+    stems = Counter(f.stem.casefold() for f in found)
+    ext = "." + OUT_EXTS[fmt or "epub"].rsplit(".", 1)[1]
+    # Junto a otro libro de su nombre, lo que lleva la marca de la app es la salida de un lote anterior. Un texto no la
+    # lleva: se toma por salida el que ya tiene el formato pedido
+    found = [f for f in found if stems[f.stem.casefold()] == 1 or not (
+        _own_export(f) or f.suffix.lower() == ext and ext in convert.TEXT_EXTS)]
+    chosen, omitted, generated = _batch_sources(found)
+    return [f for f in found if f in chosen or f in generated], omitted
 
 
 def _cmd_lote(args):
@@ -194,9 +237,11 @@ def _cmd_lote(args):
         _check_series(folder)
     for f, chosen in omitted:
         print(f"OMITIDO: {f.name}: saldría con el mismo nombre que {chosen.name}.")
+    taken = list(files)
     for f in files:
         try:
-            target, problems = _convert_one(f, out_dir=args.salida, **common)
+            target, problems = _convert_one(f, out_dir=args.salida, taken=taken, **common)
+            taken.append(target)
             _done(f"{f.name} -> {target.name}", problems)
         except Exception as e:
             errors += 1
@@ -232,7 +277,7 @@ def _cmd_omnibus(args):
         raise convert.BookError("La salida es uno de los tomos de entrada: elige otro nombre con -o.")
     common = _common(args)
     size = common.pop("pdf_size")
-    book, chapters, removed, state, notes = join(args.entradas, UNREVIEWED, args.titulo)
+    book, chapters, removed, state, notes = join(args.entradas, UNREVIEWED, args.titulo, out=args.salida)
     _done(args.salida, notes + _write(book, chapters, removed, state, args.salida, _options(state, **common),
                                       args.formato, size))
     return 0

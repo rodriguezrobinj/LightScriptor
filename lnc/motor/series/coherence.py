@@ -47,13 +47,13 @@ def _listed(labels):
 
 
 def _term_issues(record):
-    by_label = collections.defaultdict(list)
-    for ref in record.volumes:
-        by_label[ref.volume or ref.label].append(ref)
-    for entry in build_canon(record).entries:
+    by_path = {ref.path: ref for ref in record.volumes}
+    for entry in build_canon(record, variant_paths=True).entries:
         listed = entry.source != "detectado"
-        for variant, places in entry.variants.items():
-            for ref in (ref for place in places for ref in by_label[place]):
+        for variant, paths in entry.variants.items():
+            refs = [by_path[path] for path in paths]
+            places = [ref.volume or ref.label for ref in refs]
+            for ref in refs:
                 origin = f" para «{entry.term}»" if entry.source == "traduccion" else ""
                 yield SeriesIssue(
                     "glosario_desviado" if listed else "nombre_inconsistente", "Revisar" if listed else "Menor",
@@ -136,7 +136,8 @@ def audit_series(record, book_loader=None):
     los nombres son los ya leídos y los de las revisiones."""
     if book_loader:
         record = refresh_names(record, book_loader)
-    volumes = [(ref, record.digests[path_key(ref.path)]) for ref in record.volumes if ref.stamp is not None]
+    volumes = [(ref, d) for ref in record.volumes
+               if ref.stamp is not None and (d := record.digests.get(path_key(ref.path))) is not None]
     found = [*_term_issues(record), *_order_issues(record), *_meta_issues(record, volumes),
              *_design_issues(record, volumes)]
     kinds, order = list(ISSUES), {ref.path: n for n, ref in enumerate(record.volumes)}

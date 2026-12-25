@@ -51,18 +51,24 @@ def same_pdf(saved, pdf):
     return saved[0] == now[0] and list(saved[2:]) in ([], now[2:])
 
 
+def review_matches(state, pdf, blocks=None):
+    """La revisión se puede aplicar al archivo y al recuento de bloques, si se conoce."""
+    try:
+        return (isinstance(state["rows"], dict) and blocks in (None, state["blocks"])
+                and same_pdf(state["pdf"], pdf))
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return False
+
+
 def read_review(pdf, blocks=None):
     """Revisión guardada de este PDF, o None si no hay o si el PDF cambió desde entonces. Sin blocks
     (el panel de serie, que no analiza) solo se compara el PDF (same_pdf: sin la fecha, que OneDrive cambia y
     apartaba la revisión aunque el PDF fuera el mismo)."""
     try:
         state = json.loads(review_path(pdf).read_text(encoding="utf-8"))
-        if (same_pdf(state["pdf"], pdf) and blocks in (None, state["blocks"])
-                and isinstance(state["rows"], dict)):
-            return state
-    except (OSError, ValueError, KeyError, TypeError, IndexError):
-        pass
-    return None
+    except (OSError, ValueError):
+        return None
+    return state if review_matches(state, pdf, blocks) else None
 
 
 def epub_name(path, kepub):

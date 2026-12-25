@@ -1486,6 +1486,31 @@ def test_regression_review_chapter_with_subtitle_migrates_when_paragraph_splits(
     ]
 
 
+def test_review_migration_keeps_new_prose_before_the_next_chapter():
+    from dataclasses import replace
+    from lnc.sesion import migrate, review
+
+    old = convert.Book("Libro", "", b"", [
+        convert.Block("heading", 1, "Capítulo 1: Alba"),
+        convert.Block("p", 1, "La viajera guardó la espada en su cinturón."),
+        convert.Block("heading", 2, "Capítulo 2: Noche"),
+    ], [0, 2])
+    edit = [0, 2, convert.section_text(old, 0, 2).replace("espada", "daga"), 1]
+    rows = {"0": ["Capítulo", "Alba"], "2": ["Capítulo", "Noche"]}
+    state = {"blocks": 3, "edits": [edit], "rows": rows,
+             "anchors": migrate.build_anchors(old, old.blocks, rows, [edit], None)}
+    extra = convert.Block("p", 1, "A lo lejos se oían las campanas de la ciudad.")
+    anchor = state["anchors"]["edits"][0]
+    for signature in (anchor.get("prose_hash"), None):
+        if signature is None:
+            anchor.pop("prose_hash", None)
+        new = replace(old, blocks=[*old.blocks[:2], extra, old.blocks[2]], candidates=[0, 3])
+        moved = review._match_review(state, new)
+        if moved:
+            review._replay(new, moved)
+        assert extra.html in [convert._plain(b) for b in new.blocks]
+
+
 def test_regression_review_long_split_paragraph_and_renamed_next_chapter_do_not_duplicate():
     from dataclasses import replace
     from lnc.ventana.app import review, review_migrate as rm
@@ -1670,7 +1695,7 @@ def test_structure_review_image_cover_follows_row():
     state = {"blocks": 3, "rows": rows, "cover": ["image", 1],
              "anchors": rm.build_anchors(old, blocks, rows, [], None)}
     new = convert.Book("Libro", "", b"", [B("p", 1, "Antes."), *blocks], [1])
-    assert review._match_review(state, new)["cover"] == ["image", 2]
+    assert review._match_review(state, new)["cover"] == ["image", convert.image_key(JPEG)]
     new.blocks.pop(2)
     assert not review._match_review(state, new).get("cover")
 

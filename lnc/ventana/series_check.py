@@ -1,10 +1,12 @@
 """Pestaña «Coherencia y canon» del panel de serie: lo que no cuadra entre los tomos, los nombres y términos de la serie, y
 sus arreglos. Todo se lee y se escribe en el proceso de trabajo (lnc.sesion.series); aquí solo se muestra."""
 
+import hashlib
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QLockFile, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QButtonGroup, QCheckBox, QComboBox, QLabel, QRadioButton, QSplitter, QVBoxLayout, QWidget
 
@@ -12,10 +14,36 @@ from lnc.motor import convert, series
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion import series as jobs
+from lnc.util import sidefiles
 
 IDLE = ("Compara los tomos revisados de la serie: nombres y términos escritos distinto, diseño, estilos con nombre y datos "
         "de la colección.")
 STOPPED = "La comprobación no terminó. Pulsa «Comprobar» para repetirla."
+
+
+def book_lock_key(path):
+    return hashlib.sha1(str(Path(path).resolve()).lower().encode()).hexdigest()[:16]
+
+
+def new_book_lock(key):
+    folder = sidefiles.SETTINGS.parent / "abiertos"
+    with suppress(OSError):
+        folder.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(folder / f"{key}.lock"))
+    lock.setStaleLockTime(0)
+    return lock
+
+
+@contextmanager
+def lock_revision(path):
+    """Impide abrir el tomo mientras el trabajo guarda su revisión."""
+    lock = new_book_lock(book_lock_key(path))
+    if not lock.tryLock(0):
+        raise OSError(f"No se pudo obtener el candado de «{Path(path).name}».")
+    try:
+        yield
+    finally:
+        lock.unlock()
 
 
 def _wrapped(text="", name=None):
@@ -229,7 +257,7 @@ class SeriesCheck(QWidget):
                                 parent=self.win)
 
         if rest or skipped:
-            self._run(jobs.replace_terms, (*self._where(), rest), done, "Cambiando los tomos…")
+            self._run(jobs.replace_terms, (*self._where(), rest, lock_revision), done, "Cambiando los tomos…")
         else:
             self.check()
 
@@ -270,7 +298,7 @@ class SeriesCheck(QWidget):
                 messagebox.showinfo("Sincronizar diseño", self._told(got[0], "ese diseño", skipped), parent=self.win)
 
             self._run(jobs.sync, (*self._where(), path, [p for p in others if p not in skipped], vocab.isChecked(),
-                                  replace.isChecked()), done, "Sincronizando el diseño…")
+                                  replace.isChecked(), lock_revision), done, "Sincronizando el diseño…")
 
         column.addLayout(qtk.row(1, qtk.button("Sincronizar", start_sync, "primary"), qtk.button("Cancelar", win.close)))
         win.parts = {"source": source, "replace": replace, "vocab": vocab, "start": start_sync}

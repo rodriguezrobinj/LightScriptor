@@ -93,6 +93,43 @@ def test_saving_a_review_updates_the_index_only_when_it_changes():
             assert wrote.called
 
 
+def test_catalog_rereads_an_atomically_replaced_review_with_the_same_date_and_size():
+    with own_index():
+        pdf = review(TMP / f"sello-{time_ns()}", "1", title="Ana")
+        assert series.discover_series([], (pdf.parent,))[0].volumes[0].title == "Ana"
+        series.register_volume(pdf, saved(pdf))
+        path = series.review_path(pdf)
+        before = path.stat()
+        new = path.with_suffix(".nuevo")
+        new.write_text(path.read_text(encoding="utf-8").replace('"Ana"', '"Eva"'), encoding="utf-8")
+        os.utime(new, ns=(before.st_atime_ns, before.st_mtime_ns))
+        new.replace(path)
+        assert (path.stat().st_mtime_ns, path.stat().st_size) == (before.st_mtime_ns, before.st_size)
+        assert series.discover_series([], (pdf.parent,))[0].volumes[0].title == "Eva"
+        memo = {}
+        series.read_volume(pdf, memo)
+        read_text = Path.read_text
+
+        def need_no_read(path, *args, **kwargs):
+            assert path != series.review_path(pdf), "La revisión no cambió"
+            return read_text(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", need_no_read):
+            assert series.read_volume(pdf, memo)["title"] == "Eva"
+
+
+def test_series_audit_accepts_an_index_with_an_old_digest():
+    with own_index():
+        pdf = review(TMP / f"indice-antiguo-{time_ns()}", "1")
+        record = series.register_volume(pdf, saved(pdf))
+        record.digests[series.path_key(pdf)]["format"] = series.catalog.FORMAT - 1
+        series.save_series(record)
+        loaded = series.load_series(record.name)
+        assert [v.path for v in loaded.volumes] == [str(pdf)]
+        assert series.audit_series(loaded) == []
+        assert series.discover_series([], (pdf.parent,))[0].digests[series.path_key(pdf)]["title"] == "Saga 1"
+
+
 def three_volumes(folder):
     """Tres tomos: el 3 escribe «Kayto», «Aincrat» y «sempai», y traduce otra cosa un término."""
     vols = [review(folder, "1", tr_glossary=[["Holy Sword", "Espada Santa"]], author="Ana", tr_notes="Kaito: el héroe"),
@@ -241,6 +278,63 @@ def test_sync_design_copies_styles_with_backup():
     assert series.sync_design(source, [epub, damaged], replace_styles=True) == ([epub], [damaged])
     assert saved(epub)["named_styles"] == [used, STYLE, LETTER], saved(epub)
     assert saved(damaged)["named_styles"] == [own, used], "sin poder leer qué usa, no se le quita nada"
+
+
+def test_series_sync_holds_the_same_lock_as_an_open_book():
+    from types import SimpleNamespace
+    from lnc.util import sidefiles
+    from lnc.ventana.app import files
+
+    folder = TMP / f"candado-{time_ns()}"
+    source = review(folder, "1", style="Moderno")
+    target = review(folder, "2", style="Clásico")
+    path = series.review_path(target)
+    before = path.read_bytes()
+    other = SimpleNamespace(book_lock=None, lock_key=None)
+    write_json = sidefiles.write_json
+    attempts = []
+
+    def race(out, state):
+        if out == path:
+            assert path.with_name(path.name + ".bak").read_bytes() == before
+            opened = files.FilesMixin.lock_book(other, target)
+            attempts.append(opened)
+            if opened:
+                write_json(path, {**saved(target), "title": "Corrección de la otra ventana"})
+                files.FilesMixin.lock_book(other, None)
+        return write_json(out, state)
+
+    owner = SimpleNamespace(book=None, open_elsewhere=lambda _: False, fill_recent=lambda: None)
+    volumes = [{"path": target, "stamp": (1,)}]
+    with (own_index(), patch.object(sidefiles, "SETTINGS", folder / "ajustes.json"),
+          patch.object(files.messagebox, "askyesno", return_value=True), patch.object(files.messagebox, "showinfo")):
+        with patch.object(sidefiles, "write_json", side_effect=race):
+            files.FilesMixin.align_series(owner, "Saga", source, volumes)
+        assert attempts == [False], attempts
+        assert saved(target)["style"] == "Moderno"
+        assert files.FilesMixin.lock_book(other, target)
+        try:
+            write_json(path, {**saved(target), "style": "Clásico"})
+            files.FilesMixin.align_series(owner, "Saga", source, volumes)
+            assert saved(target)["style"] == "Clásico"
+        finally:
+            files.FilesMixin.lock_book(other, None)
+
+
+def test_series_variant_is_only_applied_to_the_file_that_uses_it():
+    with own_index():
+        folder = TMP / f"tomo-repetido-{time_ns()}"
+        common = [["Holy Sword", "Espada Santa"]]
+        correct = review(folder, "1", stem="a", tr_glossary=common)
+        wrong = review(folder, "1", stem="b", tr_glossary=[["Holy Sword", "Espada Sagrada"]])
+        review(folder, "2", tr_glossary=common)
+        record, = series.discover_series([], (folder,))
+        issues = [i for i in series.audit_series(record) if i.replace]
+        for issue in issues:
+            series.apply_canon_replacement([issue.volume_path], *issue.replace)
+        assert [(i.volume_path, i.volume_label) for i in issues] == [(str(wrong), "tomo 1")]
+        assert saved(wrong)["replacements"] == [["Espada Sagrada", "Espada Santa"]]
+        assert "replacements" not in saved(correct)
 
 
 def test_new_volume_inherits_named_styles():

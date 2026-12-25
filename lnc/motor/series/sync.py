@@ -6,6 +6,7 @@ import logging
 import re
 import zipfile
 import zlib
+from contextlib import nullcontext
 from pathlib import Path
 from typing import NamedTuple
 
@@ -32,21 +33,22 @@ def _load(pdf):
     return state
 
 
-def _rewrite(targets, change):
+def _rewrite(targets, change, lock):
     """Aplica change(revisión, ruta del tomo) -> revisión nueva a cada tomo. Los que no cambian no se tocan."""
     changed, failed = [], []
     for pdf in map(Path, targets):
         path = review_path(pdf)
         try:
-            state = _load(pdf)
-            if not in_cloud(pdf) and read_review(pdf) is None:
-                raise ValueError("la revisión es de otro archivo: al abrir el tomo se aparta")
-            new = change(state, pdf)
-            if new == state:
-                continue
-            sidefiles.backup(path).write_bytes(path.read_bytes())
-            sidefiles.write_json(path, new)
-            outdate_epub(pdf)
+            with lock(pdf) if lock else nullcontext():
+                state = _load(pdf)
+                if not in_cloud(pdf) and read_review(pdf) is None:
+                    raise ValueError("la revisión es de otro archivo: al abrir el tomo se aparta")
+                new = change(state, pdf)
+                if new == state:
+                    continue
+                sidefiles.backup(path).write_bytes(path.read_bytes())
+                sidefiles.write_json(path, new)
+                outdate_epub(pdf)
         except (OSError, ValueError, TypeError, AttributeError):
             LOG.warning("No se pudo cambiar la revisión de «%s»", pdf.name, exc_info=True)
             failed.append(pdf)
@@ -101,7 +103,7 @@ def _merge_vocab(source, target):
     return {k: out[k] for k in VOCAB if out[k] or k in target}
 
 
-def sync_design(source_path, target_paths, include_named_styles=True, include_vocab=False, replace_styles=False):
+def sync_design(source_path, target_paths, include_named_styles=True, include_vocab=False, replace_styles=False, *, lock=None):
     """Copia el diseño (DESIGN) de la revisión de source_path a las de target_paths y, si se pide, sus estilos con nombre
     (fusión, o replace_styles) y su vocabulario. Un tomo sin revisión se salta: al abrirlo ya hereda de la serie.
     Devuelve SyncResult. Lanza OSError o ValueError si no se puede leer el tomo de origen."""
@@ -121,7 +123,7 @@ def sync_design(source_path, target_paths, include_named_styles=True, include_vo
             new.update(_merge_vocab(source, state))
         return new
 
-    return _rewrite([p for p in target_paths if review_path(p).is_file()], change)
+    return _rewrite([p for p in target_paths if review_path(p).is_file()], change, lock)
 
 
 def replace_term(state, wrong, right):
@@ -142,11 +144,11 @@ def replace_term(state, wrong, right):
     return {**state, **out}
 
 
-def apply_canon_replacement(target_paths, wrong, right):
+def apply_canon_replacement(target_paths, wrong, right, *, lock=None):
     """replace_term en las revisiones de los tomos elegidos. Devuelve SyncResult."""
     if not wrong or not right or wrong == right:
         return SyncResult([], [])
-    return _rewrite(target_paths, lambda state, _: replace_term(state, wrong, right))
+    return _rewrite(target_paths, lambda state, _: replace_term(state, wrong, right), lock)
 
 
 def _cell(text):
