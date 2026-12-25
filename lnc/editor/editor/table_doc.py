@@ -295,16 +295,12 @@ _TAG = re.compile(r"<[^<>]*>")
 
 def shield_tags(text):
     """La barra dentro de una etiqueta (un href) como &#124;, que el lector lee igual: si no, partía la celda."""
-    return _TAG.sub(lambda m: m[0].replace("|", "&#124;"), text)
+    return _TAG.sub(lambda m: m[0].replace("|", convert.BAR), text)
 
 
 def cell_text(text):
-    """Protege la barra literal para que al cargar no parta la celda: en el texto, « / »; en una etiqueta, &#124;."""
-    out, at = [], 0
-    for m in _TAG.finditer(text):
-        out += [re.sub(r"\s*\|\s*", " / ", text[at:m.start()]), m[0].replace("|", "&#124;")]
-        at = m.end()
-    return "".join(out) + re.sub(r"\s*\|\s*", " / ", text[at:])
+    """La barra escrita en una celda (en su texto o en un href), como convert.BAR: suelta, partía la celda."""
+    return text.replace("|", convert.BAR)
 
 
 def follows_table(table):
@@ -651,7 +647,7 @@ def canonical_row(line):
     """Lo que row_line daría de la línea recién cargada (como document._canonical)."""
     from .document import _serialize, parse_inline
     prefix, body = convert.split_prefix(line)
-    cells = [_serialize(parse_inline(cell)).strip() for cell in convert.table_cells(body)]
+    cells = [cell_text(_serialize(parse_inline(cell))).strip() for cell in convert.table_cells(body)]
     head, options = convert.table_options(convert.prefix_align(prefix) or "table")
     heights = convert.cell_rowspans(options, len(cells))
     options = [o for o in options if not convert.CELL_ROWSPANS.fullmatch(o)] + convert.rowspans_options(heights)

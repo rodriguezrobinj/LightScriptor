@@ -7,7 +7,7 @@ style vacíos, &nbsp; sueltos, bloques dentro de un párrafo) antes de volver a 
 from .diff import _GONE, DEL_CSS, DIFF_JS, gone_css
 from .markup import (
     _EVENT_ATTR, _HEAD_PART, _HTTP_EQUIV, _SPAN_TAG, INLINE_JUNK, QT_ONLY, _element, _head_css,
-    _normalize_block_align, _sheet_head, _style_decls, _unwrap_plain_spans, _zip_files, clean, lines_of, page,
-    positions, sources, style_attr, text_file, web_position,
+    _normalize_block_align, _sheet_head, _style_decls, _unwrap_plain_spans, _zip_files, clean, element, lines_of, page,
+    placed_lines, positions, sources, style_attr, text_file, web_position,
 )
 from .scripts import GAME_BOX_CSS, SHEET_CSS, SHEET_JS

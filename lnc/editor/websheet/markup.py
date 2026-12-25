@@ -105,23 +105,14 @@ def _cells(line, code, layout=None):
     return opening + "".join(cells) + "</p>"
 
 
-def _striped(element, r, head, options):
-    """La fila r de una tabla «cebra» con su marca de fila par de cuerpo (como table_parts); lines_of la quita."""
-    number = r if head else r + 1
-    if "cebra" in options and number > 0 and number % 2 == 0:
-        return element.replace("<p", '<p data-lnc-par="true"', 1)
-    return element
-
-
-def _elements(lines, objects, path):
-    """Elementos de la hoja de las líneas; las filas de cada tabla juntas, para colocar sus celdas altas."""
-    lines = list(lines)
+def placed_lines(lines):
+    """[(línea, colocación de sus celdas o None, ¿fila par de una tabla «cebra»? (como table_parts))]: lo que decide
+    cómo se dibuja cada una. Las filas de una tabla, juntas: una celda alta o la fila par dependen de las de encima."""
+    lines, out = list(lines), []
     i = 0
     while i < len(lines):
-        line = lines[i]
-        if not convert.TABLE_PREFIX.match(line):
-            if line.strip():
-                yield _element(line, objects, path)
+        if not convert.TABLE_PREFIX.match(lines[i]):
+            out.append((lines[i], None, False))
             i += 1
             continue
         end, rows, table_options, head0 = i, [], [], False
@@ -133,6 +124,7 @@ def _elements(lines, objects, path):
                 table_options, head0 = options, head
             rows.append(convert.table_row(lines[end][prefix.end():], options))
             end += 1
+        layouts = [None] * len(rows)
         if any(any(h > 1 for h in heights) for _, _, heights in rows):
             cols, grid, occupied = convert.table_grid(rows)
             starts = {(r, cell.column): cell for r, placed in enumerate(grid) for cell in placed}
@@ -142,18 +134,24 @@ def _elements(lines, objects, path):
                     rr, start = occupied.get((r, c), (r, c))
                     if rr < r and start == c:
                         covered.append(starts[rr, c]._replace(index=None))
-                slots = sorted(placed + covered, key=lambda cell: cell.column)
-                yield _striped(_element(lines[i + r], objects, path, (slots, cols, table_options)), r, head0,
-                               table_options)
-        else:
-            yield from (_striped(_element(line, objects, path), r, head0, table_options)
-                        for r, line in enumerate(lines[i:end]))
+                layouts[r] = sorted(placed + covered, key=lambda cell: cell.column), cols, table_options
+        for r, layout in enumerate(layouts):
+            number = r if head0 else r + 1
+            out.append((lines[i + r], layout, "cebra" in table_options and number > 0 and number % 2 == 0))
         i = end
+    return out
+
+
+def element(placed, objects, path):
+    """Elemento de la hoja de una línea de placed_lines; la marca de fila par la quita lines_of."""
+    line, layout, even = placed
+    code = _element(line, objects, path, layout)
+    return code.replace("<p", '<p data-lnc-par="true"', 1) if even else code
 
 
 def page(lines, objects, head="", body_attrs="", path="hoja.xhtml", css=""):
     """XHTML de la hoja con las líneas; head: el <head> del archivo original (su CSS y sus fuentes) o el de la app."""
-    body = "\n".join(_elements(lines, objects, path))
+    body = "\n".join(element(placed, objects, path) for placed in placed_lines(lines) if placed[0].strip())
     head = head or '<head><meta charset="utf-8"/><title>Hoja</title></head>'
     head = _head_css(head, SHEET_CSS + css)
     return ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" '
@@ -319,7 +317,9 @@ def clean_table(inner):
 def clean(inner):
     """HTML de un párrafo tal como lo deja Chromium -> como lo escribiría la app."""
     if "lnc-cell" in inner or "lnc-bar" in inner or "lnc-covered" in inner:
-        inner = _CELL_OPEN.sub("<span>", _CELL_BAR.sub(r"\1", _CELL_COVERED.sub("", inner)))
+        # la «|» escrita en una celda es de su texto: solo la escondida entre dos las separa
+        inner = _CELL_BAR.sub(lambda m: m[1].replace("|", "\0"), _CELL_COVERED.sub("", inner))
+        inner = _CELL_OPEN.sub("<span>", inner.replace("|", convert.BAR).replace("\0", "|"))
     inner = re.sub(r"\s*\r?\n\s*", " ", inner)  # un salto literal dentro de un párrafo rompía editor.from_code
     inner = re.sub(r'\sstyle="([^"]*)"',
                    lambda m: f' style="{html.escape(style_attr(html.unescape(m[1])))}"', inner)

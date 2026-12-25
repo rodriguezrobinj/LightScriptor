@@ -86,9 +86,10 @@ def history_entry(history, text):
     return None
 
 
-def history_add(history, versions, at, first, loaded=None):
+def history_add(history, versions, at, first, loaded=None, row=None):
     """Al aceptar en el editor: el deshacer del capítulo (versions, de la más vieja a la más nueva), el capítulo como
-    queda (versions[at]) y como estaba al principio. loaded: como estaba al abrir, cuya entrada ya no vale."""
+    queda (versions[at]) y como estaba al principio. loaded: como estaba al abrir, cuya entrada ya no vale. row: la
+    fila del capítulo, por si otro dice lo mismo."""
     text = versions[at]
     key = _history_key(text)
     if loaded is not None:
@@ -96,7 +97,7 @@ def history_add(history, versions, at, first, loaded=None):
     history.pop(key, None)  # al final: es lo más nuevo
     if len(versions) > 1 or _history_lines(first) != _history_lines(text):
         history[key] = {"v": [_history_delta(text, v) for v in versions], "at": at,
-                        "first": _history_delta(text, first)}
+                        "first": _history_delta(text, first), "row": row}
     for old in list(history)[:-HISTORY_KEPT]:
         del history[old]
 

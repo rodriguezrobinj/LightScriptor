@@ -79,7 +79,8 @@ class TableMixin:
         for r in range(table.rows()):
             _, body = convert.split_prefix(row_line(table, r))
             cells = row_cells(table, r)
-            rows.append([cell.strip() for cell in convert.TABLE_CELL.split(body)] if cells else [])
+            rows.append([cell.strip().replace(convert.BAR, "|") for cell in convert.TABLE_CELL.split(body)]
+                        if cells else [])  # set_table la vuelve a proteger
             aligns.append("".join(map(cell_letter, cells)))
             valigns.append("".join(map(cell_vletter, cells)))
             spans.append([cell.columnSpan() for cell in cells])
@@ -444,6 +445,32 @@ class TableMixin:
         self.setTextCursor(cursor)
         self._table_touched(table)
         return True
+
+    def selected_cell(self):
+        """(n.º de la celda, principio, fin) de lo elegido en una tabla HTML preservada, como lnc.texts; None fuera."""
+        from .raw_table import is_raw_table
+        cursor = self.textCursor()
+        block = self.document().findBlock(cursor.selectionStart())
+        table = table_of(block)
+        if table is None or not is_raw_table(table):
+            return None
+        cells = [cell for r in range(table.rows()) for cell in row_cells(table, r)]
+        here = table.cellAt(block.position())
+        n = next((k for k, cell in enumerate(cells) if cell == here), 0)
+        first = here.firstPosition()
+        return n, cursor.selectionStart() - first, max(cursor.selectionStart(), min(cursor.selectionEnd(),
+                                                                                   here.lastPosition())) - first
+
+    def select_cell(self, block, n, start, end):
+        """Al revés que selected_cell: el cursor en la celda n de la tabla HTML que empieza en block."""
+        table = table_of(block)
+        cells = [cell for r in range(table.rows()) for cell in row_cells(table, r)] if table is not None else []
+        if n < len(cells):
+            first, last = cells[n].firstPosition(), cells[n].lastPosition()
+            cursor = self.textCursor()
+            cursor.setPosition(min(first + start, last))
+            cursor.setPosition(min(first + end, last), QTextCursor.MoveMode.KeepAnchor)
+            self.setTextCursor(cursor)
 
     def delete_row(self):
         """Elimina la fila del cursor; si es la última, quita la tabla entera. Un deshacer. True si actuó."""

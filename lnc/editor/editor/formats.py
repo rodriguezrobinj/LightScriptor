@@ -308,8 +308,8 @@ def parse_inline(text):
         text = "#" + text[len(convert.HASH):]
 
     def add_text(piece):
-        if piece:  # «&lt;b>»: el texto «<b>» (convert.LITERAL_LT)
-            items.append(("text", convert.ESCAPED_LT.sub("<", piece), tuple(stack)))
+        if piece:  # «&lt;b>»: el texto «<b>» (convert.LITERAL_LT); una «|» de una celda (convert.BAR)
+            items.append(("text", convert.ESCAPED_LT.sub("<", piece).replace(convert.BAR, "|"), tuple(stack)))
 
     for m in TAG.finditer(text):
         add_text(text[pos:m.start()])

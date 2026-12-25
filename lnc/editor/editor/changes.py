@@ -1,6 +1,7 @@
 """Comparación y dibujo de los cambios del texto."""
 
 import difflib
+import functools
 
 import shiboken6
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSizeF, Qt, QTimer
@@ -29,9 +30,11 @@ from .objects import object_image
 from .spelling import WORDS
 
 
+@functools.lru_cache(maxsize=32)
 def diff_ops(before, after):
     """(lo puesto [(inicio, largo)], lo quitado [(posición en after, texto)]) de after frente a before, pieza a pieza
-    (WORDS). Lo que solo es espacio no cuenta."""
+    (WORDS). Lo que solo es espacio no cuenta. Recordado, y por eso no se cambia lo que devuelve: cada párrafo de un
+    grupo compara el grupo entero, y un capítulo sustituido (300 párrafos nuevos) congelaba la ventana 30 s."""
     x, y = WORDS.findall(before), WORDS.findall(after)
     starts = [0]
     for token in y:
@@ -437,6 +440,18 @@ def code_group(block):
     return group, block.blockNumber() - first.blockNumber()
 
 
+def rehighlight(look, blocks):
+    """Repinta blocks de una vez: por separado, cada uno es una edición que vuelve a colocar el documento."""
+    cursor = QTextCursor(look.document())
+    cursor.beginEditBlock()
+    try:
+        for block in blocks:
+            if block.isValid():
+                look.rehighlightBlock(block)
+    finally:
+        cursor.endEditBlock()
+
+
 def watch_groups(look, group_of):
     """Al tocar un párrafo de un grupo (original_group, code_group), los demás del grupo se repintan también: lo
     quitado y lo puesto se reparten entre todos."""
@@ -454,10 +469,13 @@ def watch_groups(look, group_of):
             if block == last:
                 break
             block = block.next()
-        others = {b.blockNumber() for n in touched for b in group_of(doc.findBlockByNumber(n))[0]} - touched
+        others = set()
+        for n in sorted(touched):
+            if n not in others:  # ya en el grupo de uno anterior: buscarlo otra vez por cada párrafo pegado era cuadrático
+                others.update(b.blockNumber() for b in group_of(doc.findBlockByNumber(n))[0])
+        others -= touched
         if others:
-            QTimer.singleShot(0, look, lambda: [look.rehighlightBlock(doc.findBlockByNumber(n)) for n in sorted(others)
-                                                if doc.findBlockByNumber(n).isValid()])
+            QTimer.singleShot(0, look, lambda: rehighlight(look, map(doc.findBlockByNumber, sorted(others))))
     look.document().contentsChange.connect(changed)
 
 

@@ -716,7 +716,7 @@ def show(ed, found=None, start_tab=0, start_border_scope=0):
         bgs_rows = read_cell_bgs()
         cborders_rows = read_cell_borders()
         table_rows = [
-            (" | ".join(re.sub(r"\s*\|\s*", " / ", c.replace("\n", " ").strip()) for c in row),
+            (" | ".join(c.replace("\n", " ").strip().replace("|", convert.BAR) for c in row),
              has_head and r == 0, chosen + convert.align_options(letters(r)) + convert.valign_options(vletters(r))
              + convert.spans_options(row_spans(r)) + convert.rowspans_options(row_heights(r))
              + convert.cell_bgs_options(bgs_rows[r]) + convert.cell_borders_options(cborders_rows[r]))

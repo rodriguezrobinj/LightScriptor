@@ -74,6 +74,7 @@ class ViewTogglesMixin:
             self.side_tabs.setCurrentIndex(0)
         self.sheet.show()
         self.code.hide()
+        self.code.setReadOnly(False)  # cerrada en el código de «Contenido»: el del capítulo no se abría
         self.code_bar.hide()
         self.disarm_painter()
         self.read_btn.setChecked(False)
