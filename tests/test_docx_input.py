@@ -494,6 +494,60 @@ def test_word_with_page_breaks_goes_to_the_page_of_its_preview():
         window.close()
 
 
+def test_word_preview_follows_repeated_text_and_edited_chapters():
+    """Dos párrafos que empiezan igual: al elegir el segundo en la búsqueda, el original y el EPUB iban a la página del
+    primero. Tras quitar párrafos de un capítulo, la fila del siguiente enseñaba el que se había recortado, y la portada
+    de una lámina ya quitada del texto, una página que no existe. En el editor, ▶ seguía encendido sin avanzar en un
+    último párrafo de varias páginas."""
+    title = '<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Capítulo {}</w:t></w:r></w:p>'
+    para = "<w:p><w:r><w:t>{}</w:t></w:r></w:p>"
+    filler = "".join(para.format(f"Relleno {n}, una frase cualquiera de la novela.") for n in range(60))
+    same = "Estas seis palabras siempre se repiten"
+    picture = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' * 40 + '<w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:r></w:p>'
+    body = "".join([title.format(1), para.format(f"{same} al abrir."), filler, para.format(f"{same} con el Zafiro."), filler,
+                    title.format(2), para.format("Dos."), title.format(3), para.format("Tres."), picture,
+                    title.format(4), para.format("Las palabras de un párrafo que no acaba. " * 400)])
+    path = _make_docx(TMP / "repetidos.docx", body,
+                      rels=[("rId1", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+                             "media/1.jpg", None)],
+                      media=[("word/media/1.jpg", _sample_jpg((90, 80, 40), (600, 800)))])
+    root, window = helpers.visible_window()
+    try:
+        window.open_path(str(path))
+        assert helpers.wait_for(lambda: window.book is not None and not window.done, 15.0)
+        doc = window.pdf_doc
+        window.find_entry.setText(same)
+        window.search_book()
+        window.pick_found(1)
+        root.update()
+        found = doc[window.pdf_page].search_for("Zafiro"), window.epub_load(window.epub_page).search_for("Zafiro")
+        last = max(window.book.candidates)
+        ed = app.TextEditor(window, str(last), *window.section_bounds(last))
+        ed.side_tabs.setCurrentIndex(0)
+        ed.go_block(last + 1)
+        root.update()
+        stuck = ed.next_page.isEnabled(), ed.page, doc.page_count
+        ed.win.done(0)
+
+        plate = next(k for k, b in enumerate(window.book.blocks) if b.kind == "image")
+        key, plate_page = convert.image_key(window.book.blocks[plate].image), window.original_page(plate)
+        for heading in (3, 1):  # el 3 sin su lámina, el 1 casi vacío
+            at = next(k for k, b in enumerate(window.book.blocks) if convert._plain(b) == f"Capítulo {heading}")
+            end = next(k for k, b in enumerate(window.book.blocks) if convert._plain(b) == f"Capítulo {heading + 1}")
+            convert.edit_section(window.book, at, end, f"# Capítulo {heading}\n\nSolo queda esto.", exact=True)
+        heads = {convert._plain(b): window.original_page(k) for k, b in enumerate(window.book.blocks) if b.kind == "heading"}
+        window.set_cover(("image", key))
+        cover = window.cover_page()
+    finally:
+        window.close()
+    assert all(found), found
+    assert stuck[2] - stuck[1] > 2 and not stuck[0], stuck
+    with convert.open_pdf(path) as doc:
+        real = {name: next(n for n in range(doc.page_count) if name in doc[n].get_text()) for name in heads}
+    assert len(heads) == 4 and heads == real, (heads, real)
+    assert cover == plate_page, (cover, plate_page)
+
+
 def test_native_table_colors_glow_borders_layout_and_cell_bgs():
     """Las tablas nativas <tabla> admiten colores, brillo, estilo de borde, ancho/posición y color por celda en hoja, código, web y EPUB."""
     opts = ["juego", "borde-doble", "ancho-80", "pos-centro", "fondo-050a18", "borde-004fff",

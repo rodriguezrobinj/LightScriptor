@@ -938,9 +938,10 @@ class TextEditor(
             self.prev_page.setEnabled(True)
             self.next_page.setEnabled(True)
         elif flow and self.app.pdf_doc is not None:
-            here, first = self.source_page(self.source_block()), next((s for _, s, e, _ in self.sections if 0 <= s < e), None)
-            self.prev_page.setEnabled(first is not None and here > self.source_page(first))
-            self.next_page.setEnabled(first is not None and here + 1 < self.app.pdf_doc.page_count)
+            here, ends = self.source_page(self.source_block()), [(s, e - 1) for _, s, e, _ in self.sections if 0 <= s < e]
+            self.prev_page.setEnabled(bool(ends) and here > self.source_page(ends[0][0]))
+            # ▶ salta al primer párrafo que empieza más adelante: con el último ya a la vista no hay a dónde
+            self.next_page.setEnabled(bool(ends) and here < self.source_page(ends[-1][1]))
         else:
             starts = self.page_starts()
             self.prev_page.setEnabled(any(p < page for p in starts))
