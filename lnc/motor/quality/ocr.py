@@ -403,14 +403,15 @@ def _ctx_proper(ctx):
 
 def _book_word(ctx, pair):
     """«lich era», «esper es»: junto a una palabra que va sola en cualquier frase, el otro trozo es una palabra del libro
-    si sale también en otro sitio. «vec es» no: «vec» solo sale ahí."""
+    si sale también en otro sitio, o si el par se repite y entero no sale nunca. «vec es» no: «vec» solo sale ahí."""
     a, b = pair.split()
     if a not in LONE_WORDS and b not in LONE_WORDS:
         return False
     if ctx.ocr_text is None:
-        ctx.ocr_text = "\n".join(_plain(block) for block in ctx.blocks).lower()
+        ctx.ocr_text = "\n".join(_plain(block) for block in ctx.blocks).lower().replace("\xa0", " ")
     other = rf"\b{a}\b(?! {b}\b)" if b in LONE_WORDS else rf"(?<!\b{a} )\b{b}\b"
-    return bool(re.search(other, ctx.ocr_text))
+    return bool(re.search(other, ctx.ocr_text)
+                or len(re.findall(rf"\b{a} {b}\b", ctx.ocr_text)) > 1 and not re.search(rf"\b{a}{b}\b", ctx.ocr_text))
 
 
 def _preview_pair(line, fixed, old, new):

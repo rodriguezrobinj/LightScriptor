@@ -111,21 +111,23 @@ def test_pdf_contiguous_strips_are_one_illustration():
 
 
 def test_pdf_prose_starts_in_white_margin_of_illustration():
-    """Re Zero 6: la última tira tiene un margen blanco donde empieza el texto."""
-    doc = pymupdf.open()
-    page = _figure_page(doc, after=585)
+    """Re Zero 6: la última tira tiene un margen blanco donde empieza el texto. También en una página girada."""
     first_line = line("El grupo hablo durante el camino y acampo en el valle", 64)
-    page.insert_text((92, 570), first_line, fontname="cour", fontsize=11)
     top = painted(80, 40, (40, 70, 90))
     bottom = painted(80, 40, (255, 255, 255), (0, 0, 80, 22, (40, 70, 90)))
-    for y, pix in ((150, top), (390, bottom)):
-        page.insert_image(pymupdf.Rect(0, y, 600, y + 240), pixmap=pix, keep_proportion=False, overlay=False)
-    path = TMP / "tiras-con-margen.pdf"
-    doc.save(path)
-    blocks = convert.analyze(path).blocks
-    assert [b.kind for b in blocks] == ["heading", "p", "image", "p"]
-    assert blocks[2].keep and blocks[2].rect[3] < blocks[3].rect[3]
-    assert plain(blocks[3].html) == first_line + " La marcha continuo al amanecer."
+    for angle in (0, 180):
+        doc = pymupdf.open()
+        page = _figure_page(doc, after=585)
+        page.insert_text((92, 570), first_line, fontname="cour", fontsize=11)
+        for y, pix in ((150, top), (390, bottom)):
+            page.insert_image(pymupdf.Rect(0, y, 600, y + 240), pixmap=pix, keep_proportion=False, overlay=False)
+        page.set_rotation(angle)
+        path = TMP / f"tiras-con-margen-{angle}.pdf"
+        doc.save(path)
+        blocks = convert.analyze(path).blocks
+        assert [b.kind for b in blocks] == ["heading", "p", "image", "p"], (angle, blocks)
+        assert blocks[2].keep and plain(blocks[3].html) == first_line + " La marcha continuo al amanecer.", (angle, blocks)
+        assert angle or blocks[2].rect[3] < blocks[3].rect[3]
 
 
 def test_pdf_full_page_plate_with_illustration_section_label_is_kept():
