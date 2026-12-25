@@ -440,6 +440,24 @@ SCAN_DPI = 250  # resolución del OCR de un escaneado: la letra de cuerpo se lee
 SCAN_TEXT = 200  # letras: una página escaneada con más es de texto (se quita la imagen); con menos, ilustración
 
 
+def is_comic(doc):
+    """¿Es un escaneado de viñetas? Se leen hasta 12 páginas repartidas y se para en la tercera con prosa: un renglón
+    de novela pasa de 25 letras y un bocadillo no (los créditos del grupo, sí). Con menos de 8 páginas no se decide."""
+    if doc.page_count < 8 or not has_ocr_data():
+        return False
+    prose = 0
+    for n in range(0, doc.page_count, max(1, -(-doc.page_count // 12))):
+        try:
+            with ocr_scan(doc[n].get_pixmap(dpi=SCAN_DPI, alpha=False)) as scan:
+                lines = [sum(c.isalpha() for c in line) for line in scan[0].get_text().splitlines()]
+        except Exception:  # sin modelo o sin OCR en este MuPDF: lo dice ocr_document
+            return False
+        prose += sum(lines) >= 2 * SCAN_TEXT or any(letters >= 25 for letters in lines)
+        if prose > 2:
+            return False
+    return True
+
+
 def ocr_document(doc, progress=None):
     """Un PDF escaneado (solo imágenes), con el texto leído por el Tesseract de MuPDF en cada página, del mismo
     tamaño que el original: así el análisis y el panel «Original» casan. En las páginas de texto se quita la

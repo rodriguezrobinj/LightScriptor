@@ -47,7 +47,7 @@ from .pdf_layout import (
     _note_rule,
     _rows,
 )
-from .pdf_ocr import ocr_document
+from .pdf_ocr import is_comic, ocr_document
 from .pdf_paragraphs import PARAGRAPH_SCORE, _sentence_end, decide, resplit
 from .pdf_pictures import (
     _ReadingSpace,
@@ -87,6 +87,22 @@ def analyze(pdf_path, progress=None, threshold=PARAGRAPH_SCORE):
     if not book.language and (found := source_language("", book.blocks)) != "es":
         book.language = found  # un PDF no lo dice; si es español, queda el de las opciones, con su región
     return book
+
+
+def _picture_book(doc, pdf_path, progress):
+    """Un cómic escaneado: una ilustración por página. El OCR sacaba de sus dibujos cien capítulos de letras sueltas y
+    se perdían las páginas."""
+    blocks = []
+    for n, page in enumerate(doc, 1):
+        blocks.append(Block("image", n, image=_jpeg(page.get_pixmap(dpi=200, alpha=False), 85)))
+        if progress:
+            progress(n, doc.page_count)
+    stem = Path(pdf_path).stem
+    title = (doc.metadata.get("title") or "").strip() or stem
+    series, volume = _series_volume(stem, title)
+    blocks.insert(0, Block("heading", 1, html.escape(title, quote=False)))
+    return Book(title, (doc.metadata.get("author") or "").strip(), blocks[1].image, blocks, [0], series=series,
+                volume=volume)
 
 
 def _read_book(pdf_path, progress, threshold, scanned=False):
@@ -147,6 +163,8 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             def stage(start, share):  # de start a start + share décimas de la barra
                 return progress and (lambda done, total: progress(start * total + share * done, 10 * total))
 
+            if not scanned and is_comic(doc):
+                return _picture_book(doc, pdf_path, stage(5, 5))
             text = None if scanned else ocr_document(doc, stage(5, 4))
             if text is None:
                 raise BookError(f"El {kind} no tiene texto (parece escaneado) y el OCR no pudo leerlo.")

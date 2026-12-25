@@ -872,6 +872,11 @@ def test_check_epub_reports_problems():
                                                  convert.Block("heading", 1, "Cap 1"), convert.Block("p", 1, "Ya.")], [0, 1])
     convert.write_epub(empty_part, [(0, "Parte uno"), (1, "Cap 1")], out)
     assert convert.check_epub(out) == []  # una portadilla vacía es a propósito
+    # «Frase Final» y su lámina, que va en la página de al lado, tampoco está vacía
+    drawn = convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Frase Final"),
+                                            convert.Block("image", 1, image=jpeg(300, 400))], [0])
+    convert.write_epub(drawn, [(0, "Frase Final")], out, full_page=True)
+    assert convert.check_epub(out) == []
 
 
 def test_check_epub_finds_wrong_image_type_local_anchor_and_mimetype():

@@ -448,6 +448,7 @@ def check_epub(path):
                 problems.append(f"{shown}: enlace roto a {a.get('href')}")
         h1 = next(tree.iter(XHTML + "h1"), None)
         if (re.fullmatch(r"OEBPS/sec\d+\.xhtml", name) and h1 is not None
+                and name.replace(".xhtml", "-1.xhtml") not in trees  # su ilustración, en la página de al lado
                 and not any(True for tag in ("p", "img", "td", "th") for _ in tree.iter(XHTML + tag))):  # una tabla sola no está vacía
             title = " ".join("".join(h1.itertext()).split())
             if not PART_TITLE.match(title):
