@@ -513,11 +513,12 @@ def test_websheet_page_label_is_not_the_pdf_one():
             ed.set_side_dark(False)
             ed.redraw()
             after, dark = ed.page_label.text(), ed.web.dark
+            paper = ed.web.page().backgroundColor().lightness()  # lo que se ve mientras Chromium carga: un fogonazo
             ed.win.done(0)
         finally:
             window.close()
     assert "del PDF" not in after and not re.search(r"de \d{3}", after) and after == before, (before, after)
-    assert dark, "la hoja web, clara con el tema oscuro"
+    assert dark and paper < 60, ("la hoja web, clara con el tema oscuro", dark, paper)
 
 
 def editor_objects(block):
