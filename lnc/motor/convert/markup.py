@@ -76,6 +76,21 @@ _ATTR_ENTITY = re.compile(r"&amp;(?=(?:amp|lt|gt|quot|apos|#\d+|#[xX][0-9a-fA-F]
 
 
 BAR = "&#124;"  # una «|» del texto en una línea del editor: la suelta separa las celdas de una fila de tabla
+# Lo que en una línea del editor no se ve tal cual: las etiquetas que entiende y «<», «|» y «#» escapados. Otro «<…>»
+# es texto del libro («<Habilidad>», «<<Rechazado>>»): sin esta lista, el informe lo borraba
+LINE_TAG = re.compile("</?(?:" + "|".join(sorted({*_LINE_NAMES, *RAW_TABLE_TAG_NAMES}, key=len, reverse=True))
+                      + r")(?![\w:.-])[^<>]*>")
+LINE_MARK = re.compile(f"{LINE_TAG.pattern}|{ESCAPED_LT.pattern}|{BAR}|^{HASH}")
+
+
+def mark_text(mark):
+    """Lo que se lee de una marca de LINE_MARK: nada si es una etiqueta; un <br/>, un espacio."""
+    return {"&lt;": "<", BAR: "|", HASH: "#"}.get(mark, " " if BREAK_TAG.match(mark) else "")
+
+
+def line_text(line):
+    """El texto de una línea del editor como se lee en la hoja, sin sus etiquetas."""
+    return LINE_MARK.sub(lambda m: mark_text(m[0]), line)
 
 
 def _text_unescape(text):
@@ -971,8 +986,8 @@ def _words_around(shown, start, end):
 def shown_text(b, k):
     """El texto del bloque k como lo muestra el editor: sin etiquetas, con «[Nota: …]» y el icono como un carácter.
     Sobre él van las posiciones de Issue.span (el informe lo enseña con lo señalado resaltado)."""
-    shown = TAGS.sub("", ICON.sub("￼", _line(b, k)))  # en la hoja, el icono es un objeto: un carácter
-    return shown[2:] if b.kind == "heading" else shown
+    shown = line_text(ICON.sub("￼", _line(b, k)))  # en la hoja, el icono es un objeto: un carácter
+    return shown.removeprefix("# ") if b.kind == "heading" else shown
 
 
 

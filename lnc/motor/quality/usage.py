@@ -5,7 +5,7 @@ import re
 import unicodedata
 
 from lnc.motor.convert.language import CJK, proper_names
-from lnc.motor.convert.markup import TAGS, _line
+from lnc.motor.convert.markup import TAGS, _line, line_text
 from lnc.motor.convert.memo import _memo
 
 from .lexicon import LOANWORDS, known as _known_word, words as _lexicon_words
@@ -481,7 +481,7 @@ def _fix_dialog_action(line):
         if _CLOSING_COMMA_DASH.match(line[m.end():]):
             return m[0]
         tail, verb = m.group("tail"), m.group("verb")
-        plain_before = TAGS.sub("", line[:m.start("verb")]).rstrip("—―─– \t")
+        plain_before = line_text(line[:m.start("verb")]).rstrip("—―─– \t")
         inner = plain_before.rstrip("»”\"')")
         verb_cap = verb[0].upper() + verb[1:]
         if inner.endswith(("?", "!", "…", ".")):
@@ -517,7 +517,7 @@ USAGE_TYPOS = (
 
 def _preview_pair(line, fixed, old_len, new_len):
     """(antes, después) alrededor del primer punto en que difieren line y fixed sin etiquetas."""
-    before_plain, after_plain = TAGS.sub("", line), TAGS.sub("", fixed)
+    before_plain, after_plain = line_text(line), line_text(fixed)
     pos = len(os.path.commonprefix([before_plain, after_plain]))
     return _around(before_plain, pos, pos + old_len), _around(after_plain, pos, pos + new_len)
 

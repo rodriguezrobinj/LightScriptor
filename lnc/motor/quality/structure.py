@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 
 from lnc.motor.convert.language import CJK, counted
 from lnc.motor.convert.markup import (
-    ICON, NOTE, TAGS, _inline, _letters, _line, _plain, _unhtml, cut_before, split_html, split_prefix,
+    ICON, NOTE, _inline, _letters, _line, _plain, _unhtml, cut_before, line_text, split_html, split_prefix,
 )
 from lnc.motor.convert.pdf_headings import TOC_TITLE
 from lnc.motor.convert.pdf_paragraphs import PARAGRAPH_SCORE
@@ -291,7 +291,9 @@ def check_repeated_or_number(ctx, k, b, text, number):
                       "Una línea corta que se repite por todo el libro suele ser el encabezado o el "
                       "pie de página del PDF.", "Quitarla (con «Arreglar todos» se quitan todas).",
                       text, "", _drop(k), text)]
-    if text == ctx.prev_text and len(text) >= 20:
+    # tres o más seguidos («<<Rechazado>>» once veces) los escribió el autor; un pegado doble deja dos
+    around = (ctx.blocks[n] for n in (k - 2, k + 1) if 0 <= n < len(ctx.blocks))
+    if text == ctx.prev_text and len(text) >= 20 and not any(b.kind == "p" and _plain(b).strip() == text for b in around):
         ctx.duplicate_blocks.add(k)
         return [Issue("duplicate", k, b.page, "Revisar", "Párrafo duplicado",
                       "Es igual que el párrafo anterior: el PDF lo repetía o se pegó dos veces.",
@@ -396,7 +398,7 @@ def check_typos(ctx, k, b, line, text, link, japanese):
     found = []
     for t, fixed in _typos(line):
         kind, title, _, why, solution = rules[t]
-        before, after = TAGS.sub("", line), TAGS.sub("", fixed)
+        before, after = line_text(line), line_text(fixed)
         n = len(os.path.commonprefix([before, after]))
         found.append(Issue(kind, k, b.page, "Menor", title, why, solution,
                            _around(before, n, n), _around(after, n, n + len(after) - len(before)),

@@ -114,6 +114,11 @@ def jpeg(im, quality=90, **options):
     return out.getvalue()
 
 
+def fits_jpeg(im):
+    """¿Puede ir en JPEG? Sin transparencia y con lados de hasta 65 500 px, el máximo del formato."""
+    return max(im.size) <= 65_500 and not has_alpha(im)
+
+
 def png(im, **options):
     out = io.BytesIO()
     im.save(out, "PNG", **options)
@@ -124,7 +129,7 @@ def lighter_jpeg(data):
     """Un PNG sin transparencia, en JPEG si así pesa menos (una lámina en color; un dibujo a línea suele pesar más).
     Lo demás, igual, y también uno ilegible."""
     try:
-        if data[:8] != PNG or has_alpha(im := load(data)):
+        if data[:8] != PNG or not fits_jpeg(im := load(data)):
             return data
     except ArtworkError:
         return data
@@ -141,7 +146,7 @@ def portable(data):
         im = load(data)
     except ArtworkError:
         return data
-    return png(im) if has_alpha(im) else jpeg(im)
+    return jpeg(im) if fits_jpeg(im) else png(im)
 
 
 def in_format(new, old):

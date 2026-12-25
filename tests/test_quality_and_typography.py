@@ -294,6 +294,12 @@ def test_quality_report_explains_previews_and_fixes():
     assert kinds["broken"].after == "La canción de la mañana." and kinds["broken"].level == "Grave"
     assert kinds["gap"].title == "Falta el capítulo 2" and kinds["gap"].edit is None
     assert kinds["number"].edit == (4, 5, "") and kinds["duplicate"].block == 7
+    # la ventana de estado de una novela es texto, no etiquetas; y once «<<Rechazado>>» seguidos, del autor
+    status = [B("heading", 1, "Capítulo 1")] + [B("p", 1, "&lt;&lt;Rechazado&gt;&gt; &lt;&lt;Rechazado&gt;&gt;")] * 3 + [
+        B("p", 1, "&lt;Estado&gt; La canciÃ³n acaba. " + "Texto. " * 60)]
+    [garbled] = convert.quality_report(convert.Book("Libro", "", b"", status, [0]))
+    assert garbled.after.startswith("<Estado> La canción acaba."), garbled
+    assert "canciÃ³n" in convert.shown_text(status[4], 4)[slice(*garbled.span)], garbled
     # Se aplican de atrás adelante, como «Arreglar todos»: los índices de delante no cambian
     for issue in sorted((i for i in report if i.edit), key=lambda i: -i.edit[0]):
         convert.edit_section(book, *issue.edit)
@@ -1512,7 +1518,7 @@ def test_window_quality_opens_fast_and_drains_large_report():
         blocks.append(B("heading", ch * 10, f"Capítulo {ch}: Título del capítulo {ch}"))
         for p in range(120):
             txt = (f"En el capítulo {ch}, el protagonista caminaba  despacio por el bosque - mientras pensaba "
-                   + ("palabra " * 15) + "extra.")
+                   + ("palabra " * 15) + f"extra {p // 2}.")  # cada uno, dos veces
             blocks.append(B("p", ch * 10 + p // 15, txt))
     root, window = visible_window()
     try:

@@ -1287,6 +1287,8 @@ def test_epub_rebuilt_keeps_pictures_in_the_text_and_its_links():
     finally:
         markup.MAX_IMAGE_PIXELS = limit
     assert 30_000 < joined.width * joined.height <= 60_000 and joined.mode == "RGB", joined
+    tall = Image.open(io.BytesIO(markup._stacked([drawing(2, 33_000)] * 2)))  # más alta de lo que admite un JPEG
+    assert tall.size == (2, 66_000), tall
 
 
 def test_scene_break_in_a_heading_or_in_the_index_is_not_a_chapter():

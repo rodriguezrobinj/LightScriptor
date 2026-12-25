@@ -48,8 +48,8 @@ class _RibbonPage(QScrollArea):
         self.updateGeometry()  # el sitio de la barra, según quepa ahora
 
     def wheelEvent(self, event):
-        bar = self.horizontalScrollBar()
-        bar.setValue(bar.value() - event.angleDelta().y() // 2)
+        bar, turn = self.horizontalScrollBar(), event.angleDelta()
+        bar.setValue(bar.value() - (turn.x() or turn.y()) // 2)  # x: dos dedos de lado en el panel táctil
 
 
 class _FontPreviewDelegate(QStyledItemDelegate):

@@ -445,7 +445,7 @@ SCAN_TEXT = 200  # letras: una página escaneada con más es de texto (se quita 
 def is_comic(doc):
     """¿Es un escaneado de viñetas? Se leen hasta 12 páginas, de dos en dos (una novela con una lámina cada dos páginas
     enseñaba solo las láminas), y se para en la tercera con prosa: un renglón de novela pasa de 25 letras y un bocadillo
-    no (los créditos del grupo, sí). Con menos de 8 páginas no se decide."""
+    no (los créditos del grupo, sí). Con dos, la duda, se leen otras 12. Con menos de 8 páginas no se decide."""
     if doc.page_count < 8 or not has_ocr_data():
         return False
     prose = 0
@@ -453,7 +453,11 @@ def is_comic(doc):
     # cada pareja, un paso más allá dentro de su tramo (sin salirse: con 8 páginas se saltaba las de prosa): a saltos
     # iguales, una novela con un ritmo fijo de láminas las enseñaba siempre a ellas
     starts = [n + i % (step - 1) for i, n in enumerate(range(0, doc.page_count, step))]
-    for n in sorted({n for start in starts for n in (start, start + 1) if n < doc.page_count}):
+    first = sorted({n for start in starts for n in (start, start + 1) if n < doc.page_count})
+    others = [n for n in range(doc.page_count) if n not in first]
+    for at, n in enumerate(first + others[::max(1, -(-len(others) // 12))]):
+        if at >= len(first) and prose < 2:
+            break
         try:
             with ocr_scan(doc[n].get_pixmap(dpi=SCAN_DPI, alpha=False)) as scan:
                 lines = [sum(c.isalpha() for c in line) for line in scan[0].get_text().splitlines()]

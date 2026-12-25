@@ -7,7 +7,7 @@ import re
 import unicodedata
 
 from lnc.motor.convert.language import HONORIFICS, proper_names
-from lnc.motor.convert.markup import TAGS, _line
+from lnc.motor.convert.markup import _line, line_text
 from lnc.motor.convert.memo import _memo
 
 from .lexicon import LOANWORDS, _accents, known, words
@@ -402,7 +402,7 @@ def _ctx_proper(ctx):
 
 def _preview_pair(line, fixed, old, new):
     """(antes, después) alrededor del primer punto en que difieren line y fixed sin etiquetas."""
-    before_plain, after_plain = TAGS.sub("", line), TAGS.sub("", fixed)
+    before_plain, after_plain = line_text(line), line_text(fixed)
     pos = len(os.path.commonprefix([before_plain, after_plain]))
     return _around(before_plain, pos, pos + len(old)), _around(after_plain, pos, pos + len(new))
 
@@ -420,8 +420,8 @@ def check_ocr(ctx, k, b, text, line=None, link=None, broken=None, english=None, 
         fixed = _strip_invisible(line)
         edit = (k, k + 1, fixed) if fixed != line else None
         code = f"U+{ord(INVISIBLE.search(inv_frag)[0]):04X}"
-        before_plain = TAGS.sub("", line)
-        after_plain = TAGS.sub("", fixed) if edit else ""
+        before_plain = line_text(line)
+        after_plain = line_text(fixed) if edit else ""
         pos = len(os.path.commonprefix([before_plain, after_plain])) if edit else 0
         before = _around(before_plain, pos, pos + 1)
         after = _around(after_plain, pos, pos) if edit else ""

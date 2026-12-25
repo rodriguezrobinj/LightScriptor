@@ -5,7 +5,7 @@ import os
 import re
 
 from lnc.motor.convert.language import counted, glossary_fixes, honorific_fixes
-from lnc.motor.convert.markup import TAGS, _line, _plain
+from lnc.motor.convert.markup import _line, _plain, line_text
 
 from .model import Issue, _around
 from .typos import ENGLISH, _beside_icons
@@ -87,7 +87,7 @@ def check_honorific(ctx, k, b, line, bare, text):
     fixed = _beside_icons(lambda s: honorific.sub(lambda h: (str.upper if h[0][:1].isupper() else str.lower)(
         honorifics[h[0].lower()][0][:1]) + honorifics[h[0].lower()][0][1:], s), line)
     best, n_best, n_here = honorifics[m[0].lower()]
-    before, after = TAGS.sub("", line), TAGS.sub("", fixed)
+    before, after = line_text(line), line_text(fixed)
     n = len(os.path.commonprefix([before, after]))
     return [Issue("honorific", k, b.page, "Menor", "Honorífico escrito de varias formas",
                   f"El libro escribe «{best}» {counted(n_best, 'vez', 'veces')} y «{m[0]}» "
@@ -103,7 +103,7 @@ def check_glossary(ctx, k, b, line, bare, text):
         return []
     named, names = ctx.named, ctx.names
     fixed = _beside_icons(lambda s: names.sub(lambda h: named[h[0]], s), line)
-    before, after = TAGS.sub("", line), TAGS.sub("", fixed)
+    before, after = line_text(line), line_text(fixed)
     n = len(os.path.commonprefix([before, after]))
     return [Issue("glossary", k, b.page, "Menor", "Nombre distinto al glosario",
                   f"El glosario de la serie escribe «{named[m[0]]}»; aquí sale «{m[0]}».",

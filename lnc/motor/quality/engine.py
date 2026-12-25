@@ -4,7 +4,7 @@ import os
 import re
 
 from lnc.motor.convert.language import CJK, _honorific_forms, _honorific_key
-from lnc.motor.convert.markup import ICON, TAGS, _letters, _line, _plain, _unhtml, _words_around, shown_text
+from lnc.motor.convert.markup import ICON, _letters, _line, _plain, _unhtml, _words_around, line_text, shown_text
 from lnc.util import registro
 
 from .coherence import (
@@ -101,7 +101,7 @@ def _issue_span(issue, blocks):
     text, lead = shown.strip(), len(shown) - len(shown.lstrip())
     edit = issue.edit
     if edit and edit[2] and edit[:2] == (issue.block, issue.block + 1):  # arreglo de este párrafo: lo que cambia
-        after = TAGS.sub("", edit[2])
+        after = line_text(edit[2])
         if b.kind == "heading" and after.startswith("# "):
             after = after[2:]
         start = len(os.path.commonprefix([shown, after]))

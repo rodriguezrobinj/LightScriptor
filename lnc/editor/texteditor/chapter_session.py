@@ -326,7 +326,11 @@ class ChapterSessionMixin:
         for x in pages:  # editado otra vez: frente a lo que dice la revisión, que es lo de antes
             before = _history_key("\n\n".join(x["lines"]))
             same = [y for y in kept if _history_key(y["text"]) == before]
-            # dos «Interludio» que dicen lo mismo: el que está donde este
+            if len(same) > 1:  # dos «Interludio» que dicen lo mismo: por su orden, que una página nueva no cambia
+                twins = [start for _, start, end, *_ in self.sections
+                         if _history_key("\n\n".join(line for _, line in self.section_lines(start, end)[0])) == before]
+                if len(twins) == len(same) and x["start"] in twins:
+                    same = [sorted(same, key=lambda y: y["start"])[twins.index(x["start"])]]
             if old := min(same, key=lambda y: abs(y["start"] - x["start"]), default=None):
                 kept.remove(old)
                 x.update({key: old[key] for key in ("start", "end", "lines")})
