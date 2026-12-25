@@ -25,13 +25,13 @@ class Section:
         self.drawn, self.starts, self.pages = "", [], []
 
     def find(self, key, nth):
-        """Página donde empieza la aparición nth (desde 0) de key (match_key), que puede cruzar a la siguiente; la
-        última si hay menos, y None si no está."""
+        """Página donde empieza la aparición nth (desde 0, también las que se pisan) de key (match_key), que puede
+        cruzar a la siguiente; la última si hay menos, y None si no está."""
         at, hit = 0, None
         while True:
             found = self.drawn.find(key, at)
             if found >= 0:
-                at, hit = found + len(key), self.pages[bisect.bisect_right(self.starts, found) - 1]
+                at, hit = found + 1, self.pages[bisect.bisect_right(self.starts, found) - 1]
                 if not nth:
                     return hit
                 nth -= 1
@@ -51,7 +51,9 @@ class Section:
             start = self.text.find(key, start)
         tries = (key,) if key else (self.text[start:start + 40], self.text[start:min(start + 24, self.at[n + 1])])
         for key in dict.fromkeys(tries if start >= 0 else ()):
-            nth = max(0, self.text.count(key, 0, start + len(key)) - 1)
+            nth, at = 0, self.text.find(key)
+            while at < start:
+                nth, at = nth + 1, self.text.find(key, at + 1)
             if key and (page := self.find(key, nth)) is not None:
                 return page
         return None
