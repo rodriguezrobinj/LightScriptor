@@ -995,8 +995,9 @@ def test_start_screen_library_groups_series_and_acts_on_it():
             app._review_path(vols[0]).write_text(before[0], encoding="utf-8")
             window.fill_recent()
             window.regenerate_stale("Mi Serie", [vols[0]])
-            # con KEPUB en su revisión, que quizá no valga al analizar el libro: entonces saldría también sobre el otro
-            app._review_path(vols[0]).write_text(json.dumps({**json.loads(before[0]), "kepub": True}), encoding="utf-8")
+            # el segundo tiene el KEPUB del primero: si sale EPUB o KEPUB no se sabe hasta analizarlo
+            app._review_path(vols[1]).write_text(json.dumps(
+                {**json.loads(before[1]), "epub_output": str(vols[0].with_suffix(".kepub.epub"))}), encoding="utf-8")
             window.fill_recent()
             window.regenerate_stale("Mi Serie", [vols[0]])
             for n, text in enumerate(before):
