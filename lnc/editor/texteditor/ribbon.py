@@ -19,7 +19,7 @@ from lnc.qt import theme
 from lnc.qt.qtk import attach as _attach, label as _label, row as _row
 
 from .ribbon_tabs import RibbonTabsMixin
-from .ribbon_widgets import _glyph_icon
+from .ribbon_widgets import _glyph_icon, _RibbonPage
 from .settings import CHAPTER_WIDTHS, GLYPH, SMALL_GLYPH, WEB_TAGS
 
 
@@ -111,7 +111,7 @@ class RibbonMixin(RibbonTabsMixin):
             row.setContentsMargins(0, 2, 0, 0)
             row.setSpacing(8)
             self.ribbon_rows.append(row)
-            pages.addWidget(widget)
+            pages.addWidget(_RibbonPage(widget))
             tabs.addTab(name)
 
         def group(caption, *rows):
@@ -374,7 +374,7 @@ class RibbonMixin(RibbonTabsMixin):
             for level in range(len(CHAPTER_WIDTHS)):
                 self.ribbon_level = level
                 for row in self.ribbon_rows:  # grupos más juntos si no cabe
-                    row.setSpacing({0: 8, 1: 6, 2: 6}.get(level, 4))
+                    row.setSpacing({0: 8, 1: 6, 2: 6}.get(level, 2))
                 self.compact_to(level)
                 self.show_chapter(next((n for n, s in enumerate(self.sections) if s[1:3] == self.current), None))
                 self.show_counts()

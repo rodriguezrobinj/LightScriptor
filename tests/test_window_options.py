@@ -651,6 +651,14 @@ def test_window_dialogs_fit_the_screen():
     root.update()
     report = root.dialogs()[-1]
     narrowest = report.minimumSizeHint().width() + report.frameGeometry().width() - report.width()
+    report.close()
+    least = {}
+    for open_it in (window.configure_toc, window.design_template):  # con «Aplicar» fuera de la pantalla no había salida
+        open_it()
+        root.update()
+        dialog = root.dialogs()[-1]
+        least[dialog.windowTitle()] = dialog.minimumSizeHint().height()
+        dialog.close()
     tall, _ = window.dialog("Alto")
     tall.resize(600, 2000)
     tall.move(50, 300)
@@ -671,6 +679,7 @@ def test_window_dialogs_fit_the_screen():
     window.close()
     assert inside, sizes
     assert narrowest <= 1093, narrowest
+    assert len(least) == 2 and max(least.values()) + qtk.application.CAPTION <= 582, least
     assert room >= need, (room, need)
 
 

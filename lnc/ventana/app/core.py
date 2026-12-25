@@ -519,7 +519,8 @@ class App(
                                                                  changed=self.apply_profile),
                             _label("Estilo:"), self.style_box,
                             _label("Separador:"), self.separator_box,
-                            _label("Letra:"), self.font_box, index, self.toc_btn, 1, self.pdf_btn, self.gen_btn))
+                            _label("Letra:"), self.font_box, index, self.toc_btn, 1, self.pdf_btn, self.gen_btn,
+                                    spacing=5))  # con 6, la ventana pedía 1098 px y no cabía en 1093 (125 %)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setFixedWidth(160)

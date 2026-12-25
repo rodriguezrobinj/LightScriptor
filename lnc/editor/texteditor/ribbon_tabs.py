@@ -357,7 +357,7 @@ class RibbonTabsMixin:
                                  "(Alt+F7)", self.next_misspelling, glyph="spell", level=2),
                             0, 0, Qt.AlignmentFlag.AlignLeft)
         corr_grid.addWidget(tool("Diccionario…", "Las palabras que la ortografía da por buenas en este libro y su serie: "
-                                 "añadir, quitar, importar y exportar", self.dictionary_dialog, glyph="spell", level=2),
+                                 "añadir, quitar, importar y exportar", self.dictionary_dialog, glyph="words", level=2),
                             0, 1, Qt.AlignmentFlag.AlignLeft)
         corr_grid.addWidget(self.grammar_btn, 1, 0, Qt.AlignmentFlag.AlignLeft)
         group("Corrección", [corr_grid])

@@ -6,7 +6,7 @@ import shiboken6
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QGridLayout, QMenu, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
+    QApplication, QComboBox, QGridLayout, QMenu, QScrollArea, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
 )
 
 from lnc.editor import speech
@@ -20,6 +20,36 @@ ALIGN_LINES = {theme.ICONS["left"]: [(0, 1), (0, 0.6), (0, 1), (0, 0.6)],
                theme.ICONS["center"]: [(0, 1), (0.2, 0.6), (0, 1), (0.2, 0.6)],
                theme.ICONS["right"]: [(0, 1), (0.4, 0.6), (0, 1), (0.4, 0.6)],
                theme.ICONS["justify"]: [(0, 1), (0, 1), (0, 1), (0, 1)]}
+
+
+class _RibbonPage(QScrollArea):
+    """Una pestaña de la cinta. Si ni con los botones encogidos cabe (1366 px con el zoom de Windows al 150 %), se
+    desplaza a los lados: antes «Diseño» montaba unos controles sobre otros."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.setWidget(page)
+        self.setWidgetResizable(True)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for widget in (page, self.viewport()):  # el fondo, el de la cinta
+            widget.setAutoFillBackground(False)
+
+    def sizeHint(self):
+        page, room = self.widget(), (self.parentWidget() or self).width()  # la pestaña oculta guarda su ancho de antes
+        bar = self.horizontalScrollBar().sizeHint().height() if page.minimumSizeHint().width() > room else 0
+        return page.sizeHint() + QSize(0, bar)
+
+    def minimumSizeHint(self):
+        return QSize(0, self.sizeHint().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.updateGeometry()  # el sitio de la barra, según quepa ahora
+
+    def wheelEvent(self, event):
+        bar = self.horizontalScrollBar()
+        bar.setValue(bar.value() - event.angleDelta().y() // 2)
 
 
 class _FontPreviewDelegate(QStyledItemDelegate):

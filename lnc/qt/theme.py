@@ -26,7 +26,7 @@ ICONS = {"warn": "▲", "ok": "✓", "close": "✕", "menu": "▾", "menu_open":
          "frame": "▭", "right": "⇥", "join": "⤒", "scene": "❖", "nav": "☰", "search": "⌕", "read": "▷",
          "link": "↗", "doc": "🗎", "dot": "●", "minus": "−", "symbols": "Ω", "changes": "±", "stats": "Σ",
          "show": "◉", "image": "▣", "justify": "≣", "indent": "↦", "ruby": "ふ", "newline": "↵", "code": "</>", "clear": "⌫", "web": "◎",
-         "style": "¶", "table": "▦", "inlink": "⤷", "files": "▤", "spell": "abc", "comment": "❝",
+         "style": "¶", "table": "▦", "inlink": "⤷", "files": "▤", "spell": "abc", "words": "AZ", "comment": "❝",
          "focus": "⛶", "side": "◫", "marks": "·¶", "spacing": "↕", "reset": "↺", "bookmark": "⚑"}
 
 # Controles planos y limpios con borde uniforme en los 4 lados (edge). line: borde de tarjetas y separadores;

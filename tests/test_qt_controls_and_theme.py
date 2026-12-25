@@ -406,6 +406,17 @@ def test_text_editor_ribbon_fits_the_screen():
     editor.fit_ribbon()
     room = min(editor.win.width(), editor.win.screen().availableGeometry().width())
     level, undo, tip = editor.ribbon_level, editor.undo_btn.toolButtonStyle(), editor.undo_btn.toolTip()
+    # más estrecha que el último nivel (1366 px al 150 %): se desplaza, y nada se monta; en concentración, tampoco abajo
+    editor.win.resize(800, 500)
+    editor.win.show()
+    editor.ribbon_tabs.setCurrentIndex(2)
+    root.update()
+    design, bottom = editor.ribbon_pages.widget(2), editor.status_bar
+    asked = design.widget().minimumSizeHint().width(), design.widget().width(), design.width()
+    editor.toggle_focus()
+    root.update()
+    bar = bottom.layout().minimumSize().width()
+    editor.toggle_focus()
     editor.win.done(0)
     window.close()
     # sin ◀ ▶ junto al capítulo, en los últimos niveles lo más ancho ya es la cinta, no la fila de las pestañas. Con
@@ -417,6 +428,8 @@ def test_text_editor_ribbon_fits_the_screen():
     from PySide6.QtCore import Qt
     assert level == 0 or undo == Qt.ToolButtonStyle.ToolButtonIconOnly, (level, undo)  # solo el glifo ↶
     assert "Deshacer" in tip, tip
+    assert asked[2] < asked[0] <= asked[1], asked
+    assert bar <= 911, bar
 
 
 def test_text_editor_ribbon_hides_on_double_click_like_word():
@@ -1068,7 +1081,7 @@ def test_text_editor_home_ribbon_edition_group_and_font_grid():
         ed.win.show()
         root.update()
         ed.fit_ribbon()  # el ajuste que dejó pendiente el resize, ya hecho: luego no deshace el compact_to(2)
-        home = ed.ribbon_pages.widget(0)
+        home = ed.ribbon_pages.widget(0).widget()
         home_row = home.layout()
         groups = {}
         group_order = []

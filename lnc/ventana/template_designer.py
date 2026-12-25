@@ -161,7 +161,10 @@ class TemplateDesigner:
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         form.addRow(hint)
-        tabs.addTab(left, "Personalizar")
+        custom = QScrollArea()  # entera pedía 640 px de alto: al 125 % (582 px) «Aplicar al libro» quedaba fuera
+        custom.setWidgetResizable(True)
+        custom.setWidget(left)
+        tabs.addTab(custom, "Personalizar")
         tabs.addTab(self.build_compat(), "Compatibilidad")
         split.addWidget(tabs)
 
