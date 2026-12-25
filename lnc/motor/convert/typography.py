@@ -155,19 +155,48 @@ def _hyphenate(html_text):
     return "".join(parts)
 
 
+LINE_TAG = re.compile(r"</?(?:\w+:)?(?:br|hr|p|div|li|t[dhr]|table|h[1-6]|blockquote)\b", re.I)
+
+
+def _regex_hits(pattern, parts):
+    """[(línea, inicio, fin, coincidencias)] de una regex en cada trozo de texto de parts (textos y etiquetas
+    alternados). «^», «$» y lo que mira alrededor son los de la línea: trozo a trozo, «re:^\\s+» pegaba la palabra que
+    sigue a una cursiva. Ve el texto sin entidades: «;» no rompe «&amp;»."""
+    lines, hits = [[]], []
+    for k in range(0, len(parts), 2):
+        if k and LINE_TAG.match(parts[k - 1]):
+            lines.append([])
+        lines[-1].append(html.unescape(parts[k]))
+    for line in lines:
+        text, start, last = "".join(line), 0, -1
+        for piece in line:
+            end, found = start + len(piece), []
+            for m in pattern.finditer(text, start, end) if piece or len(parts) == 1 else ():
+                # Lo que solo vale porque el trozo acaba ahí, o ya se puso al final del trozo anterior, no cuenta
+                whole = m if end == len(text) else pattern.match(text, m.start())
+                if whole and whole.end() >= m.end() > last:
+                    found.append(m)
+            last = end if found and found[-1].end() == found[-1].start() == end else -1
+            hits.append((text, start, end, found))
+            start = end
+    return hits
+
+
 def _replace(html_text, rules):
     """Aplica los reemplazos del usuario (_rules) solo al texto, sin tocar las etiquetas <i>/<b>."""
     parts = re.split(r"(<[^>]+>)", html_text)
-    for k in range(0, len(parts), 2):
-        for pattern, new, regex in rules:
-            if not regex:
-                parts[k] = pattern.sub(lambda _, repl=new: repl, parts[k])
-                continue
-            # La regex ve el texto sin entidades («;» no rompe «&amp;») y lo que sale se escapa:
-            # una plantilla «\074script\076» no mete etiquetas en el EPUB
-            plain = html.unescape(parts[k])
-            if plain and pattern.search(plain):  # junto a una etiqueta queda un trozo vacío: «^» también lo cumple
-                parts[k] = html.escape(pattern.sub(new, plain), quote=False)
+    for pattern, new, regex in rules:
+        if not regex:
+            parts[::2] = [pattern.sub(lambda _, repl=new: repl, part) for part in parts[::2]]
+            continue
+        for k, (text, at, end, found) in enumerate(_regex_hits(pattern, parts)):
+            if found:
+                out = ""
+                for m in found:
+                    out += text[at:m.start()] + m.expand(new)
+                    at = m.end()
+                # Escapado: una plantilla «\074script\076» no mete etiquetas en el EPUB
+                parts[2 * k] = html.escape(out + text[at:end], quote=False)
     return "".join(parts)
 
 
@@ -214,8 +243,9 @@ def count_matches(book, replacements):
         except (re.error, IndexError) as e:
             counts.append((find, f"expresión no válida: {e}"))
             continue
-        see = html.unescape if regex else str  # como _replace: la regex ve el texto sin entidades
-        counts.append((find, sum(len(pattern.findall(see(part))) for t in texts for part in re.split(r"<[^>]+>", t))))
+        split = (re.split(r"(<[^>]+>)", t) for t in texts)
+        counts.append((find, sum(len(found) for parts in split for *_, found in _regex_hits(pattern, parts)) if regex
+                       else sum(len(pattern.findall(part)) for parts in split for part in parts[::2])))
     return counts
 
 

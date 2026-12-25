@@ -1298,9 +1298,14 @@ def test_regex_replacements_and_counts():
 
 def test_regex_replacements_keep_entities_groups_and_tags_safe():
     """Una regex con «\\g<1>» funciona; «;» no rompe «&amp;»; una plantilla «\\074script\\076» no mete
-    etiquetas; «\\2» con un solo grupo se avisa y se salta en vez de parar la conversión; «^» delante de una cursiva
-    se cumple una sola vez."""
-    assert convert._replace("<i>Hola.</i>", convert._rules([("re:^", "—")])) == "<i>—Hola.</i>"
+    etiquetas; «\\2» con un solo grupo se avisa y se salta en vez de parar la conversión; «^» y «$» son
+    el principio y el final del párrafo o del verso, no los de cada trozo en cursiva."""
+    for rule, before, after in ((("re:^", "—"), "<i>Hola</i>, Ana.<br/>Adiós.", "<i>—Hola</i>, Ana.<br/>—Adiós."),
+                                ((r"re:^\s+|\s+$", ""), " Hola <i>Ana</i> vino. ", "Hola <i>Ana</i> vino."),
+                                (("re:(?<=Hola)", "!"), "<i>Hola</i>, Ana.", "<i>Hola!</i>, Ana."),
+                                (("re:Ana$|A", "X"), "<i>Ana</i> llegó.", "<i>Ana</i> llegó."),
+                                (("re:^$", "Pendiente"), "", "Pendiente")):
+        assert convert._replace(before, convert._rules([rule])) == after, rule
     book = convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Cap 1"),
                                            convert.Block("p", 1, "Tom &amp; Jerry; Rem-kun.")], [0])
     rules = [(r"re:(\w+)-kun", r"\g<1>-san"), ("re:;", ","), ("re:Jerry", r"\074script\076"), (r"re:(Tom)", r"\2")]
