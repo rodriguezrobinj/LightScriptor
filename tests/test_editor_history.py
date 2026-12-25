@@ -1586,18 +1586,22 @@ def test_window_editor_text_written_over_a_removed_picture_is_new_after_acceptin
     picture, scene = B("image", 1, "", png.tobytes("png")), B("break", 1, "* * *", title="Interludio")
     for old, text, now, gone in ((picture, "Escrito a mano.", "Escrito a mano.", "[Ilustración]"),
                                  (scene, "Escrito a mano.", "Escrito a mano.", "* * *"),
-                                 (picture, "", "[Separador 2]", "[Ilustración]")):
+                                 (picture, "", "[Separador 2]", "[Ilustración]"),
+                                 (B("break", 1, "* * *"), None, '<separador subtitulo="Interludio">[Separador 2]', None)):
         root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), old, B("p", 2, "Dos.")], [0])
         cursor = QTextCursor(editor.sheet.document().findBlockByNumber(2))  # el objeto, quitado entero
         cursor.movePosition(QTextCursor.MoveOperation.NextBlock, QTextCursor.MoveMode.KeepAnchor)
-        cursor.removeSelectedText()
+        if gone:
+            cursor.removeSelectedText()
+        else:  # o el mismo, con subtítulo: no se quitó nada
+            editor.sheet.set_separator_subtitle("Interludio", editor.sheet.document().findBlockByNumber(2))
         cursor = QTextCursor(editor.sheet.document().findBlockByNumber(1))
         cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
         editor.sheet.setTextCursor(cursor)
         if text:
             cursor.insertBlock()
             cursor.insertText(text)
-        else:
+        elif gone:
             editor.sheet.insert_break()
         root.update()
         editor.save()
@@ -1612,7 +1616,7 @@ def test_window_editor_text_written_over_a_removed_picture_is_new_after_acceptin
         editor.win.done(0)
         window.close()
         assert lines[1:] == ["Uno.", now, "Dos."], lines
-        assert inside == [] and [ed.removed_text(x) for x in whole] == [gone], (gone, inside, whole)
+        assert inside == [] and [ed.removed_text(x) for x in whole] == ([gone] if gone else []), (gone, inside, whole)
 
 
 def test_window_editor_accept_with_steps_that_change_nothing():

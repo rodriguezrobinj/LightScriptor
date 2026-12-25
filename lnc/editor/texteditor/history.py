@@ -50,7 +50,7 @@ def _history_key(text):
     al añadir o quitar párrafos en otro capítulo, y corta, para guardarla en la revisión. Un «* * *» escrito y una
     [Imagen x.jpg] nueva son, al aceptar, un separador y una ilustración del libro (convert.edit_section): la hoja
     los vuelve a abrir como [Separador N] e [Ilustración N], y su deshacer no se encontraba."""
-    plain = "\n\n".join(_object_line(line) or convert.TOKEN.sub(r"[\1]", same_tags(line))
+    plain = "\n\n".join(convert.TOKEN.sub(r"[\1]", _object_line(line) or same_tags(line))
                         for line in _history_lines(text))
     return hashlib.sha1(plain.encode("utf-8")).hexdigest()[:20]
 
@@ -115,7 +115,7 @@ def history_firsts(first, versions):
     texto, ilustración con ilustración y separador con separador: el texto escrito donde había una ilustración salía
     como ella cambiada, con su archivo tachado, y con un separador en su sitio no constaba como quitada."""
     def kind(line):
-        return _object_line(line)[-12:]  # "", "[Separador]" o "Ilustración]"
+        return _object_line(line)[-10:]  # "", "Separador]" o "ustración]": sin su subtítulo ni su alineación
     old, out = _history_lines(first), {}
     for version in versions:
         new = _history_lines(version)
