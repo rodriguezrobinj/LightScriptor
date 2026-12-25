@@ -615,10 +615,14 @@ def test_ornament_at_page_top_opens_a_scene():
     add_page(doc, 7, text)
     doc[6].insert_image(pymupdf.Rect(290, 50, 305, 59), pixmap=ornament, keep_proportion=False)
     doc[6].insert_image(pymupdf.Rect(230, 92, 368, 132), pixmap=ornament, keep_proportion=False)
+    add_page(doc, 8, text)  # 8: el texto va sombreado, un rectángulo detrás de cada línea (Nageki 6)
+    doc[7].insert_image(top, pixmap=ornament)
+    for y in (138, 152):
+        doc[7].draw_rect(pymupdf.Rect(70, y, 520, y + 14), color=None, fill=(1, 1, 1), overlay=False)
     path = TMP / "adorno-arriba.pdf"
     doc.save(path)
     breaks = [b.page for b in convert.analyze(path).blocks if b.kind == "break"]
-    assert breaks == [2], breaks
+    assert breaks == [2, 8], breaks
 
 
 def text_image(text, size=16):
