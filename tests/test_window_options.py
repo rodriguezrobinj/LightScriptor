@@ -838,16 +838,17 @@ def test_window_start_screen_shows_only_what_needs_no_book():
 
 def test_window_empty_screen_and_dropped_pdf():
     """Sin PDF: la pantalla vacía con los recientes; sin ninguno, un aviso centrado que nombra PDF y EPUB en vez de
-    una línea suelta arriba de la lista. Soltar archivos sobre la ventana abre el primer .pdf y no hace nada si no
-    hay ninguno."""
+    una línea suelta arriba de la lista, y las tarjetas de abajo no tocan el borde. Soltar archivos sobre la ventana abre
+    el primer .pdf y no hace nada si no hay ninguno."""
     from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
     from PySide6.QtGui import QDropEvent
 
     from lnc.ventana import app
 
     root, window = visible_window()
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtWidgets import QLabel, QWidget
     root.update()
+    margin = window.home_content.height() - window.home_content.findChild(QWidget, "homeCard").geometry().bottom()
     hint = " ".join(label.text() for label in window.recent_empty.findChildren(QLabel))
     empty = (window.stack.currentIndex(), window.recent_list.isVisible(), window.recent_empty.isVisible(),
              "PDF" in hint and "EPUB" in hint)
@@ -871,6 +872,7 @@ def test_window_empty_screen_and_dropped_pdf():
     book_page = window.stack.currentIndex()
     window.close()
     assert empty == (0, False, True, True), (empty, hint)
+    assert margin >= 8, margin
     assert picked == (None, str(pdf).replace("\\", "/")) or picked == (None, str(pdf)), picked
     assert len(opened) == 1 and Path(opened[0]) == pdf, opened
     assert book_page == 1
