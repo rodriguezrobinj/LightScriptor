@@ -980,10 +980,23 @@ def test_start_screen_library_groups_series_and_acts_on_it():
             os.utime(shared, (now + 1000, now + 1000))
             window.fill_recent()
             window.regenerate_stale("Mi Serie", [vols[0]])
+            # el segundo tiene además uno de Kobo más nuevo junto a él: el compartido sigue siendo de los dos
+            kobo = vols[1].with_suffix(".kepub.epub")
+            kobo.write_bytes(b"epub")
+            os.utime(kobo, (now + 2000, now + 2000))
+            window.regenerate_stale("Mi Serie", [vols[0]])
+            kobo.unlink()
+            # el segundo se guardó donde sale el primero: ese no se regenera
+            beside = str(vols[0].with_suffix(".epub"))
+            app._review_path(vols[1]).write_text(json.dumps({**json.loads(before[1]), "epub_output": beside}),
+                                                 encoding="utf-8")
+            window.fill_recent()
+            window.regenerate_stale("Mi Serie", [vols[0]])
             for n, text in enumerate(before):
                 app._review_path(vols[n]).write_text(text, encoding="utf-8")
             window.fill_recent()
-        assert ran == [(app.conversion._batch, [str(vols[0])], saved) for saved in ([str(vols[0])], [])], ran
+        one = str(vols[0])
+        assert ran == [(app.conversion._batch, *what) for what in (([one], [one]), ([one], []), ([one], []), ([], []))], ran
 
         shelf, _ = library.shelves(window.settings["recent"], window.library_memo)
         first = json.loads(app._review_path(vols[0]).read_text(encoding="utf-8"))

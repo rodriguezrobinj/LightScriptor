@@ -2,11 +2,9 @@
 nota de calidad, EPUB al día) y lo que se hace con toda la serie: ver qué tomos tienen otro diseño y copiar el de uno a
 los demás. Lo hace lnc.motor.series; aquí, lo que la ventana (files.py, home.py) le pide. Sin Qt."""
 
-from collections import Counter
-
 from lnc.motor import series
 from lnc.motor.series import DESIGN, STALE  # noqa: F401
-from lnc.motor.series.files import path_key as _key  # noqa: F401
+from lnc.motor.series.files import epub_name, out_base, output_path, path_key as _key
 
 
 def volume(pdf, memo):
@@ -43,10 +41,23 @@ def differences(volumes):
 
 
 def own_outputs(pdfs, memo):
-    """Los de pdfs cuyo EPUB no es también el de otro tomo conocido (dos guardados con el mismo nombre en la misma
-    carpeta): «Regenerar desfasados» solo escribe encima de esos; lo que hay en el otro puede ser ya del otro tomo."""
-    owners = Counter(_key(series.volume_epub(path, info["output"])) for path, info in memo.items() if isinstance(path, str))
-    return [str(pdf) for pdf in pdfs if owners[_key(series.volume_epub(pdf))] < 2]
+    """(saved, shared) para «Regenerar desfasados»: los de pdfs cuyo EPUB, el último generado, no es de ningún otro tomo
+    conocido (se escribe encima) y los que no pueden salir ni junto a su libro, porque ahí guardó otro el suyo (no se
+    tocan). Los demás salen junto a su libro."""
+    def beside(pdf):
+        return {_key(epub_name(out_base(pdf), kepub)) for kepub in (False, True)}
+
+    owners = [(beside(path), {_key(made)} if (made := output_path(path, info["output"])) else set())
+              for path, info in memo.items() if isinstance(path, str)]
+    saved, shared = [], []
+    for pdf in map(str, pdfs):
+        own = beside(pdf)  # el PDF y su Word salen en el mismo EPUB: es el mismo libro (_batch_sources)
+        others = [names | made for names, made in owners if names != own]
+        if any(own & other for other in others):
+            shared.append(pdf)
+        elif not any(_key(series.volume_epub(pdf)) in other for other in others):
+            saved.append(pdf)
+    return saved, shared
 
 
 def align(source, targets, *, lock=None):

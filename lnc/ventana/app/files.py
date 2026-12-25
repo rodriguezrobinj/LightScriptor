@@ -561,9 +561,12 @@ class FilesMixin:
         if not pdfs:
             return
         self.save_review()
-        saved = library.own_outputs(pdfs, self.library_memo)
-        self.run(_batch, ([str(p) for p in pdfs], self.new_book_options(), saved),
-                 lambda results: (self.batch_done(results, title=f"Serie · {series}"), self.fill_recent()),
+        saved, shared = library.own_outputs(pdfs, self.library_memo)
+        pdfs = [str(p) for p in pdfs if str(p) not in shared]
+        kept = [(Path(p).name, "su EPUB es también el de otro tomo y no se ha tocado: abre el libro y guárdalo con otro "
+                 "nombre", []) for p in shared]
+        self.run(_batch, (pdfs, self.new_book_options(), saved),
+                 lambda results: (self.batch_done(results + kept, title=f"Serie · {series}"), self.fill_recent()),
                  report=True, busy="Convirtiendo…", partial=_batch_partials(pdfs, saved))
 
     def align_series(self, series, source, volumes):
