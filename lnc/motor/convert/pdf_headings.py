@@ -111,6 +111,19 @@ def starts_numbered_chapter(text):
     return bool(parsed and parsed[0] == "chapter" and parsed[1] is not None)
 
 
+def named_after_the_book(titles):
+    """Los títulos con el nombre de la obra delante de su etiqueta («Novel The Greatest Estate Developer Chapter 101»):
+    el mismo comienzo en tres o más. Solo si ninguno empieza por la etiqueta: «Fin del capítulo 3» no abre nada."""
+    titles = {t.strip(LABEL_DECOR) for t in titles}
+    if any(KEYWORDS.match(t) for t in titles):
+        return set()
+    leads = collections.defaultdict(set)
+    for title in titles:
+        if m := re.match(r"(\S.+?)\W+(?:cap[ií]tulo|chapter)\s*\d+\b", title, re.I):
+            leads[m[1].lower()].add(title)
+    return set().union(*(found for found in leads.values() if len(found) >= 3))
+
+
 def _label(row):
     """Texto de una etiqueta de capítulo sola ("» Capítulo 1 «", "«Prólogo»", "CAPITULO UNO:"), sin
     adornos; None si la línea es otra cosa."""
@@ -343,7 +356,7 @@ def printed_contents(blocks):
     if len(run) < 3 or sum(key(k) in later for k in run) * 2 < len(run):
         return []
     for k in run:
-        blocks[k].kind, blocks[k].tag = "p", ""
+        blocks[k].kind, blocks[k].tag, blocks[k].opening = "p", "", ""
     return run
 
 

@@ -211,9 +211,9 @@ def _same(a, b):
 def duplicate_images(book):
     """Ilustraciones repetidas (la portada otra vez dentro del libro, un inserto duplicado): índices
     de las que sobran. Se conserva la primera; la portada cuenta como ya vista. En un EPUB de entrada, ninguna: la
-    portada repetida en su página de portada es parte del libro.
+    portada repetida en su página de portada es parte del libro; ni en un cómic escaneado, cuyas páginas son el libro.
     No usa la huella de artwork (phash): descarta sin preguntar, y dos portadillas con el mismo marco casi la comparten."""
-    if book.origin:
+    if book.origin or not any(b.kind == "p" for b in book.blocks):
         return []
     seen = [mark for mark in [_hash(book.cover) if book.cover else None] if mark]
     found = []

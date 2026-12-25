@@ -1289,6 +1289,11 @@ def test_docx_and_text_contents_list_and_book_title_do_not_open_chapters():
     chapters = ["Prólogo", "Capítulo 1: Alba", "CAPÍTULO 2: Noche", "Epílogo"]
     assert [convert._plain(book.blocks[k]) for k in book.candidates] == chapters
     assert sum(convert._plain(b) in contents for b in book.blocks) == 6  # las líneas del índice siguen, como texto
+    # tres capítulos con el mismo nombre y prosa debajo sí lo son
+    long = line("La viajera caminó largo rato por el sendero nevado. " * 8)
+    same = _make_docx(TMP / "mananas.docx", (line("Mañana", 1) + long) * 3 + line("Capítulo 1", 1) + long,
+                      styles_xml=f"<w:styles {_W_DECL}>{styles}</w:styles>")
+    assert len(convert.analyze(same).candidates) == 4
 
     source = TMP / "indice-escrito.txt"
     source.write_text("Contenido\n\n" + "\n".join(contents) + "\n\n"
@@ -1296,3 +1301,24 @@ def test_docx_and_text_contents_list_and_book_title_do_not_open_chapters():
     book = convert.analyze(source)
     assert [(convert._plain(book.blocks[k]), book.blocks[k + 1].kind) for k in book.candidates] == [
         (t, "p") for t in contents]
+    source = TMP / "indice-escrito.md"
+    source.write_text("## Contenido\n\n" + "\n\n".join(f"## {t}" for t in contents) + "\n\n"
+                      + "\n\n".join(f"## {t}\n\nTexto largo de {t}." for t in contents), encoding="utf-8")
+    book, out = convert.analyze(source), TMP / "indice-escrito.epub"
+    convert.write_epub(book, [(k, convert._plain(book.blocks[k])) for k in book.candidates], out)
+    with zipfile.ZipFile(out) as z:
+        assert sum(z.read(n).count(b"Alba</h") for n in z.namelist() if "/sec" in n) == 1
+
+
+def test_word_written_by_the_app_keeps_its_chapters():
+    """Un Word de la app, abierto otra vez: solo sus títulos con estilo lo son. Las líneas de un índice en negrita o
+    centradas se tomaban por capítulos (102 pasaban a 126)."""
+    B = convert.Block
+    blocks = [B("p", 1, "<b>Prólogo ...... 5</b>", align="center"), B("p", 1, "<b>Capítulo 1 ...... 9</b>"),
+              B("heading", 2, "Prólogo"), B("p", 2, "Texto."), B("heading", 3, "Capítulo 1"),
+              B("p", 3, "<b>Capítulo 0, el de antes</b>"), B("p", 3, "Más.")]
+    out = TMP / "de-la-app.docx"
+    convert.write_docx(convert.Book("Libro", "", b"", blocks, [2, 4]), [(2, "Prólogo"), (4, "Capítulo 1")], out)
+    again = convert.analyze(out)
+    assert [convert._plain(again.blocks[k]) for k in again.candidates] == ["Prólogo", "Capítulo 1"]
+    assert sum(b.kind == "heading" for b in again.blocks) == 2
