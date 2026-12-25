@@ -93,7 +93,9 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 - **Historial de versiones**: guarda, compara y restaura instantáneas del libro sin sobrescribir tu trabajo.
 - **Automatización**: conversión por lotes de carpetas completas, **Carpeta vigilada** que convierte automáticamente nuevos PDF y generador de **Volúmenes recopilatorios (Ómnibus)**.
 - **Línea de comandos**: `convertir`, `lote`, `calidad` y `omnibus` sin abrir la ventana, a EPUB, Word, página web, PDF, Markdown o TXT, con tema de diseño y peso máximo. Cada libro sale con su revisión guardada, si la tiene, y la orden solo cambia lo que dice. En `cmd`, por ejemplo: `start /wait LightScriptor.exe lote "D:\Novelas" -o "D:\Salida" --theme Pergamino --budget-mb 20 --check-series`. Las opciones de cada orden salen con `-h`.
-- **Tipografía y maquetación**: estilos *Clásico*, *Moderno*, *Novela ligera* y *Pantalla de juego*, fuentes integradas (**Literata**, **Bitter**, **Liberation Serif** y **Eagle Lake** para títulos) o tipografía propia (`.ttf` / `.otf`), limpieza tipográfica al estilo RAE, página de créditos, sinopsis, índice con tiempo estimado de lectura y envío directo al móvil por **código QR** en red local.
+- **Tipografía y maquetación**: estilos *Clásico*, *Moderno*, *Novela ligera* y *Pantalla de juego*, fuentes integradas (**Literata**, **Bitter**, **Liberation Serif** y **Eagle Lake** para títulos) o tipografía propia (`.ttf` / `.otf`), **temas de diseño** de la galería o en archivos `.lnstyle` para compartir con otro tomo o con el equipo, limpieza tipográfica al estilo RAE, página de créditos, sinopsis, índice con tiempo estimado de lectura y envío directo al móvil por **código QR** en red local.
+- **Exportación a otros formatos**: Word (`.docx`), página web (`.html`), Markdown y TXT, con los reemplazos, la tipografía, las notas y las tablas del libro.
+- **Peso máximo del EPUB**: fija un tope en MB y las ilustraciones ceden lo justo para caber, primero las de blanco y negro.
 - **Interfaz moderna**: tema Fluent claro u oscuro (sincronizado con Windows), colores de acento configurables y ventana centralizada de **Opciones** (`Ctrl+,`) con buscador.
 
 ---
@@ -126,7 +128,7 @@ Ve a la sección de [**Releases**](https://github.com/rodriguezrobinj/LightScrip
 
 ## Perfiles y formatos
 
-- **Formatos de entrada**: `PDF`, `EPUB` (EPUB 2, EPUB 3 y EPUB japoneses), `Word (.docx)`, `TXT`, `Markdown (.md)`, `HTML` y carpetas de capítulos.
+- **Formatos de entrada**: `PDF`, `EPUB` (EPUB 2, EPUB 3 y EPUB japoneses), `Word (.docx)`, Kindle sin DRM (`.mobi`, `.azw`, `.azw3`), `FB2` (`.fb2`, `.fb2.zip`), `TXT`, `Markdown (.md)`, `HTML` y carpetas de capítulos.
 - **Formatos de salida**: `EPUB 3`, `EPUB 2`, `KEPUB` (`.kepub.epub` para Kobo), `PDF maquetado` (`A5`, `B6`, `Bunkobon`, `5×8″`, `e-reader 6″`, `A4`; con cabeceras, márgenes espejo y notas al pie si se eligen en Opciones → PDF), `Word (.docx)`, `TXT`, `Markdown (.md)` y `Página web (.html)`.
 
 | Perfil | Formato | Imágenes | Partición silábica (`pyphen`) | Uso recomendado |
@@ -264,8 +266,9 @@ El código está en el paquete [`lnc/`](lnc/), por áreas; en la raíz quedan el
 | Archivo / Carpeta | Responsabilidad |
 | :--- | :--- |
 | [`main.py`](main.py) | Arranque de la app: `python main.py [libro]`. |
-| [`lnc/motor/`](lnc/motor/) | Sin interfaz. `convert/`: análisis de PDF, generación de EPUB 3 / EPUB 2 / KEPUB / PDF, OCR, limpieza tipográfica, ortografía e informe de calidad. `faithful/`: lectura y escritura fiel de EPUB de entrada parcheando solo lo que cambió. `translate/`: traducción por lotes (Google, DeepL, OpenAI, DeepSeek, Claude, Gemini, OpenRouter y APIs locales). `grammar.py` (LanguageTool) y `upscale.py` (Real-ESRGAN). |
-| [`lnc/ventana/`](lnc/ventana/) | `app/`: ventana principal (`core` con la ventana y un *mixin* por tema), series, lotes, ómnibus, QR, EPUBCheck y proceso trabajador aislado. Sus diálogos: `options.py` (**Opciones**), `versions.py`, `illustrations.py`, `translation/`, `palette.py` (paleta de comandos) y `report.py` (gráficos del informe de calidad); `rows.py` y `pages.py`, piezas compartidas con el editor. |
+| [`lnc/motor/`](lnc/motor/) | Sin interfaz. `convert/`: análisis de PDF, generación de EPUB 3 / EPUB 2 / KEPUB / PDF, OCR y limpieza tipográfica. `quality/`: ortografía e informe de calidad. `faithful/`: lectura y escritura fiel de EPUB de entrada parcheando solo lo que cambió. `translate/`: traducción por lotes (Google, DeepL, OpenAI, DeepSeek, Claude, Gemini, OpenRouter y APIs locales). `design/`: temas, `.lnstyle` y CSS según el lector. `artwork/`: ilustraciones, portadas y peso del libro. `typeset/`: PDF maquetado. `export/`: Word, Markdown, TXT y página web. `series/`: índice de tomos, canon de nombres y coherencia entre ellos. `grammar.py` (LanguageTool) y `upscale.py` (Real-ESRGAN). |
+| [`lnc/sesion/`](lnc/sesion/) | El libro abierto, sin interfaz: `review.py` (la revisión guardada), `conversion.py` (convertir uno, un lote o un ómnibus), `work.py` (proceso de trabajo), `series.py` y `cli.py` (línea de comandos). |
+| [`lnc/ventana/`](lnc/ventana/) | `app/`: ventana principal (`core` con la ventana y un *mixin* por tema), series, lotes, ómnibus, QR y EPUBCheck. Sus diálogos: `options.py` (**Opciones**), `versions.py`, `illustrations.py`, `translation/`, `palette.py` (paleta de comandos) y `report.py` (gráficos del informe de calidad); `rows.py` y `pages.py`, piezas compartidas con el editor. |
 | [`lnc/editor/`](lnc/editor/) | **Editar texto…**: `texteditor/` (la ventana), `editor/` (hoja tipo Word y **Código HTML**), `websheet/` (**Hoja web**), `webview/` (Chromium: vista previa del EPUB) y `speech.py` (lectura en voz alta). |
 | [`lnc/qt/`](lnc/qt/) | `qtk/`: widgets Qt reutilizables y registro de acciones. `theme.py`: paletas Fluent claro/oscuro y QSS. |
 | [`lnc/util/`](lnc/util/) | `sidefiles.py` (archivos junto al libro y ajustes), `registro.py` (registro rotativo, congelaciones y resumen por consola) y `updater.py` (actualizaciones desde GitHub Releases). |
