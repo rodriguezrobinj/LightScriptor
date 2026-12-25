@@ -573,12 +573,15 @@ def test_volume_status_in_progress_and_not_started():
     window.epub_output = str(away)
     window.save_review()
     elsewhere = app._volume_status(pdf), app._volume_epub(pdf), series.read_volume(pdf, {})["status"]
+    (_, failed, _), = app._batch([str(pdf)], {}, True)  # «Regenerar desfasados»: encima de ese, no uno nuevo al lado
+    rewritten = failed, away.stat().st_size > 1000, epub.exists()
     away.unlink()
     gone = app._volume_status(pdf)
     with patch("os.path.isfile", side_effect=AssertionError("miró la red")):  # una revisión de otro
         remote = series.volume_epub(pdf, r"\\servidor\libro.epub")
     window.close()
     app._review_path(pdf).unlink()
+    assert rewritten == ("", True, False), rewritten
     assert elsewhere == ("EPUB generado", away.resolve(), "EPUB generado"), elsewhere
     assert gone == "En curso, sin EPUB" and remote.parent == pdf.parent, (gone, remote)
     assert fresh == "Sin empezar" and reviewed == 0 and started == "En curso, sin EPUB", (fresh, reviewed, started)
@@ -957,9 +960,9 @@ def test_start_screen_library_groups_series_and_acts_on_it():
         assert opened == [str(vols[1])], opened
 
         ran = []
-        with patch.object(window, "run", lambda work, args, done, **kw: ran.append((work, args[0]))):
+        with patch.object(window, "run", lambda work, args, done, **kw: ran.append((work, args[0], args[2]))):
             window.regenerate_stale("Mi Serie", [vols[0]])
-        assert ran == [(app.conversion._batch, [str(vols[0])])], ran
+        assert ran == [(app.conversion._batch, [str(vols[0])], True)], ran
 
         shelf, _ = library.shelves(window.settings["recent"], window.library_memo)
         first = json.loads(app._review_path(vols[0]).read_text(encoding="utf-8"))

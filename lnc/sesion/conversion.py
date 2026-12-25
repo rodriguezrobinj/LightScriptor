@@ -13,6 +13,7 @@ from dataclasses import replace
 from lnc.motor import convert, design
 from lnc.util import sidefiles
 from pathlib import Path
+from lnc.motor.series.files import volume_epub
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
 from .fields import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, TOC_TITLES
 from .profiles import _threshold
@@ -410,9 +411,19 @@ def stale_notes(state, out, source=None):
     return [label + STALE, *lost]
 
 
-def _batch_partials(pdfs):
+def _batch_out(pdf, kepub, saved=False):
+    """El EPUB que escribe _batch: junto al libro o, con saved («Regenerar desfasados»), encima del que el tomo ya tiene
+    en otra carpeta: es el que mira la biblioteca, y seguía desfasado."""
+    made = volume_epub(pdf) if saved else None
+    if made and made.is_file() and made.name.lower().endswith(".kepub.epub") == bool(kepub) \
+            and not sidefiles.same_file(made, pdf):
+        return str(made)
+    return _epub_name(_out(pdf), kepub)
+
+
+def _batch_partials(pdfs, saved=False):
     """Los EPUB a medio escribir que _batch puede dejar junto a cada PDF (normal o KEPUB, según su revisión)."""
-    return [convert.partial_path(_epub_name(_out(pdf), kepub)) for pdf in pdfs for kepub in (False, True)]
+    return [convert.partial_path(_batch_out(pdf, kepub, saved)) for pdf in pdfs for kepub in (False, True)]
 
 
 def _batch_sources(paths):
@@ -443,8 +454,8 @@ def _batch_sources(paths):
     return [path for path, target in targets.items() if chosen.get(target) == path], omitted, generated
 
 
-def _batch(pdfs, options, progress=None):
-    """Convierte varios PDF, cada uno junto a su EPUB (ver _prepare). Devuelve [(nombre del PDF,
+def _batch(pdfs, options, saved=False, progress=None):
+    """Convierte varios PDF, cada uno junto a su EPUB (ver _prepare; saved: ver _batch_out). Devuelve [(nombre del PDF,
     error o "", problemas del EPUB según check_epub)]."""
     pdfs, omitted, _ = _batch_sources(pdfs)
     for source, chosen in omitted:
@@ -454,7 +465,7 @@ def _batch(pdfs, options, progress=None):
         try:
             book, chapters, removed, state = _prepare(pdf, options)
             written = _write_options(state, state["_breaks"])
-            out = _epub_name(_out(pdf), written["kepub"])
+            out = _batch_out(pdf, written["kepub"], saved)
             notes = stale_notes(state, out)
             # lo quitado con «Archivos sin uso» se vuelve a quitar, como al generar desde la ventana
             problems, _ = _write_book_epub(book, chapters, out, removed, written,

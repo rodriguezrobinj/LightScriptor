@@ -49,8 +49,11 @@ def _read(path):
     for source in (path, path.with_name(path.name + ".bak")):
         try:
             record = SeriesRecord.from_dict(json.loads(source.read_text(encoding="utf-8")))
-            return dataclasses.replace(record, digests={k: d for k, d in record.digests.items()
-                                                        if d.get("format") == FORMAT})
+            # El formato 2 no tenía "output": vale hasta que read_volume lea la revisión otra vez (stamp None); tirado,
+            # «Personajes» se quedaba vacío hasta releer el texto de cada tomo
+            digests = {k: {**d, "format": FORMAT, "output": "", "stamp": None} if d.get("format") == 2 else d
+                       for k, d in record.digests.items()}
+            return dataclasses.replace(record, digests={k: d for k, d in digests.items() if d.get("format") == FORMAT})
         except FileNotFoundError:
             if source == path:
                 return None

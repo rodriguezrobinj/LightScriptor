@@ -125,9 +125,13 @@ def test_series_audit_accepts_an_index_with_an_old_digest():
     with own_index():
         pdf = review(TMP / f"indice-antiguo-{time_ns()}", "1")
         record = series.register_volume(pdf, saved(pdf))
-        record.digests[series.path_key(pdf)]["format"] = series.catalog.FORMAT - 1
+        old = record.digests[series.path_key(pdf)]
+        old.update(format=2, names={"Kaito": [9, 9]}, names_key=old["text_key"])  # leídos del texto entero del tomo
+        del old["output"]
         series.save_series(record)
         loaded = series.load_series(record.name)
+        assert loaded.digests[series.path_key(pdf)]["names"] == {"Kaito": [9, 9]}  # «Personajes» se quedaba vacío
+        assert loaded.digests[series.path_key(pdf)]["stamp"] is None  # y la revisión se vuelve a leer
         assert [v.path for v in loaded.volumes] == [str(pdf)]
         assert series.audit_series(loaded) == []
         assert series.discover_series([], (pdf.parent,))[0].digests[series.path_key(pdf)]["title"] == "Saga 1"
