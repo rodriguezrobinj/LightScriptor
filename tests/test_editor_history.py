@@ -2092,8 +2092,9 @@ def test_accept_keeps_the_only_step_left_to_redo():
     from PySide6.QtGui import QTextCursor
     from lnc.ventana import app
     B = convert.Block
-    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "* * *", opening="<p>"), B("p", 1, "Dos."),
-                                      B("heading", 2, "Capítulo 2"), B("p", 2, "Otro.")], [0, 3])
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "* * *", opening="<p>"),
+                                      B("p", 1, "* * *", opening="<p>"), B("p", 1, "Dos."),
+                                      B("heading", 2, "Capítulo 2"), B("p", 2, "Otro.")], [0, 4])
 
     def again():
         editor.save()
@@ -2106,6 +2107,7 @@ def test_accept_keeps_the_only_step_left_to_redo():
             cursor = QTextCursor(sheet.document().lastBlock())
             cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
             if style:
+                cursor.setPosition(sheet.document().findBlockByNumber(1).position())
                 sheet.setTextCursor(cursor)
                 with patch("lnc.qt.qtk.ask_line", return_value="Propio"):
                     editor.new_named_style()
@@ -2114,7 +2116,7 @@ def test_accept_keeps_the_only_step_left_to_redo():
                 cursor.insertText(" escrito")
             editor.do("undo")
             if style:  # escribir en otro capítulo quita el estilo de lo que se puede rehacer
-                editor.open_section(*window.section_bounds(3))
+                editor.open_section(*window.section_bounds(4))
                 QTextCursor(editor.sheet.document().lastBlock()).insertText("Y ")
             editor = again()
             assert style or editor.redo_btn.isEnabled()
@@ -2133,7 +2135,7 @@ def test_accept_keeps_the_only_step_left_to_redo():
     finally:
         window.close()
     assert redone[0].endswith("Dos. escrito") and "est-" not in redone[1], redone
-    assert "\n<p>* * *" in redone[1], redone  # unos asteriscos que son texto no pasan a separador
+    assert redone[1].count("\n<p>* * *") == 2, redone  # unos asteriscos que son texto no pasan a separador
     assert back.endswith("A"), back
 
 

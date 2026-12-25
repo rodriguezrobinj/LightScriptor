@@ -304,7 +304,9 @@ class NamedStylesMixin:
 
         def clean(m):
             opening = convert.change_style_classes(m[0], dict.fromkeys(gone, ""))
-            return "" if opening == "<p>" != m[0] and not self.app.book.origin else opening
+            rest = text[m.end():].split("\n\n", 1)[0]  # sin su <p>, unos asteriscos serían un separador
+            bare = opening == "<p>" != m[0] and not self.app.book.origin and not convert.SCENE_BREAK.fullmatch(rest)
+            return "" if bare else opening
         return re.sub(r"<(?:p|h[1-6])\b[^>]*>", clean, text)
 
     def refresh_named_styles(self):
