@@ -896,8 +896,9 @@ class DocumentMixin:
     def relink(self, document, loaded, pos, added):
         """Al partir un párrafo, el nuevo copia el formato del de arriba y con él su origen. Si el trozo nuevo
         vuelve a ser un párrafo cargado cuyo bloque ya no tiene párrafo (se unió y se vuelve a separar),
-        recupera ese bloque: el PDF lo recuadra a él y se guarda tal cual. En el mismo paso de deshacer."""
-        if getattr(self, "relinking", False):
+        recupera ese bloque: el PDF lo recuadra a él y se guarda tal cual. En el mismo paso de deshacer. Al deshacer
+        (queda algo por rehacer), no: cada párrafo vuelve con el suyo, y un cambio más borraba lo que quedaba."""
+        if getattr(self, "relinking", False) or document.isRedoAvailable():
             return
         block, last = document.findBlock(pos), document.findBlock(pos + added)
         before = source_of(block.previous()) if block.previous().isValid() else None
