@@ -135,6 +135,18 @@ def test_pdf_prose_starts_in_white_margin_of_illustration():
         assert [b.kind for b in blocks] == ["heading", "p", "image", "p"], (angle, blocks)
         assert blocks[2].keep and plain(blocks[3].html) == first_line + " La marcha continuo al amanecer.", (angle, blocks)
         assert angle or blocks[2].rect[3] < blocks[3].rect[3]
+        doc = pymupdf.open()  # la lámina a un lado y dos líneas al otro: se perdían
+        _figure_page(doc)
+        page = doc.new_page(width=600, height=800)
+        page.insert_image(pymupdf.Rect(0, 0, 390, 800), pixmap=painted(80, 40, (90, 40, 70)), keep_proportion=False)
+        for y, text in ((470, "Llegaron a la aldea antes"), (488, "nadie salio a recibirlos.")):
+            page.insert_text((404, y), text, fontsize=11)
+        page.set_rotation(angle)
+        path = TMP / f"lamina-al-lado-{angle}.pdf"
+        doc.save(path)
+        blocks = [b for b in convert.analyze(path).blocks if b.page == 2]
+        assert sorted(b.kind for b in blocks) == ["image", "p"], (angle, blocks)
+        assert "Llegaron a la aldea antes nadie salio" in "".join(plain(b.html) for b in blocks), (angle, blocks)
 
 
 def test_pdf_full_page_plate_with_illustration_section_label_is_kept():
