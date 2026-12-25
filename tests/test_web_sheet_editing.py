@@ -1586,3 +1586,32 @@ def test_web_rows_know_their_stripe_when_one_changes():
             if "data-lnc-par" in websheet.element(p, {}, "hoja.xhtml")]
     moved = [p[2] for p in websheet.placed_lines(rows[:1] + rows[2:])]
     assert even == [3] and moved == [False, False, True], (even, moved)
+
+
+def test_accept_waits_for_a_paste_already_taken_from_the_web():
+    """Pegar en la hoja web y Aceptar cuando el sondeo ya había recogido el pegado, pero Chromium aún no contestaba: el
+    libro se guardaba sin él."""
+    from types import SimpleNamespace
+    from lnc.editor.texteditor.web import WebMixin
+
+    order, asked = [], []
+
+    class Editor(WebMixin):
+        web = SimpleNamespace(loaded=True, call=lambda name, *_, done=None: asked.append((name, done)))
+        web_base, web_section, current, web_gen, web_busy, web_queue = "", 1, 1, 0, False, []
+        web_waiting, web_pasting = None, False
+
+        def web_paste(self, data):  # como on_sheet: vuelca la web y vuelve más tarde
+            self.web_busy = True
+            asked.append(("pegar", lambda _: (order.append(data), self.web_settled())))
+
+        def take_web(self, dumped):
+            order.append(dumped)
+
+    editor = Editor()
+    editor.web_wanted("paste")
+    editor.flush_web(lambda: order.append("aceptar"))
+    while asked:
+        name, done = asked.pop(0)
+        done({"takePasted": "pegado", "take": "", "dump": "volcado"}.get(name))
+    assert order == ["pegado", "volcado", "aceptar"], order

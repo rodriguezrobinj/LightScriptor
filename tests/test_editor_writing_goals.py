@@ -77,9 +77,9 @@ def test_editor_writing_goals_show_progress_and_log_saved_words():
         next(b for b in dialog.findChildren(QPushButton) if b.text() == "Guardar metas").click()
         assert ed.writing_status.text() == "Sesión: +3 / 10 palabras"
         ed.write_draft()
-        with patch.object(window, "save_review", wraps=window.save_review) as save_review:
-            ed.save(lambda: ed.reload_book("0"), stay=True)
-            save_review.assert_not_called()
+        ed.save(lambda: ed.reload_book("0"), stay=True)
+        # reload_book borra el borrador: lo aceptado ya tiene que estar en la revisión
+        assert " Dos nuevas." in sidefiles.path(window.pdf, ".lnepub.json").read_text(encoding="utf-8")
         assert not ed.closed and "writing_log" not in window.settings
         ed.save()
         assert window.settings["writing_log"] == {today: 3}

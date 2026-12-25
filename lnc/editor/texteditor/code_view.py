@@ -468,7 +468,9 @@ class CodeViewMixin:
         if (index == 1) == self.code.isVisible():
             return
         if index == 1 and self.web_on:
-            self.flush_web(lambda: (self.web_done(), self.view_wanted == 1 and self.toggle_code()))
+            # dos clics antes de que conteste la web: la primera respuesta ya lo dejó a la vista
+            self.flush_web(lambda: (self.web_done(), self.view_wanted == 1 and not self.code.isVisible()
+                                    and self.toggle_code()))
             return
         self.toggle_code()
 

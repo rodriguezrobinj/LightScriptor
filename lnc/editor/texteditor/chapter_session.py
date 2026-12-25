@@ -303,6 +303,8 @@ class ChapterSessionMixin:
 
             self.web.call("dump", done=got)
             return
+        if self.unsaved and self.app.save_review():  # ya se deja escribir
+            self.unsaved, self.kept_draft = False, {}
         path = _draft_path(self.app.pdf)
         pages = []
         for (start, end), page in self.pages.items():
@@ -319,6 +321,15 @@ class ChapterSessionMixin:
         state = {"saved": datetime.now().isoformat(timespec="minutes"), "pages": pages, "shells": shells}
         if styles != self.opened_named_styles:
             state["named_styles"] = styles
+        # Lo aceptado sin poder guardar la revisión: tras una página nueva las hojas son otras y el borrador siguiente lo borraba
+        kept = {_history_key(x["text"]): x for x in self.kept_draft.get("pages", ())}
+        for x in pages:  # editado otra vez: frente a lo que dice la revisión, que es lo de antes
+            if old := kept.pop(_history_key("\n\n".join(x["lines"])), None):
+                x.update({key: old[key] for key in ("start", "end", "lines")})
+        pages += kept.values()
+        shells += [x for x in self.kept_draft.get("shells", ()) if x[:2] not in [y[:2] for y in shells]]
+        state = {**{k: v for k, v in self.kept_draft.items() if k == "named_styles"}, **state}
+        self.drafted = state
         try:
             if pages or shells or "named_styles" in state:
                 sidefiles.write_json(path, state)
@@ -565,10 +576,10 @@ class ChapterSessionMixin:
             self.app.apply_edits([], self.item, follow=True, named_styles=previous_styles)
         if (changed or styles_changed) and not self.app.save_review():
             # OneDrive bloqueándola: el libro ya tiene los cambios; el borrador, con lo último, hasta que se guarde
-            self.unsaved = True
             opened, self.opened_named_styles = self.opened_named_styles, previous_styles
             self.write_draft()
             self.opened_named_styles = opened
+            self.unsaved, self.kept_draft = True, self.drafted
             messagebox.showwarning("Aceptar", "No se pudo guardar la revisión. Los cambios siguen en el libro y en "
                                    "el borrador hasta que se pueda guardar.", parent=self.win)
         if not stay:

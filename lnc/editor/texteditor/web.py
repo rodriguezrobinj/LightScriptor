@@ -267,7 +267,7 @@ class WebMixin:
 
     def web_failed(self):
         """La carga de la hoja web falló: suelta la cola pendiente para que el editor no quede bloqueado."""
-        self.web_then = None
+        self.web_then, self.web_pasting = None, False
         self.web_settled()
 
     def web_settled(self):
@@ -327,7 +327,8 @@ class WebMixin:
     def web_wanted(self, wanted, then=None):
         """Lo que la hoja web pide a la de Qt (lnc.wanted); then(), con ello ya en marcha (web_busy)."""
         if wanted == "paste":  # la hoja de Qt coloca tablas, varios párrafos e ilustraciones
-            self.web.call("takePasted", done=lambda data: (self.web_paste(data), then and then()))
+            self.web_pasting = True
+            self.web.call("takePasted", done=lambda data: self.web_pasted(data, then))
             return
         wants = wanted.split()
         if wanted in ("undo", "redo"):  # Ctrl+Z o Ctrl+Y sin nada que hacer en Chromium
@@ -346,6 +347,14 @@ class WebMixin:
             self.on_sheet(lambda: self.sheet.set_widths(editor.table_of(self.web_block(row)), widths))
         if then:
             then()
+
+    def web_pasted(self, data, then):
+        self.web_pasting = False
+        self.web_paste(data)
+        if then:
+            then()
+        elif not self.web_busy:  # nada que pegar: flush_web podía estar esperándolo
+            self.web_settled()
 
     def web_paste(self, data):
         """Pega en Qt los párrafos, ilustraciones y tablas que la hoja web no inserta por sí sola."""
@@ -705,6 +714,9 @@ class WebMixin:
         if not self.web.loaded or self.web_section != self.current or self.web_base is None:
             then()
             return
+        if self.web_pasting:  # el sondeo ya recogió un pegado que aún no llegó a Qt: Aceptar se le adelantaba
+            self.web_waiting = lambda: self.flush_web(then)
+            return
         gen, section, wanted = getattr(self, "web_gen", 0), self.current, []
 
         def again():
@@ -775,7 +787,7 @@ class WebMixin:
         """La hoja web deja de ser donde se escribe; sigue a la vista si su pestaña lo está."""
         self.web_gen = getattr(self, "web_gen", 0) + 1
         self.web_on, self.web_dirty, self.web_busy, self.web_queue = False, False, False, []
-        self.web_waiting = None
+        self.web_waiting, self.web_pasting = None, False
         self.web_poll.stop()
         self.fit_ribbon_to_view()
         self.update_tools()
