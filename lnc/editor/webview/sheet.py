@@ -57,6 +57,7 @@ class WebSheet(EpubView):
         self.zip.files = clean_files
         self.loaded, self.dead, self.initial_dump = False, False, None  # cargar otra vez arranca otro proceso
         self.setZoomFactor(self.scale)
+        self.paper()
         self.open_url(QUrl("epub:///" + quote(clean_path, safe="/")), self.zip.stale())
 
     def fit(self):
@@ -65,6 +66,7 @@ class WebSheet(EpubView):
     def set_dark(self, on):
         """Fondo oscuro y letra clara (las ilustraciones, tal cual); se vuelve a poner al cargar otra página."""
         self.dark = on
+        self.paper()
         css = (SHEET_DARK if on else "")
         self.page().runJavaScript(
             "(function(c){var s=document.getElementById('lnc-dark');if(!s){s=document.createElement('style');"

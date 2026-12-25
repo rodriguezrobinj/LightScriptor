@@ -33,7 +33,7 @@ class ViewTogglesMixin:
             for widget in self.before_focus:
                 widget.hide()
             self.win.showFullScreen()
-            self.tell("Modo concentración: F11 o Esc para salir")
+            self.tell("F11 o Esc para salir")
         else:
             for widget in self.before_focus:
                 widget.show()

@@ -5,7 +5,7 @@ import posixpath
 from urllib.parse import quote, unquote, urlsplit
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QLabel, QScrollBar
@@ -71,8 +71,8 @@ class EpubView(QWebEngineView):
         self.scale = 1.0  # el zoom de quien la mira (− y +), sobre el del tamaño del lector
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # solo se mira: el teclado sigue en la lista
-        self.page().setBackgroundColor(Qt.GlobalColor.white)
         self.size_, self.dark, self.page_, self.pages, self.target = (300, 400), False, 0, 0, None
+        self.paper()
         self.paginated = False  # «Paginado»: columnas de lado, como un lector; si no, seguido hacia abajo
         self._want_end = False  # al cargar por el final (page < 0), reajustar si imágenes/fuentes crecen el alto
         self.restore = None  # la letra a la que vuelve la carga en curso (show_file con keep)
@@ -180,6 +180,7 @@ class EpubView(QWebEngineView):
                 self.zip.files[clean] = raw
         self.size_ = tuple(size) if size is not None else None
         self.dark, self.page_, self.target = dark, page, find
+        self.paper()
         self._want_end = page < 0
         self.fit()
         clean_path = _clean_zip_path(path) or path.lstrip("/")
@@ -202,6 +203,10 @@ class EpubView(QWebEngineView):
         url, self.going = self.going, None
         if url is not None:
             self.setUrl(url)
+
+    def paper(self):
+        """El fondo de Chromium mientras no hay página: el de DARK en oscuro (al abrir daba un fogonazo blanco)."""
+        self.page().setBackgroundColor(QColor("#1a1a1a" if self.dark else "#ffffff"))
 
     def fit(self):
         """El zoom: el ancho del lector al de la vista, por el de quien la mira (en modo libre, 1 × scale)."""
