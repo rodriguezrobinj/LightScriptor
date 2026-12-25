@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 import pymupdf
-from lnc.motor import convert
+from lnc.motor import convert, series
 
 from tests.helpers import (
     add_page,
@@ -565,9 +565,22 @@ def test_volume_status_in_progress_and_not_started():
     stale = app._volume_status(pdf)
     os.utime(epub, (stamp + 100, stamp + 100))
     done = app._volume_status(pdf)
-    window.close()
     epub.unlink()
+    # Guardado en otra carpeta: salía «En curso, sin EPUB» para siempre, aquí y en la pantalla de inicio
+    away = TMP / f"mis-epub-{time_ns()}" / "Otro nombre.epub"
+    away.parent.mkdir()
+    away.write_bytes(b"x")
+    window.epub_output = str(away)
+    window.save_review()
+    elsewhere = app._volume_status(pdf), app._volume_epub(pdf), series.read_volume(pdf, {})["status"]
+    away.unlink()
+    gone = app._volume_status(pdf)
+    with patch("os.path.isfile", side_effect=AssertionError("miró la red")):  # una revisión de otro
+        remote = series.volume_epub(pdf, r"\\servidor\libro.epub")
+    window.close()
     app._review_path(pdf).unlink()
+    assert elsewhere == ("EPUB generado", away.resolve(), "EPUB generado"), elsewhere
+    assert gone == "En curso, sin EPUB" and remote.parent == pdf.parent, (gone, remote)
     assert fresh == "Sin empezar" and reviewed == 0 and started == "En curso, sin EPUB", (fresh, reviewed, started)
     assert stale == "EPUB anterior a la revisión" and done == "EPUB generado", (stale, done)
 

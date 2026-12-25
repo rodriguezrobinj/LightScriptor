@@ -83,8 +83,32 @@ def out_base(source):
     return source.with_name(source.stem + " (LNC)") if source.suffix.lower() == ".epub" else source.with_suffix("")
 
 
-def volume_epub(pdf):
-    """El EPUB de un tomo: el normal o el de Kobo, el que exista."""
+def output_path(pdf, stored):
+    """La ruta entera del EPUB de salida que guarda la revisión (review.output_entry); "" si no es texto."""
+    if not isinstance(stored, str) or not stored:
+        return ""
+    path = Path(stored)
+    return str(path if path.is_absolute() else (Path(pdf).resolve().parent / path).resolve())
+
+
+def saved_output(pdf):
+    """El "epub_output" de la revisión de un tomo, aunque el PDF haya cambiado; "" si no hay."""
+    try:
+        state = json.loads(review_path(pdf).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return state.get("epub_output") if isinstance(state, dict) else ""
+
+
+def volume_epub(pdf, output=None):
+    """El EPUB de un tomo: el último generado, aunque esté en otra carpeta (output, el "epub_output" de su revisión;
+    None lo lee de ella), o el que hay junto al libro, el normal o el de Kobo. Una ruta de red no se mira: con solo
+    tocarla Windows se conecta al servidor, y la revisión puede ser de otro."""
+    output = saved_output(pdf) if output is None else output
+    if output and not re.match(r"[\\/]{2}", str(output)):
+        made = output_path(pdf, output)
+        if made and os.path.isfile(made):
+            return Path(made)
     epub = Path(epub_name(out_base(pdf), False))
     return epub if epub.exists() else Path(epub_name(out_base(pdf), True))
 
@@ -98,9 +122,9 @@ def in_cloud(path):
         return False
 
 
-def epub_state(pdf, reviewed):
-    """Estado del EPUB de un tomo según tenga revisión o no (ver volume_status)."""
-    epub = volume_epub(pdf)
+def epub_state(pdf, reviewed, output=None):
+    """Estado del EPUB de un tomo según tenga revisión o no (ver volume_status). output: ver volume_epub."""
+    epub = volume_epub(pdf, output)
     if epub.exists():
         fresh = not reviewed or epub.stat().st_mtime >= review_path(pdf).stat().st_mtime - SAVED_AFTER
         return DONE if fresh else STALE

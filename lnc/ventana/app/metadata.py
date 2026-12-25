@@ -816,9 +816,9 @@ class MetadataMixin:
         for pdf in sources:
             state = _read_review(pdf)
             problems = state.get("problems") if state else None
-            warn = "—" if problems is None or not _volume_epub(pdf).exists() else len(problems) or "Ninguno"
-            table.insert("", "end", iid=str(pdf), values=(pdf.name, _volume_status(pdf), warn,
-                                                          _sent_text(_volume_epub(pdf))))
+            epub = _volume_epub(pdf)
+            warn = "—" if problems is None or not epub.exists() else len(problems) or "Ninguno"
+            table.insert("", "end", iid=str(pdf), values=(pdf.name, _volume_status(pdf), warn, _sent_text(epub)))
         def open_selected():
             if table.selection():
                 self.open_path(table.selection()[0])

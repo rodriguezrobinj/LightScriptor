@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lnc.motor import convert
-from lnc.motor.series.files import (fingerprint as _fingerprint, read_review as _read_review,  # noqa: F401
+from lnc.motor.series.files import (fingerprint as _fingerprint, output_path, read_review as _read_review,  # noqa: F401
                                      review_path as _review_path, same_pdf as _same_pdf)
 from lnc.motor.series.model import volume_number
 from lnc.util import sidefiles
@@ -178,14 +178,6 @@ def output_entry(pdf, out):
     with contextlib.suppress(ValueError, TypeError):  # TypeError: sin libro (pdf None)
         return Path(out).resolve().relative_to(Path(pdf).resolve().parent).as_posix()
     return str(out)
-
-
-def output_path(pdf, stored):
-    """La ruta entera del EPUB de salida que guardó output_entry ("" si no es texto)."""
-    if not isinstance(stored, str) or not stored:
-        return ""
-    path = Path(stored)
-    return str(path if path.is_absolute() else (Path(pdf).resolve().parent / path).resolve())
 
 
 def unused_entries(removed):
