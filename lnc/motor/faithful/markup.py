@@ -234,6 +234,58 @@ def _stacked(plates):
     return lighter_jpeg(png(out if clear else out.convert("RGB")))
 
 
+def with_emphasis(book):
+    """Copia de un libro de EPUB con <i> y <b> donde el CSS de su original ponía la cursiva y la negrita, para sacarlo sin
+    ese CSS (EPUB 2, Word…): un libro entero con sus pensamientos en <span class="calibre4"> salía sin una cursiva."""
+    from .reader import book_style  # reader importa este módulo
+
+    out = copy.copy(book)
+    try:
+        stat = Path(book.origin).stat()
+    except OSError:
+        return out
+    props = book_style(book.origin, (stat.st_mtime_ns, stat.st_size)).props
+
+    def marks(name, attrs):
+        """[«i», «b»] que faltan en una etiqueta para que se vea como en el original."""
+        own = (d.partition(":") for d in _attr(attrs, "style").split(";"))
+        css = props(name, tuple(_attr(attrs, "class").split())) | {k.strip().lower(): v.strip() for k, _, v in own}
+        return ["i"] * (name not in ("i", "em") and bool(re.match("italic|oblique", css.get("font-style", ""), re.I))) \
+            + ["b"] * (name not in ("b", "strong") and bool(re.match("bold|[6-9]00", css.get("font-weight", ""), re.I)))
+
+    def marked(inner):
+        opened = []  # (etiqueta, marcas puestas dentro)
+
+        def tag(m):
+            name = (m[2] or "").lower()
+            if name not in INLINE_TAGS or m[4] or name in convert.VOID_ELEMENTS:
+                return m[0]
+            if not m[1]:
+                opened.append((name, marks(name, m[3])))
+                return m[0] + "".join(f"<{mark}>" for mark in opened[-1][1])
+            closing = ""
+            while any(name == other for other, _ in opened):
+                other, inside = opened.pop()
+                closing += "".join(f"</{mark}>" for mark in reversed(inside))
+                if other == name:
+                    break
+            return closing + m[0]
+
+        inner = TOKEN.sub(tag, inner)
+        return inner + "".join(f"</{mark}>" for _, inside in reversed(opened) for mark in reversed(inside))
+
+    out.blocks = []
+    for b in book.blocks:
+        if b.kind == "p":  # un título lleva el aspecto que le da el libro nuevo
+            source = marked(b.html) if "<" in b.html else b.html
+            m = TOKEN.match(b.opening) if source and not convert.is_raw_table(b) else None
+            whole = marks(m[2].lower(), m[3]) if m and m[2] else []
+            source = "".join(f"<{mark}>" for mark in whole) + source + "".join(f"</{mark}>" for mark in reversed(whole))
+            b = b if source == b.html else replace(b, html=source)
+        out.blocks.append(b)
+    return out
+
+
 def with_pictures(book):
     """Copia de un libro de EPUB con los dibujos de sus párrafos dentro del bloque, para sacarlo sin su original (EPUB 2,
     Word…): los iconos («♥ Vida») en el texto, como los de un PDF; una lámina, en Block.image del párrafo. Se perdían."""
@@ -306,7 +358,7 @@ def _anchored(book):
 def flattened(book):
     """Copia del libro para rehacerlo con el escritor normal (EPUB 2, recopilatorio): sin el original, con solo el HTML
     y las imágenes que admiten todos los lectores; el furigana pasa a «base (lectura)»."""
-    out = with_pictures(book)
+    out = with_pictures(with_emphasis(book))
     link, marks = _anchored(book)
     out.origin, out.cover = "", book.cover and artwork.portable(book.cover)
     styles = {s["id"] for s in convert.clean_named_styles(book.named_styles)}

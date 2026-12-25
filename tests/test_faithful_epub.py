@@ -943,8 +943,8 @@ def test_faithful_epub_title_joined_with_its_first_paragraph_stays_in_its_chapte
 
 
 def test_epub_rebuilt_keeps_italics_verses_and_foreign_images():
-    """EPUB 2 y el recopilatorio rehacen el libro: una cursiva con clase no deja un cierre suelto, un verso conserva su
-    salto y un adorno SVG, una lámina WebP o una dañada no detienen la conversión ni salen con otro formato."""
+    """EPUB 2 y el recopilatorio rehacen el libro: una cursiva con clase no deja un cierre suelto, la que solo está en el
+    CSS del original no se pierde (tampoco en Word), un verso conserva su salto y un adorno SVG, una lámina WebP o una dañada no detienen la conversión ni salen con otro formato."""
     webp = io.BytesIO()
     Image.new("RGB", (40, 60), "navy").save(webp, "WEBP")
     svg = (b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="8" viewBox="0 0 40 8">'
@@ -953,6 +953,7 @@ def test_epub_rebuilt_keeps_italics_verses_and_foreign_images():
                 "rota.png": (b"\x89PNG\r\n\x1a\nrota", "image/png")}
     separator = '<div class="sep"><img src="../Images/adorno.svg" alt=""/></div>'
     body = ('<p><i class="calibre3">La placa,</i> pensó <span class="x">Ana</span>.<br/>Otro verso.</p>'
+            '<p class="pensado">Un <span class="fuerte">gran <span class="x">día</span></span> hoy.</p>'
             + "".join(f"{separator}<p>Escena {n}.</p>" for n in range(4))
             + "".join(f'<p><img src="../Images/{name}" alt=""/></p>' for name in ("lamina.webp", "rota.png")))
     base, src = sigil_epub(TMP / "imagenes ajenas base.epub"), TMP / "imagenes ajenas.epub"
@@ -965,6 +966,8 @@ def test_epub_rebuilt_keeps_italics_verses_and_foreign_images():
                 data = data.replace(b"</manifest>", "".join(
                     f'<item id="{file}" href="Images/{file}" media-type="{kind}"/>'
                     for file, (_, kind) in pictures.items()).encode() + b"</manifest>")
+            elif name.endswith("style.css"):
+                data += b"\n.pensado { font-style: italic } span.fuerte { font-weight: 700; }"
             new.writestr(name, data)
         for file, (data, _) in pictures.items():
             new.writestr(f"OEBPS/Images/{file}", data)
@@ -980,6 +983,7 @@ def test_epub_rebuilt_keeps_italics_verses_and_foreign_images():
         with zipfile.ZipFile(out) as z:
             text = "".join(z.read(n).decode() for n in z.namelist() if "/sec" in n)
             assert "<i>La placa,</i> pensó Ana.<br/>Otro verso." in text, text
+            assert "<i>Un <b>gran día</b> hoy.</i>" in text, text
             for src_name in re.findall(r'<img src="(img/[^"]+)"', text):
                 data = z.read(f"OEBPS/{src_name}")
                 assert data.startswith(b"\x89PNG" if src_name.endswith("png") else b"\xff\xd8"), src_name
@@ -987,6 +991,8 @@ def test_epub_rebuilt_keeps_italics_verses_and_foreign_images():
     convert.write_docx(book, chapters, word)
     with zipfile.ZipFile(word) as z:
         assert not [n for n in z.namelist() if "/media/" in n and z.read(n)[:4] not in (b"\x89PNG", b"\xff\xd8\xff\xe0")]
+        run = next(run for run in re.findall(r"<w:r>.*?</w:r>", z.read("word/document.xml").decode()) if "gran " in run)
+        assert "<w:i/>" in run and "<w:b/>" in run, run
 
 
 def test_faithful_epub_move_options_pages_and_epub2():
