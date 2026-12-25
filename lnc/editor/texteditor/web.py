@@ -104,6 +104,9 @@ class WebMixin:
         if self.web_on:
             self.web_done()
             self.sheet.setFocus()
+        waiting, self.leaving = self.leaving or [], None  # se estaba saliendo de ella: lo pulsado, en la hoja
+        for name, args in waiting:
+            self.do(name, *args)
         self.tell("Chromium se cerró: lo escrito en la hoja web sigue en la hoja")
         self.later("webview", 1000, self.refresh_web)  # cuando se pueda (WebSheet.recovering)
 

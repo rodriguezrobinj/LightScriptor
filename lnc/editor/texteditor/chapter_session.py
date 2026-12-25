@@ -325,7 +325,9 @@ class ChapterSessionMixin:
         kept = list(self.kept_draft.get("pages", ()))
         for x in pages:  # editado otra vez: frente a lo que dice la revisión, que es lo de antes
             before = _history_key("\n\n".join(x["lines"]))
-            if old := next((y for y in kept if _history_key(y["text"]) == before), None):
+            same = [y for y in kept if _history_key(y["text"]) == before]
+            # dos «Interludio» que dicen lo mismo: el que está donde este
+            if old := min(same, key=lambda y: abs(y["start"] - x["start"]), default=None):
                 kept.remove(old)
                 x.update({key: old[key] for key in ("start", "end", "lines")})
         pages += kept

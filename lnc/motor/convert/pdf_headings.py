@@ -334,10 +334,10 @@ def _first_group(rows):
 
 
 def repeats_title(title, rows):
-    """¿Dicen rows otra vez el título (sus palabras, en otro tamaño o en mayúsculas)? Si no, son texto de la página."""
+    """¿Dicen rows otra vez el título, sin nada más (en otro tamaño o en mayúsculas)? Si no, son texto de la página."""
     words = lambda group: re.findall(r"\w+", _strip_accents(" ".join(r.text for r in group)).lower())
-    said, again = set(words(title)), words(rows)
-    return 2 * sum(w in said for w in again) >= len(again)
+    said, again = words(title), words(rows)
+    return set(again) <= set(said) or "".join(again) in "".join(said)  # «CAPITULO1» es «Capítulo 1»
 
 
 def printed_contents(blocks):

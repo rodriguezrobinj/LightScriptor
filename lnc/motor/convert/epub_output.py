@@ -201,7 +201,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     veiled = set()  # números de sección con el título oculto del editor
     firsts = {}  # archivo de cada sección -> su primer bloque: el explorador de archivos del editor abre ese capítulo
     styled = {}  # número de sección -> HTML de su título con formato (cursiva, versalitas) puesto en el editor
-    spots = {}  # número de sección -> anclas de su título, a las que llevan enlaces del libro, si el texto es otro
+    spots = {}  # número de sección -> anclas de su título, a las que llevan enlaces del libro
     for k, b in enumerate(book.blocks):
         if k in skip or (b.kind == "image" and not b.keep):  # sección quitada o imagen descartada
             continue
@@ -212,12 +212,12 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                 drawn[len(sections)] = k, b.image
             if b.kind == "heading" and b.opening == HIDDEN_TITLE:
                 veiled.add(len(sections))
+            if b.kind == "heading":  # aparte: delante del texto, «Capítulo 1: Alba» no salía en sus dos líneas
+                spots[len(sections)] = "".join(_WORD_SPOT.findall(b.html))
             # el título de la fila es texto; si dice lo mismo que el bloque, el del bloque, con su formato
             if (b.kind == "heading" and "<" in b.html and not NOTE.search(b.html)
                     and " ".join(_plain(b).split()) == " ".join(starts[k].split())):
-                styled[len(sections)] = b.html
-            elif b.kind == "heading":
-                spots[len(sections)] = "".join(_WORD_SPOT.findall(b.html))
+                styled[len(sections)] = _WORD_SPOT.sub("", b.html)
         else:
             if not sections:
                 sections.append(["Inicio", False, []])
@@ -253,16 +253,16 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
         kinds[name] = _section_kind(title, is_chapter)
         chunks = []  # [(archivo, partes o (src, imagen, alt), es_ilustración)] ya cerrados de esta sección
         # quote=False: la limpieza tipográfica ve las comillas («"Hola"» -> «“Hola”»), no &quot;
-        heading = fix(styled[n]) if n in styled else spots.get(n, "") + fix(html.escape(title, quote=False))
-        parts = [_chapter_heading(heading).replace("<h1", '<h1 id="titulo"', 1)] if is_chapter else []
+        heading, spot = fix(styled.get(n) or html.escape(title, quote=False)), spots.get(n, "")
+        parts = [_chapter_heading(heading).replace("<h1>", f'<h1 id="titulo">{spot}', 1)] if is_chapter else []
         if n in veiled:  # en el índice y para los lectores de voz, pero no se ve
-            parts = [f'<h1 id="titulo" class="oculto" style="display: none">{heading}</h1>']
+            parts = [f'<h1 id="titulo" class="oculto" style="display: none">{spot}{heading}</h1>']
         if n in drawn:  # el dibujo del PDF en lugar del texto; el nombre queda para el índice y los lectores de voz
             k, data = drawn[n]
             data = title_picture(data, title)  # traducido o corregido: el dibujo dice el título de ahora
             src = f"img/t{k + first:05d}.{image_extension(data)}"
             images[src] = data
-            parts = [f'<h1 class="imagen" id="titulo"><img src="{src}" alt="{html.escape(title)}"/></h1>']
+            parts = [f'<h1 class="imagen" id="titulo">{spot}<img src="{src}" alt="{html.escape(title)}"/></h1>']
         if stamp and is_chapter:  # el título del capítulo es su primer bloque
             parts = [_stamp(part, firsts[name]) for part in parts]
         pending = None  # página que empieza en este tramo: su marca va en el siguiente párrafo o título

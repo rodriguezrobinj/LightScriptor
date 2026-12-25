@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image
 
 from lnc.motor import artwork, convert
-from lnc.motor.artwork.raster import fitted, has_alpha, lighter_jpeg, load, png
+from lnc.motor.artwork.raster import MAX_IMAGE_PIXELS, fitted, has_alpha, lighter_jpeg, load, png
 
 # Etiqueta, comentario, CDATA o instrucción: el resto es texto
 TOKEN = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[?!][^>]*>|<(/?)([A-Za-z][\w:.-]*)((?:\s+[^\s=>/<]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'))?)*)\s*(/?)>",
@@ -219,13 +219,19 @@ ICON_SIDE = 120  # px: hasta aquí, un dibujo dentro de un párrafo es un icono 
 
 def _stacked(plates):
     """Las láminas de un mismo párrafo en una sola imagen, una debajo de otra: el bloque solo lleva una."""
-    images = [load(data).convert("RGBA") for data in plates]
+    images = [load(data) for data in plates]
+    clear = any(map(has_alpha, images))
+    side = max(max(im.size) for im in images)
+    while sum(im.height for im in images) * max(im.width for im in images) > MAX_IMAGE_PIXELS:  # más, no se podría abrir
+        side = side * 3 // 4
+        images = [fitted(im, side) for im in images]
+    images = [im.convert("RGBA") for im in images]
     out = Image.new("RGBA", (max(im.width for im in images), sum(im.height for im in images)), (255, 255, 255, 0))
     top = 0
     for im in images:
         out.paste(im, ((out.width - im.width) // 2, top))
         top += im.height
-    return lighter_jpeg(png(out if any(map(has_alpha, images)) else out.convert("RGB")))
+    return lighter_jpeg(png(out if clear else out.convert("RGB")))
 
 
 def with_pictures(book):
