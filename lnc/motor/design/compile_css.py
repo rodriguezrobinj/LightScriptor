@@ -7,6 +7,7 @@ from lnc.motor.convert.fonts import FONTS, FONT_DIR, HEADING_FONTS, HEADING_FONT
 from lnc.motor.convert.named_styles import named_style_fonts, named_styles_css
 
 from .cssrules import (
+    _split_top_level,
     analyze_rule_colors,
     blend_on_white,
     contrast_text_for_bg,
@@ -91,7 +92,7 @@ def _shadow_color(val, blend_rgba):
     low = (val or "").strip().lower()
     if not low or low in ("none", "inherit", "initial", "unset"):
         return ""
-    first = low.split(",", 1)[0]
+    first = _split_top_level(low, ",")[0]
     i, n, tokens, start, depth = 0, len(first), [], 0, 0
     while i < n:
         ch = first[i]

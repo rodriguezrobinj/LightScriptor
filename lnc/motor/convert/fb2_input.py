@@ -9,7 +9,7 @@ from functools import cache
 from itertools import groupby
 from pathlib import Path
 
-from .images import to_jpeg
+from .images import to_jpeg, to_picture
 from .markup import _plain
 from .model import Block, Book, BookError, _series_volume, _source_language
 from .storage import MAX_ZIP_ENTRY_BYTES
@@ -95,12 +95,14 @@ def read_fb2(path, progress=None):
             return b""
         try:
             encoded = "".join(binaries[ref[1:]].split())
-            return to_jpeg(base64.b64decode(encoded, validate=True))
+            return to_picture(base64.b64decode(encoded, validate=True))
         except ValueError:
             return b""
 
     cover = meta.find(f"{NS}coverpage/{NS}image")
     cover = image_data(cover.get(HREF, "")) if cover is not None else b""
+    if cover:
+        cover = to_jpeg(cover)
     blocks, candidates, page = [], [], 1
 
     def add_image(node):

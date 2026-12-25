@@ -1075,6 +1075,113 @@ def test_epub2_files_are_xhtml_11_without_nav():
     assert "<!DOCTYPE html>" in epub_file(epub3, "OEBPS/sec001.xhtml") and "OEBPS/nav.xhtml" in zipfile.ZipFile(epub3).namelist()
 
 
+def test_epub2_formats_inline_text_and_externalizes_separator_icons():
+    from tests.test_design_engine import _sample_traced_svg
+
+    B = convert.Block
+    inline = ('<u>Subrayado</u> <s>Tachado</s> <mark>Resaltado</mark> <bdi>Aislado</bdi><wbr/>.'
+              ' <ruby>Base<rp>(</rp><rt>lectura</rt><rp>)</rp></ruby>')
+    separator = B("break", 1)
+    separator.title = convert.separator_subtitle_label(separator, choice="Icono propio")
+    blocks = [B("heading", 1, "<u>Inicio</u>"), B("p", 1, inline), separator,
+              B("image", 1, image=jpeg(32, 48))]
+    book = convert.Book("Libro", "", jpeg(32, 48), blocks, [0])
+    out = TMP / "marcado-epub2.epub"
+    convert.write_epub(book, [(0, "Inicio")], out, epub2=True, full_page=True,
+                       separator="Icono propio", separator_icon=_sample_traced_svg())
+    with zipfile.ZipFile(out) as z:
+        ns = "{http://www.w3.org/1999/xhtml}"
+        chapter = ET.fromstring(z.read("OEBPS/sec001.xhtml"))
+        assert not {ns + tag for tag in ("u", "s", "mark", "bdi", "wbr")} & {el.tag for el in chapter.iter()}
+        spans = {el.text: el.get("style", "") for el in chapter.iter(ns + "span")}
+        assert "underline" in spans["Inicio"] and "underline" in spans["Subrayado"]
+        assert "line-through" in spans["Tachado"] and "background" in spans["Resaltado"]
+        icon = chapter.find(f'.//{ns}p[@class="brk"]/{ns}img')
+        assert icon is not None and icon.get("alt") == ""
+        src = icon.get("src")
+        contents = ET.fromstring(z.read("OEBPS/contents.xhtml"))
+        assert contents.find(f'.//{ns}img[@src="{src}"]').get("alt") == ""
+        assert "Base (lectura)" in "".join(chapter.itertext())
+        svg = "{http://www.w3.org/2000/svg}svg"
+        assert ET.fromstring(z.read("OEBPS/" + src)).tag == svg
+        assert f'href="{src}" media-type="image/svg+xml"' in z.read("OEBPS/content.opf").decode()
+        for name in z.namelist():
+            if name.endswith(".xhtml"):
+                assert not list(ET.fromstring(z.read(name)).iter(svg)), name
+    assert not convert.check_epub(out), convert.check_epub(out)
+
+    out3 = TMP / "marcado-epub3.epub"
+    convert.write_epub(book, [(0, "Inicio")], out3, separator="Icono propio", separator_icon=_sample_traced_svg())
+    chapter3 = epub_file(out3, "OEBPS/sec001.xhtml")
+    assert inline in chapter3 and "<svg" in chapter3
+
+
+def test_epub2_keeps_gif_media_type_in_illustration_and_title_page():
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (16, 16), "blue").save(buf, "GIF")
+    gif, png = buf.getvalue(), io.BytesIO()
+    Image.new("RGB", (16, 16), "red").save(png, "PNG")
+    B = convert.Block
+    book = convert.Book("Libro", "", jpeg(32, 48), [B("heading", 1, "Inicio"), B("p", 1, "Texto."),
+                                                    B("image", 1, image=png.getvalue())], [0])
+    source = TMP / "fuente-gif.epub"
+    original = io.BytesIO()
+    convert.write_epub(book, [(0, "Inicio")], source)
+    original.write(source.read_bytes())
+    with zipfile.ZipFile(original) as zin, zipfile.ZipFile(source, "w") as zout:
+        for entry in zin.infolist():
+            name, data = entry.filename, zin.read(entry)
+            if name == "OEBPS/img/b00002.png":
+                name, data = name.replace(".png", ".gif"), gif
+            elif name.endswith((".xhtml", ".opf")):
+                data = data.replace(b"b00002.png", b"b00002.gif").replace(b"image/png", b"image/gif")
+            zout.writestr(name, data)
+    opened = convert.analyze(source)
+    assert any(b.kind == "image" and b.image == gif for b in opened.blocks)
+    out = TMP / "ilustracion-gif.epub"
+    convert.write_epub(opened, [(opened.candidates[0], "Inicio")], out, epub2=True, credits=True,
+                       title_image=convert.image_key(gif))
+    with zipfile.ZipFile(out) as z:
+        opf = z.read("OEBPS/content.opf").decode()
+        gifs = [name for name in z.namelist() if name.endswith(".gif")]
+        assert len(gifs) == 2 and "OEBPS/img/titulo.gif" in gifs
+        for name in gifs:
+            assert z.read(name) == gif and f'href="{name[6:]}" media-type="image/gif"' in opf
+    assert not convert.check_epub(out), convert.check_epub(out)
+
+
+def test_epub_does_not_embed_restricted_fonts():
+    from unittest.mock import patch
+    from lnc.sesion.conversion import _write_checked
+    from tests.test_pdf_typeset import _variable_font
+
+    font = TMP / "cerrada.ttf"
+    _variable_font(font, "Mi Cerrada", rights=2)
+    B = convert.Block
+    style = {"id": "est-cer", "name": "Cerrada", "props": {"font_family": "Mi Cerrada"}}
+    book = convert.Book("Libro", "", jpeg(32, 48), [B("heading", 1, "Inicio"),
+                       B("p", 1, '<span style="font-family: Mi Cerrada">Texto.</span>', opening='<p class="est-cer">')],
+                        [0], named_styles=[style])
+    out = TMP / "fuente-restringida.epub"
+    options = {"font": str(font), "heading_font": str(font), "subset_fonts": False}
+    told = ["La fuente «Mi Cerrada» no permite ir dentro de un EPUB: lleva otra en su lugar."]
+    with patch("lnc.motor.convert.fonts._SYSTEM_INDEX", {"mi cerrada": [(font, 0, 400, False)]}):
+        assert _write_checked(book, [(0, "Inicio")], out, (), options) == told
+    with zipfile.ZipFile(out) as z:
+        assert not any("/fonts/" in name for name in z.namelist())
+        assert b"@font-face" not in z.read("OEBPS/style.css")
+    assert "Texto." in epub_file(out, "OEBPS/sec001.xhtml")
+
+    opened = convert.analyze(out)
+    reissued = TMP / "fuente-restringida-reeditada.epub"
+    chapters = [(k, convert._plain(opened.blocks[k])) for k in opened.candidates]
+    assert _write_checked(opened, chapters, reissued, (), options) == told
+    with zipfile.ZipFile(reissued) as z:
+        assert not any("/fonts/" in name for name in z.namelist())
+
+
 def test_contents_subtitles_hang_from_chapter_and_sit_left():
     """En «Contenido» los subtítulos cuelgan de su capítulo con una raya a la izquierda, como las flechas de la
     lista de la ventana; en el texto van a la izquierda: centrados bajo un título centrado se confundían con él.

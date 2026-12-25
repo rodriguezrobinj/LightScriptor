@@ -143,6 +143,53 @@ def _subset_font(data, chars, font_number=0):
         return data
 
 
+def screen_epub_fonts(fonts, css):
+    """Retira las fuentes que no se pueden incrustar y conserva enteras las que lo exigen."""
+    if not fonts:
+        return css, {}, set()
+    from fontTools.ttLib import TTFont, TTLibError
+
+    checked, denied, whole = {}, {}, set()
+    for src, target in list(fonts.items()):
+        path, face = target if isinstance(target, tuple) else (target, 0)
+        key = (path, face & 0xffff)
+        if key not in checked:
+            try:
+                with TTFont(path, fontNumber=key[1], lazy=True) as font:
+                    flags = font["OS/2"].fsType if "OS/2" in font else 0
+                    # Bitmap-only tampoco autoriza incrustar los contornos de la fuente.
+                    forbidden = flags & 0x0200 or (flags & 0x0002 and not flags & 0x000c)
+                    family = font["name"].getBestFamilyName() if forbidden and "name" in font else ""
+                    if forbidden and not family:
+                        family = path.stem
+                    checked[key] = family, bool(flags & 0x0100)
+            except (TTLibError, KeyError, OSError, struct.error, ValueError):
+                checked[key] = "", False
+        family, no_subset = checked[key]
+        if family:
+            denied[src] = family
+            del fonts[src]
+        elif no_subset:
+            whole.add(src)
+    if denied:
+        def keep(match):
+            urls = _FONT_URL_RE.findall(match[1])
+            return "" if any(url.strip() in denied for url in urls) else match[0]
+
+        css = _FONT_FACE_BLOCK_RE.sub(keep, css)
+        for family in sorted(set(denied.values()), key=str.casefold):
+            logger.warning("La fuente «%s» no permite ir dentro de un EPUB: se usará otra en su lugar.", family)
+    return css, denied, whole
+
+
+def restricted_font_options(font, heading_font):
+    """Fuentes de archivo que se omiten al editar un EPUB de entrada."""
+    choices = {"font": font, "heading_font": heading_font}
+    selected = {key: Path(path) for key, path in choices.items() if path and Path(path).is_file()}
+    _, denied, _ = screen_epub_fonts(selected, "")
+    return denied
+
+
 def font_data(path, ttc_index=0, chars=None):
     """Bytes listos para empaquetar en el EPUB de un archivo .ttf/.otf/.ttc (reducidos si se pasa chars)."""
     path = Path(path)

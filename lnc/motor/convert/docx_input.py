@@ -21,6 +21,7 @@ from .images import _jpeg
 from .markup import (
     SCENE_BREAK,
     TABLE_BORDERS,
+    WORD_BOOKMARK,
     _inline,
     _plain,
     align_options,
@@ -148,21 +149,25 @@ def _extract_para_runs(p, base_rpr, styles, theme, rels, footnotes, endnotes, z,
         for child in node:
             tag = child.tag
             if tag in (W + "del", W + "moveFrom", W + "commentRangeStart", W + "commentRangeEnd",
-                       W + "bookmarkStart", W + "bookmarkEnd", W + "proofErr", W + "pPr", W + "fldSimple"):
+                       W + "bookmarkEnd", W + "proofErr", W + "pPr", W + "fldSimple"):
                 if tag == W + "fldSimple":
                     walk(child, link_href)
+                continue
+            if tag == W + "bookmarkStart":
+                href, ident = rels.get((W + "anchor", _wattr(child, "name")), ("", ""))
+                if href.startswith("#") and ident == _wattr(child, "id"):
+                    pieces.append(f'<span id="{href[1:]}"></span>')
                 continue
             if tag in (W + "ins", W + "moveTo", W + "sdt", W + "sdtContent", W + "smartTag"):
                 walk(child, link_href)
                 continue
             if tag == W + "hyperlink":
                 rid = child.get(R + "id", "")
-                href = rels.get(child.get(W + "anchor", ""), ("", ""))[0]
+                href = rels.get((W + "anchor", _wattr(child, "anchor")), ("", ""))[0]
                 if rid and rid in rels:
                     target, mode = rels[rid]
                     if mode == "External" and target.lower().startswith(("http://", "https://", "mailto:")):
                         href = target
-                buf = []
                 saved = len(pieces)
                 walk(child, href)
                 if href and len(pieces) > saved:
@@ -679,7 +684,14 @@ def read_docx(docx_path, progress=None):
         for p in body.findall(W + "p"):  # los enlaces entre capítulos de la app van por el título
             for mark in p.findall(W + "bookmarkStart"):
                 if (name := _wattr(mark, "name")).startswith(OWN_ANCHOR):
-                    rels[name] = ("lnc:cap:" + quote("".join(t.text or "" for t in p.iter(W + "t"))), "")
+                    rels[W + "anchor", name] = ("lnc:cap:" + quote("".join(t.text or "" for t in p.iter(W + "t"))), "")
+        used = {_wattr(link, "anchor") for link in body.iter(W + "hyperlink")} - {""}
+        for mark in body.iter(W + "bookmarkStart"):
+            name = _wattr(mark, "name")
+            if name in used:
+                # El nombre de Word es estable aunque se renumeren sus marcadores.
+                href = "#" + WORD_BOOKMARK + name.encode("utf-8").hex()
+                rels.setdefault((W + "anchor", name), (href, _wattr(mark, "id")))
 
         # Tamaño dominante del texto del cuerpo (para heurística de títulos cuando no usan estilos Heading)
         size_counts = collections.Counter()

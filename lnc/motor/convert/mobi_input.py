@@ -5,17 +5,20 @@ import hashlib
 import html
 import io
 import os
+import re
 import shutil
 import struct
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from urllib.parse import unquote
 
 from lnc.util import sidefiles
 
 from .markup import _plain
 from .model import Block, Book, BookError, _series_volume, _source_language
+from .pdf_headings import TOC_TITLE
 from .storage import MAX_ZIP_ENTRY_BYTES, MAX_ZIP_TOTAL_BYTES
 from .text_input import _HtmlBookParser, _is_txt_chapter, _try_image
 
@@ -29,35 +32,56 @@ class _MobiHtmlParser(_HtmlBookParser):
         self.labels = labels
         self.contents = contents
         self.starts = {}
-        self.in_contents = False
+        self.contents_start = self.contents_end = None
+        self.contents_entries = set()
+        self.toc_link = False
+        self.link_text = []
+
+    def _flush(self):
+        index = len(self.blocks)
+        super()._flush()
+        if len(self.blocks) > index and self.contents_start is not None and self.contents_end is None:
+            text = " ".join(_plain(self.blocks[-1]).split())
+            linked = " ".join("".join(self.link_text).split())
+            heading = re.sub(r"\s+(?:impreso|general)$", "", text, flags=re.I)
+            if (linked and linked == text) or (index == self.contents_start and TOC_TITLE.fullmatch(heading)):
+                self.contents_entries.add(index)
+        self.link_text.clear()
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         anchor = attrs.get("id") or attrs.get("name")
         if anchor and anchor == self.contents:
             self._flush()
-            self.in_contents = True
-            return
-        if anchor in self.labels:
+            self.contents_start = len(self.blocks)
+        elif anchor in self.labels:
             self._flush()
-            self.in_contents = False
+            if self.contents_start is not None and self.contents_end is None:
+                self.contents_end = len(self.blocks)
             self.starts[len(self.blocks)] = self.labels[anchor]
-        if not self.in_contents:
-            super().handle_starttag(tag, attrs.items())
+        if tag == "a":
+            path, _, target = attrs.get("href", "").partition("#")
+            self.toc_link = not path and unquote(target) in self.labels
+        super().handle_starttag(tag, attrs.items())
 
     def handle_endtag(self, tag):
-        if not self.in_contents:
-            super().handle_endtag(tag)
+        if tag == "a" and self.toc_link:
+            self.toc_link = False
+            self.link_text.append(" ")
+        super().handle_endtag(tag)
 
     def handle_data(self, data):
-        if not self.in_contents:
-            super().handle_data(data)
+        if self.toc_link:
+            self.link_text.append(data)
+        super().handle_data(data)
 
     def finalize(self):
         super().finalize()
         if self.starts:
             blocks, candidates, page = [], [], 1
             for k, block in enumerate(self.blocks):
+                if self.contents_end is not None and k in self.contents_entries:
+                    continue
                 if k in self.starts:
                     title, depth = self.starts[k]
                     if not depth:
@@ -85,7 +109,7 @@ def _ncx_labels(path):
         for entry in node.findall(NCX + "navPoint"):
             title = " ".join(entry.findtext(f"{NCX}navLabel/{NCX}text", "").split())
             link = entry.find(NCX + "content")
-            anchor = link.get("src", "").partition("#")[2] if link is not None else ""
+            anchor = unquote(link.get("src", "").partition("#")[2]) if link is not None else ""
             if anchor and title:
                 labels.setdefault(anchor, (title, depth))
             walk(entry, depth + 1)
@@ -110,11 +134,6 @@ def _read_html(path, source):
     parser = _MobiHtmlParser(path.parent, labels, toc)
     parser.feed(markup)
     parser.close()
-    if parser.in_contents:
-        # Si el NCX no marca el fin del índice, conserva todo el texto.
-        parser = _MobiHtmlParser(path.parent, labels, contents=None)
-        parser.feed(markup)
-        parser.close()
     parser.finalize()
     if not parser.blocks:
         raise BookError("No se pudo leer el MOBI: el libro está vacío.")

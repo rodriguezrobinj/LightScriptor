@@ -25,16 +25,20 @@ def is_note(node):
 
 
 def extract_notes(text, root):
-    """({id: html}, [(inicio, fin)]) de las notas del cuerpo de un XHTML: su texto y el trozo que ocupan."""
-    notes, spans, stack = {}, [], [root]
+    """Cuerpos y llamadas por separado para conservar las notas que no salen del flujo."""
+    from lnc.motor.faithful.markup import _attr
+
+    notes, links, stack = {}, set(), [root]
     while stack:
         node = stack.pop()
         if is_note(node):
-            notes[_NOTE_ID.search(node.attrs)[1]] = f'<div class="lnc-nota">{text[node.inner:node.inner_end]}</div>'
-            spans.append((node.start, node.end))
+            body = f'<div class="lnc-nota">{text[node.inner:node.inner_end]}</div>'
+            notes[_NOTE_ID.search(node.attrs)[1]] = (node.start, node.end, body)
         else:
+            if node.tag == "a" and (href := _attr(node.attrs, "href")):
+                links.add(href)
             stack += node.children
-    return notes, spans
+    return notes, links
 
 
 @dataclass

@@ -120,6 +120,7 @@ from .fonts import (
     inline_font_faces,
     inline_font_families,
     logger,
+    restricted_font_options,
     pending_fonts_summary,
     pending_system_fonts,
 )

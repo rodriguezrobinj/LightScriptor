@@ -43,7 +43,8 @@ from lnc.motor.design.stylesheets import (
 )
 from lnc.util.updater import APP_VERSION
 
-from .markup import BAD_XML, TAGS, _balanced, is_rule
+from .images import image_extension, image_key
+from .markup import BAD_XML, TAGS, VOID_ELEMENTS, _MARKUP_TAG, _balanced, is_rule
 from .storage import MAX_IMAGE_PIXELS
 from .svg import icon_html, trace_svg
 
@@ -121,6 +122,54 @@ CONTAINER = """<?xml version="1.0" encoding="utf-8"?>
 GENERATOR = f'<meta name="generator" content="LightScriptor {APP_VERSION}"/>'
 
 
+_XHTML11_TAGS = frozenset("""
+    a abbr acronym address area b bdo big blockquote br button caption cite code col colgroup dd del dfn div
+    dl dt em fieldset form h1 h2 h3 h4 h5 h6 hr i img input ins kbd label legend li map noscript object ol
+    optgroup option p param pre q samp script select small span strong sub sup table tbody td textarea tfoot
+    th thead tr tt ul var
+""".split())
+_LEGACY_BLOCKS = frozenset("article aside details figcaption figure footer header hgroup main nav section summary".split())
+_LEGACY_STYLES = {"u": "text-decoration: underline", "s": "text-decoration: line-through",
+                  "strike": "text-decoration: line-through", "mark": "background-color: yellow",
+                  "bdi": "unicode-bidi: embed"}
+_TAG_NAME = re.compile(r"<(/?)([\w:.-]+)")
+_TAG_ATTR = re.compile(r"""\s+([\w:.-]+)\s*=\s*("[^"]*"|'[^']*')""")
+
+
+def _epub2_body(body):
+    """Adapta las etiquetas del editor al XHTML 1.1 sin perder el formato ni el texto."""
+    body = re.sub(r"<rp\b[^>]*>.*?</rp>", "", body, flags=re.I | re.S)
+    body = re.sub(r"<rt\b[^>]*>(.*?)</rt>", r" (\1)", body, flags=re.I | re.S)
+
+    def legacy(match):
+        tag = _TAG_NAME.match(match[0])
+        closing, name = tag[1], tag[2].lower()
+        if name == "wbr":
+            return "&#8203;" if not closing else ""
+        known = name in _XHTML11_TAGS
+        replacement = name if known else "div" if name in _LEGACY_BLOCKS else "span"
+        if closing:
+            return f"</{replacement}>"
+        attrs, default = [], _LEGACY_STYLES.get(name, "")
+        for attr in _TAG_ATTR.finditer(match[0], tag.end()):
+            key = attr[1].lower()
+            if key in ("role", "hidden", "lang") or key.startswith(("aria-", "data-", "epub:")):
+                continue
+            if not known and key not in ("class", "id", "style", "title", "dir", "xml:lang"):
+                continue
+            if key == "style" and default:
+                attrs.append(f" style={attr[2][0]}{default}; {attr[2][1:]}")
+                default = ""
+            else:
+                attrs.append(attr[0])
+        if default:
+            attrs.append(f' style="{default}"')
+        end = "/>" if match[0].endswith("/>") or name in VOID_ELEMENTS else ">"
+        return f"<{replacement}{''.join(attrs)}{end}"
+
+    return _MARKUP_TAG.sub(legacy, body)
+
+
 def _xhtml(title, body, lang, epub2=False, kind=None, css="style.css"):
     """Página XHTML del libro. epub2: XHTML 1.1, como pide EPUB 2 (sin <meta charset> ni lang, que no existen en él).
     kind: (frontmatter|bodymatter|backmatter, epub:type, role) de EPUB 3: el lector y el lector de pantalla saben
@@ -131,6 +180,8 @@ def _xhtml(title, body, lang, epub2=False, kind=None, css="style.css"):
         attrs = (f' epub:type="{etype}"' if etype else "") + (f' role="{role}"' if role else "") + label
         body = f"<section{attrs}>\n{body}\n</section>"
         return _xhtml(title, body, lang, css=css).replace("<body>", f'<body epub:type="{matter}">', 1)
+    if epub2:
+        body = _epub2_body(body)
     head = (('<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">\n'
              f'<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="{lang}">\n'
              '<head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>') if epub2 else
@@ -258,11 +309,12 @@ def _separator_toc_icon(sep_html):
         return svg
     m_img = re.search(r'<img\b[^>]*\bsrc="([^"]+)"[^>]*/>', sep_html or "")
     if m_img:
-        return f'<img class="icono" src="{m_img[1]}" alt="* * *"/>'
+        alt = "" if m_img[1].endswith(".svg") else "* * *"
+        return f'<img class="icono" src="{m_img[1]}" alt="{alt}"/>'
     return ""
 
 
-def _separator(block, index, style, choice, images, icon="", color=""):
+def _separator(block, index, style, choice, images, icon="", color="", svg_images=None):
     """XHTML de un separador de escena según la opción elegida (SEPARATOR_CHOICES). Con "Imagen del original" usa
     el adorno dibujado o el texto que traía (una raya <hr> sigue siéndolo); si no trae nada, el del estilo. "Icono del
     original": el adorno dibujado como icono (trace_svg), y los demás como "Imagen del original"; "Icono propio": icon
@@ -274,19 +326,30 @@ def _separator(block, index, style, choice, images, icon="", color=""):
         size = _separator_font_size(content, style)
         return f'<p class="brk" style="font-size: {size}">{content}</p>' if size else f'<p class="brk">{content}</p>'
 
+    def _icon(svg):
+        if svg_images is None:
+            return icon_html(svg, color=sep_color)
+        standalone = svg.replace('fill="currentColor"', f'fill="{sep_color or "#000000"}"')
+        data = standalone.encode("utf-8")
+        src = f"img/icono-{image_key(data)}.svg"
+        svg_images[src] = data
+        inline = icon_html(svg)
+        width, height = re.search(r'\bwidth="([\d.]+em)" height="([\d.]+em)"', inline).groups()
+        return f'<img src="{src}" alt="" style="width: {width}; height: {height}"/>'
+
     sep_color = separator_color_value(color)
     choice = separator_choice(choice)
     if choice == "Icono propio":
         if icon:
-            return f'<p class="brk">{icon_html(icon, color=sep_color)}</p>'
+            return f'<p class="brk">{_icon(icon)}</p>'
         choice = "Según el estilo"
     if choice == "Icono del original":
         if block.image and (svg := trace_svg(block.image)):
-            return f'<p class="brk">{icon_html(svg, color=sep_color)}</p>'
+            return f'<p class="brk">{_icon(svg)}</p>'
         choice = "Imagen del original"
     if choice == "Imagen del original":
         if block.image:
-            ext = "png" if block.image[:4] == b"\x89PNG" else "jpg"
+            ext = image_extension(block.image, gif=svg_images is not None)
             src = f"img/b{index:05d}.{ext}"
             images[src] = block.image
             return f'<div class="brk-img"><img src="{src}" alt="* * *"/></div>'
@@ -523,7 +586,7 @@ def _full_page(src, data, alt, title, lang, epub2=False, kind=None, fit=None):
     que el lector encaja sin márgenes, con el viewport de su página fija (EPUB 3). La vista previa de MuPDF la hace
     una página del tamaño de la imagen (preview.device_image la encaja en la pantalla). Una imagen que no se puede
     medir: la <img> de siempre."""
-    drawn = _page_svg(src, data, alt)
+    drawn = None if epub2 else _page_svg(src, data, alt)
     if not drawn:
         sized = _fit_style(data, fit) if fit else ""
         body = f'<div class="img"><img src="{src}" alt="{html.escape(alt)}"{sized}/></div>'

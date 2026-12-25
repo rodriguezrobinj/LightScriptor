@@ -17,6 +17,7 @@ from .model import Block
 SCENE_BREAK = re.compile(r"[\s☆★*＊◆◇●○■□♦♢※✦✧❖◈•·#~◎◯♠♣♥♤♧♡◊_⌘]+")  # «_____» (Easygoing, Bell T), «⌘» (Devidan 2)
 
 TAGS = re.compile(r"<[^>]+>")
+WORD_BOOKMARK = "word-"
 BREAK_TAG = re.compile(r"<br\b[^>]*>", re.I)
 # Elementos vacíos de HTML según MDN («Elemento vacío»): sin contenido ni etiqueta de cierre; «<hr>» vale igual que
 # «<hr/>» (en el EPUB, XHTML, se escriben con la barra). param está obsoleto, pero sigue sin cierre

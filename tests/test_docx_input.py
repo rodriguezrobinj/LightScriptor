@@ -157,6 +157,32 @@ def test_docx_basic_structure_notes_changes_and_epub():
     assert convert.check_epub(out) == []
 
 
+def test_docx_links_resolve_only_used_word_bookmarks():
+    import re
+
+    path = _make_docx(TMP / "marcadores.docx", """
+        <w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Capítulo 1</w:t></w:r></w:p>
+        <w:p><w:hyperlink w:anchor="dest"><w:r><w:t>Ir al destino</w:t></w:r></w:hyperlink>
+             <w:hyperlink w:anchor="celda"><w:r><w:t>Ir a la celda</w:t></w:r></w:hyperlink></w:p>
+        <w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Capítulo 2</w:t></w:r></w:p>
+        <w:p><w:bookmarkStart w:id="1" w:name="dest"/><w:r><w:t>Destino.</w:t></w:r>
+             <w:bookmarkEnd w:id="1"/><w:bookmarkStart w:id="2" w:name="_GoBack"/><w:bookmarkEnd w:id="2"/></w:p>
+        <w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr/>
+            <w:p><w:bookmarkStart w:id="3" w:name="celda"/><w:r><w:t>Celda.</w:t></w:r><w:bookmarkEnd w:id="3"/></w:p>
+        </w:tc></w:tr></w:tbl>
+    """)
+    book = convert.analyze(path)
+    markup = "\n".join(b.html for b in book.blocks)
+    for label, text in (("destino", "Destino."), ("la celda", "Celda.")):
+        link = re.search(rf'<a href="#([^"]+)">Ir a(?:l)? {label}</a>', markup)
+        assert link and f'id="{link[1]}"></span>{text}' in markup, markup
+    assert "_GoBack" not in markup and markup.count(' id="') == 2
+    out = TMP / "marcadores.epub"
+    convert.write_epub(book, [(k, convert._plain(book.blocks[k])) for k in book.candidates], out)
+    assert helpers.epub_file(out, "OEBPS/sec001.xhtml").count('href="sec002.xhtml#') == 2
+    assert not convert.check_epub(out), convert.check_epub(out)
+
+
 def test_docx_body_size_subtitles_need_spacing_and_are_not_chapters():
     """El aire separa los subtítulos en negrita de Maryoku 1 y los centrados de Easygoing 1."""
     prose = "<w:p><w:r><w:t>La historia continúa durante nuestro viaje a la aldea.</w:t></w:r></w:p>"
