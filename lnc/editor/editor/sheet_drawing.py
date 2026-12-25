@@ -282,16 +282,14 @@ class DrawingMixin:
                         painter.drawRect(box.translated(-dx, -dy).adjusted(-2, -2, 2, 2))
         for block in self.flags:
             if block.isValid() and block.document() is doc:
-                top = layout.blockBoundingRect(block).top() + block.blockFormat().topMargin() - dy
+                top = layout.blockBoundingRect(block).top() - dy
                 painter.fillRect(QRectF(2 - dx, top, 1.5, 12), self.flag_color)  # el asta y el paño
                 painter.fillRect(QRectF(3.5 - dx, top, 6, 6), self.flag_color)
         x = doc.documentMargin() / 2 - 1.5 - dx
         for block in self.bars:
             if block.isValid() and block.document() is doc:
-                box = layout.blockBoundingRect(block)
-                top = box.top() + block.blockFormat().topMargin() - dy
-                height = box.height() - block.blockFormat().topMargin() - block.blockFormat().bottomMargin()
-                painter.fillRect(QRectF(x, top, 3, max(height, 4)), self.bar_color)
+                box = layout.blockBoundingRect(block)  # sin sus márgenes: Qt no los cuenta
+                painter.fillRect(QRectF(x, box.top() - dy, 3, max(box.height(), 4)), self.bar_color)
         self.paint_subtitle_marks(painter, layout, dx, dy, QRectF(event.rect()))
         painter.end()
 
