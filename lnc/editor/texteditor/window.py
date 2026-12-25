@@ -941,8 +941,9 @@ class TextEditor(
             return
         count, current, words = self.sheet.paragraphs()
         where = f"párrafo {current} de {count}" if current else f"{count} párrafo{'' if count == 1 else 's'}"
-        source = "del original" if self.app.book.origin else "del PDF"
-        if self.app.book.origin:  # la página en la que está, no la primera de su archivo
+        flow = self.app.book.origin or getattr(self.app.pdf_doc, "docx_pages", None) is not None
+        source = "del original" if flow else "del PDF"
+        if flow:  # la página en la que está, no la primera de su archivo ni los saltos de página del Word
             page = self.source_page(self.source_block()) + 1
         elif not self.scroll.isHidden() and self.shown and self.shown[0] == "page":
             page = self.page + 1  # la que enseña el panel: la del índice en «Contenido», la portada, una sin texto

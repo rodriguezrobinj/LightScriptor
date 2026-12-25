@@ -295,7 +295,8 @@ class SideSourceMixin:
     def pictured(self, block):
         """¿En el PDF el título es una imagen? Su recuadro no tiene texto (lo leyó el OCR) o, sin recuadro (lo
         puso el marcador del PDF, Witch 1), su texto no está en la página y la página lleva imágenes."""
-        if self.app.pdf_doc is None or block.kind != "heading":
+        if (self.app.pdf_doc is None or block.kind != "heading"
+                or getattr(self.app.pdf_doc, "docx_pages", None) is not None):  # un Word: su título siempre es texto
             return False
         page = self.app.pdf_doc[block.page - 1]
         if block.rect:
