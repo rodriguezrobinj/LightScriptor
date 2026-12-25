@@ -5,7 +5,6 @@ import collections
 import collections.abc
 import difflib
 import html
-import itertools
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -784,6 +783,15 @@ def edit_section(book, start, end, text, folder=None, exact=False):
     origin = {j: (k, was) for j, (k, was) in origin.items() if bare[j] == (words := " ".join(_plain(was).split()))
               or (bare[j] not in plains and words not in bare)}
     held = {id(b) for b in equal.values()}
+    # Líneas iguales seguidas (copias pegadas): cada una con la más cercana que sigue en su sitio, para tomar su página
+    beside = {}
+    for way in (range(len(lines) - 1, -1, -1), range(len(lines))):
+        last = None
+        for i in way:
+            if i in equal or last is not None and lines[i] != lines[last]:
+                last = i if i in equal else None
+            if last is not None and (i not in beside or abs(i - last) < abs(i - beside[i])):
+                beside[i] = last
     new, kept, renamed_heads, exact = [], {}, {}, {}
     for j, line in enumerate(lines):
         sep_match = BREAK_PREFIX.match(line) if line.startswith("<separador") else None
@@ -815,10 +823,8 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             new.append(Block("break", page, _inline(bare_sep) if bare_sep else "* * *", title=sep_title))
         elif line in same:
             # el suyo; una copia, el de la que tiene al lado o uno libre, sin quitárselo a otra que sigue en su sitio
-            near = itertools.chain.from_iterable(itertools.takewhile(lambda i: lines[i] == line, side)
-                                                 for side in (range(j, len(lines)), range(j - 1, -1, -1)))
-            was = next((equal[i] for i in near if i in equal),
-                       next((b for b in same[line] if id(b) not in held), same[line][0]))
+            was = (equal[beside[j]] if j in beside
+                   else next((b for b in same[line] if id(b) not in held), same[line][0]))
             if len(same[line]) > 1 and (j in equal or id(was) not in held):  # el último sirve a las copias de más
                 same[line] = [b for b in same[line] if b is not was]
             _drop_plain(was)

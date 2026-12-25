@@ -589,6 +589,10 @@ def test_word_preview_follows_repeated_text_and_edited_chapters():
     book = convert.Book("", "", None, [B("p", 1, "Eco."), B("p", 2, "Una frase distinta."), B("p", 3, "Eco.")], [])
     convert.edit_section(book, 0, 3, "Eco.\n\nEco.\n\nEco.\n\nUna frase distinta.\n\n<i>Eco.</i>", exact=True)
     assert [b.page for b in book.blocks] == [1, 1, 1, 2, 3], book.blocks
+    book = convert.Book("", "", None, [B("p", 1, "Eco."), B("p", 2, "Otra."), B("p", 3, "Eco."),
+                                          B("p", 4, "Final.")], [])
+    convert.edit_section(book, 0, 4, "Eco.\n\nEco.\n\nEco.\n\nEco.\n\nFinal.", exact=True)  # entre dos: la más cercana
+    assert [b.page for b in book.blocks] == [1, 1, 3, 3, 4], book.blocks
     assert cover == plate_page, (cover, plate_page)
 
 
