@@ -308,21 +308,24 @@ class App(
         tools.addSeparator()
         tools.addAction("Paleta de comandos…\tCtrl+Mayús+P", self.open_palette)
         self.options_action = tools.addAction("Opciones…\tCtrl+,", lambda: self.open_options())
-        tools.addAction("Atajos de teclado…\tF1", self.show_shortcuts)
-        tools.addAction("Registro de la aplicación", self.open_log)
-        tools.addAction("Buscar actualizaciones…", self.check_updates)
-        tools.addSeparator()
-        support = tools.addMenu("Apoyar el proyecto")
+        # Aparte: con libro, Herramientas no cabía en una pantalla de 768 px y su final quedaba tapado
+        help_menu = QMenu(root)
+        help_menu.addAction("Atajos de teclado…\tF1", self.show_shortcuts)
+        help_menu.addAction("Registro de la aplicación", self.open_log)
+        help_menu.addAction("Buscar actualizaciones…", self.check_updates)
+        help_menu.addSeparator()
+        support = help_menu.addMenu("Apoyar el proyecto")
         for text, url in DONATE:
             support.addAction(text, lambda url=url: webbrowser.open(url))
         self.recent_btn = _menu_button("Recientes", self.recent_menu)
         self.tools_btn = _menu_button("Herramientas", tools)
+        self.help_btn = _menu_button("Ayuda", help_menu)
         self.find_btn = _button("Buscar", self.find)
         self.find_btn.setToolTip("Buscar y reemplazar en el libro (Ctrl+F)")
         self.home_btn = _button("Inicio", lambda: self.show_library(False))  # solo en la biblioteca (show_home_btn)
         self.home_btn.setToolTip("Volver al inicio (Esc)")
         top.setLayout(_row(self.home_btn, self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn,
-                           1, self.find_btn, margins=(10, 8, 10, 8)))  # «Opciones…», solo en Herramientas
+                           self.help_btn, 1, self.find_btn, margins=(10, 8, 10, 8)))  # «Opciones…», solo en Herramientas
         outer.addWidget(top)
         QShortcut(QKeySequence("Ctrl+O"), root, self.open_pdf)
         QShortcut(QKeySequence("Ctrl+F"), root, self.find)
@@ -605,7 +608,8 @@ class App(
         # Igualar el alto de los botones vecinos usando el mayor (nunca encoger un QToolButton#menu bajo su texto)
         bar_h = max(btn.sizeHint().height() for btn in (self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn))
         if bar_h > 0:
-            for btn in (self.home_btn, self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn, self.titles_btn):
+            for btn in (self.home_btn, self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn, self.help_btn,
+                        self.titles_btn):
                 btn.setFixedHeight(bar_h)
         gen_h = max(self.gen_btn.sizeHint().height(), self.pdf_btn.sizeHint().height())
         if gen_h > 0:

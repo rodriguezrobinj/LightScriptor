@@ -60,7 +60,7 @@ SHORTCUTS = ("Clic en Tipo, o teclas C (capítulo), S (subtítulo), X (separador
              "Arrastrar o Alt+↑/↓: mover · Ctrl+F: buscar · Ctrl+Z: deshacer · Ctrl+,: opciones")
 
 
-# Herramientas → «Apoyar el proyecto»: las mismas cuentas que .github/FUNDING.yml
+# Ayuda → «Apoyar el proyecto»: las mismas cuentas que .github/FUNDING.yml
 DONATE = (("GitHub Sponsors", "https://github.com/sponsors/rodriguezrobinj"), ("Ko-fi", "https://ko-fi.com/rodriguezrobinj"))
 
 
@@ -68,7 +68,7 @@ class HelpMixin:
     """Abre los atajos, la paleta, el registro y el diálogo de actualización."""
 
     def show_shortcuts(self):
-        """Herramientas → «Atajos de teclado…»: una tabla por grupo, cada tecla dibujada como una tecla."""
+        """Ayuda → «Atajos de teclado…»: una tabla por grupo, cada tecla dibujada como una tecla."""
         win, column = self.dialog("Atajos de teclado")
         search = QLineEdit(placeholderText="Buscar atajo o acción…")
         search.setClearButtonEnabled(True)
@@ -148,7 +148,7 @@ class HelpMixin:
             self.check_updates(silent=True)
 
     def check_updates(self, silent=False):
-        """Herramientas → «Buscar actualizaciones…»: consulta GitHub Releases en segundo plano."""
+        """Ayuda → «Buscar actualizaciones…»: consulta GitHub Releases en segundo plano."""
         if getattr(self, "_checking_updates", False):
             if not silent:
                 self.status.setText("Ya se están buscando actualizaciones…")

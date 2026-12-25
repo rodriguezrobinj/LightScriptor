@@ -774,8 +774,8 @@ def test_palette_recent_commands_come_first_on_empty_query():
         capped = palette.load_recent()
     finally:
         window.close()
-    assert saved == ["Herramientas › Opciones", "Herramientas › Atajos de teclado"], saved
-    assert top_two == ["Herramientas › Opciones", "Herramientas › Atajos de teclado"], top_two
+    assert saved == ["Herramientas › Opciones", "Ayuda › Atajos de teclado"], saved
+    assert top_two == ["Herramientas › Opciones", "Ayuda › Atajos de teclado"], top_two
     assert len(capped) == 8 and capped[0] == "Ruta › Comando 11", capped
 
 

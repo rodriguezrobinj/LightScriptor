@@ -562,7 +562,7 @@ def test_updater_download_verifies_sha256():
 
 
 def test_window_update_dialog_and_menu():
-    """Herramientas tiene «Buscar actualizaciones…», el diálogo respeta modo instalado/portable y guarda «Omitir»."""
+    """Ayuda tiene «Buscar actualizaciones…», el diálogo respeta modo instalado/portable y guarda «Omitir»."""
     from lnc.ventana import app
     from lnc.util import updater
     from PySide6.QtWidgets import QToolButton
@@ -577,8 +577,8 @@ def test_window_update_dialog_and_menu():
     )
     orig_mode = updater.install_mode
     try:
-        tools = next(b.menu() for b in window.root.findChildren(QToolButton) if b.text() == "Herramientas")
-        assert any(a.text() == "Buscar actualizaciones…" for a in tools.actions())
+        help_menu = next(b.menu() for b in window.root.findChildren(QToolButton) if b.text() == "Ayuda")
+        assert any(a.text() == "Buscar actualizaciones…" for a in help_menu.actions())
 
         updater.install_mode = lambda: "installed"
         dlg = window.show_update_dialog(rel)
