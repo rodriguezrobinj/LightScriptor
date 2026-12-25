@@ -3,7 +3,7 @@
 import os
 import re
 
-from lnc.motor.convert.language import CJK, _honorific_forms, _honorific_key
+from lnc.motor.convert.language import CJK, _block_names, _honorific_forms, _honorific_key
 from lnc.motor.convert.markup import ICON, _letters, _line, _plain, _unhtml, _words_around, line_text, shown_text
 from lnc.util import registro
 
@@ -63,7 +63,7 @@ REPORT_MEMOS = (
     _unhtml, _letters, _honorific_key, _honorific_forms, _facts, _typos, _unpaired, _echo, _find_echo,
     _englishy, _spell_tokens, _ocr_unicode_scan, _ocr_spanish_scan, _draft_scan,
     _usage_scan, _english_left_scan, _crutch_scan, _mente_scan, _long_sentence_scan, _verb_root,
-    _foreign,
+    _foreign, _block_names,
 )
 _MEMO_LEXICON = None  # diccionario con el que se llenaron las cachés de REPORT_MEMOS
 
