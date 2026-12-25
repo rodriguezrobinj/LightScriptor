@@ -104,13 +104,17 @@ def history_add(history, versions, at, first, loaded=None, row=None):
 
 def history_firsts(first, versions):
     """{línea de cada versión: su línea en first, None si es un párrafo nuevo desde entonces}, para «Mostrar
-    cambios» frente al principio (editor.compared). Los párrafos que cambian a la vez se emparejan en orden."""
+    cambios» frente al principio (editor.compared). Los párrafos que cambian a la vez se emparejan en orden, texto con
+    texto y objeto con objeto: el escrito donde había una ilustración salía como ella cambiada, con su archivo tachado."""
+    def is_object(line):
+        return bool(convert.object_match(line) or convert.SCENE_BREAK.fullmatch(line))
     old, out = _history_lines(first), {}
     for version in versions:
         new = _history_lines(version)
         for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
-            for n in range(j2 - j1):
-                out.setdefault(new[j1 + n], old[i1 + n] if op != "insert" and n < i2 - i1 else None)
+            texts, objects = [iter([x for x in old[i1:i2] if is_object(x) == kind]) for kind in (False, True)]
+            for line in new[j1:j2]:
+                out.setdefault(line, next(objects if is_object(line) else texts, None))
     return out
 
 
