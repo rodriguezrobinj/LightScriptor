@@ -160,7 +160,7 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
     if core or language or style:
         for k, b in enumerate(blocks):
             if b.kind != "p":
-                ctx.prev_text = None if b.kind == "heading" else ctx.prev_text
+                ctx.prev_text = None if b.kind in ("heading", "break") else ctx.prev_text
                 ctx.prev_crutch = None
                 continue
             text = _plain(b).strip()

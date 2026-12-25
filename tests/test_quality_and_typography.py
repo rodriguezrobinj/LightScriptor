@@ -309,10 +309,10 @@ def test_quality_report_explains_previews_and_fixes():
     twice = "Ella se escondió detrás de la puerta."  # pegado dos veces, con una lámina en medio
     pages += [at(6, 100, twice), B("image", 6, image=b"x"), at(6, 400, twice)]
     refrain = "Vuelve cuando termine el invierno."  # otra escena que empieza como acabó la anterior: del autor
-    pages += [at(7, 100, refrain), B("break", 7, "* * *"), at(7, 400, refrain)]
+    pages += [at(7, 100, refrain), B("break", 7, "* * *"), at(7, 400, refrain), at(7, 420, refrain)]
     left = convert.quality_report(convert.Book("Libro", "", b"", [B("heading", 1, "Capítulo 1")] + pages, [0]))
     assert [i.text for i in left if i.kind == "repeated"] == ["DONCELLAS"] * 5, left
-    assert [i.text for i in left if i.kind == "duplicate"] == [twice], left
+    assert [i.text for i in left if i.kind == "duplicate"] == [twice, refrain], left
     # Se aplican de atrás adelante, como «Arreglar todos»: los índices de delante no cambian
     for issue in sorted((i for i in report if i.edit), key=lambda i: -i.edit[0]):
         convert.edit_section(book, *issue.edit)
@@ -925,6 +925,8 @@ def test_quality_report_glossary():
     for issue in sorted(report, key=lambda i: -i.edit[0]):
         convert.edit_section(book, *issue.edit)
     assert [b.html for b in book.blocks[1:3]] == ["Ayer vi a Emilia en la plaza.", "Luego llegó Reinhard con la espada."]
+    marina = _typo_book(["Su padre sirvió en la marina."] + [f"Aquel día {n} vino Marina sola." for n in range(60)])
+    assert not [i for i in convert.quality_report(marina, glossary=["Mariana"]) if i.kind == "glossary"]  # es otra
     names = convert.proper_names(book)
     assert names["Emilia"] == 2 and "Luego" not in names and "Hoy" not in names, names
 
@@ -2118,6 +2120,8 @@ def test_quality_report_ocr_detectors_and_edit_preservation():
         B("p", 1, "Volvieron antes de lo que ella espe raba."),
         B("p", 1, "Se decía que el lich era inmortal. Nadie había visto al lich en la cripta."),  # no, «lichera»
         B("p", 1, "Algunas vec es lo recordaba."),
+        B("p", 1, "Un médium es raro; un esper es fuerte, y un esper es leal."),  # no, «esperes»
+        B("p", 1, "Otras vec\xa0es lo olvidaba, y a veces no."),
     ]
     sw_book = convert.Book("SW", "", b"", sw_blocks, [0])
     sw = [i for i in convert.quality_report(sw_book) if i.kind == "split-word"]
@@ -2176,6 +2180,9 @@ def test_quality_report_ocr_detectors_and_edit_preservation():
     # Strongest Witch: por un «soy lorna» en un chat, «Arreglar todos» cambiaba el nombre 229 veces por «Loma»
     lorna = [B("heading", 1, "Capítulo 1"), B("p", 1, "Pareces nueva, soy lorna.")] + [
         B("p", 1, text) for n in range(60) for text in (f"Lorna abrió la puerta {n}.", f"Aquel día {n} vino Lorna sola.")]
+    assert not [i for i in convert.quality_report(convert.Book("OCR", "", b"", lorna, [0])) if i.kind == "ocr"]
+    # y con las menciones juntas en pocos párrafos
+    lorna = lorna[:2] + [B("p", 1, " ".join(b.html for b in lorna[n:n + 12])) for n in range(2, len(lorna), 12)]
     assert not [i for i in convert.quality_report(convert.Book("OCR", "", b"", lorna, [0])) if i.kind == "ocr"]
 
     # 5. invisible

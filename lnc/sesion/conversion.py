@@ -301,7 +301,10 @@ def _write_book_epub(book, chapters, out, removed, options, unused_removed, prog
     total = 0
     if unused_removed is not None:
         with contextlib.suppress(*report_errors):
-            total = sum(map(len, convert.unused_files(out).values()))
+            unused = convert.unused_files(out)
+            if not book.origin:  # la hoja de estilos es la de la app, que trae todas sus reglas: 54 en cada libro nuevo
+                unused.pop("rules")
+            total = sum(map(len, unused.values()))
     return problems, total
 
 

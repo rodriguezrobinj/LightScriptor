@@ -2,6 +2,7 @@
 
 import collections
 import html
+import math
 from pathlib import Path
 import re
 import unicodedata
@@ -29,17 +30,17 @@ def _block_names(block_html):
     """_name_forms de un párrafo."""
     text = html.unescape(TAGS.sub("", block_html))
     tokens = re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*", text)
-    common = frozenset(_fold(t) for t in tokens if t[:1].islower())
-    proper = frozenset(_fold(re.split(r"[- ]", m.group(1))[0])
+    common = collections.Counter(_fold(t) for t in tokens if t[:1].islower())
+    proper = collections.Counter(_fold(re.split(r"[- ]", m.group(1))[0])
                        for m in re.finditer(r"(?<=[\w,;]) ([^\W\d_][\w-]*)", text) if m.group(1)[:1].isupper())
     forms = collections.Counter(t for t in tokens if t[:1].isupper() and not (len(t) > 1 and t.isupper()))
     forms.update(f"{a} {b}" for a, b in zip(tokens, tokens[1:]) if a[:1].isupper() and b.lower() in HONORIFICS)
     return forms, common, proper
 
 
-def _name_forms(book):
+def _name_forms(book, rare=50):
     """(formas con mayúscula y sus veces, claves _fold de las palabras que salen en minúscula, claves de las que
-    van con mayúscula a mitad de frase, como los nombres propios). Un nombre en minúscula una vez entre cientos sigue
+    van con mayúscula a mitad de frase, como los nombres propios). Un nombre en minúscula una vez entre rare sigue
     siendo un nombre: por un «soy lorna» en un chat, el informe cambiaba 229 veces «Lorna» por «Loma»."""
     forms, common, proper = collections.Counter(), collections.Counter(), collections.Counter()
     for b in book.blocks:
@@ -48,13 +49,13 @@ def _name_forms(book):
             forms.update(f)
             common.update(c)
             proper.update(p)
-    return forms, {k for k, n in common.items() if proper[k] < 50 * n}, set(proper)
+    return forms, {k for k, n in common.items() if proper[k] < rare * n}, set(proper)
 
 
-def proper_names(book):
+def proper_names(book, rare=50):
     """Los nombres propios del libro y sus veces: {forma: veces}. Palabras con mayúscula que nunca salen en
-    minúscula y que van con mayúscula a mitad de frase; sin las formas con el honorífico aparte."""
-    forms, common, proper = _name_forms(book)
+    minúscula (o una vez entre rare) y que van con mayúscula a mitad de frase; sin las formas con el honorífico aparte."""
+    forms, common, proper = _name_forms(book, rare)
     return {f: n for f, n in forms.items() if " " not in f and len(_fold(f)) >= 3 and _fold(f) not in common
             and _fold(f.split("-")[0]) in proper}
 
@@ -74,7 +75,7 @@ def glossary_fixes(book, glossary):
     terms = {_fold(t): t for t in glossary}
     known = set(glossary)
     fixes = {}
-    for form in proper_names(book):
+    for form in proper_names(book, rare=math.inf):  # si sale «la marina», Marina no es una errata de Mariana
         key = _fold(form)
         term = terms.get(key) or next((t for k, t in terms.items() if len(k) >= 5 and _one_edit(key, k)), None)
         if term and form not in known:

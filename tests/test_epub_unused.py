@@ -201,7 +201,8 @@ def test_epub_unused_window_remembers_selection():
             assert "Primero genera el EPUB" in notice.call_args.args[1]
         path = TMP / "salida personalizada.epub"
         generate(path)
-        assert any("4 archivos o reglas sin uso" in label.text()
+        # de un PDF, las reglas son las de la app: solo cuentan los archivos
+        assert any("3 archivos o reglas sin uso" in label.text()
                    for label in window.result_window.findChildren(QLabel))
         works = []
 

@@ -363,8 +363,9 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
 
             items = collections.deque(sorted(
                 [(place(y, pymupdf.Rect(o["bbox"])), o) for y, o in ornaments[:end]]
-                # la página es del título: su lámina, detrás de él aunque esté encima (si no, iría al capítulo anterior)
-                + [((0, heights[i]) if heading_only else place(p.box.y1, p.box), p) for p in figures]
+                # la página es del título: su lámina, detrás de él aunque esté encima (si no, iría al capítulo anterior).
+                # p.box va en la página como se ve, y las líneas en la hoja sin girar
+                + [((0, heights[i]) if heading_only else place((box := p.box * page.derotation_matrix).y1, box), p) for p in figures]
                 + [(place(t.box.y0, t.box), t) for t in page_tables], key=lambda item: item[0]))
             figure = None  # la ilustración cuyo pie se está leyendo: un pie puede tener varias líneas
             for r in [*rows, None]:
@@ -395,14 +396,15 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                                 plan.drawn_breaks.add(id(blocks[-1]))
                         figure = None
                     else:
-                        figure, caption_box = item, item.box
+                        figure = item
+                        sheet = caption_box = item.box * page.derotation_matrix
                         blocks.append(Block("image", num, image=_picture_image(doc, page, figure), rect=tuple(figure.box)))
                         prev = None
                     para = None
                 if r is None:
                     break
                 # Un separador o un título bajo la ilustración no son su pie; con aire de párrafo, el pie ya acabó
-                first_line = figure is not None and caption_box is figure.box
+                first_line = figure is not None and caption_box is sheet
                 if figure is not None and not (r.heading or SCENE_BREAK.fullmatch(r.text)) and (
                         first_line or r.y - caption_box.y1 <= profile.split) and (
                         align := _caption(r, caption_box, profile.right)) is not None:
@@ -416,7 +418,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                         # «ca-» y «minos» sin espacio: la segunda línea empieza a media palabra
                         hyphen = ("guion",) if len(blocks[-1].html) <= len(before) + len(r.html) else ()
                         blocks[-1].joins += ((float("-inf"), ("pie de ilustración",) + hyphen),)
-                    caption_box = pymupdf.Rect(figure.box.x0, figure.box.y0, figure.box.x1, r.y)
+                    caption_box = pymupdf.Rect(sheet.x0, sheet.y0, sheet.x1, r.y)
                     prev = None
                     continue
                 figure = None

@@ -281,9 +281,9 @@ def _illustration(page, images, rows):
         if overlap:
             # Re Zero 6: el margen blanco de la última tira llega hasta la prosa. El blanco separa la figura.
             top = overlap.y - overlap.size
-            band = pymupdf.Rect(box.x0, top - 2, box.x1, top)
-            if not page.rotation and top > box.y0 + box.height * 0.8 and min(page.get_pixmap(clip=band, colorspace=pymupdf.csGRAY).samples) >= 245:
-                picture.box = pymupdf.Rect(box.x0, box.y0, box.x1, top)
+            band = pymupdf.Rect(box.x0, top - 2, box.x1, top) * page.rotation_matrix
+            if top > box.y0 + box.height * 0.8 and min(page.get_pixmap(clip=band, colorspace=pymupdf.csGRAY).samples) >= 245:
+                picture.box = pymupdf.Rect(box.x0, box.y0, box.x1, top) * page.rotation_matrix
                 picture.raw_xref = 0
             else:
                 if picture is images[0] and picture.share >= 0.5:
