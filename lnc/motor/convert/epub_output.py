@@ -411,6 +411,9 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                         parts.append(f"<{item}{attr}>{mark()}{body}</{item}>")
                 else:
                     parts.append(f"<{item}{attr}>{mark()}{body}</{item}>")
+                if b.image:  # lámina dentro de un párrafo de un EPUB (faithful.with_pictures)
+                    images[src := f"img/b{k + first:05d}.{image_extension(b.image)}"] = b.image
+                    parts.append(f'<div class="img"><img src="{src}" alt=""/></div>')
             if stamp:
                 parts[own:] = [_stamp(part, k) for part in parts[own:]]
             if listed[at] and (at == len(blocks) - 1 or listed[at + 1] != listed[at]):
@@ -697,11 +700,10 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     pieces = dict(files)  # todos los archivos de las secciones, los que siguen a una ilustración incluidos
     pieces.update((where, page) for name in files for where, page in more.get(name, ()))
     bookmark_files = {key: name for name, page in pieces.items() for key in _WORD_ID.findall(page)}
-    if bookmark_files:
-        for name, page in pieces.items():
-            pieces[name] = _WORD_HREF.sub(
-                lambda m: f'href="{bookmark_files[m[1]]}#{m[1]}"'
-                if m[1] in bookmark_files and bookmark_files[m[1]] != name else m[0], page)
+    for name, page in pieces.items():
+        pieces[name] = _WORD_HREF.sub(  # sin su destino (párrafo borrado, sección quitada), texto sin enlace
+            lambda m: "" if m[1] not in bookmark_files
+            else m[0] if bookmark_files[m[1]] == name else f'href="{bookmark_files[m[1]]}#{m[1]}"', page)
     written = [cover, nav, *pieces.values()]
     if contents:
         written.append(contents_page)

@@ -1,13 +1,18 @@
 """Análisis de XHTML y adaptación del marcado a EPUB 2."""
+import base64
 import copy
 import functools
 import html
 import posixpath
 import re
 import urllib.parse
+import uuid
+import zipfile
 from dataclasses import replace
+from pathlib import Path
 
 from lnc.motor import artwork, convert
+from lnc.motor.artwork.raster import fitted, load, png
 
 # Etiqueta, comentario, CDATA o instrucción: el resto es texto
 TOKEN = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[?!][^>]*>|<(/?)([A-Za-z][\w:.-]*)((?:\s+[^\s=>/<]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'))?)*)\s*(/?)>",
@@ -19,6 +24,8 @@ TEXT_LEAVES = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "pre"}
 IMAGES = {"img", "svg"}
 HEADINGS = {f"h{n}" for n in range(1, 7)}
 EMPTY_MARK = re.compile(r"\s*<(span|a)\b[^>]*?(?:/>|>\s*</\1>)")  # <span epub:type="pagebreak" …></span>, <a id=…/>
+# Lo que no se ve: con el U+FFFC que Google Docs deja junto a cada imagen, una lámina parecía un párrafo con dibujo
+BLANK = " \t\r\n\xa0\u200b\ufeff\ufffc"
 TRAILING_MARKS = re.compile(r"(?:<(span|a)\b[^>]*?(?:/>|>\s*</\1>)\s*)+$")
 
 
@@ -57,7 +64,7 @@ def parse(text, container="body"):
     void = () if container == "metadata" else ("br", "img", "hr", "wbr", "image", "meta", "link", "col", "area", "source")
     end = len(text)
     for m in tags:
-        if text[pos:m.start()].strip() and html.unescape(text[pos:m.start()]).strip():
+        if text[pos:m.start()].strip() and html.unescape(text[pos:m.start()]).strip(BLANK):
             stack[-1].text = True
         pos = m.end()
         if not m.group(2):  # comentario, CDATA
@@ -81,7 +88,7 @@ def parse(text, container="body"):
         stack[-1].children.append(node)
         if not m.group(4) and tag not in void:
             stack.append(node)
-    if text[pos:end].strip() and html.unescape(text[pos:end]).strip():
+    if text[pos:end].strip() and html.unescape(text[pos:end]).strip(BLANK):
         stack[-1].text = True
     root.inner_end = root.end = end
     return root
@@ -204,18 +211,93 @@ def _start_tag(tag):
     return convert.double_quoted(" ".join(tag.split()))  # <p class='x'> como <p class="x">
 
 
+PICTURE = re.compile(r"<(?:\w+:)?(?:img|image)\b[^>]*>")
+ICON_SIDE = 120  # px: hasta aquí, un dibujo dentro de un párrafo es un icono del texto; más grande, una lámina
+
+
+def with_pictures(book):
+    """Copia de un libro de EPUB con los dibujos de sus párrafos dentro del bloque, para sacarlo sin su original (EPUB 2,
+    Word…): los iconos («♥ Vida») en el texto, como los de un PDF; una lámina, en Block.image del párrafo. Se perdían."""
+    out = copy.copy(book)
+    if not any(b.src and b.kind in ("p", "heading") and PICTURE.search(b.html) for b in book.blocks) \
+            or not Path(book.origin).is_file():
+        return out
+    with zipfile.ZipFile(book.origin) as z:
+        @functools.lru_cache(maxsize=None)
+        def drawing(ref):
+            """(etiqueta del icono, lámina) de un archivo del EPUB: una de las dos, o ninguna si no se puede leer."""
+            try:
+                data = z.read(ref)
+                im = load(data)
+            except (KeyError, artwork.ArtworkError, zipfile.BadZipFile, OSError):
+                return "", b""
+            if max(im.size) > ICON_SIDE and im.height > ICON_SIDE / 2:
+                return "", artwork.portable(data)
+            icon = base64.b64encode(png(fitted(im, ICON_SIDE))).decode()
+            return f'<img class="icono" src="data:image/png;base64,{icon}" alt=""/>', b""
+
+        out.blocks = []
+        for b in book.blocks:
+            if b.src and b.kind in ("p", "heading") and PICTURE.search(b.html):
+                large = []
+
+                def place(m, base=b.src[0]):
+                    ref = _attr(m[0], "src") or _attr(m[0], "href")
+                    if not ref or ref.startswith("data:"):
+                        return m[0]
+                    icon, plate = drawing(_resolve(base, ref))
+                    large.extend([plate] if plate else [])
+                    return icon
+                b = replace(b, html=PICTURE.sub(place, b.html))
+                if large and b.kind == "p":  # shortcut: solo la primera; ningún libro visto lleva dos en un párrafo
+                    b = replace(b, image=large[0])
+            out.blocks.append(b)
+    return out
+
+
+def _anchored(book):
+    """(enlace, anclas) de un libro de EPUB que se rehace: enlace(bloque, href) es el href nuevo de una llamada a nota o a
+    otro sitio del libro («» si no lleva a ninguno) y anclas {posición del bloque: marcas que van delante de su texto}."""
+    targets, files = {}, {}
+    for k, b in enumerate(book.blocks):
+        if b.src and b.kind in ("p", "heading"):  # también el título que da el índice a un archivo con solo su portadilla
+            files.setdefault(b.src[0], []).append(k)
+            for m in TOKEN.finditer(b.html) if "<a" in b.html else ():
+                href = _attr(m[3], "href") if m[2] == "a" else ""
+                if href and not re.match(r"[a-z][a-z0-9+.-]*:", href, re.I):
+                    targets[_resolve(b.src[0], href), _fragment(href)] = ""
+    marks = {}
+    if targets and Path(book.origin).is_file():
+        with zipfile.ZipFile(book.origin) as z:
+            for name in {name for name, _ in targets} & set(files):
+                own = sorted(files[name], key=lambda k: book.blocks[k].src[3])
+                spots = {"": 0}
+                for m in TOKEN.finditer(convert.decode_xml(z.read(name))):
+                    if m[3] and (ident := _attr(m[3], "id")):
+                        spots.setdefault(ident, m.start())
+                for ident, at in spots.items():
+                    if (name, ident) in targets:  # el bloque que lo lleva dentro, o el que sigue
+                        k = next((k for k in own if book.blocks[k].src[4] > at), own[-1])
+                        key = convert.WORD_BOOKMARK + uuid.uuid5(uuid.NAMESPACE_URL, f"{book.origin}|{name}#{ident}").hex
+                        targets[name, ident] = "#" + key
+                        marks[k] = marks.get(k, "") + f'<span id="{key}"></span>'
+    return lambda b, href: targets.get((_resolve(b.src[0], href), _fragment(href)), "") if b.src else "", marks
+
+
 def flattened(book):
     """Copia del libro para rehacerlo con el escritor normal (EPUB 2, recopilatorio): sin el original, con solo el HTML
     y las imágenes que admiten todos los lectores; el furigana pasa a «base (lectura)»."""
-    out = copy.copy(book)
+    out = with_pictures(book)
+    link, marks = _anchored(book)
     out.origin, out.cover = "", book.cover and artwork.portable(book.cover)
     styles = {s["id"] for s in convert.clean_named_styles(book.named_styles)}
-    out.blocks = []
-    for block in book.blocks:
+    blocks, out.blocks = out.blocks, []
+    for k, block in enumerate(blocks):
         if block.kind in ("p", "heading"):
             classes = " ".join(key for key in convert.named_style_ids(block.opening) if key in styles)
             opening = f'<p class="{classes}">' if classes and block.kind == "p" else ""
-            block = replace(block, html=_flat(block.html, "<br/>" if block.kind == "p" else " "), opening=opening)
+            flat = _flat(block.html, "<br/>" if block.kind == "p" else " ", functools.partial(link, block))
+            block = replace(block, html=marks.get(k, "") + flat, opening=opening)
         elif block.image:
             block = replace(block, image=artwork.portable(block.image))
         out.blocks.append(block)
@@ -225,9 +307,10 @@ def flattened(book):
 FLAT_TAGS = {"i", "b", "em", "strong", "u", "s", "small", "sup", "sub"}
 
 
-def _flat(inner, br=" "):
-    """inner con solo FLAT_TAGS, sin sus atributos, los enlaces a la web y br en cada salto de línea. Cada cierre va con
-    su apertura: quitar «<i class="x">» y dejar su «</i>» daba un capítulo que ningún lector abre."""
+def _flat(inner, br=" ", link=lambda href: ""):
+    """inner con solo FLAT_TAGS, sin sus atributos, los iconos, los enlaces a la web y al propio libro (link(href)) y br en
+    cada salto de línea. Cada cierre va con su apertura: quitar «<i class="x">» y dejar su «</i>» daba un capítulo que
+    ningún lector abre."""
     inner = re.sub(r"<rt\b[^>]*>(.*?)</rt>", r" (\1)", inner, flags=re.S)
     inner = re.sub(r"<rp\b.*?</rp>", " ", inner, flags=re.S)
     opened = []  # (etiqueta, ¿se conserva?)
@@ -236,11 +319,15 @@ def _flat(inner, br=" "):
         name = (m[2] or "").rsplit(":", 1)[-1].lower()
         if name == "br":
             return br
+        if convert.ICON.fullmatch(m[0]):
+            return m[0]
         if not name or m[4]:  # comentario o etiqueta vacía
             return ""
         if not m[1]:
             href = _attr(m[3], "href") if name == "a" else ""
-            kept = name in FLAT_TAGS or href.lower().startswith(("http://", "https://"))  # los demás, notas y anclas
+            if href and not href.lower().startswith(("http://", "https://")):
+                href = link(href)
+            kept = name in FLAT_TAGS or bool(href)
             opened.append((name, kept))
             return (f'<a href="{html.escape(href)}">' if href else f"<{name}>") if kept else ""
         out = ""

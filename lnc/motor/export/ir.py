@@ -200,6 +200,8 @@ class _Builder:
                 self.listed(b, b.align[5:])
             else:
                 self.paragraph(b)
+            if b.kind == "p" and b.image and not table:  # lámina dentro de un párrafo de un EPUB
+                self.nodes.append(image_node(b.image))
         for run in self.linked:  # el capítulo puede ir después del enlace, o ya no estar
             anchor = self.chapters.get(run.href.removeprefix("lnc:cap:"))
             run.href = f"#{anchor}" if anchor else ""
@@ -209,6 +211,9 @@ class _Builder:
 def build_document(book, chapters, removed=(), breaks=(), replacements=(), typography=False, alts=None):
     """ExportDocument del libro con lo que decidió el usuario: capítulos [(bloque, título)], secciones quitadas,
     títulos que pasan a separador, reemplazos, tipografía y descripciones de las ilustraciones ({image_key: texto})."""
+    if book.origin:
+        from lnc.motor import faithful
+        book = faithful.with_pictures(book)
     builder = _Builder(book, list(chapters or ()), removed or (), breaks or (), replacements or (), typography, alts)
     nodes = builder.build()
     return ExportDocument(

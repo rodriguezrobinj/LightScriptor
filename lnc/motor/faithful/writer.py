@@ -502,7 +502,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             new = convert.link_targets("".join(out), lambda title, base=name: _rel(base, chapter_src[title])
                                        if title in chapter_src else "#")
             if notes and (body_node := parse(new)):
-                tag, kind = ("div", "") if old_opf else ("aside", f' epub:type="footnote" {NOTE_NS}')
+                tag, kind = ("div", ' class="nota"') if old_opf else ("aside", f' epub:type="footnote" {NOTE_NS}')
                 asides = "".join(f'\n<{tag} id="lnc-nota{n}"{kind}><p><a href="#lnc-ref{n}"{backlink}>{note_mark(n)}</a> '
                                  f'{body}</p></{tag}>' for n, body, _ in notes)
                 cut = body_node.inner_end
@@ -592,7 +592,8 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     text = texts.get(name) or source(name)
                     link = f'<link href="{_rel(name, sheet)}" rel="stylesheet" type="text/css"/>'
                     if link not in text:
-                        texts[name] = text.replace("</head>", link + "</head>", 1)
+                        texts[name] = re.sub(r"</(\w+:)?head>", lambda m, link=link: link.replace("<link", f"<{m[1] or ''}link")
+                                             + m[0], text, count=1)
 
         # Páginas de la app: van en lnc/ con su propia hoja, en el XHTML de la versión del libro
         page = functools.partial(convert._xhtml, lang=lang, epub2=old_opf, css="lnc.css")
