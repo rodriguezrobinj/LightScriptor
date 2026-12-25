@@ -1583,49 +1583,36 @@ def test_window_editor_text_written_over_a_removed_picture_is_new_after_acceptin
     B = convert.Block
     png = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 80), False)
     png.clear_with(90)
-    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."),
-                                      B("image", 1, "", png.tobytes("png")), B("p", 2, "Dos.")], [0])
-    cursor = QTextCursor(editor.sheet.document().findBlockByNumber(2))  # la ilustración, quitada entera
-    cursor.movePosition(QTextCursor.MoveOperation.NextBlock, QTextCursor.MoveMode.KeepAnchor)
-    cursor.removeSelectedText()
-    cursor = QTextCursor(editor.sheet.document().findBlockByNumber(1))
-    cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
-    cursor.insertBlock()
-    cursor.insertText("Escrito a mano.")
-    root.update()
-    editor.save()
-    root.update()
-    editor = app.TextEditor(window, "0", *window.section_bounds(0))
-    editor.show_changes_action.setChecked(True)
-    root.update()
-    lines = ed.dump(editor.sheet.document()).split("\n\n")
-    written = editor.sheet.document().findBlockByNumber(2)
-    inside = [g[3] for g in written.userData().gone]
-    whole = [line for parts in editor.sheet.look.deleted.values() for part in parts for line in part]
-    editor.win.done(0)
-    window.close()
-    assert lines[1:] == ["Uno.", "Escrito a mano.", "Dos."], lines
-    assert inside == [] and [ed.removed_text(x) for x in whole] == ["[Ilustración]"], (inside, whole)
-
-    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."),
-                                      B("image", 1, "", png.tobytes("png")), B("p", 2, "Dos.")], [0])
-    cursor = QTextCursor(editor.sheet.document().findBlockByNumber(2))
-    cursor.movePosition(QTextCursor.MoveOperation.NextBlock, QTextCursor.MoveMode.KeepAnchor)
-    cursor.removeSelectedText()
-    editor.sheet.setTextCursor(QTextCursor(editor.sheet.document().findBlockByNumber(1)))
-    editor.sheet.insert_break()
-    root.update()
-    editor.save()
-    root.update()
-    editor = app.TextEditor(window, "0", *window.section_bounds(0))
-    editor.show_changes_action.setChecked(True)
-    root.update()
-    lines = ed.dump(editor.sheet.document()).split("\n\n")
-    whole = [line for parts in editor.sheet.look.deleted.values() for part in parts for line in part]
-    editor.win.done(0)
-    window.close()
-    assert lines[1:] == ["Uno.", "[Separador 2]", "Dos."], lines
-    assert [ed.removed_text(x) for x in whole] == ["[Ilustración]"], whole
+    picture, scene = B("image", 1, "", png.tobytes("png")), B("break", 1, "* * *", title="Interludio")
+    for old, text, now, gone in ((picture, "Escrito a mano.", "Escrito a mano.", "[Ilustración]"),
+                                 (scene, "Escrito a mano.", "Escrito a mano.", "* * *"),
+                                 (picture, "", "[Separador 2]", "[Ilustración]")):
+        root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), old, B("p", 2, "Dos.")], [0])
+        cursor = QTextCursor(editor.sheet.document().findBlockByNumber(2))  # el objeto, quitado entero
+        cursor.movePosition(QTextCursor.MoveOperation.NextBlock, QTextCursor.MoveMode.KeepAnchor)
+        cursor.removeSelectedText()
+        cursor = QTextCursor(editor.sheet.document().findBlockByNumber(1))
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+        editor.sheet.setTextCursor(cursor)
+        if text:
+            cursor.insertBlock()
+            cursor.insertText(text)
+        else:
+            editor.sheet.insert_break()
+        root.update()
+        editor.save()
+        root.update()
+        editor = app.TextEditor(window, "0", *window.section_bounds(0))
+        editor.show_changes_action.setChecked(True)
+        root.update()
+        lines = ed.dump(editor.sheet.document()).split("\n\n")
+        written = editor.sheet.document().findBlockByNumber(2)
+        inside = [g[3] for g in written.userData().gone] if text else []
+        whole = [line for parts in editor.sheet.look.deleted.values() for part in parts for line in part]
+        editor.win.done(0)
+        window.close()
+        assert lines[1:] == ["Uno.", now, "Dos."], lines
+        assert inside == [] and [ed.removed_text(x) for x in whole] == [gone], (gone, inside, whole)
 
 
 def test_window_editor_accept_with_steps_that_change_nothing():
@@ -1744,7 +1731,7 @@ def test_window_editor_noop_format_adds_no_undo():
 def test_window_editor_undo_after_accepting_a_scene_break_or_picture():
     """Tras poner un separador de escena o una imagen nueva y aceptar, al reabrir el editor Ctrl+Z los quita: la hoja
     los enseña como [Separador N] e [Ilustración N], no como se escribieron («* * *», [Imagen x.jpg]), y el deshacer
-    guardado no se encontraba (Deshacer apagado)."""
+    guardado no se encontraba (Deshacer apagado). También con subtítulo o con la imagen a un lado."""
     from lnc.ventana import app
     from lnc.editor import editor as ed
     from PySide6.QtGui import QTextCursor
@@ -1752,10 +1739,20 @@ def test_window_editor_undo_after_accepting_a_scene_break_or_picture():
     pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 30), False)
     pix.clear_with(90)
     out = {}
-    for kind in ("separador", "imagen"):
+    mark = {"separador": "[Separador]", "subtítulo": '<separador subtitulo="Interludio">[Separador]',
+            "imagen": "[Ilustración]", "derecha": f"{convert.IMAGE_ALIGNS['right']}[Ilustración]"}
+    for kind in mark:
         root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("p", 2, "Dos.")], [0])
         editor.sheet.setTextCursor(QTextCursor(editor.sheet.document().findBlockByNumber(1)))
-        editor.sheet.insert_break() if kind == "separador" else editor.sheet.insert_picture(pix.tobytes("jpg"))
+        if kind in ("separador", "subtítulo"):
+            editor.sheet.insert_break("Interludio" if kind == "subtítulo" else "")
+        else:
+            editor.sheet.insert_picture(pix.tobytes("jpg"))
+        if kind == "derecha":
+            cursor = QTextCursor(editor.sheet.document().findBlockByNumber(2))
+            cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+            editor.sheet.setTextCursor(cursor)
+            editor.sheet.set_align("right")
         root.update()
         editor.save()
         root.update()
@@ -1763,12 +1760,12 @@ def test_window_editor_undo_after_accepting_a_scene_break_or_picture():
         doc = editor.sheet.document()
         shown = convert.TOKEN.sub(r"[\1]", ed.dump(doc)).split("\n\n")[1:]
         can_undo = doc.isUndoAvailable()
-        editor.sheet.undo()
+        while doc.isUndoAvailable():
+            editor.sheet.undo()
         root.update()
         out[kind] = (shown, can_undo, ed.dump(doc).split("\n\n")[1:])
         editor.win.done(0)
         window.close()
-    mark = {"separador": "[Separador]", "imagen": "[Ilustración]"}
     for kind, (shown, can_undo, undone) in out.items():
         assert shown == ["Uno.", mark[kind], "Dos."], (kind, shown)
         assert can_undo, kind
