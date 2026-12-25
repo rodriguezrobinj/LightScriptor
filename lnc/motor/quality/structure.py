@@ -121,6 +121,7 @@ class ReportContext:
     spelling_hits: dict = field(default_factory=dict)
     extra_known: frozenset = frozenset()
     ocr_proper: frozenset | None = None
+    ocr_text: str | None = None
     proper_names: frozenset | None = None
     duplicate_blocks: set = field(default_factory=set)
     prev_text: str | None = None

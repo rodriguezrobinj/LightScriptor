@@ -8,7 +8,7 @@ import re
 import zipfile
 from urllib.parse import unquote
 
-from lnc.motor.convert.markup import _plain
+from lnc.motor.convert.markup import WORD_BOOKMARK, _plain
 
 from .model import Issue, _cut
 
@@ -75,6 +75,10 @@ def broken_links(book, titles=None):
                 where = posixpath.normpath(posixpath.join(posixpath.dirname(blocks[k].src[0]), unquote(path)))
                 if where not in files:
                     continue  # imagen, archivo sin leer…: lo mira check_epub
+            elif anchor.startswith(WORD_BOOKMARK) and not book.origin:
+                if any(anchor in there for there in ids.values()):  # write_epub pone el archivo de otro capítulo
+                    continue
+                where = file_of(k)
             else:
                 where = file_of(k)
             sub = re.fullmatch(r"t(\d+)", anchor)  # subtítulo: write_epub le pone t y el número de su bloque

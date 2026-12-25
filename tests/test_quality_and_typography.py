@@ -2116,6 +2116,8 @@ def test_quality_report_ocr_detectors_and_edit_preservation():
         B("p", 1, "“It was just a brief hello. Nothing major.”"),
         B("p", 1, "Gendo cast a sharp look at Mhistri."),
         B("p", 1, "Volvieron antes de lo que ella espe raba."),
+        B("p", 1, "Se decía que el lich era inmortal. Nadie había visto al lich en la cripta."),  # no, «lichera»
+        B("p", 1, "Algunas vec es lo recordaba."),
     ]
     sw_book = convert.Book("SW", "", b"", sw_blocks, [0])
     sw = [i for i in convert.quality_report(sw_book) if i.kind == "split-word"]
@@ -2124,6 +2126,7 @@ def test_quality_report_ocr_detectors_and_edit_preservation():
         (2, "resent imiento", "core", "high"),
         (3, "combat ientes", "core", "high"),
         (15, "espe raba", "core", "high"),
+        (17, "vec es", "core", "high"),
     ], sw
     convert.edit_section(sw_book, *sw[0].edit)
     assert f"<i>después</i> de la cena.{note}{icon}" in sw_book.blocks[1].html, sw_book.blocks[1].html

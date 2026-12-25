@@ -181,6 +181,8 @@ def test_docx_links_resolve_only_used_word_bookmarks():
     convert.write_epub(book, [(k, convert._plain(book.blocks[k])) for k in book.candidates], out)
     assert helpers.epub_file(out, "OEBPS/sec001.xhtml").count('href="sec002.xhtml#') == 2
     assert not convert.check_epub(out), convert.check_epub(out)
+    broken = [i.text for i in convert.quality_report(book) if i.kind == "broken-link"]
+    assert not broken, broken  # llevan a otro capítulo, y write_epub les pone su archivo
 
 
 def test_docx_body_size_subtitles_need_spacing_and_are_not_chapters():
