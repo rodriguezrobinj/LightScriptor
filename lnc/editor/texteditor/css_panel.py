@@ -467,8 +467,6 @@ class CssPanelMixin:
         sangría de las hojas abiertas, por si el CSS cambió la regla del libro."""
         if self.closed:
             return
-        if self.side_web is not None and hasattr(self.side_web, "profile_"):
-            self.side_web.profile_.clearHttpCache()  # Chromium cacheaba style.css en memoria al recargar la misma URL
         if self.web_shown():
             self.draw_web()
         self.reload_web_for_css()

@@ -768,7 +768,8 @@ def _log_start():
     beat.start(100)
     _log_start.keep, _log_start.freezes = beat, freezes  # vivos mientras dure la app
     qtk.log_actions()  # clics, atajos y ventanas: lo que pasó antes de un fallo
-    chromium = "sí" if webview.available() else f"no ({webview.ERROR or 'apagado'})"
+    chromium = (("sí, dibuja el procesador" if webview.software() else "sí") if webview.available()
+                else f"no ({webview.ERROR or 'apagado'})")
     screen = qtk.app().primaryScreen()
     LOG.info("=== %s v%s · %s · Python %s · Qt %s · PyMuPDF %s · %s · Chromium: %s · pantalla %s a %d %% · %s",
              APP_NAME, updater.APP_VERSION, "exe" if getattr(sys, "frozen", False) else "fuente",

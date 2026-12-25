@@ -459,11 +459,13 @@ def web_editor(window, k):
 
 
 def wait_for(condition, seconds=20):
-    """Deja correr la ventana hasta que condition() sea verdad (Chromium contesta por señales)."""
+    """Deja correr la ventana hasta que condition() sea verdad (Chromium contesta por señales). Un límite corto comprueba
+    que algo no pasa; uno de 3 s o más solo evita colgarse, y se triplica: con el equipo lleno (la suite en 4 procesos u
+    otro programa) lo mismo tarda hasta 7 veces más y la prueba fallaba sin haber nada roto."""
     import time
 
     from lnc.qt import qtk
-    deadline = time.time() + seconds
+    deadline = time.time() + (seconds if seconds < 3 else 3 * seconds)
     while not condition() and time.time() < deadline:
         qtk.app().processEvents()
         time.sleep(0.02)

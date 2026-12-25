@@ -31,7 +31,8 @@ APP_DEFAULTS = {"accent": "Azul", "ui_font": "9 pt", "reopen_last": False, "rece
                 "out_folder": "", "spell_caps": False, "spell_dict": "", "spell_personal": [],
                 "quality_language": True, "quality_off": [], "quality_levels": {},
                 "grammar": {"engine": "local", "url": "", "user": "", "key": ""},  # key: cifrada (translate.protect)
-                "books_key": ""}  # clave de Google Books, cifrada
+                "books_key": "",  # clave de Google Books, cifrada
+                "web_software": False}  # la lee webview.software() antes de la primera ventana
 # Perfil de salida -> opciones que fija (los demás perfiles dejan las opciones como estén)
 PROFILES = {"Personalizado": {}, **convert.OUTPUT_PROFILES}
 KIND_COLOR = theme.kind_colors(False)  # colores de cada tipo de fila; en oscuro, theme.kind_colors(True)

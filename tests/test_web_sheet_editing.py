@@ -1246,7 +1246,7 @@ def test_websheet_review_tools_from_the_web():
             _web_select(ed, "Uno del 1.", 0, 3)
             ed.do("toggle_mono")
             native = [not ed.web_busy]  # nativo en Chromium: sin recargar la web desde la hoja de Qt
-            wait_for(lambda: "<code>" in (js(ed.web, "document.getElementById('lnc-sheet').innerHTML") or ""), 10)
+            wait_for(lambda: "lnc-mono" in (js(ed.web, "document.getElementById('lnc-sheet').innerHTML") or ""), 10)
             ed.flush_web(lambda: None)
             mono = wait_for(lambda: not ed.web_busy and "<code>Uno</code> del 1." in editor_dump(ed), 15)
             _web_select(ed, "Dos del 1.", 4, 7)

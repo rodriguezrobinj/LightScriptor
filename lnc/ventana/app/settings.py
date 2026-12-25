@@ -132,7 +132,9 @@ class SettingsMixin:
         self.settings.update({key: values[key] for key in EDITOR_DEFAULTS})  # el editor abierto los lee al usarlos
         look = (self.settings.get("accent"), self.settings.get("ui_font"))
         report = (self.settings.get("quality_off"), self.settings.get("quality_levels"))
-        self.settings.update({key: values[key] for key in APP_DEFAULTS})
+        # Solo lo cambiado: lo que otro escribió en el archivo mientras tanto (otra ventana, webview.not_drawn) se queda
+        self.settings.update({key: values[key] for key, factory in APP_DEFAULTS.items()
+                              if values[key] != self.settings.get(key, factory)})
         convert.set_dictionary(self.settings.get("spell_dict", ""))
         if values.get("words") is not None and self.book:
             self.words = list(values["words"])
