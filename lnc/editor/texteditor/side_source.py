@@ -397,6 +397,8 @@ class SideSourceMixin:
                 # en esta página se recuadra donde se pulsó
                 last = max(map(self.app.first_page, found), default=0)
                 found = [k for k in found if self.app.first_page(k) == last]
+                if len(found) > 1:  # entre párrafos gemelos, el que está en esta página
+                    found.sort(key=lambda k: abs(self.app.original_page(k) - index))
                 k = next((k for k in found if (box := self.find_box(page, blocks[k]))
                           and (box + (-4, -4, 4, 4)).contains(point)), found[0] if found else None)
                 if k is not None:

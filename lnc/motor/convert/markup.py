@@ -782,6 +782,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
     bare = [" ".join(html.unescape(re.sub(r"<[^>]*>", "", line.removeprefix("# "))).split()) for line in lines]
     origin = {j: (k, was) for j, (k, was) in origin.items() if bare[j] == (words := " ".join(_plain(was).split()))
               or (bare[j] not in plains and words not in bare)}
+    held = {id(b) for b in equal.values()}
     new, kept, renamed_heads, exact = [], {}, {}, {}
     for j, line in enumerate(lines):
         sep_match = BREAK_PREFIX.match(line) if line.startswith("<separador") else None
@@ -812,8 +813,10 @@ def edit_section(book, start, end, text, folder=None, exact=False):
         elif sep_match:
             new.append(Block("break", page, _inline(bare_sep) if bare_sep else "* * *", title=sep_title))
         elif line in same:
-            was = next((b for b in same[line] if b is equal.get(j)), same[line][0])
-            if len(same[line]) > 1:  # el último sirve a las copias de más
+            # una copia pegada delante no toma el de otra que sigue en su sitio, si queda alguno libre
+            was = next((b for b in same[line] if b is equal.get(j)),
+                       next((b for b in same[line] if id(b) not in held), same[line][0]))
+            if len(same[line]) > 1 and (j in equal or id(was) not in held):  # el último sirve a las copias de más
                 same[line] = [b for b in same[line] if b is not was]
             _drop_plain(was)
             new.append(replace(was))  # copia: la línea puede estar dos veces

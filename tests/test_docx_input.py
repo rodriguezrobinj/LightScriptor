@@ -5,13 +5,14 @@ import json
 import zipfile
 from pathlib import Path
 
+import pymupdf
 from PIL import Image
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QTextCursor
 
 from lnc.editor import editor, websheet
 from lnc.motor import convert
-from lnc.ventana import app
+from lnc.ventana import app, pages
 from lnc.ventana.rows import ON
 from tests import helpers
 
@@ -499,7 +500,7 @@ def test_word_preview_follows_repeated_text_and_edited_chapters():
     """Dos párrafos que empiezan igual: al elegir el segundo en la búsqueda, el original y el EPUB iban a la página del
     primero. Tras quitar párrafos de un capítulo, la fila del siguiente enseñaba el que se había recortado, y la portada
     de una lámina ya quitada del texto, una página que no existe. En el editor, ▶ seguía encendido sin avanzar en un
-    último párrafo de varias páginas."""
+    último párrafo de varias páginas, y pulsar en el original el segundo de dos párrafos iguales llevaba al primero."""
     title = '<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Capítulo {}</w:t></w:r></w:p>'
     para = "<w:p><w:r><w:t>{}</w:t></w:r></w:p>"
     twin = para.format("La campana sonó otra vez.")
@@ -533,10 +534,26 @@ def test_word_preview_follows_repeated_text_and_edited_chapters():
 
         twins = [k for k, b in enumerate(window.book.blocks) if "La campana" in b.html]
         chimes = [window.original_page(k) for k in twins]
-        chapter = window.section_bounds(twins[0])
-        text = convert.section_text(window.book, *chapter).split("\n\n")
-        text.remove("La campana sonó otra vez.")
-        convert.edit_section(window.book, *chapter, "\n\n".join(text), exact=True)
+        start, end = window.section_bounds(twins[0])
+        ed = app.TextEditor(window, str(start), start, end)
+        ed.side_tabs.setCurrentIndex(0)
+        ed.go_block(twins[1] - 1)
+        while ed.page < chimes[1]:
+            ed.next_page.click()
+        root.update()
+        words = doc[chimes[1]].search_for("La campana sonó")[0]
+        ed.pick_source(QPointF(words.x0 * ed.page_zoom + 2, (words.y0 + words.y1) / 2 * ed.page_zoom))
+        picked = editor.source_of(ed.sheet.textCursor().block())
+        ed.win.done(0)
+
+        text = convert.section_text(window.book, start, end).split("\n\n")
+        text.insert(1, "La campana sonó otra vez.")  # otra copia delante: las dos de antes siguen en su página
+        convert.edit_section(window.book, start, end, "\n\n".join(text), exact=True)
+        copied = [window.original_page(k) for k, b in enumerate(window.book.blocks) if "La campana" in b.html][1:]
+        text = convert.section_text(window.book, start, end + 1).split("\n\n")
+        for _ in range(2):
+            text.remove("La campana sonó otra vez.")
+        convert.edit_section(window.book, start, end + 1, "\n\n".join(text), exact=True)
         left = window.original_page(next(k for k, b in enumerate(window.book.blocks) if "La campana" in b.html))
 
         plate = next(k for k, b in enumerate(window.book.blocks) if b.kind == "image")
@@ -561,6 +578,11 @@ def test_word_preview_follows_repeated_text_and_edited_chapters():
         real = {name: next(n for n in range(doc.page_count) if name in doc[n].get_text()) for name in heads}
     assert len(heads) == 4 and heads == real, (heads, real)
     assert chimes[0] < chimes[1] and left == chimes[1] and row == "Capítulo 1", (chimes, left, row)
+    assert picked == twins[1] and copied == chimes, (picked, twins, copied, chimes)
+    with pymupdf.open() as doc:  # «…a Lu. Nadia…» no es «luna»: buscarla llevaba a la página donde se tocan
+        for text in ("Saludó a Lu.", "Nadia vio la luna."):
+            doc.new_page().insert_text((72, 72), text)
+        assert pages.Section(doc.load_page, range(2), ["Saludó a Lu.", "Nadia vio la luna."]).page(1, "luna") == 1
     assert cover == plate_page, (cover, plate_page)
 
 
