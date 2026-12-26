@@ -85,6 +85,62 @@ def test_sheet_edit_keeps_pre_spaces_and_break_attributes():
     assert book.blocks[0].html == "  HolXa  "
 
 
+def test_sheet_end_break_draws_no_empty_line_and_stays_last():
+    """Un <br/> al final del párrafo (EPUB de editoriales) no abre otra línea en un lector: la hoja dejaba un renglón
+    vacío. Sin tocar, el párrafo vuelve igual; lo escrito, borrado o unido detrás no queda partido por él."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtTest import QTest
+
+    def sheet_at(*lines):
+        sheet = visual_sheet(list(enumerate(lines)))
+        sheet.resize(600, 400)
+        sheet.show()
+        cursor = QTextCursor(sheet.document().firstBlock())
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+        sheet.setTextCursor(cursor)
+        return sheet
+
+    def lines_drawn(sheet):
+        sheet.document().documentLayout().documentSize()
+        block, out = sheet.document().firstBlock(), []
+        while block.isValid():
+            out.append(block.layout().lineCount())
+            block = block.next()
+        return out
+
+    lines = ["<p>Uno.<br/>", "<p><b>Dos.<br/></b>", "<p>A<br/>B<br/><br/>", "<p><br/>", "Seis."]
+    sheet = sheet_at(*lines)
+    assert lines_drawn(sheet) == [1, 1, 3, 1, 1], lines_drawn(sheet)
+    assert sheet.content().split("\n\n") == lines
+    QTest.keyClicks(sheet, "X")
+    assert sheet.content().split("\n\n")[0] == "<p>Uno.X<br/>", sheet.content()
+    QTest.keyClick(sheet, Qt.Key.Key_Backspace)
+    QTest.keyClick(sheet, Qt.Key.Key_Backspace)
+    assert sheet.content().split("\n\n")[0] == "<p>Uno<br/>", sheet.content()
+    sheet.close()
+    joined = sheet_at("<p>Uno.<br/>", "<p> Dos.<br/>")
+    QTest.keyClick(joined, Qt.Key.Key_Delete)
+    assert joined.content() == "<p>Uno. Dos.<br/>" and lines_drawn(joined) == [1], joined.content()
+    joined.close()
+
+
+def test_sheet_hanging_indent_keeps_the_first_line_inside():
+    """Índice con sangría francesa (margin-left 17 % y text-indent −17 %): la primera línea empieza donde los demás
+    párrafos; salía por la izquierda de la hoja, cortada. También sin margen que la compense."""
+    sheet = visual_sheet(list(enumerate(["<p>Portada", '<p style="margin-left: 17.188%; text-indent: -17.187%">Prólogo',
+                                         '<p style="text-indent: -2em">Epílogo', '<p style="margin-left: 2em">Nota'])))
+    sheet.resize(600, 400)
+    sheet.show()
+    sheet.document().documentLayout().documentSize()
+    lefts = []
+    for n in range(4):  # la línea, no cursorRect: fuera de la hoja daba el margen
+        block = sheet.document().findBlockByNumber(n)
+        lefts.append(block.layout().position().x() + block.layout().lineAt(0).naturalTextRect().left())
+    sheet.close()
+    assert max(lefts[:3]) - min(lefts[:3]) <= 1 and lefts[3] > lefts[0] + 20, lefts
+
+
 def test_sheet_edits_whole_link_and_keeps_unique_id():
     from PySide6.QtGui import QTextCursor
 

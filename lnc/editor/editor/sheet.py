@@ -25,13 +25,14 @@ from .changes import (
 from .document import (
     DocumentMixin,
     _canonical,
+    _qt_align,
     dump,
+    flow_changes,
     hidden_title,
-    indent_changes,
     insert_lines,
     load,
     objects_of,
-    set_indents,
+    set_flow,
     source_of,
 )
 from . import formats
@@ -40,12 +41,16 @@ from .formats import (
     CANON,
     FONT_SIZE,
     HEADING,
+    INHERITED,
     LEVEL,
     MIME,
     OPENING,
     ORIGINAL,
     SPACE,
+    VOID,
+    VOID_CHAR,
     WHOLE,
+    _name,
 )
 from .objects import PictureMixin, _insert_object, _symbol
 from .paste_tables import html_paste_lines, tsv_paste_lines
@@ -108,16 +113,16 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         return (self.palette().color(self.backgroundRole()).lightness() < 128
                 if self.dark is None else bool(self.dark))
 
-    def set_content(self, lines, pictures, color="#888888", levels=None, toc_sheet=False):
+    def set_content(self, lines, pictures, color="#888888", levels=None, toc_sheet=False, inherited=None):
         """Hoja nueva con lines; la de antes sigue viva (con su deshacer) para volver con use(). levels: {k:
-        tipo de fila} de los títulos. Devuelve (documento, aspecto)."""
+        tipo de fila} de los títulos; inherited: {k: INHERITED} de un EPUB. Devuelve (documento, aspecto)."""
         quiet, self.quiet = self.quiet, False  # vale para esta carga: tras un error no se queda puesto
         self.pictures.update(pictures)
         self.color = color
         document = QTextDocument(self)
         document.setDocumentMargin(48)
         document.setProperty("toc_sheet", bool(toc_sheet))
-        load(document, lines, self.pictures, color, levels, self.indent_rule)
+        load(document, lines, self.pictures, color, levels, self.indent_rule, inherited, not self.heading_style)
         if self.separator_color:
             self.refresh_separator_objects(document)
         # cada paso de deshacer nuevo (tecla, título, recuadro, pegar…) puede cambiar la sangría de su párrafo o del
@@ -201,21 +206,21 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         return self.indenting or self.heading_styling or self.relinking
 
     def refresh_indents(self, document=None, ruled=False):
-        """La sangría de primera línea de cada párrafo como saldrá en el EPUB (document.first_line_indent), en el
-        último paso de deshacer: con la regla del libro nueva (ruled: indent_rule) o tras un cambio."""
+        """La sangría de primera línea de cada párrafo como saldrá en el EPUB (document.first_line_indent), y la
+        alineación que hereda en uno de entrada, en el último paso de deshacer: con la regla del libro nueva (ruled: indent_rule) o tras un cambio."""
         document = document or self.document()
         # Con algo por rehacer no se pone (Qt lo borraría): la toma con la próxima edición. Una regla nueva la eligió
         # el usuario y se ve al momento
         if self.adjusting() or document.isRedoAvailable() and not ruled:
             return
-        changes = indent_changes(document, *self.indent_rule)
+        changes = flow_changes(document, *self.indent_rule, headings=not self.heading_style)
         if not changes:
             return
         fresh = not document.isUndoAvailable() and not document.isRedoAvailable()
         self.indenting = True
         try:
             with self.joined(document) as cursor:
-                set_indents(cursor, changes)
+                set_flow(cursor, changes)
         finally:
             self.indenting = False
         if fresh:  # recién cargada: ponerla no es algo que deshacer
@@ -263,7 +268,10 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
                              "right": Qt.AlignmentFlag.AlignRight}.get(sub["align"], Qt.AlignmentFlag.AlignLeft)
                     want = (align, SPACE * 2, SPACE, 0, 0)
                 else:
-                    want = h1_geo
+                    sub, want = self.heading_style["h1"], h1_geo
+                side = (bf.property(INHERITED) or "").partition("|")[0]
+                if side and not sub["aligned"]:
+                    want = (_qt_align({"align": side}), *want[1:])
                 cur = (bf.alignment(), round(bf.topMargin()), round(bf.bottomMargin()),
                        round(bf.leftMargin()), round(bf.rightMargin()))
                 if cur != want:
@@ -433,6 +441,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
                 Qt.Key.Key_Backspace, Qt.Key.Key_Delete, Qt.Key.Key_Return, Qt.Key.Key_Enter) \
                 or event.matches(QKeySequence.StandardKey.Cut) or event.matches(QKeySequence.StandardKey.Paste):
             self.keep_objects_apart()
+        self.skip_end_break(key, typed and typed.isprintable() and not ctrl)
         if not mods and key in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete) and (self.table_key(key)
                                                                                or self.object_key(key)):
             return
@@ -492,6 +501,25 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
             super().keyPressEvent(event)
             if not (event.matches(QKeySequence.StandardKey.Undo) or event.matches(QKeySequence.StandardKey.Redo)):
                 self.refit_typed(start)
+
+    def skip_end_break(self, key, writes):
+        """El cursor salta el <br/> final, que no se ve: Retroceso y Supr borraban solo él (la tecla no hacía nada a la
+        vista) y lo escrito detrás tomaba su formato."""
+        cursor = self.textCursor()
+        back = bool(writes) or key == Qt.Key.Key_Backspace
+        if cursor.hasSelection() or not (back or key == Qt.Key.Key_Delete):
+            return
+        at = cursor.position() - back
+        after = QTextCursor(cursor)
+        after.setPosition(min(at + 1, self.document().characterCount() - 1))  # charFormat es el de la letra de antes
+        if (self.document().characterAt(at) != VOID_CHAR
+                or _name(after.charFormat().property(VOID) or "") != "br"):
+            return
+        f = self.currentCharFormat()  # la negrita recién puesta con la cinta sigue
+        f.clearProperty(VOID)
+        cursor.setPosition(at if back else at + 1)
+        self.setTextCursor(cursor)
+        self.setCurrentCharFormat(f)
 
     def refit_typed(self, start):
         """Tras una tecla que parte, junta, pega o borra párrafos: los bordes de los recuadros de alrededor

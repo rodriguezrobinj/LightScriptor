@@ -169,7 +169,7 @@ class ChapterSessionMixin:
     def load_page(self, start, end, lines, levels):
         """El capítulo start..end en una hoja nueva, con su deshacer de otras veces."""
         doc, look = self.sheet.set_content(lines, self.pictures(start, end), self.colors["muted"], levels,
-                                           toc_sheet=(start < 0))
+                                           toc_sheet=(start < 0), inherited=self.inherited_looks(start, end))
         page = self.pages[(start, end)] = {"doc": doc, "look": look, "lines": lines, "levels": levels}
         if start >= 0:
             self.replay_history(doc, lines, look, levels)
@@ -180,6 +180,19 @@ class ChapterSessionMixin:
         if self.show_changes_action.isChecked():
             look.show_changes(*self.change_colors(), self.changes_in_view())
         return page
+
+    def inherited_looks(self, start, end):
+        """{bloque: «alineación|sangría»} que los párrafos del capítulo heredan del <body> o de un <div> en un EPUB de
+        entrada ({} si ninguno); un bloque nuevo, sin sitio en el original, la del anterior."""
+        style, out, last = editor.formats.CSS, {}, None
+        if start < 0 or not self.app.book.origin or style is None:
+            return out
+        for k in range(start, end):
+            if src := self.app.book.blocks[k].src:
+                last = style.inherited(src[0], src[3])
+            if last:
+                out[k] = last
+        return out if any(look != "|" for look in out.values()) else {}
 
     @staticmethod
     def heading_texts(doc):

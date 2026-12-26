@@ -12,7 +12,7 @@ from lnc.motor import artwork, convert
 from lnc.util import registro
 
 from .markup import (
-    EMPTY_MARK, HEADINGS, TRAILING_MARKS, _attr, _descendants, _fragment, _normal, _plain, _resolve, _start_tag,
+    EMPTY_MARK, HEADINGS, TEXT_LEAVES, TRAILING_MARKS, _attr, _descendants, _fragment, _normal, _plain, _resolve, _start_tag,
     leaves, parse,
 )
 
@@ -451,6 +451,7 @@ def _first_pages(path, count):
 
 # ---------------------------------------------------------------- aspecto (para la hoja del editor)
 
+CSS_STATEMENT = re.compile(r"""@(?:charset|import|namespace)\b(?:[^;"'{}]|"[^"]*"|'[^']*')*;""", re.I)
 CSS_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 SIMPLE_SELECTOR = re.compile(r"([a-z][\w-]*)?((?:\.[\w-]+)*)", re.I)
 
@@ -460,6 +461,7 @@ class BookStyle:
     p.no-indent) y sus fuentes incrustadas. Los selectores compuestos y los @media se ignoran."""
 
     def __init__(self, path):
+        self.path, self.flows = path, {}  # flows: {archivo: {posición de un elemento: lo que hereda}} (inherited)
         self.rules, self.fonts = [], {}  # [(especificidad, orden, etiqueta, clases, declaraciones)]; {familia: bytes}
         try:
             with zipfile.ZipFile(path) as z:
@@ -475,6 +477,7 @@ class BookStyle:
 
     def _read(self, z, href, text, names):
         text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        text = CSS_STATEMENT.sub("", text)  # pegada a la primera regla, la dejaba sin leer (la del <body>, a menudo)
         text = re.sub(r"@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", text)  # Kindle, Kobo: no son la pantalla
         for selectors, body in CSS_RULE.findall(text):
             decls = {k.strip().lower(): v.strip() for k, _, v in (d.partition(":") for d in body.split(";")) if v.strip()}
@@ -502,6 +505,32 @@ class BookStyle:
                     out.update(decls)
             self.cache[key] = out
         return self.cache[key]
+
+    def inherited(self, name, start):
+        """«alineación|sangría» que el elemento que empieza en start del archivo name hereda de su <body> y sus <div>:
+        muchos EPUB de editorial las ponen ahí y no en cada párrafo. «|»: nada."""
+        if name not in self.flows:
+            self.flows[name] = flow = {}
+
+            def walk(node, look):
+                own = dict(self.props(node.tag, _attr(node.attrs, "class").split()))
+                own.update((k.strip().lower(), v.strip()) for k, _, v in
+                           (d.partition(":") for d in _attr(node.attrs, "style").split(";")))
+                look = tuple(before if value in ("", "inherit", "unset") else value for before, value in
+                             zip(look, (own.get(k, "").lower() for k in ("text-align", "text-indent"))))
+                for child in node.children:
+                    flow[child.start] = "|".join(look)
+                    if child.tag not in TEXT_LEAVES:
+                        walk(child, look)
+            try:
+                with zipfile.ZipFile(self.path) as z:
+                    root = parse(decode_xml(z.read(name)))
+            except (KeyError, *ZIP_ERRORS):
+                root = None  # sin el original: como si no heredara nada
+            if root is not None:
+                html_ = self.props("html", [])
+                walk(root, tuple(html_.get(k, "").lower() for k in ("text-align", "text-indent")))
+        return self.flows[name].get(start, "|")
 
 
 @functools.lru_cache(maxsize=4)
