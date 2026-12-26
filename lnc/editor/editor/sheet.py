@@ -1,6 +1,7 @@
 """Hoja de edición Qt y resaltado del texto."""
 
 import collections
+import contextlib
 import difflib
 
 
@@ -31,6 +32,7 @@ from .document import (
     load,
     objects_of,
     set_indents,
+    source_of,
 )
 from . import formats
 from .formats import (
@@ -57,7 +59,8 @@ from .sheet_look import Look
 from .sheet_painter import PainterMixin
 from .sheet_paragraphs import ParagraphMixin
 from .sheet_tables import TableMixin
-from .table_doc import table_of
+from .raw_table import is_raw_table
+from .table_doc import canonical_row, table_of
 
 
 class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, ParagraphMixin, FrameMixin, ListMixin,
@@ -302,10 +305,11 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
                 block = block.next()
         self.viewport().update()
 
-    def set_draft(self, lines, text, pictures, color="#888888", levels=None):
-        """Como set_content, con text (un borrador de dump) sobre las líneas cargadas lines: un párrafo igual
-        conserva su origen y su original; uno cambiado en su sitio recuerda el que reemplaza (F7 lo encuentra y
-        «Volver al original» lo deshace); uno nuevo toma el origen de la línea vieja de su sitio o la anterior."""
+    def set_draft(self, lines, text, levels):
+        """Pone text (un borrador de dump) en la hoja, ya cargada con lines, en un solo deshacer: lo de otras veces
+        sigue detrás. levels: {k: tipo de fila} de sus títulos. Un párrafo igual conserva su origen y su original;
+        uno cambiado en su sitio recuerda el que reemplaza (F7 lo encuentra y «Volver al original» lo deshace); uno
+        nuevo toma el origen de la línea vieja de su sitio o la anterior."""
         old = [line for _, line in lines]
         new = [line for line in text.split("\n\n") if line.strip()]
         pairs, originals = [], []
@@ -318,26 +322,28 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
                 at = min(i1 + n, i2 - 1) if i2 > i1 else i1 - 1
                 pairs.append((lines[at][0] if 0 <= at < len(lines) else None, new[j1 + n]))
                 originals.append(None)
-        document, look = self.set_content(pairs, pictures, color, levels)
-        self.origins[document] = list(lines)
-        look.baseline = [line for _, line in lines]
-        block, n = document.firstBlock(), 0
-        self.relinking = True  # solo se corrige lo que recuerda cada párrafo: no es una edición
+        document = self.document()
+        changed = old != new and self.set_text(text, pairs, levels, check=False)
+        # Con el texto puesto solo falta lo que recuerda cada párrafo, en ese mismo paso: no es otra edición
+        self.relinking = changed
         try:
-            while block.isValid() and n < len(originals):
-                f = block.blockFormat()
-                if originals[n] is None:
-                    f.clearProperty(ORIGINAL)
-                    f.clearProperty(CANON)
-                else:
-                    f.setProperty(ORIGINAL, originals[n])
-                    f.setProperty(CANON, _canonical(originals[n]))
-                QTextCursor(block).setBlockFormat(f)
-                block, n = block.next(), n + 1
+            with self.joined(document) if changed else contextlib.nullcontext(QTextCursor(document)) as cursor:
+                cursor.beginEditBlock()
+                block, n = document.firstBlock(), 0
+                for group in self.all_lines(document):  # una fila de tabla, en el primer párrafo de la fila
+                    f, table = block.blockFormat(), table_of(block)
+                    if group and not (table is not None and is_raw_table(table)):
+                        want = f.property(HEADING) and levels.get(source_of(block)) or f.property(LEVEL)
+                        if (f.property(ORIGINAL), f.property(LEVEL)) != (originals[n], want):
+                            canon = originals[n] and (canonical_row if table else _canonical)(originals[n])
+                            for key, value in ((ORIGINAL, originals[n]), (CANON, canon), (LEVEL, want)):
+                                f.clearProperty(key) if value is None else f.setProperty(key, value)
+                            cursor.setPosition(block.position())
+                            cursor.setBlockFormat(f)
+                    block, n = block.next(), n + len(group)
+                cursor.endEditBlock()
         finally:
             self.relinking = False
-        document.clearUndoRedoStacks()
-        return document, look
 
     def use(self, document, look):
         """Muestra otra hoja ya cargada, con el tamaño de letra de ahora."""
