@@ -9,9 +9,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QHBoxLayout, QInputDialog, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QRadioButton, QScrollArea, QSpinBox,
-                               QSplitter, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QRadioButton, QScrollArea,
+                               QSizePolicy, QSpinBox, QSplitter, QToolButton, QVBoxLayout, QWidget)
 import shiboken6
 
 from lnc.motor import convert, grammar
@@ -914,22 +914,30 @@ class OptionsDialog:
         note.setWordWrap(True)
         layout.addWidget(note)
         off, levels = set(self.values["quality_off"]), dict(self.values["quality_levels"])
-        rows = {}
+        rows, grid = {}, QGridLayout()
+        grid.setColumnStretch(0, 1)
+        layout.addLayout(grid)
+
+        def set_level(action, pick, kind, level):
+            pick.setText(action.text())
+            others = {k: v for k, v in self.values["quality_levels"].items() if k != kind}
+            self.values.update(quality_levels=others | ({kind: action.text()} if action.text() != level else {}))
+
         for kind, title, level in self.owner.quality_kinds():
             check = QCheckBox(title)
             check.setChecked(kind not in off)
-            pick = QComboBox()
-            pick.addItems(list(self.owner.quality_levels()))
-            pick.setCurrentText(levels.get(kind, level))
+            # Un botón con menú y no una QComboBox: con más de 80, montar las listas congelaba la ventana 2 s
+            menu = QMenu(layout.parentWidget())
+            for name in self.owner.quality_levels():
+                menu.addAction(name)
+            pick = qtk.menu_button(levels.get(kind, level), menu)
+            pick.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)  # todos del mismo ancho
+            pick.setAccessibleName(f"Gravedad de «{title}»")
+            menu.triggered.connect(lambda action, pick=pick, kind=kind, level=level: set_level(action, pick, kind, level))
             check.toggled.connect(lambda on, kind=kind: self.values.update(quality_off=sorted(
                 (set(self.values["quality_off"]) - {kind}) if on else (set(self.values["quality_off"]) | {kind}))))
-            pick.activated.connect(lambda _, w=pick, kind=kind, level=level: self.values.update(quality_levels={
-                **{k: v for k, v in self.values["quality_levels"].items() if k != kind},
-                **({kind: w.currentText()} if w.currentText() != level else {})}))
-            line = QHBoxLayout()
-            line.addWidget(check, 1)
-            line.addWidget(pick)
-            layout.addLayout(line)
+            grid.addWidget(check, len(rows), 0)
+            grid.addWidget(pick, len(rows), 1)
             rows[kind] = (check, pick)
         self.parts["widgets"]["quality"] = rows
 
