@@ -509,8 +509,7 @@ def test_window_options_new_pages_and_effects():
     dialog = window.open_options("Informe de calidad")
     rows = dialog.parts["widgets"]["quality"]
     rows["number"][0].setChecked(False)  # «Número suelto», fuera
-    rows["opening"][1].setCurrentText("Grave")
-    rows["opening"][1].activated.emit(rows["opening"][1].currentIndex())
+    next(a for a in rows["opening"][1].menu().actions() if a.text() == "Grave").trigger()
     dialog.parts["show"]("Ortografía")
     words = dialog.parts["widgets"]["words"]
     words.setCurrentRow([words.item(n).text() for n in range(words.count())].index("golem"))
