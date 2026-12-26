@@ -271,14 +271,15 @@ class TemplateDesigner:
         """Audita el diseño tal cual y como sale con el perfil: lo que solo está en lo primero lo adapta la app."""
         profile, target = self.profile_box.currentText(), self.css_target()
         theme, own, book = self.theme(), "", self.owner.book
-        if book and not book.origin:  # en un EPUB, el CSS propio es de sus archivos
+        if book and not self.owner.epub_files():  # con los archivos del original, el CSS propio es de ellos
             own = (book.css_overrides or {}).get("OEBPS/style.css", "")
         found = design.check_reader_compatibility(convert.own_css(design.compile_css(theme), own), profile)
         left = {w.rule for w in design.check_reader_compatibility(
             convert.own_css(design.compile_css(theme, target), own), profile)}
         lines = [f"{w.severity} · {w.reader}\n{w.message}\n"
                  + (w.suggestion if w.rule in left else "La app lo adapta sola al generar con este perfil.") for w in found]
-        if book and book.origin and target != "epub2":  # sus hojas salen tal cual; en EPUB 2 el libro se rehace sin ellas
+        # sus hojas salen tal cual; en EPUB 2 o con el estilo de la app el libro se rehace sin ellas
+        if book and book.origin and target != "epub2" and not self.owner.epub_rebuilt():
             lines += [f"{w.severity} · {w.reader} · {w.file}\n{w.message}\n{w.suggestion}" for w in self.origin_warnings(profile)]
         self.compat.setPlainText("\n\n".join(lines) or "Sin avisos: el diseño se verá bien con este perfil.")
 
@@ -383,8 +384,8 @@ class TemplateDesigner:
         styles, template = extra.pop("named_styles"), extra.pop("template")
         font, heading = extra.pop("font"), extra.pop("heading_font")
         self.files = {"font": extra.pop("font_file"), "heading_font": extra.pop("heading_font_file")}
-        origin = bool(self.owner.book and self.owner.book.origin)
-        if origin or extra["style"] == convert.ORIGINAL:  # «Original» solo es de un EPUB, y a un EPUB no se le quita
+        origin = bool(self.owner.book and self.owner.book.origin) and not self.owner.epub_rebuilt()
+        if origin or extra["style"] == convert.ORIGINAL:  # «Original» solo es de un EPUB, y no se le quita sin pedirlo
             del extra["style"]
         self.saved_box.setCurrentIndex(0)
         self.extra = extra

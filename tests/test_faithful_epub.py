@@ -101,6 +101,9 @@ def test_sheet_shows_what_the_body_says_for_its_paragraphs():
         centered = sheet.is_centered()
         sheet.toggle_center()
         left = shown()["Cartel."], sheet.content().split("\n\n")[5]
+        window.text_editor = ed
+        window.epub_style_var.set(app.EPUB_STYLE_APP)  # rehecho, el <body> del original ya no cuenta
+        rebuilt = shown()["Final."][1]
         ed.win.done(0)
     finally:
         window.close()
@@ -111,6 +114,7 @@ def test_sheet_shows_what_the_body_says_for_its_paragraphs():
     assert ragged == (("AlignLeft", 32), '<p style="text-align: left">Hereda.') and undone, (ragged, undone)
     assert new == body and centered, (new, centered)
     assert left == (("AlignLeft", 0), '<p style="text-align: left">Cartel.'), left
+    assert rebuilt == 0, rebuilt
 
 
 def write_minimal_faithful(book, path, **options):
@@ -1094,6 +1098,203 @@ def test_faithful_epub_move_options_pages_and_epub2():
     text = epub_text(old)
     assert "Koushi Tachibana (橘 公司)" not in text and "橘 公司 (Koushi Tachibana)" in text, text[:400]
     assert "<ruby>" not in text and "epub:type" not in text and not convert.check_epub(old), convert.check_epub(old)
+
+
+def test_epub_rebuilt_with_the_app_style():
+    """rebuild_epub rehace un EPUB como si fuera un libro de la app: sale su hoja y no la del original, y siguen el
+    furigana, las negritas, las láminas, las notas enlazadas y los colores y tamaños puestos en el texto, con una sola
+    portada. El libro abierto queda como estaba: se puede volver."""
+    src = sigil_epub(TMP / "Sigil - Volumen 14.epub")
+    styled = TMP / "Sigil con colores.epub"
+    with zipfile.ZipFile(src) as old, zipfile.ZipFile(styled, "w") as new:
+        for item in old.infolist():
+            data = old.read(item)
+            if item.filename.endswith("capitulo02.xhtml"):
+                data = data.replace("Quinto párrafo.</p>".encode(), (
+                    'Quinto <span style="color: #c00000; font-family: Arial; font-size: 14px">rojo</span> y '
+                    '<span style="font-size: 1.4em; color: black">grande</span>.</p>\n  <p style="color: teal; '
+                    'margin: 3em">Sistema.</p>').encode())
+            new.writestr(item, data)
+    book = convert.analyze(styled)
+    out = TMP / "Sigil rehecho.epub"
+    k = next(k for k, b in enumerate(book.blocks) if "Segundo" in b.html)
+    book.blocks[k].html += ' <small class="sc">Versalitas</small> <span style="font-size: 14pt">editado</span>'
+    book.css_overrides = {"OEBPS/style.css": "p.mio { color: red; }"}
+    before = repr((book.origin, book.blocks, book.css_overrides))
+    convert.write_epub(book, faithful_chapters(book), out, rebuild_epub=True, style="Original", indent_all=True,
+                       full_page=True, contents=False)
+    with zipfile.ZipFile(out) as z:
+        names = z.namelist()
+        css = z.read("OEBPS/style.css").decode()
+        pages = "".join(z.read(n).decode() for n in names if n.endswith(".xhtml"))
+    assert not [n for n in names if "Styles/" in n or "Fonts/" in n or "Text/" in n], names
+    assert "Lucida" not in css and convert.paragraph_indent(css)[0] != "0", convert.paragraph_indent(css)  # indent_all
+    assert re.search(r"<ruby>橘 公司<rp>\(</rp><rt>Koushi Tachibana</rt><rp>\)</rp></ruby>", pages), pages[:3000]
+    assert "<b>cielo</b>" in pages and "<i>leyendas</i>" in pages and 'class="lucida"' not in pages
+    assert '<small class="sc">Versalitas</small>' in pages
+    note = re.search(r'<a href="([^"#]*)#([^"]+)"[^>]*><sup>❮01❯</sup></a>', pages)  # la llamada llega a su nota
+    assert note and f'id="{note[2]}"' in pages, note
+    assert pages.count('<body class="pagina"') == 2, pages  # full_page: las láminas; la cubierta es la de la app
+    assert pages.count(">Cubierta</a>") == 1, pages  # en el índice, solo la de la app
+    assert '<span style="color: #c00000">rojo</span>' in pages and '<span style="font-size: 1.4em">grande</span>' in pages
+    assert '<span style="color: teal">Sistema.</span>' in pages and "3em" not in pages  # su maqueta no
+    assert '<span style="font-size: 14pt">editado</span>' in pages and "p.mio" in css  # lo puesto en el editor, entero
+    assert not convert.check_epub(out), convert.check_epub(out)
+    assert repr((book.origin, book.blocks, book.css_overrides)) == before
+
+
+def test_window_epub_style_switches_and_comes_back():
+    """«Diseño de EPUB importados»: con «Estilo de la aplicación» en «Libros nuevos» un EPUB abre con las opciones de
+    siempre y se genera sin su CSS; «Original del EPUB» y «Original» en «Estilo» van juntos, volver devuelve el estilo,
+    el separador, las páginas y el CSS que tenía cada uno, y queda en la revisión, también lo del otro."""
+    import json
+    import time
+
+    from lnc.editor import websheet
+    from lnc.sesion.review import _series_path
+    from lnc.ventana import app
+
+    folder = TMP / f"diseno-epub-{time_ns()}"  # aparte: las revisiones de al lado son de la misma serie
+    folder.mkdir()
+    src = sigil_epub(folder / "Sigil - Volumen 14.epub")
+    out = folder / "Sigil con el estilo de la app.epub"
+    review = app._review_path(src)
+    root, window = visible_window()
+    series_store = _series_path()
+    originals = app.filedialog.asksaveasfilename, app.messagebox.showinfo
+    app.filedialog.asksaveasfilename = lambda **kwargs: str(out)
+    app.messagebox.showinfo = lambda *args: None
+
+    def look():
+        return window.epub_style_var.get(), window.style_var.get()
+
+    def rest():
+        return (window.separator_var.get(), window.typography_var.get(), window.contents_var.get(),
+                "".join(window.own_files().values()))
+
+    try:
+        window.settings["defaults"] = {"epub_style": app.EPUB_STYLE_APP, "style": "Moderno", "contents": True,
+                                       "separator": "❖"}
+        window.pdf = src
+        neighbour = folder / "Sigil - Volumen 13.lnepub.json"  # la serie los quiere como son: gana a «Libros nuevos»
+        neighbour.write_text(json.dumps({"series": "Date A Live", "volume": "13", "faithful": True,
+                                         "epub_style": app.EPUB_STYLE_ORIGINAL}), encoding="utf-8")
+        window.show_book(convert.analyze(src))
+        by_series = look(), window.contents_var.get()
+        neighbour.unlink()
+        window.show_book(convert.analyze(src))
+        opened = look(), window.contents_var.get(), window.separator_var.get(), window.typography_var.get()
+        faithful_preview = window.preview_faithful
+        blocks = list(window.book.blocks)
+        window.generate()
+        deadline = time.time() + 60
+        while window.done and time.time() < deadline:
+            root.update()
+            time.sleep(0.05)
+        first = window.book.candidates[2]
+        window.tree.selection_set(str(first))
+        root.update()
+        window.book.css_overrides = {"OEBPS/style.css": "p.app { color: red; }"}
+        window.separator_var.set("◆")  # a mano, con el libro abierto
+        window.epub_style_var.set(app.EPUB_STYLE_ORIGINAL)
+        root.update()
+        back, back_preview, back_rebuilt = look(), window.preview_faithful, window.epub_rebuilt()
+        plain = rest()
+        window.book.css_overrides = {"OEBPS/Styles/style.css": "p.suyo { color: red; }"}
+        window.style_var.set("Clásico")  # el del EPUB con lo de «Clásico» encima, como siempre
+        kept = look()
+        window.epub_style_var.set(app.EPUB_STYLE_APP)
+        again, full = look(), rest()
+        window.epub_style_var.set(app.EPUB_STYLE_ORIGINAL)
+        round_trip = look()
+        window.epub_style_var.set(app.EPUB_STYLE_APP)
+        window.style_var.set(convert.ORIGINAL)  # elegir «Original» en «Estilo» es querer el EPUB como es
+        by_style = look()
+        window.epub_style_var.set(app.EPUB_STYLE_APP)
+        dialog = window.open_options("Aspecto", "book")
+        dialog.put("epub_style", app.EPUB_STYLE_ORIGINAL)
+        in_dialog = look()
+        dialog.cancel()
+        cancelled, cancelled_rest = look(), rest()
+        window.save_review()
+        saved = json.loads(review.read_text(encoding="utf-8"))
+        same = window.book.origin and all(a is b for a, b in zip(blocks, window.book.blocks, strict=True))
+        window.show_book(convert.analyze(src))  # cerrar y abrir: siguen los dos
+        reopened = rest()
+        window.epub_style_var.set(app.EPUB_STYLE_ORIGINAL)
+        reopened_original = rest()
+        lines = ["Hola"]
+        sheets = [websheet.sources(window.book, first, first + 3, lines, {}, use_origin_css=use) for use in (True, False)]
+    finally:
+        app.filedialog.asksaveasfilename, app.messagebox.showinfo = originals
+        window.close()
+        series_store.unlink(missing_ok=True)  # la serie recordaría «Estilo de la aplicación» para las demás pruebas
+    assert by_series == ((app.EPUB_STYLE_ORIGINAL, convert.ORIGINAL), False), by_series
+    assert opened == ((app.EPUB_STYLE_APP, "Moderno"), True, "❖", True), opened
+    assert not faithful_preview and back_preview and not back_rebuilt
+    with zipfile.ZipFile(out) as z:
+        assert "OEBPS/style.css" in z.namelist() and "OEBPS/Styles/style.css" not in z.namelist(), z.namelist()
+    assert not convert.check_epub(out), convert.check_epub(out)
+    assert back == (app.EPUB_STYLE_ORIGINAL, convert.ORIGINAL), back
+    assert kept == round_trip == (app.EPUB_STYLE_ORIGINAL, "Clásico"), (kept, round_trip)
+    assert again == (app.EPUB_STYLE_APP, "Moderno"), again
+    assert by_style == in_dialog == (app.EPUB_STYLE_ORIGINAL, convert.ORIGINAL), (by_style, in_dialog)
+    assert cancelled == (app.EPUB_STYLE_APP, "Moderno"), cancelled
+    assert full == cancelled_rest == reopened == ("◆", True, True, "p.app { color: red; }"), (full, cancelled_rest, reopened)
+    assert plain[1:] == (False, False, ""), plain  # como abre un EPUB que se queda como es
+    assert reopened_original[1:] == (False, False, "p.suyo { color: red; }"), reopened_original
+    assert (saved["epub_style"], saved["style"]) == cancelled and same
+    (files, _, _, head, _), (own_files, _, _, own_head, _) = sheets
+    assert "Styles/style.css" in head and "OEBPS/Styles/style.css" in files
+    assert "lnc/estilo.css" in own_head and "OEBPS/Styles/style.css" not in own_files, own_head
+
+
+def test_editor_shows_the_epub_as_it_will_be_rebuilt():
+    """Con «Estilo de la aplicación», la hoja y la pestaña «EPUB» llevan el estilo de la app, la sangría se puede cambiar
+    y la llamada llega a su nota; «Código HTML» sigue siendo el del original: editarlo no pierde sus clases. El explorador
+    de archivos y la ventana CSS trabajan con los del libro que saldrá."""
+    from lnc.editor import editor as sheets
+    from lnc.sesion.review import _series_path
+    from lnc.ventana import app
+
+    folder = TMP / f"vista-editor-{time_ns()}"  # aparte: su revisión la heredarían los demás libros de la serie
+    folder.mkdir()
+    src = sigil_epub(folder / "Sigil - Volumen 14.epub")
+    out = folder / "Sigil vista del editor.epub"
+    root, window = visible_window()
+    series_store = _series_path()
+    seen, bases = {}, {}
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        first = window.book.candidates[2]
+        for style in (app.EPUB_STYLE_ORIGINAL, app.EPUB_STYLE_APP):
+            window.epub_style_var.set(style)
+            window.tree.selection_set(str(first))
+            ed = window.edit_text()
+            text = "\n\n".join(x for lines in ed.sheet.all_lines() for x in lines)
+            data, path, override = ed.chapter_epub(text, out)
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                styles = [ed.design_style_box.itemText(i) for i in range(ed.design_style_box.count())]
+                seen[style] = (((override or {}).get(path) or z.read(path)).decode(), z.namelist(),
+                               "\n".join(ed.render_code()[0]), ed.indent_all_box.isEnabled(), sheets.formats.CSS, styles)
+            sheet = "OEBPS/Styles/style.css" if style == app.EPUB_STYLE_ORIGINAL else "OEBPS/style.css"
+            ed.fill_files()
+            bases[style] = ed.app_file(sheet).decode()
+            ed.win.done(0)
+    finally:
+        window.close()
+        series_store.unlink(missing_ok=True)  # la heredarían las pruebas sin ventana
+    page, names, code, indent, css, styles = seen[app.EPUB_STYLE_ORIGINAL]
+    assert "Styles/style.css" in page and not indent and css is not None and convert.ORIGINAL in styles
+    page, names, own_code, indent, css, styles = seen[app.EPUB_STYLE_APP]
+    assert "Styles/style.css" not in page and "OEBPS/style.css" in names and indent and css is None
+    assert convert.ORIGINAL not in styles, styles
+    target = re.search(r'<a href="([^"#]+)#([^"]+)"[^>]*><sup>❮01❯', page)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert target and f'id="{target[2]}"' in z.read(f"OEBPS/{target[1]}").decode(), page
+    assert own_code == code and 'class="lucida"' in code, own_code
+    assert "Lucida" in bases[app.EPUB_STYLE_ORIGINAL] and "Lucida" not in bases[app.EPUB_STYLE_APP], bases
 
 
 def test_window_opens_epub_as_original():

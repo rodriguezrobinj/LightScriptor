@@ -218,7 +218,7 @@ class DesignMixin:
         if not hasattr(self, "design_style_box") or not shiboken6.isValid(self.design_style_box):
             return
         app = self.app
-        styles = ([convert.ORIGINAL] if app.book and app.book.origin else []) + list(convert.STYLES)
+        styles = ([convert.ORIGINAL] if app.book and app.book.origin and not app.epub_rebuilt() else []) + list(convert.STYLES)
         with QSignalBlocker(self.design_style_box):
             self.design_style_box.clear()
             self.design_style_box.addItems(styles)
@@ -258,6 +258,16 @@ class DesignMixin:
 
         self.design_toc_style_box.setEnabled(contents_on)
         self.design_reading_box.setEnabled(contents_on)
+
+    def epub_style_changed(self):
+        """«Diseño de EPUB importados» cambiado con el editor abierto: la hoja, con el CSS que llevará el libro."""
+        self._use_book_style()
+        self.apply_heading_style(force=True)
+        self.sync_design_controls()
+        self.sync_indent_all()
+        self.apply_indent_rule()
+        self.files_written = False
+        self._redraw_css_previews()
 
     def _apply_design_change(self, note=""):
         """Persiste una opción de «Diseño» y refresca las vistas previas del editor y de la ventana principal."""

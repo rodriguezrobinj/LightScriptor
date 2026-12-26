@@ -6,8 +6,8 @@ import re
 from lnc import ROOT
 from lnc.motor import convert
 from lnc.qt import theme
-from lnc.sesion.fields import (BOOK_FIELDS, EPUB_DEFAULTS, FONT_CHOICES, HEADING_OWN, INHERITED, LANG, LANGUAGES,
-                               MORE_FIELDS, SERIES_VOCAB, TOC_TITLES)
+from lnc.sesion.fields import (BOOK_FIELDS, EPUB_DEFAULTS, EPUB_STYLE_APP, EPUB_STYLE_CHOICES, EPUB_STYLE_ORIGINAL,
+                               FONT_CHOICES, HEADING_OWN, INHERITED, LANG, LANGUAGES, MORE_FIELDS, SERIES_VOCAB, TOC_TITLES)
 from lnc.sesion.rows import (BREAK_NEXT, CUT, DROPPED, IMAGE_NEXT, IMG, INDEX, KEYS, NEXT, OFF, ON, ROTATED, SEP,
                              SEP_SUB, SPLIT, WIDE_NEXT)
 from pathlib import Path

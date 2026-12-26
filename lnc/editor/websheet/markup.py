@@ -450,17 +450,19 @@ def text_file(blocks):
     return count.most_common(1)[0][0] if count else next((b.src[0] for b in blocks if b.src), None)
 
 
-def sources(book, start, end, lines, pictures, horizontal=False, indent_all=False):
+def sources(book, start, end, lines, pictures, horizontal=False, indent_all=False, use_origin_css=True,
+            own_css=""):
     """Lo que la hoja web necesita para dibujar el capítulo start..end del libro: (archivos del zip, ruta de la
     página, su <head>, atributos de su <body>). Con un EPUB de entrada, los del original (su CSS, sus fuentes, sus
     imágenes) y la página en el sitio de su archivo; si no, la hoja de estilo de la app (indent_all: con sangría en
-    todos los párrafos; sin él, en ninguno: convert.indent_css)."""
+    todos los párrafos; sin él, en ninguno: convert.indent_css). use_origin_css: False con un EPUB que se rehace: la de
+    la app, en el sitio de su archivo (las imágenes de sus párrafos son las suyas), con own_css detrás."""
     files, objects = {}, {}
     origin = book.origin
     first = text_file(book.blocks[start:end]) if origin else None
     head, body_attrs = "", ""
     style_css = convert.named_styles_css(book.named_styles)
-    if origin and first:
+    if origin and first and use_origin_css:
         files = _zip_files(origin)
         for name, css_text in (book.css_overrides or {}).items():
             files[name] = css_text.encode("utf-8")
@@ -481,7 +483,7 @@ def sources(book, start, end, lines, pictures, horizontal=False, indent_all=Fals
         path = first
     else:
         style_fonts, style_faces = convert.named_style_fonts(book.named_styles)
-        extra = (book.css_overrides or {}).get("OEBPS/style.css", "")
+        extra = own_css if origin else (book.css_overrides or {}).get("OEBPS/style.css", "")
         css = convert.BASE_CSS + convert.STYLES["Clásico"]
         files["lnc/estilo.css"] = (convert.own_css(convert.indent_css(css, indent_all), extra)
                                    + "\n" + style_faces + style_css).encode("utf-8")
@@ -491,6 +493,11 @@ def sources(book, start, end, lines, pictures, horizontal=False, indent_all=Fals
         head = ('<head><meta charset="utf-8"/><title>Hoja</title>'
                 '<link rel="stylesheet" type="text/css" href="estilo.css"/></head>')
         path = "lnc/hoja.xhtml"
+        if origin and first:
+            files = {name: data for name, data in _zip_files(origin).items() if not name.lower().endswith(".css")} | files
+            path = posixpath.join(posixpath.dirname(first), "lnc-hoja.xhtml")
+            sheet = posixpath.relpath("lnc/estilo.css", posixpath.dirname(first) or ".")
+            head = head.replace('href="estilo.css"', f'href="{sheet}"')
     folder = posixpath.dirname(path)
     for line in lines:
         bare = line.strip()

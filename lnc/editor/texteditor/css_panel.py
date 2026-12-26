@@ -116,9 +116,9 @@ class CssPanelMixin:
                     self._redraw_css_previews()
         if data is None:
             try:
-                if not self.app.book.origin and not os.path.exists(self.files_path):
+                if not self.app.epub_files() and not os.path.exists(self.files_path):
                     self.write_files(self.files_path)
-                with zipfile.ZipFile(self.app.book.origin or self.files_path) as z:
+                with zipfile.ZipFile(self.app.epub_files() or self.files_path) as z:
                     data = z.read(path)
             except Exception:
                 sidefiles.log_error(traceback.format_exc())
@@ -131,7 +131,7 @@ class CssPanelMixin:
         # Un PDF: la app rehace su hoja con Estilo, Letra y Perfil; lo que se añade al final va detrás (write_epub) y
         # la sigue dejando cambiar; si se tocan o quitan sus reglas, el libro usa la hoja entera (convert.FULL_CSS).
         # Un EPUB de entrada: su hoja es suya, se sustituye entera
-        layered = not self.app.book.origin
+        layered = not self.app.epub_files()
         if layered:
             mine = overrides.get(path, "")
             if mine.startswith(convert.FULL_CSS):
@@ -162,6 +162,11 @@ class CssPanelMixin:
             hint = _label("Todo el CSS del libro. Lo que añades al final va detrás del de la app, que sigue cambiando "
                           "con Estilo, Letra y Perfil; si cambias o quitas sus reglas, el libro usa esta hoja entera "
                           "(«Restablecer» vuelve a la de la app).", "muted")
+            hint.setWordWrap(True)
+            column.addWidget(hint)
+        elif self.app.epub_rebuilt():
+            hint = _label("En EPUB 2 el libro se rehace con el estilo de la aplicación: esta hoja del EPUB original no va "
+                          "en él. Para cambiar la suya, «Estilo de la aplicación» en Opciones → «Aspecto».", "muted")
             hint.setWordWrap(True)
             column.addWidget(hint)
 
@@ -284,7 +289,7 @@ class CssPanelMixin:
     def _css_book_data(self):
         """Los bytes del EPUB que enseña la vista, o None si no se puede leer."""
         try:
-            with open(self.app.book.origin or self.files_path, "rb") as f:
+            with open(self.app.epub_files() or self.files_path, "rb") as f:
                 return f.read()
         except OSError:
             return None

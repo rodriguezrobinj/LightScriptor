@@ -622,15 +622,15 @@ class NavigatorMixin:
         """Los archivos del EPUB original o, con un PDF, los del que se generará con las opciones de ahora (escrito
         aparte, sin reducir imágenes: los nombres son los mismos). Ese se escribe una vez por editor: tarda un segundo
         en un libro grande, con el cursor de espera."""
-        book = self.app.book
+        book, origin = self.app.book, self.app.epub_files()
         self.files.clear()
         self.file_system_fonts = {}
         self.files_fonts_note.setText("")
         self.files_fonts_note.setToolTip("")
         self.files_fonts_note.hide()
         try:
-            if book.origin:
-                path = book.origin
+            if origin:
+                path = origin
                 self.file_sections = {}
                 for k, b in enumerate(book.blocks):
                     if b.src:
@@ -647,7 +647,7 @@ class NavigatorMixin:
                 groups = self.separator_group(z, groups, sizes)
                 sys_fonts = convert.embedded_system_fonts(z)
                 orig_css = ("\n".join(z.read(n).decode("utf-8", "ignore")
-                                      for n in z.namelist() if n.lower().endswith(".css")) if book.origin else "")
+                                      for n in z.namelist() if n.lower().endswith(".css")) if origin else "")
         except Exception:
             sidefiles.log_error(traceback.format_exc())
             QTreeWidgetItem(self.files, ["No se pudo leer el EPUB"])
@@ -676,7 +676,7 @@ class NavigatorMixin:
             note, tip = convert.embedded_fonts_summary(sys_fonts)
             notes.append(note)
             tips.append(tip)
-        if book.origin:
+        if origin:
             opts = self.app.write_options()
             already = {f.family.casefold() for f in sys_fonts}
             pending = [fam for fam in convert.pending_system_fonts(
@@ -791,7 +791,7 @@ class NavigatorMixin:
         un EPUB por el archivo del que se leyó (Block.ref). None si no es una ilustración del libro (portada,
         iconos)."""
         blocks = self.app.book.blocks
-        if self.app.book.origin:
+        if self.app.epub_files():
             return next((k for k, b in enumerate(blocks) if b.kind == "image" and b.ref == path), None)
         m = re.search(r"/img/b(\d{5})(?:_\d+)?\.\w+$", path)
         k = int(m[1]) if m else None
@@ -818,7 +818,7 @@ class NavigatorMixin:
             if path in self.separator_images:
                 data = self.separator_images[path]
             else:
-                with zipfile.ZipFile(self.app.book.origin or self.files_path) as z:
+                with zipfile.ZipFile(self.app.epub_files() or self.files_path) as z:
                     data = z.read(path)
             if k is not None and self.app.book.blocks[k].image:
                 data = self.app.book.blocks[k].image  # la de ahora: cambiada, el EPUB de entrada aún tiene la vieja
@@ -835,7 +835,7 @@ class NavigatorMixin:
             if section is not None and section[1:3] != self.current:
                 self.open_section(*section[1:3])  # sus líneas, las de la hoja: lo editado vuelve a ella
             try:
-                zip_data = Path(self.app.book.origin or self.files_path).read_bytes()
+                zip_data = Path(self.app.epub_files() or self.files_path).read_bytes()
             except OSError:
                 sidefiles.log_error(traceback.format_exc())
                 zip_data = b""

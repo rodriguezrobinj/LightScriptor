@@ -17,7 +17,7 @@ from lnc.motor.series.model import volume_number
 from lnc.util import sidefiles
 from lnc.util.sidefiles import images as _images
 
-from .fields import INHERITED, SERIES_VOCAB, WORK_KEYS
+from .fields import INHERITED, SERIES_VOCAB, WORK_KEYS, clean_looks
 from .migrate import anchors_match, build_anchors, migrate_by_anchors
 from .paths import _stored_image
 from .profiles import _learn
@@ -208,15 +208,16 @@ def _inherited(pdf, series, volume=""):
     el tomo 2 sin glosario). Para snippets gana la revisión válida más reciente aunque esté vacía (borrado explícito),
     validando antes de elegir. Sin ninguno ahí, lo guardado al revisar otro tomo (_remember_series). {} si no hay.
     volume: el número de este tomo. De uno posterior no se toman el glosario de traducción ni los personajes: contarían
-    como suyos, llegarían a la IA y destriparían la historia."""
+    como suyos, llegarían a la IA y destriparían la historia. De un tomo que no es un EPUB no se toma epub_style: nadie
+    lo eligió ahí, y pisaba lo de «Libros nuevos»."""
     mine = volume_number(volume)
 
     def told(state):
-        """state sin lo que aún no se sabe en este tomo."""
+        """state sin lo que aún no se sabe en este tomo ni lo que no decidió el suyo."""
         number = volume_number(state.get("volume"))
-        if mine is None or number is None or number <= mine:
-            return state
-        return {name: value for name, value in state.items() if name not in ("tr_glossary", "tr_notes")}
+        hidden = () if mine is None or number is None or number <= mine else ("tr_glossary", "tr_notes")
+        hidden += () if state.get("faithful") else ("epub_style",)
+        return {name: value for name, value in state.items() if name not in hidden}
 
     found = []
     for path in Path(pdf).parent.glob("*.lnepub.json") if series else ():
@@ -276,7 +277,7 @@ def _remember_series(state):
     if not series:
         return
     store = _series_store()
-    store[series] = {name: state[name] for name in (*INHERITED, "volume") if name in state}  # volume: ver _inherited
+    store[series] = {name: state[name] for name in (*INHERITED, "volume", "faithful") if name in state}  # ver _inherited
     try:
         _series_path().parent.mkdir(parents=True, exist_ok=True)
         sidefiles.write_json(_series_path(), store)
@@ -395,7 +396,7 @@ def book_data(state):
         "art_recipes": {str(k): {"source": r["source"], "recipe": r["recipe"]} for k, r in recipes.items()
                         if isinstance(r, dict) and isinstance(r.get("source"), str) and _stored_image(r["source"])
                         and isinstance(r.get("recipe"), list)} if isinstance(recipes, dict) else {},
-        "css_overrides": _own_files(state),
+        "css_overrides": _own_files(state), "epub_looks": clean_looks(state.get("epub_looks")),
         "comments": [c for c in state.get("comments", []) if isinstance(c, dict)
                      and isinstance(c.get("note"), str) and isinstance(c.get("text"), str)],
         "marks": [{"k": m["k"] if isinstance(m.get("k"), int) else -1, "text": m["text"],
@@ -423,8 +424,8 @@ class Restored:
 def inherited_for(pdf, book):
     """Lo que un libro sin revisión toma de su serie, en la ventana y en el lote."""
     inherited = _inherited(pdf, book.series, book.volume)
-    if book.origin:  # el EPUB trae sus datos y su aspecto: de la serie, solo su vocabulario
-        return {k: v for k, v in inherited.items() if k in SERIES_VOCAB + ("replacements",)}
+    if book.origin:  # el EPUB trae sus datos y su aspecto: de la serie, solo su vocabulario y si se rehace
+        return {k: v for k, v in inherited.items() if k in SERIES_VOCAB + ("replacements", "epub_style")}
     if book.author:
         inherited.pop("author", None)  # el del PDF manda
     if book.language:
@@ -474,7 +475,7 @@ def replay_saved(pdf, book, state, moved):
 DATA_KEYS = (("edits", []), ("description", ""), ("cover", None), ("replacements", []), ("rows", {}),
              ("problems", None), ("words", []), ("glossary", []), ("tr_glossary", []), ("snippets", []),
              ("ignored", []), ("comments", []), ("marks", []), ("alts", {}), ("art_recipes", {}), ("tr_notes", ""), ("editor_at", None),
-             ("work", {}), ("editor_history", {}), ("css_overrides", {}), ("named_styles", []),
+             ("work", {}), ("editor_history", {}), ("css_overrides", {}), ("epub_looks", {}), ("named_styles", []),
              ("score", None), ("template", {}))
 
 

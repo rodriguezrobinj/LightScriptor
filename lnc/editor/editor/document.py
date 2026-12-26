@@ -26,6 +26,7 @@ from PySide6.QtGui import (
 
 from lnc.motor import convert
 
+from . import formats
 from .formats import (
     BOOK_LOOK,
     BREAK_TAG,
@@ -84,9 +85,10 @@ def is_heading_line(line):
 
 def inherited_of(f):
     """INHERITED de un párrafo, o "" si no le toca: un recuadro, una lista, un separador o lo centrado con la cinta
-    llevan su propia alineación y van sin sangría."""
+    llevan su propia alineación y van sin sangría. Tampoco si el libro ya no lleva el CSS del original («Estilo de la
+    aplicación», elegido con la hoja abierta)."""
     value = f.property(INHERITED)
-    if not value or value == "|" or f.objectIndex() != -1 or any(
+    if not value or value == "|" or formats.CSS is None or f.objectIndex() != -1 or any(
             f.property(p) for p in (FRAMED, CENTERED, RIGHTED, SCENE)):
         return ""
     return value

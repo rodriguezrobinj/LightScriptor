@@ -219,10 +219,11 @@ class SidePanelMixin:
         self.side_zoom.blockSignals(False)
         self.zoom_label.setText(f"{zoom} %")
 
-    def chapter_epub(self, text, out, stamp=True):
+    def chapter_epub(self, text, out, stamp=True, original=False):
         """El capítulo de la hoja con el texto text, escrito en out como irá al EPUB y sellado por líneas
         (convert._stamp; sin stamp, en sus archivos como en el libro): (bytes del EPUB, ruta de su archivo de texto,
-        {ruta: bytes} que lo sustituye o None). Imágenes, notas y marcas de página, numeradas como en el libro."""
+        {ruta: bytes} que lo sustituye o None). Imágenes, notas y marcas de página, numeradas como en el libro.
+        original: con el HTML del EPUB de entrada aunque el libro se rehaga: el que edita «Código HTML»."""
         from lnc.editor import webview
         book, (start, end) = self.app.book, self.current
         draft = copy.copy(book)  # el libro con este capítulo como está en la hoja; el de la ventana no se toca
@@ -231,25 +232,31 @@ class SidePanelMixin:
         stop = end + len(draft.blocks) - len(book.blocks)
         # Con un EPUB, también el archivo de sus notas (notas.xhtml): sin él, la vista previa quitaba el enlace de
         # cada llamada y la nota emergente no salía
+        rebuilt = self.app.epub_rebuilt() and not original
         here = book.blocks[start].src[0] if book.origin and book.blocks[start].src else ""
         wanted = {faithful._resolve(here, m[1]) for m in re.finditer(r'href="([^"#:]+)#', text)} - {here}
         notes = [b for b in book.blocks if here and b.src and b.src[0] in wanted]
         # solo las hojas de estilo propias: un archivo editado a mano es de otra sección (los nombres cambian aquí)
-        styles = {k: v for k, v in (book.css_overrides or {}).items() if k.lower().endswith(".css")}
+        styles = {k: v for k, v in self.app.own_files().items() if k.lower().endswith(".css")}
         part = convert.Book(book.title, "", book.cover, draft.blocks[start:stop] + notes, [], origin=book.origin,
                             vertical=book.vertical, css_overrides=styles, named_styles=book.named_styles)
         first = part.blocks[0] if part.blocks else None
         chapters = [(0, self.app.tree.set(str(start), "title") if self.app.tree.exists(str(start))
                      else convert._plain(first))] if first is not None and first.kind == "heading" else []
+        if rebuilt and notes:  # rehecho, cada capítulo es un archivo: las notas en el suyo, no detrás del texto
+            chapters.append((stop - start, "Notas"))
         options = self.app.write_options([])
         options.update(shrink=False, size_budget_mb=0, trim=False, epub2=False, credits=False, contents=False, synopsis=False,
-                       logo="", kepub=False, preview=True, stamp=stamp, before=draft.blocks[:start])
+                       logo="", kepub=False, preview=True, stamp=stamp, before=draft.blocks[:start],
+                       rebuild_epub=rebuilt)
+        if original and self.app.epub_rebuilt():  # sin la limpieza tipográfica, que es del libro rehecho
+            options.update(style=convert.ORIGINAL, typography=False)
         convert.write_epub(part, chapters, out, **options)
         data = Path(out).read_bytes()
         path, override = webview.section_path(data), None
         # Un capítulo de varios archivos (portadilla de página fija y texto, como en los EPUB de Kadokawa): todos
         # en una página, sobre el de texto, que trae su hoja de estilo
-        mine = {b.src[0] for b in part.blocks[:stop - start] if b.src}
+        mine = {b.src[0] for b in part.blocks[:stop - start] if b.src and not rebuilt}
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             _, _, items, order, _ = faithful.package(z)
             spine = [items[i][0] for i in order if "html" in items[i][1] and items[i][0] in mine]

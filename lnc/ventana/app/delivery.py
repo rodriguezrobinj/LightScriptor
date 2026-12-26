@@ -266,7 +266,8 @@ class DeliveryMixin:
         if access:
             folded(f"Accesibilidad: {len(access)} aviso{'s' if len(access) > 1 else ''} para lectores de pantalla", access)
         # Solo lo grave para el lector elegido; el resto está en «Diseñar plantilla…», pestaña «Compatibilidad»
-        own = {"overrides": self.book.css_overrides, "origin": self.book.origin} if of_book and self.book and self.book.origin else {}
+        own = ({"overrides": self.book.css_overrides, "origin": self.book.origin}
+               if of_book and self.book and self.book.origin and not self.epub_rebuilt() else {})
         try:
             compat = [w for w in design.check_reader_compatibility(path, self.profile_var.get(), **own)
                       if w.severity == "Grave"] if is_file and is_epub else []

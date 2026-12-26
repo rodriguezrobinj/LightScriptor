@@ -1,5 +1,6 @@
 """Lee y aplica las preferencias de la aplicación y del libro."""
 
+import contextlib
 import copy
 import json
 import shiboken6
@@ -7,12 +8,13 @@ from lnc.editor.texteditor import EDITOR_DEFAULTS, EDITOR_SIDES, UNDO_SCOPES
 from lnc.motor import convert
 from lnc.qt import theme
 from lnc.qt.qtk import filedialog, messagebox
-from lnc.sesion.fields import book_options
+from lnc.sesion.fields import EPUB_DEFAULTS, book_options, switch_epub_style
 from lnc.util import sidefiles
 from lnc.ventana import options, template_designer, toc_config
 from lnc.ventana.pages import DEVICES
 from pathlib import Path
-from .constants import APP_DEFAULTS, FONT_CHOICES, HEADING_OWN, LANGUAGES, OUT_NAMES, PROFILES
+from .constants import (APP_DEFAULTS, EPUB_STYLE_APP, EPUB_STYLE_CHOICES, EPUB_STYLE_ORIGINAL, FONT_CHOICES,
+                        HEADING_OWN, LANGUAGES, OUT_NAMES, PROFILES)
 
 
 def _same_type(value, like):
@@ -85,6 +87,7 @@ class SettingsMixin:
                 "heading_font": convert.HEADING_FONT_CHOICES + [HEADING_OWN], "box_style": list(convert.BOX_STYLES),
                 # lo de la barra de abajo que pide algo más (un archivo, un texto) se queda en ella
                 "style": ([convert.ORIGINAL] if self.book and self.book.origin else []) + list(convert.STYLES),
+                "epub_style": list(EPUB_STYLE_CHOICES),
                 "separator": [c for c in convert.SEPARATOR_CHOICES if c != "Icono propio"],
                 "font": [c for c in FONT_CHOICES if c != "Otra…"], "accent": list(theme.ACCENTS),
                 "ui_font": list(theme.UI_SIZES), "out_name": OUT_NAMES}
@@ -166,9 +169,11 @@ class SettingsMixin:
     def restore_options(self, book, values):
         """Cancelar en Opciones: el libro y el tema vuelven a como estaban al abrirla."""
         fields = self.fields()
+        design = book.get("epub_style", fields["epub_style"].get())
+        if fields["epub_style"].get() != design:  # con él vuelve lo que tenía (y su CSS); el resto, debajo
+            fields["epub_style"].set(design)
         changed = [key for key, value in book.items() if fields[key].get() != value]
-        for key in changed:
-            fields[key].set(book[key])
+        self.set_linked({key: book[key] for key in changed})
         look = {key: values[key] for key in ("accent", "ui_font")}  # se ven al elegirlos: Cancelar los devuelve
         if self.theme_var.get() != values["theme"] or any(self.settings.get(k) != v for k, v in look.items()):
             self.theme_var.set(values["theme"])
@@ -210,6 +215,62 @@ class SettingsMixin:
                 self.style_var.set("Clásico")
             self.style_box.removeItem(at)
         self.style_box.setCurrentText(self.style_var.get())
+
+    def epub_rebuilt(self):
+        """¿El EPUB de entrada se rehace con el aspecto de la app, sin su CSS ni su HTML? En EPUB 2, siempre."""
+        return bool(self.book and self.book.origin
+                    and (self.epub_style_var.get() == EPUB_STYLE_APP or self.epub2_var.get()))
+
+    def epub_files(self):
+        """El EPUB de entrada si los archivos del libro son los suyos; "" con un PDF o con «Estilo de la aplicación», que
+        los escribe la app: se ven y se editan como los de un PDF."""
+        return self.book.origin if self.book and self.epub_style_var.get() != EPUB_STYLE_APP else ""
+
+    def own_files(self):
+        """Los archivos editados a mano que van al libro. En EPUB 2 con el diseño original, ninguno: eran de los suyos."""
+        return {} if self.epub_rebuilt() and self.epub_files() else dict(self.book.css_overrides or {})
+
+    def set_linked(self, values):
+        """Pone a la vez campos que vienen juntos (una revisión, Cancelar), sin que «Estilo» y «Diseño de EPUB
+        importados» se corrijan el uno al otro a medio poner."""
+        fields, linking = self.fields(), self.linking_styles
+        self.linking_styles = True
+        try:
+            for name, value in values.items():
+                with contextlib.suppress(ValueError, TypeError):  # valor mal escrito a mano en el .json
+                    fields[name].set(value)
+        finally:
+            self.linking_styles, self.style_last = linking, self.style_var.get()
+
+    def style_changed(self):
+        """Elegir «Original» en «Estilo» es querer el EPUB como es."""
+        style = self.style_var.get()
+        if self.linking_styles:
+            return
+        if self.book and self.book.origin and style == convert.ORIGINAL and self.epub_style_var.get() == EPUB_STYLE_APP:
+            self.set_epub_style(EPUB_STYLE_ORIGINAL, self.style_last)
+            self.set_linked({"style": style})
+        self.style_last = style
+
+    def epub_style_changed(self):
+        if not self.linking_styles and self.book and self.book.origin:
+            self.set_epub_style(self.epub_style_var.get(), self.style_var.get())
+
+    def set_epub_style(self, chosen, style):
+        """Pasa el EPUB abierto al diseño chosen, con lo que tenía en él (switch_epub_style). style: el estilo del que se
+        deja. Se ve ya en la vista previa y en el editor, si está abierto."""
+        editor = self.text_editor if self.text_editor is not None and not self.text_editor.closed else None
+        if editor:
+            editor.cancel_css_panel()  # su archivo es del diseño que se deja
+        state = {**{name: self.fields()[name].get() for name in EPUB_DEFAULTS}, "style": style,
+                 "css_overrides": self.book.css_overrides, "epub_looks": self.epub_looks}
+        look = switch_epub_style(state, chosen, self.new_book_options())
+        self.book.css_overrides, self.epub_looks = look.pop("css_overrides"), look.pop("epub_looks")
+        self.set_linked(look)
+        self.separator_before = self.separator_var.get()
+        if editor:
+            editor.epub_style_changed()
+        self.update_preview()
 
     def new_book_options(self):
         """Opciones con las que abre un libro sin revisión ni serie: «Libros nuevos» sobre los valores de fábrica."""

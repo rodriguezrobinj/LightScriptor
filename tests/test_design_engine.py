@@ -594,16 +594,24 @@ def test_window_compat_panel_follows_design_and_profile():
 
 
 def test_window_compat_panel_reads_the_sheets_of_an_input_epub():
-    """En un EPUB de entrada sus hojas salen tal cual: «Compatibilidad» también las mira, sin decir que las adapta."""
+    """En un EPUB de entrada sus hojas salen tal cual: «Compatibilidad» también las mira, sin decir que las adapta. Con
+    «Estilo de la aplicación» ya no salen: ni avisa de ellas ni deja fuera el estilo de un tema importado."""
     from unittest.mock import patch
 
     from lnc.editor import webview
+    from lnc.sesion.review import _series_path
+    from lnc.ventana import app, template_designer
     from tests.helpers import visible_window
 
-    src = sigil_epub(TMP / f"hojas-{time_ns()}.epub")
+    tema = TMP / f"tema-{time_ns()}.lnstyle"
+    design.export_theme(design.gallery_theme("Clásica"), tema)
+    folder = TMP / f"hojas-{time_ns()}"  # aparte: su revisión la heredarían los demás libros de la serie
+    folder.mkdir()
+    src = sigil_epub(folder / "hojas.epub")
     book = convert.analyze(src)
     book.css_overrides = {"OEBPS/Styles/style.css": "p.negro { color: #000000; }"}
     root, window = visible_window()
+    series_store = _series_path()
     try:
         window.pdf = src
         window.show_book(book)
@@ -615,8 +623,22 @@ def test_window_compat_panel_reads_the_sheets_of_an_input_epub():
         dlg.check_compat()
         assert "p.negro" not in dlg.compat.toPlainText()  # ahí el libro se rehace sin esas hojas
         dlg.cancel()
+        styled = []
+        for chosen in (app.EPUB_STYLE_ORIGINAL, app.EPUB_STYLE_APP):
+            window.epub_style_var.set(chosen)
+            with (patch.object(webview, "available", return_value=False),
+                  patch.object(template_designer.filedialog, "askopenfilename", return_value=str(tema)),
+                  patch.object(template_designer.messagebox, "askyesno", return_value=False)):
+                dlg = window.design_template()
+                dlg.check_compat()
+                warned = "p.negro" in dlg.compat.toPlainText()
+                dlg.import_theme()
+            styled.append((warned, "style" in dlg.extra))
+            dlg.cancel()
+        assert styled == [(True, False), (False, True)], styled
     finally:
         window.close()
+        series_store.unlink(missing_ok=True)  # la heredarían las pruebas sin ventana
 
 
 def test_cli_profiles_adapt_the_css():

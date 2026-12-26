@@ -11,7 +11,7 @@ LANGUAGES = ["es", "en", "pt", "fr", "it", "ja"]     # idioma del EPUB: lo usan 
 LANG = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*")  # el idioma va tal cual en el XML del EPUB
 TOC_TITLES = ("contents", "table of contents", "contenido", "contenidos", "índice", "indice")  # índice impreso
 # Lo que comparten los tomos de una serie: al abrir un tomo sin revisión se toma de otro ya revisado
-INHERITED = ("author", "publisher", "translator", "illustrator", "subjects", "lang", "style", "separator",
+INHERITED = ("author", "publisher", "translator", "illustrator", "subjects", "lang", "style", "epub_style", "separator",
              "separator_icon", "separator_color",
              "typography", "shrink", "shrink_size", "size_budget", "gray", "trim", "font", "font_file", "epub2", "reading",
              "contents", "toc_style", "toc_subtitles", "toc_title", "toc_nav_subtitles", "toc_heading_align",
@@ -35,6 +35,10 @@ HEADING_OWN = "Archivo propio"  # fuente de títulos de un archivo (heading_font
 # Un EPUB abierto sale como es: su CSS, sus separadores y sus páginas; la limpieza tipográfica ya la tiene
 EPUB_DEFAULTS = {"style": convert.ORIGINAL, "separator": "Icono del original", "typography": False, "contents": False,
                  "credits": False, "synopsis": False}
+# Qué diseño lleva un EPUB abierto: el suyo, sin pérdida, o rehecho con el de la app (write_epub rebuild_epub)
+EPUB_STYLE_ORIGINAL = "Original del EPUB"
+EPUB_STYLE_APP = "Estilo de la aplicación"
+EPUB_STYLE_CHOICES = (EPUB_STYLE_ORIGINAL, EPUB_STYLE_APP)
 WORK_KEYS = ("minutes", "paragraphs", "reviewed")
 
 # Campos de la revisión con su valor de fábrica, en el orden en que la revisión los guarda (App.fields)
@@ -42,6 +46,7 @@ FIELD_DEFAULTS = {
     "title": "", "author": "", "series": "", "volume": "", "publisher": "", "translator": "", "illustrator": "",
     "proofreader": "", "editor": "", "original_title": "", "subjects": "", "date": "", "lang": "es",
     "style": "Clásico",  # aspecto del EPUB: letra, párrafos e inicio de capítulo
+    "epub_style": EPUB_STYLE_ORIGINAL,  # solo cuenta con un EPUB de entrada (EPUB_STYLE_CHOICES)
     "separator": "Según el estilo",  # cómo se ven los separadores de escena
     "separator_icon": "",  # SVG del «Icono propio» (convert.trace_svg de la imagen elegida)
     "separator_color": "",  # color #rrggbb de los separadores ("" = automático, el del texto)
@@ -112,8 +117,50 @@ def book_options(factory, defaults):
     return options
 
 
+def epub_look(options):
+    """Con qué abre un EPUB sin revisión, de los campos de EPUB_DEFAULTS: como es o, con «Estilo de la aplicación», con lo
+    de «Libros nuevos» (options)."""
+    if options.get("epub_style") != EPUB_STYLE_APP:
+        return EPUB_DEFAULTS
+    return {name: options[name] for name in EPUB_DEFAULTS if name in options}
+
+
+def clean_looks(value):
+    """epub_looks de una revisión (el .json se edita a mano): {diseño: {campo de EPUB_DEFAULTS o css_overrides: valor}}."""
+    out = {}
+    for mode, look in value.items() if isinstance(value, dict) else ():
+        if mode in EPUB_STYLE_CHOICES and isinstance(look, dict):
+            files = look.get("css_overrides")
+            out[mode] = {name: look[name] for name, like in EPUB_DEFAULTS.items() if type(look.get(name)) is type(like)}
+            out[mode]["css_overrides"] = {str(k): v for k, v in files.items()
+                                          if isinstance(v, str)} if isinstance(files, dict) else {}
+    return out
+
+
+def switch_epub_style(state, chosen, defaults):
+    """Lo que cambia en state (una revisión) al pasar su EPUB al diseño chosen. Cada uno tiene los campos de
+    EPUB_DEFAULTS y sus archivos editados a mano (css_overrides); los del que se deja se guardan en epub_looks y vuelven
+    con él. La primera vez, lo que seguía como abre un libro pasa a como abre con chosen (defaults: «Libros nuevos»), y
+    lo que se cambió a mano se queda."""
+    left = EPUB_STYLE_ORIGINAL if chosen == EPUB_STYLE_APP else EPUB_STYLE_APP
+    looks = clean_looks(state.get("epub_looks"))
+    before, after = (epub_look({**defaults, "epub_style": mode}) for mode in (left, chosen))
+    looks[left] = {**{name: state.get(name, before.get(name)) for name in EPUB_DEFAULTS},
+                   "css_overrides": dict(state.get("css_overrides") or {})}
+    look = looks.pop(chosen, None)
+    if look is None:
+        look = {name: after.get(name, value) if value == before.get(name) else value
+                for name, value in looks[left].items()} | {"css_overrides": {}}
+        if chosen == EPUB_STYLE_ORIGINAL:
+            look["style"] = convert.ORIGINAL
+    if chosen == EPUB_STYLE_APP and look.get("style") == convert.ORIGINAL:
+        look["style"] = "Clásico"
+    return {**look, "epub_style": chosen, "epub_looks": looks}
+
+
 # Campo -> (valores que admite, el que toma si trae otro)
-CHOICES = (("pdf_size", convert.PDF_SIZES, "A5"), ("pdf_notes", convert.PDF_NOTES, "Como en el EPUB"),
+CHOICES = (("epub_style", EPUB_STYLE_CHOICES, EPUB_STYLE_ORIGINAL),
+           ("pdf_size", convert.PDF_SIZES, "A5"), ("pdf_notes", convert.PDF_NOTES, "Como en el EPUB"),
            ("title_style", convert.TITLE_STYLES, "Según el estilo"),
            ("toc_style", convert.TOC_STYLES, "Clásico"),
            ("toc_nav_subtitles", convert.TOC_NAV_CHOICES, "Igual que la página"),
@@ -134,6 +181,8 @@ def clean_fields(fields):
     for name, choices, default in CHOICES:
         if out[name] not in choices:
             out[name] = default
+    if out["epub_style"] == EPUB_STYLE_APP and out["style"] == convert.ORIGINAL:  # rehecho no lleva su CSS
+        out["style"] = "Clásico"
     if not str(out["toc_title"] or "").strip():
         out["toc_title"] = "Contenido"
     out["separator"] = convert.separator_choice(out["separator"])  # «Original del PDF» de antes

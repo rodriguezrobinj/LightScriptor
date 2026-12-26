@@ -11,7 +11,7 @@ from dataclasses import replace
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QFrame, QVBoxLayout
-from lnc.motor import convert
+from lnc.motor import convert, faithful
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import label as _label, row as _row
 from lnc.qt.theme import MARK_COLORS
@@ -203,6 +203,8 @@ class PreviewMixin:
                     at = src_k if isinstance(src_k, int) and 0 <= src_k < len(self.book.blocks) else start
                     rows.append((at, OFF, sub, self.book.blocks[at].page, True))
         rows.sort(key=lambda row: row[0])
+        if self.book.origin and not self.epub_files():  # rehecho, la portada es la de la app
+            rows = [row for row in rows if row[0] >= faithful.cover_page(self.book)]
         options = self.write_options([])
         if overrides:
             options.update(overrides)
@@ -246,7 +248,7 @@ class PreviewMixin:
         part = convert.Book(
             self.book.title, "", self.book.cover, blocks, [],
             description=self.description if (caps["synopsis"] and options.get("toc_inc_synopsis")) else "",
-            css_overrides=dict(getattr(self.book, "css_overrides", None) or {}),
+            css_overrides=self.own_files(),
         )
         options.update(  # la imagen mínima de «Ilustraciones» no se decodifica: ni gris ni página completa
             shrink=False, size_budget_mb=0, trim=False, gray=False, full_page=False, epub2=False, contents=True, logo="", kepub=False,
@@ -330,6 +332,7 @@ class PreviewMixin:
                 options = self.write_options([0] * (kind == SEP and block.kind != "break")
                                              + [k for k, v in inner.items() if v == SEP])
                 options["removed"] = [k for k, v in inner.items() if v == CUT]
+                options["rebuild_epub"] = self.epub_rebuilt()  # también en EPUB 2, que aquí se dibuja como EPUB 3
                 # rápido: solo lo que se ve; sin página de índice: el capítulo 1 es la sección
                 options.update(shrink=False, size_budget_mb=0, trim=False, epub2=False, credits=False, contents=False, synopsis=False,
                                logo="")
@@ -341,7 +344,9 @@ class PreviewMixin:
                 if key != self.preview_key:  # lo mismo que ya está escrito y maquetado: no se rehace
                     self.preview_key, self.preview_doc = None, self.preview_doc and self.preview_doc[1].close()
                     convert.write_epub(part, chapters, self.preview_path, **options)
-                    self.preview_key, self.preview_faithful = key, bool(part.origin) and Path(part.origin).is_file()
+                    self.preview_key = key
+                    self.preview_faithful = (bool(part.origin) and Path(part.origin).is_file()
+                                             and not options["rebuild_epub"])
             except Exception:
                 LOG.warning("Vista previa de la sección %s", index, exc_info=True)  # sin rastro, no se arreglaba
                 self.epub_pages = -1  # no se pudo generar
