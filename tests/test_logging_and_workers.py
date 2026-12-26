@@ -488,6 +488,7 @@ def test_window_cancels_work_and_cleans_up():
     import tempfile
     import time
 
+    from lnc.util import sidefiles
     from lnc.ventana import app
 
     root, window = visible_window()
@@ -525,8 +526,12 @@ def test_window_cancels_work_and_cleans_up():
         pdf_tmp.mkdir()
         (pdf_tmp / "libro0.epub").write_bytes(b"x")
         os.utime(pdf_tmp, (time.time() - 2 * 86400,) * 2)
+        copy = sidefiles.SETTINGS.parent / "epubcheck-1" / "lnepub-epubcheck-1.epub"  # EPUBCheck a medias
+        copy.parent.mkdir()
+        copy.write_bytes(b"x")
+        os.utime(copy, (time.time() - 2 * 86400,) * 2)
         app._sweep_temp()
-        swept = old.exists(), new.exists(), other.exists(), pdf_tmp.exists()
+        swept = old.exists(), new.exists(), other.exists(), pdf_tmp.exists() or copy.exists()
     finally:
         tempfile.tempdir = saved
     assert failed == (False, None, True) and shown and "No se pudo empezar" in shown[0], (failed, shown)

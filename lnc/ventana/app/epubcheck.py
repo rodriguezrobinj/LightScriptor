@@ -1,5 +1,6 @@
 """Administra EPUBCheck y traduce sus resultados para la ventana."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -89,25 +90,32 @@ def _epubcheck_messages(data):
     return found
 
 
-def _epubcheck(jar, epub):
-    """EPUBCheck sobre epub con sus mensajes en español (proceso de trabajo: tarda de 5 a 30 s)."""
-    with tempfile.TemporaryDirectory(prefix="lnepub-epubcheck-") as tmp:
-        report = Path(tmp) / "informe.json"
-        java = shutil.which("java")
-        if not java:
-            raise RuntimeError("EPUBCheck necesita Java, que no está instalado en este equipo.")
-        # Java recibe los nombres en la página de códigos de Windows: uno japonés le llega como «????», no lo encuentra
-        # y su informe sale sin errores
-        if not str(epub).isascii():
-            epub = shutil.copyfile(epub, Path(tmp) / "libro.epub")
-        run = subprocess.run([java, "-jar", jar, str(epub), "--json", str(report), "--locale", "es"],
-                             capture_output=True, timeout=600,
+def _epubcheck(jar, epub, copy):
+    """EPUBCheck sobre epub con sus mensajes en español (proceso de trabajo: tarda de 5 a 30 s). copy: dónde copiar el
+    libro si hace falta, junto al .jar; el informe va a su lado, en .json."""
+    java = shutil.which("java")
+    if not java:
+        raise RuntimeError("EPUBCheck necesita Java, que no está instalado en este equipo.")
+    copy, epub = Path(copy), os.path.abspath(epub)
+    report = copy.with_suffix(".json")
+    try:
+        # Java recibe las rutas en la página de códigos de Windows: una japonesa (el libro, la carpeta del usuario) le
+        # llega como «????» y no la encuentra. Desde la carpeta del .jar, los nombres son relativos y siempre se leen
+        if not epub.isascii():
+            shutil.copyfile(epub, copy)
+            epub = copy.name
+        run = subprocess.run([java, "-jar", Path(jar).name, epub, "--json", report.name, "--locale", "es"],
+                             capture_output=True, timeout=600, cwd=copy.parent,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # sin consola negra
         found = _epubcheck_messages(json.loads(report.read_text(encoding="utf-8"))) if report.is_file() else []
         if not report.is_file() or run.returncode and not found:  # sin errores que contar y mal acabado: no lo leyó
             detail = (run.stderr or run.stdout).decode("utf-8", "replace").strip().splitlines()[-1:]
             raise RuntimeError("EPUBCheck no pudo revisar el libro." + (f"\n{detail[0]}" if detail else ""))
         return found
+    finally:
+        for path in (copy, report):
+            with contextlib.suppress(OSError):  # el antivirus lo tiene abierto: lo borra _sweep_temp otro día
+                path.unlink(missing_ok=True)
 
 
 class EpubCheckMixin:
@@ -148,8 +156,9 @@ class EpubCheckMixin:
                          busy="Descargando EPUBCheck…")
             return
         self.status.setText("Validando con EPUBCheck…")
-        self.run(_epubcheck, (str(jar), str(out)), lambda found: self.show_epubcheck(out, found),
-                 busy="Validando con EPUBCheck…")
+        copy = jar.with_name(f"lnepub-epubcheck-{os.getpid()}.epub")
+        self.run(_epubcheck, (str(jar), str(out), str(copy)), lambda found: self.show_epubcheck(out, found),
+                 busy="Validando con EPUBCheck…", partial=[copy, copy.with_suffix(".json")])
 
     def show_epubcheck(self, out, found):
         """Lo que dijo EPUBCheck: errores y advertencias con su archivo, o que el EPUB cumple el estándar."""

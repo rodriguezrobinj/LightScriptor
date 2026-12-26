@@ -69,10 +69,12 @@ def _disk_error(e):
 
 
 def _sweep_temp(age=86400):
-    """Borra de %TEMP% los datos de trabajos y las vistas previas de más de un día: los deja una ventana que se
-    cerró de golpe (corte de luz, Administrador de tareas)."""
-    for path in Path(tempfile.gettempdir()).glob("lnepub-*"):
-        if path.name.startswith(("lnepub-trabajo-", "lnepub-vista-")) and path.suffix in (".pickle", ".epub"):
+    """Borra de %TEMP% los datos de trabajos y las vistas previas de más de un día, y las copias de EPUBCheck junto a
+    su .jar: los deja una ventana que se cerró de golpe (corte de luz, Administrador de tareas)."""
+    for path in (*Path(tempfile.gettempdir()).glob("lnepub-*"),
+                 *sidefiles.SETTINGS.parent.glob("epubcheck-*/lnepub-epubcheck-*")):
+        if (path.name.startswith(("lnepub-trabajo-", "lnepub-vista-", "lnepub-epubcheck-"))
+                and path.suffix in (".pickle", ".epub", ".json")):
             with contextlib.suppress(OSError):  # otra ventana lo tiene abierto
                 if time.time() - path.stat().st_mtime > age:
                     path.unlink()

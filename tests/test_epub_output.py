@@ -744,26 +744,34 @@ def test_epubcheck_messages_in_spanish():
 
 def test_epubcheck_reads_a_book_with_a_japanese_name():
     """Java no abre un nombre fuera de la página de códigos de Windows, y su informe vacío se tomaba por un libro sin
-    errores: «cumple el estándar» sin haberlo leído."""
+    errores: «cumple el estándar» sin haberlo leído. Tampoco con un usuario de Windows de nombre japonés, que está en
+    la ruta de la carpeta temporal y en la del .jar."""
     from lnc.ventana import app
 
     epub = TMP / "小説 1.epub"
     epub.write_bytes(b"libro")
+    jar = TMP / "ユーザー" / "epubcheck.jar"
+    jar.parent.mkdir()
+    jar.write_bytes(b"jar")
 
-    def java(args, **_):  # como Java en Windows: lo que no está en su página de códigos es «?»
-        path = Path(args[3].encode("cp1252", "replace").decode("cp1252").replace("?", "_"))
+    def java(args, cwd=None, **_):  # como Java en Windows: lo que no está en su página de códigos es «?»
+        program, path, report = (Path(cwd or ".", args[n].encode("cp1252", "replace").decode("cp1252").replace("?", "_"))
+                                 for n in (2, 3, args.index("--json") + 1))
+        if not program.is_file():
+            return subprocess.CompletedProcess(args, 1, b"", b"Unable to access jarfile")
         found = [{"severity": "ERROR", "message": "Mal"}] if path.is_file() and path.read_bytes() == b"libro" else []
-        Path(args[args.index("--json") + 1]).write_text(json.dumps({"messages": found}), encoding="utf-8")
+        report.write_text(json.dumps({"messages": found}), encoding="utf-8")
         return subprocess.CompletedProcess(args, 1, b"No se encuentra el archivo", b"")
     with patch.object(app.epubcheck.shutil, "which", return_value="java"), \
             patch.object(app.epubcheck.subprocess, "run", java):
-        assert app._epubcheck("epubcheck.jar", epub) == [("Error", "", "Mal")]
+        assert app._epubcheck(str(jar), epub, jar.with_name("copia.epub")) == [("Error", "", "Mal")]
         try:
-            app._epubcheck("epubcheck.jar", TMP / "no-esta.epub")
+            app._epubcheck(str(jar), TMP / "no-esta.epub", jar.with_name("copia.epub"))
         except RuntimeError as e:
             assert "No se encuentra" in str(e), e
         else:
             raise AssertionError("un libro que no se pudo leer no cumple el estándar")
+    assert [p.name for p in jar.parent.iterdir()] == ["epubcheck.jar"]  # ni copia del libro ni informe
 
 
 def test_window_epubcheck_asks_before_downloading():
