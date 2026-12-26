@@ -50,11 +50,11 @@ class Section:
         if key:
             start = self.text.find(key, start)
         tries = (key,) if key else (self.text[start:start + 40], self.text[start:min(start + 24, self.at[n + 1])])
-        for key in dict.fromkeys(tries if start >= 0 else ()):
+        for key in filter(None, dict.fromkeys(tries if start >= 0 else ())):
             nth, at = 0, self.text.find(key)
             while at < start:
                 nth, at = nth + 1, self.text.find(key, at + 1)
-            if key and (page := self.find(key, nth)) is not None:
+            if (page := self.find(key, nth)) is not None:
                 return page
         return None
 
