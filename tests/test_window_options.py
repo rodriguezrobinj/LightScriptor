@@ -508,6 +508,7 @@ def test_window_options_new_pages_and_effects():
     before = kinds()
     dialog = window.open_options("Informe de calidad")
     rows = dialog.parts["widgets"]["quality"]
+    assert len(rows) == len(window.quality_kinds())  # dos avisos con la misma clave pisaban sus filas
     rows["number"][0].setChecked(False)  # «Número suelto», fuera
     next(a for a in rows["opening"][1].menu().actions() if a.text() == "Grave").trigger()
     dialog.parts["show"]("Ortografía")
