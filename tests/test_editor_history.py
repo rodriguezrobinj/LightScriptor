@@ -1950,16 +1950,19 @@ def test_undo_of_a_chapter_survives_a_new_name():
         editor.do("undo")
         undone = editor.sheet.content()
         editor.win.done(0)
+        next(iter(window.editor_history.values()))["row"] = 2  # como con un capítulo quitado delante: sigue siendo suyo
+        editor = app.TextEditor(window, "0", *window.section_bounds(0))
+        moved = editor.undo_btn.isEnabled()
+        editor.win.done(0)
         # Un capítulo que dice lo mismo, en la fila que tenía aquel (como si se hubiera añadido delante): no es el suyo
         window.book.blocks[3] = B("p", 2, "Uno. más")
-        next(iter(window.editor_history.values()))["row"] = 2
         editor = app.TextEditor(window, "2", *window.section_bounds(2))
         other = editor.undo_btn.isEnabled()
         editor.win.done(0)
     finally:
         window.close()
     assert opened == "# Alfa 2\n\nUno. más" and can and undone == "# Alfa 2\n\nUno.", (opened, can, undone)
-    assert not other
+    assert moved and not other, (moved, other)
 
 
 def test_editor_draft_keeps_types_contents_and_page_header():
@@ -2010,6 +2013,8 @@ def test_editor_draft_keeps_types_contents_and_page_header():
         editor.sheet.setTextCursor(QTextCursor(editor.sheet.document().lastBlock()))
         editor.sheet.textCursor().insertText(" más")
         steps = list(editor.book_undo)
+        editor.open_section(0, 2)  # el renombrado en «Contenido» se ve ya en su capítulo, sin esperar a Aceptar
+        chapter = editor.sheet.content()
         editor.save()
         rows = {window.tree.set(i, "title"): window.tree.set(i, "inc") for i in window.tree.get_children()}
         head = window.book.blocks[2].shell
@@ -2020,7 +2025,7 @@ def test_editor_draft_keeps_types_contents_and_page_header():
     assert waiting and "Parte 2</title>" in typing, (waiting, typing)  # aún en el código, sin volver a la hoja
     assert written and asked, (written, asked)
     assert level == "Subtítulo" and shell and "Parte 2" in shell[1], (level, shell)
-    assert "Capítulo 1 bis" in toc, toc
+    assert "Capítulo 1 bis" in toc and chapter == "# Capítulo 1 bis\n\nUno.", (toc, chapter)
     assert steps[-1:] == [(2, 4)], steps  # lo escrito en lo recuperado, en «Deshacer de todo el libro»
     assert rows.get("Parte dos") == app.OFF and "Capítulo 1 bis" in rows, rows
     assert head and "Parte 2" in head[1], head

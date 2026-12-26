@@ -195,9 +195,10 @@ class ChapterSessionMixin:
             block = block.next()
         return out
 
-    def leave_titles(self):
-        """Los títulos renombrados en la hoja que se deja: los demás capítulos y «Contenido» los toman al abrirse."""
-        page = self.pages.get(self.current) if self.current else None
+    def leave_titles(self, page=None):
+        """Los títulos renombrados en la hoja que se deja (o en page): los demás capítulos y «Contenido» los toman al
+        abrirse."""
+        page = page or (self.pages.get(self.current) if self.current else None)
         if page and "titles" in page:
             for k, text in self.heading_texts(page["doc"]).items():
                 if k in page["titles"] and text != page["titles"][k]:
@@ -253,7 +254,8 @@ class ChapterSessionMixin:
     def chapter_key(self, start, text):
         """Clave en editor_history del capítulo que empieza en el bloque start y dice text, o None. No la de otro que
         dice lo mismo (dos páginas con solo una ilustración): Ctrl+Z traía aquí lo de aquel. Renombrado fuera de su
-        hoja («Contenido», la lista), la suya se reconoce por su fila y por lo demás del texto."""
+        hoja («Contenido», la lista), la suya se reconoce por lo demás del texto, aunque su fila sea otra (un capítulo
+        añadido o quitado delante)."""
         def said(row):
             _, first, last, *_ = self.sections[row]
             return "\n\n".join(x for _, x in self.section_lines(first, last)[0]) if first >= 0 else ""
@@ -263,10 +265,11 @@ class ChapterSessionMixin:
         if entry is not None and not (isinstance(saved, int) and saved != row and 0 <= saved < len(self.sections)
                                       and _history_key(said(saved)) == key):
             return key
-        found = next((k for k, e in reversed(list(history.items())) if body and k != key and isinstance(e, dict)
-                      and e.get("row") == row and e.get("body") == body), None)
+        same = [k for k, e in history.items() if body and k != key and isinstance(e, dict) and e.get("body") == body]
+        found = [k for k in same if history[k].get("row") == row] or (same if len(same) == 1 else [])
         # si otro capítulo dice lo mismo, no se sabe de cuál es: con uno añadido delante, la fila es la del otro
-        return found if found and [_body_key(said(n)) for n in range(len(self.sections))].count(body) == 1 else None
+        return (found[-1] if found and [_body_key(said(n)) for n in range(len(self.sections))].count(body) == 1
+                else None)
 
     def section_row(self, start):
         return next((n for n, s in enumerate(self.sections) if s[1] == start), None)
@@ -428,7 +431,9 @@ class ChapterSessionMixin:
             # Sobre la hoja con su deshacer: hecha aparte, Ctrl+Z no tenía nada y Aceptar borraba el guardado
             page = self.pages.get((start, end)) or self.load_page(start, end, lines, levels)
             self.sheet.use(page["doc"], page["look"])
+            page["titles"] = self.heading_texts(page["doc"])
             self.sheet.set_draft(lines, text, wanted)
+            self.leave_titles(page)
             self.mark_writing_base(page)
         bounds = {tuple(s[1:3]) for s in self.sections}
         for start, end, name, head, foot in shells:
