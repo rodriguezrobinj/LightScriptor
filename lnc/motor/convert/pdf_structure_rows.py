@@ -38,7 +38,6 @@ from .structure import title_role
 EXTRA_SUBTITLE = re.compile(r"historia extra\s*:", re.I)
 BROKEN_SMALL_CAPS = re.compile(r"\w*[\u0100-\u024f]\w*[\u0100-\u024f]\w*(?: \d+)?")
 GLUED_CHAPTER = re.compile(r"(?:chapter|cap[ií]tulo)\s+\d+(?=[^\W\d_])", re.I)
-SHORT_REPEATS = 8  # con más, no son títulos: un libro no trae tantos dibujados con el mismo ancho
 
 
 @dataclass
@@ -150,12 +149,14 @@ def _banner_titles(doc, image_lines, marked_pages, cache=None):
     wanted = {tuple(round(v) for v in b) for i, boxes in enumerate(image_lines, 1) if i not in marked_pages
               for b, _ in boxes}
     bands, counts = [], collections.Counter()
+    # Más títulos cortos en el mismo sitio no trae un libro; el número de página dibujado sale en casi todas
+    repeats = max(15, len(doc) // 10)
     for i, boxes in enumerate(image_lines):
         infos = None
         for b, short in boxes:
             spot = tuple(round(v) for v in b)
             # Una imagen corta en el mismo sitio de muchas páginas es su número o un logo: leerla solo gasta tiempo
-            if spot not in wanted or short and spots[spot] > SHORT_REPEATS:
+            if spot not in wanted or short and spots[spot] > repeats:
                 continue
             if spots[spot] > 2:
                 if infos is None:
