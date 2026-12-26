@@ -264,6 +264,7 @@ def _build_heading_spec(raw):
     h1 = {
         **h1_char,
         "align": h1_align,
+        "aligned": "text-align" in h1_raw,  # sin decirla, la hereda del <body>
         "bg": h1_bg,
         "borders": h1_raw["_borders"],
         "padding": h1_raw["_padding"],
@@ -326,7 +327,7 @@ def _build_heading_spec(raw):
         sr = raw[tag]
         sc = _char_spec(sr, parent_families=body_fams, default_size=default_sz, default_weight=700)
         al = sr.get("text-align", "left").strip().lower()
-        subs[tag] = {**sc, "align": al if al in ("left", "center", "right") else "left"}
+        subs[tag] = {**sc, "align": al if al in ("left", "center", "right") else "left", "aligned": "text-align" in sr}
 
     return {"h1": h1, "num": num, "name": name, "after": after, **subs}
 

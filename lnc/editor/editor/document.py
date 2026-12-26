@@ -40,6 +40,7 @@ from .formats import (
     HEADING,
     ICON,
     IMG_ALIGN,
+    INHERITED,
     LEVEL,
     LINE_BREAK,
     LISTS,
@@ -81,10 +82,31 @@ def is_heading_line(line):
     return line.startswith("# ") or bool(m and m[1].lower() in convert.HEADING_TAGS)
 
 
+def inherited_of(f):
+    """INHERITED de un párrafo, o "" si no le toca: un recuadro, una lista, un separador o lo centrado con la cinta
+    llevan su propia alineación y van sin sangría."""
+    value = f.property(INHERITED)
+    if not value or value == "|" or f.objectIndex() != -1 or any(
+            f.property(p) for p in (FRAMED, CENTERED, RIGHTED, SCENE)):
+        return ""
+    return value
+
+
+def _look_of(f):
+    """paragraph_look de un formato de párrafo con lo que hereda. Sin etiqueta propia (<p> o <h1> a secas), solo la
+    alineación y la sangría: sus letras son las de siempre."""
+    opening, inherited = f.property(OPENING) or "", inherited_of(f)
+    if opening or not inherited:
+        return paragraph_look(opening, inherited)
+    bare = "<p>" if not f.property(HEADING) else "<h1>" if f.property(LEVEL) in (None, "Capítulo") else "<h2>"
+    shape = paragraph_look(bare, inherited)[1]
+    return {}, {key: shape[key] for key in ("align", "indent")}
+
+
 def block_look(block):
     """paragraph_look del párrafo de la hoja (su etiqueta de apertura, si la tiene)."""
     f = block.blockFormat()
-    para, shape = paragraph_look(f.property(OPENING) or "")
+    para, shape = _look_of(f)
     painted = f.property(NAMED_PARA)
     return (painted if isinstance(painted, dict) else para), shape
 
@@ -390,29 +412,35 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
             cursor.setBlockFormat(f)
 
 
-def load(document, lines, pictures, color="#888888", levels=None, indent_rule=("0", False)):
+def load(document, lines, pictures, color="#888888", levels=None, indent_rule=("0", False), inherited=None,
+         headings=True):
     """Llena la hoja con las líneas de section_text de cada bloque ([(k, línea)]); pictures: {N: QImage o
     texto del separador}; levels: {k: tipo de fila} de los títulos; indent_rule: (base, flat_after) de
-    first_line_indent. Deshacer empieza vacío."""
+    first_line_indent; inherited, headings: los de flow_changes. Deshacer empieza vacío."""
     document.clear()
     cursor = QTextCursor(document)
     cursor.beginEditBlock()  # un solo aviso de cambio: Qt rehacía la maquetación en cada párrafo (−30 % al abrir)
     insert_lines(cursor, lines, pictures, remember=True, color=color, levels=levels)
     cursor.endEditBlock()
     cursor.beginEditBlock()  # ya cerrada la carga: dentro, las celdas aún no se veían en su tabla y sangraban
-    set_indents(cursor, indent_changes(document, *indent_rule))
+    set_flow(cursor, flow_changes(document, *indent_rule, inherited, headings))
     cursor.endEditBlock()
     document.clearUndoRedoStacks()
 
 
+def _qt_align(shape):
+    return {"center": Qt.AlignmentFlag.AlignHCenter, "right": Qt.AlignmentFlag.AlignRight,
+            "justify": Qt.AlignmentFlag.AlignJustify}.get(shape.get("align"), Qt.AlignmentFlag.AlignLeft)
+
+
 def shape_format(f, shape):
     """Formato de párrafo de un aspecto de paragraph_look: alineación, sangría de primera línea y cita."""
-    align = {"center": Qt.AlignmentFlag.AlignHCenter, "right": Qt.AlignmentFlag.AlignRight,
-             "justify": Qt.AlignmentFlag.AlignJustify}.get(shape.get("align"), Qt.AlignmentFlag.AlignLeft)
-    f.setAlignment(align)
+    f.setAlignment(_qt_align(shape))
     scale = shape.get("size", 1.0)
-    f.setTextIndent(indent_px(shape.get("indent", ""), scale))
-    f.setLeftMargin(36 if shape.get("quote") else 0)
+    indent = indent_px(shape.get("indent", ""), scale)
+    f.setTextIndent(indent)
+    # con sangría francesa (text-indent negativo) la primera línea empieza a la izquierda del margen: sin él, se cortaba
+    f.setLeftMargin(max(36 if shape.get("quote") else 0, min(120, indent_px(shape.get("left", ""), scale)), -indent))
     f.setRightMargin(36 if shape.get("quote") else 0)
     if not f.property(FRAMED):  # el recuadro lleva sus propios márgenes
         f.setTopMargin(_css_px(shape.get("above"), scale) or (SPACE * 2 if f.property(HEADING) else 0))
@@ -433,6 +461,14 @@ def breaks_indent(block):
     return bool(block.blockFormat().property(HEADING) or objects_of(block) or is_scene_block(block))
 
 
+def _own_indent(f, base):
+    """(text-indent del propio párrafo, el de un párrafo normal en su sitio) con lo que hereda del EPUB."""
+    if not f.property(OPENING) and not inherited_of(f):
+        return "", base
+    own = _look_of(f)[1].get("indent", "")
+    return (own, base) if f.property(OPENING) or f.property(HEADING) else ("", own or base)
+
+
 def first_line_indent(block, base="0", flat_after=False, after_break=None, explicit=None):
     """text-indent con que el párrafo sale en el EPUB: el suyo (explicit; None lo lee de su etiqueta) si lo dice; si
     no, el de un párrafo normal en el CSS del libro (base, convert.paragraph_indent: «0» salvo «Sangría en todos»).
@@ -441,7 +477,7 @@ def first_line_indent(block, base="0", flat_after=False, after_break=None, expli
     from .table_doc import table_of
     f = block.blockFormat()
     if explicit is None:
-        explicit = paragraph_look(f.property(OPENING))[1].get("indent", "") if f.property(OPENING) else ""
+        explicit, base = _own_indent(f, base)
     if explicit:
         return explicit
     if ((block.text().strip() and not _is_text(block)) or f.property(HEADING) or f.property(CENTERED)
@@ -458,33 +494,50 @@ def first_line_indent(block, base="0", flat_after=False, after_break=None, expli
     return base
 
 
-def indent_changes(document, base="0", flat_after=False):
-    """[(párrafo, píxeles)] de los párrafos cuya sangría en la hoja no es la de first_line_indent: la hoja la
-    dibuja como saldrá en el EPUB, también la que pone el estilo del libro."""
-    changes, after_break, block = [], False, document.firstBlock()
+def flow_changes(document, base="0", flat_after=False, inherited=None, headings=True):
+    """[(párrafo, formato)] de los párrafos cuya sangría en la hoja no es la de first_line_indent, o que no se alinean
+    como heredan del EPUB: la hoja los dibuja como saldrán en él, también la sangría que pone el estilo del libro.
+    inherited: {bloque: INHERITED} al cargar; un párrafo nuevo toma lo del anterior, que es donde se escribirá.
+    headings: también los títulos sin etiqueta propia (con aspecto de títulos los alinea Sheet.refresh_headings)."""
+    from .table_doc import table_of
+    changes, after_break, block, last = [], False, document.firstBlock(), None
     # Sin sangría en el libro solo cuenta la que diga la etiqueta del párrafo. Se recorre la hoja en cada paso de
     # deshacer: mirar de cada párrafo si es título, separador o tabla tardaba 0,15 s en un capítulo de 800
     plain = indent_px(base) == 0
     while block.isValid():
-        f = block.blockFormat()
-        opening = f.property(OPENING)
-        indent = paragraph_look(opening)[1].get("indent", "") if opening else ""
-        if not (indent or plain):
-            indent = first_line_indent(block, base, flat_after, after_break, indent)
+        f, changed = block.blockFormat(), False
+        known = f.property(INHERITED)
+        if not known and (last or inherited) and table_of(block) is None:
+            known = (inherited or {}).get(source_of(block), last)
+            if known:
+                f.setProperty(INHERITED, known)
+                changed = True
+        last = known or last
+        indent, normal = _own_indent(f, base)
+        if not (indent or (plain if normal == base else indent_px(normal) == 0)):
+            indent = first_line_indent(block, normal, flat_after, after_break, indent)
         px = indent_px(indent, (f.property(NAMED_PARA) or {}).get("size", 1.0))
         if f.textIndent() != px:
-            changes.append((block, px))
+            f.setTextIndent(px)
+            f.setLeftMargin(max(f.leftMargin(), -px))
+            changed = True
+        if (known and inherited_of(f).partition("|")[0] and not objects_of(block)
+                and (headings or f.property(BOOK_LOOK) if f.property(HEADING) else _is_text(block))):
+            align = _qt_align(_look_of(f)[1])
+            if f.alignment() != align:
+                f.setAlignment(align)
+                changed = True
+        if changed:
+            changes.append((block, f))
         if flat_after and not plain and block.text().strip():
             after_break = breaks_indent(block)
         block = block.next()
     return changes
 
 
-def set_indents(cursor, changes):
-    """Pone los píxeles de indent_changes, dentro del paso de deshacer que tenga abierto cursor."""
-    for block, px in changes:
-        f = block.blockFormat()
-        f.setTextIndent(px)
+def set_flow(cursor, changes):
+    """Pone los formatos de flow_changes, dentro del paso de deshacer que tenga abierto cursor."""
+    for block, f in changes:
         cursor.setPosition(block.position())
         cursor.setBlockFormat(f)
 

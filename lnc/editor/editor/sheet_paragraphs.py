@@ -14,6 +14,7 @@ from .document import (
     block_look,
     first_line_indent,
     indent_px,
+    inherited_of,
     is_scene_block,
     objects_of,
     original_of,
@@ -335,6 +336,9 @@ class ParagraphMixin:
             new = old or "<p>"
             for key, value in decls.items():
                 new = _with_style(new, key, value)
+            if ("text-align" in decls and decls["text-align"] is None
+                    and paragraph_look(new, inherited_of(f))[1]["align"] == "justify"):
+                new = _with_style(new, "text-align", "left")  # justificado por su clase o por el <body>: decirlo
             if (new == "<p>" and not convert.OPENING.match(original_of(block) or "")
                     and not (block.text().strip() and convert.SCENE_BREAK.fullmatch(block.text().strip()))):
                 new = ""  # de un PDF y sin nada en su style: sin etiqueta, como al cargarlo
@@ -438,7 +442,8 @@ class ParagraphMixin:
         base, flat_after: la regla del libro (document.first_line_indent)."""
         block = self.textCursor().block()
         want = not self.has_indent(base, flat_after)
-        bare = paragraph_look(_with_style(block.blockFormat().property(OPENING) or "<p>", "text-indent", None))
+        f = block.blockFormat()
+        bare = paragraph_look(_with_style(f.property(OPENING) or "<p>", "text-indent", None), inherited_of(f))
         default = indent_px(first_line_indent(block, base, flat_after, explicit=bare[1].get("indent", ""))) > 0
         self.set_paragraph_css("text-indent", None if want == default else "1.5em" if want else "0")
 
@@ -593,15 +598,16 @@ class ParagraphMixin:
         img_changes = [b for b in images if (b.blockFormat().property(IMG_ALIGN) or "") != img_align]
         changes = []
         for block in blocks:
-            old = block.blockFormat().property(OPENING)
-            if old:  # con su etiqueta (EPUB, o estilo de la cinta): en su style, que gana a sus clases
-                new = _with_style(old, "text-align", how)
-                if not how and paragraph_look(new)[1]["align"] not in ("", "left", "start"):
-                    new = _with_style(old, "text-align", "left")
-                if new != old:
+            cur = block.blockFormat()
+            old, inherited = cur.property(OPENING) or "", inherited_of(cur)
+            # con su etiqueta (EPUB, o estilo de la cinta): en su style, que gana a sus clases y a lo que hereda
+            if old or inherited.partition("|")[0]:
+                new = _with_style(old or "<p>", "text-align", how)
+                if not how and paragraph_look(new, inherited)[1]["align"] not in ("", "left", "start"):
+                    new = _with_style(new, "text-align", "left")
+                if new != (old or "<p>"):
                     changes.append((block, old, new, None))
                 continue
-            cur = block.blockFormat()
             cur_align = "center" if cur.property(CENTERED) else ("right" if cur.property(RIGHTED) else None)
             if cur_align == how and (not how or cur.objectIndex() == -1):
                 continue
@@ -639,7 +645,7 @@ class ParagraphMixin:
         if self._is_image_block(block):
             return (block.blockFormat().property(IMG_ALIGN) or "") == ""
         f = block.blockFormat()
-        return self.paragraph_css("text-align") == "center" if f.property(OPENING) else bool(f.property(CENTERED))
+        return self.paragraph_css("text-align") == "center" if f.property(OPENING) or inherited_of(f) else bool(f.property(CENTERED))
 
     def is_right(self):
         if self.cell_align():
@@ -648,4 +654,4 @@ class ParagraphMixin:
         if self._is_image_block(block):
             return (block.blockFormat().property(IMG_ALIGN) or "") == "right"
         f = block.blockFormat()
-        return self.paragraph_css("text-align") == "right" if f.property(OPENING) else bool(f.property(RIGHTED))
+        return self.paragraph_css("text-align") == "right" if f.property(OPENING) or inherited_of(f) else bool(f.property(RIGHTED))

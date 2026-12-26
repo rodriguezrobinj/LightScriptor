@@ -48,6 +48,71 @@ def minimal_faithful_epub(path, body, *, version="3.0", html_prefix="", nav="", 
     return path
 
 
+def test_sheet_shows_what_the_body_says_for_its_paragraphs():
+    """Sangría y alineación puestas en el <body> o en un <div> (EPUB de editorial): la hoja no las dibujaba y el libro
+    se veía distinto que en «EPUB». También en un párrafo nuevo; quitarlas en uno se escribe; sin tocar, nada cambia."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtTest import QTest
+    from lnc.ventana import app
+
+    src = minimal_faithful_epub(TMP / "cuerpo.epub", (
+        '<h1>Uno</h1><p>Hereda.</p><p class="x">También.</p><p style="text-indent: 0; text-align: left">Lo suyo.</p>'
+        '<div style="text-align: center; text-indent: 0"><h2 class="y">Parte</h2><p>Cartel.</p></div><p>Final.</p>'))
+    with zipfile.ZipFile(src) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    files["c.xhtml"] = files["c.xhtml"].replace(b"<body>", b'<body class="todo">')
+    files["e.css"] = b'@charset "UTF-8";\n.todo { text-align: justify; text-indent: 2em }'
+    files["book.opf"] = files["book.opf"].replace(b"</manifest>", b'<item id="e" href="e.css" media-type="text/css"/></manifest>')
+    with zipfile.ZipFile(src, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    root, window = visible_window()
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        ed = app.TextEditor(window, "0", 0, len(window.book.blocks))
+        sheet, loaded = ed.sheet, ed.sheet.content()
+
+        def shown():
+            out, block = {}, sheet.document().firstBlock()
+            while block.isValid():
+                f = block.blockFormat()
+                out[block.text()] = (f.alignment().name, round(f.textIndent()))
+                block = block.next()
+            return out
+
+        def at(n):
+            cursor = QTextCursor(sheet.document().findBlockByNumber(n))
+            cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+            sheet.setTextCursor(cursor)
+        first, changed = shown(), sheet.changed_blocks()
+        at(1)
+        pressed = sheet.is_justified(), sheet.has_indent(*ed.indent_rule())
+        sheet.toggle_justify()
+        ragged = shown()["Hereda."], sheet.content().split("\n\n")[1]
+        sheet.undo()
+        undone = shown() == first and sheet.content() == loaded
+        at(6)  # el último, en el <body>
+        QTest.keyClick(sheet, Qt.Key.Key_Return)
+        QTest.keyClicks(sheet, "Nuevo")
+        new = shown()["Nuevo"]
+        at(5)
+        centered = sheet.is_centered()
+        sheet.toggle_center()
+        left = shown()["Cartel."], sheet.content().split("\n\n")[5]
+        ed.win.done(0)
+    finally:
+        window.close()
+    body, div = ("AlignJustify", 32), ("AlignHCenter", 0)
+    assert first == {"Uno": body, "Hereda.": body, "También.": body, "Lo suyo.": ("AlignLeft", 0), "Parte": div,
+                     "Cartel.": div, "Final.": body}, first
+    assert not changed and pressed == (True, True), (changed, pressed)
+    assert ragged == (("AlignLeft", 32), '<p style="text-align: left">Hereda.') and undone, (ragged, undone)
+    assert new == body and centered, (new, centered)
+    assert left == (("AlignLeft", 0), '<p style="text-align: left">Cartel.'), left
+
+
 def write_minimal_faithful(book, path, **options):
     convert.write_epub(book, faithful_chapters(book), path, style=convert.ORIGINAL, title_cover=False,
                        **{"contents": False, **options})

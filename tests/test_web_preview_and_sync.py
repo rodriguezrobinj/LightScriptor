@@ -23,6 +23,41 @@ from tests.helpers import (
 TMP = None
 
 
+def test_web_preview_mark_wraps_a_hanging_first_line():
+    """Índice con text-indent negativo: el recuadro del párrafo coge también el principio de su primera línea (lo
+    cortaba por la mitad), sin mover el texto, y al quitarlo el párrafo queda como estaba."""
+    from lnc.qt import qtk
+    blocks = [convert.Block("heading", 1, "Índice"),
+              convert.Block("p", 1, "Capítulo 6: el rumbo del rey", opening='<p style="margin-left: 17%; text-indent: -17%">')]
+    out = TMP / "sangria-francesa.epub"
+    convert.write_epub(convert.Book("Libro", "", jpeg(10, 10), blocks, [0]), [(0, "Índice")], out,
+                       stamp=True, preview=True, contents=False)
+    look = ("(function(){var p=document.querySelector('p'),r=document.createRange();r.selectNodeContents(p);"
+            "return JSON.stringify([p.getBoundingClientRect().left,r.getBoundingClientRect().left,"
+            "p.style.marginLeft,p.style.paddingLeft,p.style.outlineStyle]);})()")
+    with with_chromium() as webview:
+        qtk.app()
+        view = webview.EpubView()
+        view.resize(400, 400)
+        view.show()
+        paged = []
+        view.paged.connect(paged.append)
+        view.show_file(out.read_bytes(), "OEBPS/sec001.xhtml", None)
+        assert wait_for(lambda: paged), "Chromium no cargó la sección"
+        before = json.loads(js(view, look))
+        view.mark("", "#ff8800", line=1)
+        wait_for(lambda: js(view, "window.lncMarked ? 1 : 0") == 1)
+        marked = json.loads(js(view, look))
+        view.mark(None, "#ff8800")
+        wait_for(lambda: js(view, "window.lncMarked ? 1 : 0") == 0)
+        after = json.loads(js(view, look))
+        view.close()
+    assert before[0] > before[1] + 20, before  # el caso: la primera línea sale de su caja
+    # Chromium saca el % de text-indent del ancho del párrafo y no del de su contenedor: la caja sobra un poco
+    assert marked[4] == "solid" and 0 <= marked[0] <= marked[1] and abs(marked[1] - before[1]) < 1, (before, marked)
+    assert after == before, (before, after)
+
+
 def test_web_preview_full_page_illustration_fills_its_own_page():
     """«Página completa» en la pestaña EPUB del editor (stamp): la ilustración empieza en una página de la vista y
     la llena entera, aunque el párrafo de antes acabe a media página y tenga margen debajo."""

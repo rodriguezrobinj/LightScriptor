@@ -48,6 +48,7 @@ CELL_BORDER = _USER + 26   # celda de tabla nativa: bordes propios por lado (con
 TABLE_GLOW = _USER + 27    # tabla (nativa o RAW_TABLE): JSON con sombras box-shadow y border-radius para la hoja
 SCENE = _USER + 28         # párrafo: marcado explícitamente como separador de escena (<separador>)
 SCENE_TITLE = _USER + 29   # separador de escena marcado manualmente como subtítulo en el índice
+INHERITED = _USER + 30     # párrafo de un EPUB: «alineación|sangría» que hereda (faithful.BookStyle.inherited)
 HIDDEN_MARK = "⊘"  # título que no se ve como texto en el EPUB (oculto o dibujado): en el margen y en el navegador
 SUBTITLE_MARK = "§"  # marca de ese separador en el margen y en el navegador; ❖ ya es un separador posible
 LINK_COLOR = "#2a62c8"  # enlaces en la hoja, como en Word; TextEditor pone el azul del tema
@@ -299,10 +300,32 @@ def look_format(v):
     return f
 
 
+def _drawn(kind, value):
+    """¿Ocupa sitio en la línea? No los espacios sueltos ni una etiqueta vacía, salvo una imagen."""
+    return bool(value.strip(" \t\r\n")) if kind == "text" else kind != "void" or _name(value) == "img"
+
+
+def _is_end_break(item):
+    return item[0] == "void" and _name(item[1]) == "br"
+
+
+def _end_break_last(seq):
+    """El <br/> final del párrafo no se ve en la hoja (parse_inline): con algo escrito o unido detrás partiría la
+    línea en el libro. Vuelve al final, y solo uno."""
+    last = max((n for n, item in enumerate(seq) if _drawn(*item[:2])), default=0)
+    loose = [item for item in seq[:last] if _is_end_break(item)]
+    if not loose:
+        return seq
+    head, tail = [item for item in seq[:last + 1] if not _is_end_break(item)], seq[last + 1:]
+    if not any(map(_is_end_break, tail)):
+        tail = [("void", loose[-1][1], seq[last][2]), *tail]
+    return head + tail
+
+
 def parse_inline(text):
     """Línea del editor sin su prefijo -> [(tipo, valor, pila)]: ("text", texto), ("br", etiqueta), ("void", etiqueta
-    vacía tal cual: <a id="x"></a>, <span …/>) o ("icon", <img> de un icono); pila: las etiquetas abiertas, de fuera
-    adentro, tal cual. Un cierre sin su apertura queda como texto."""
+    vacía tal cual: <a id="x"></a>, <span …/>, y el <br/> final, que en HTML no abre otra línea) o ("icon", <img> de
+    un icono); pila: las etiquetas abiertas, de fuera adentro, tal cual. Un cierre sin su apertura queda como texto."""
     items, stack, opened, pos = [], [], [], 0
     if text.startswith(convert.HASH):  # «# » de texto al principio del párrafo (convert.HASH)
         text = "#" + text[len(convert.HASH):]
@@ -333,6 +356,9 @@ def parse_inline(text):
             stack.append(raw)
             opened.append(len(items))
     add_text(text[pos:])
+    last = max((n for n, item in enumerate(items) if _drawn(*item[:2])), default=None)
+    if last is not None and items[last][0] == "br":  # como línea, dejaba un renglón vacío que el libro no tiene
+        items[last] = ("void", *items[last][1:])
     return items
 
 
@@ -340,7 +366,7 @@ def _serialize(seq):
     """[(tipo, valor, etiquetas)] -> HTML con las etiquetas bien anidadas: entre trozo y trozo se cierra lo justo y
     se abre lo que falta (las comunes por fuera siguen abiertas)."""
     out, opened, link_ids = [], [], set()
-    for kind, value, tags in seq:
+    for kind, value, tags in _end_break_last(seq):
         same = 0
         while same < min(len(opened), len(tags)) and opened[same] == tags[same]:
             same += 1
@@ -445,9 +471,10 @@ def _stack_of(f):
     return tuple(value.split(STACK_SEP)) if isinstance(value, str) and value else ()
 
 
-def paragraph_look(opening):
+def paragraph_look(opening, inherited=""):
     """(aspecto de sus letras, {"align", "indent", "quote"}) de un párrafo con esa etiqueta de apertura: el de su
-    etiqueta (un título, más grande), el de sus clases en el CSS del libro y el de su style."""
+    etiqueta (un título, más grande), el de sus clases en el CSS del libro y el de su style. inherited: lo que hereda
+    de lo que lo rodea (INHERITED), si nada suyo dice otra cosa."""
     m = convert.OPENING.match(opening or "")
     if not m:
         return {}, {}
@@ -461,6 +488,9 @@ def paragraph_look(opening):
         decls.update(style)
     inline_decls = _style(_attr(attrs, "style"))
     decls.update(inline_decls)
+    for key, value in zip(("text-align", "text-indent"), inherited.split("|") if inherited else ()):
+        if value and decls.get(key, "inherit").lower() in ("inherit", "unset"):
+            decls[key] = value
     v = {}
     _css(v, decls)
     if style and style.get("font-family") in ("serif", "sans-serif") and "font-family" not in inline_decls:
@@ -469,8 +499,8 @@ def paragraph_look(opening):
         v["named_size"] = True
     v.pop("background", None)  # el fondo de un párrafo del CSS (p { background: #fff }) pintaba cada letra en la hoja
     return v, {"align": decls.get("text-align", "").lower(), "indent": decls.get("text-indent", "").lower(),
-               "quote": tag == "blockquote", "above": decls.get("margin-top", "").lower(),
-               "below": decls.get("margin-bottom", "").lower(),
+               "quote": tag == "blockquote", "left": decls.get("margin-left", "").lower(),
+               "above": decls.get("margin-top", "").lower(), "below": decls.get("margin-bottom", "").lower(),
                "size": v.get("size", 1.0) if style else 1.0}
 
 

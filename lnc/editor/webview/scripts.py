@@ -258,6 +258,7 @@ MARK_JS = FIND_JS + """
 (function (t, color, nth, img, line, reveal) {
   if (!document.body) return false;  // a medio cargar: la marca llega con la página
   if (window.lncMarked) { window.lncMarked.style.outline = ''; window.lncMarked = null; }
+  if (window.lncHanging) { window.lncHanging(); window.lncHanging = null; }
   var b = null;
   if (document.querySelector('[data-lnc]')) {  // sellado: el elemento de la línea, o ninguno (línea vacía, descartada)
     b = line >= 0 ? document.querySelector('[data-lnc="' + line + '"]') : null;
@@ -276,8 +277,21 @@ MARK_JS = FIND_JS + """
   var whole = b.classList && b.classList.contains('pagina-completa') ? b : null;
   if (whole) b = whole.querySelector('svg') || whole;
   // la ilustración llena la página de borde a borde: el recuadro, bien dentro (a −2 px asomaba 1 px a las de al lado)
-  b.style.outline = '2px solid ' + color; b.style.outlineOffset = whole ? '-6px' : '3px';
+  // un párrafo, a 1 px: a 3, sin margen entre párrafos, la raya subrayaba el renglón de antes
+  b.style.outline = '2px solid ' + color; b.style.outlineOffset = whole ? '-6px' : '1px';
   window.lncMarked = b;
+  // Sangría francesa (índices: text-indent negativo): la primera línea sale por la izquierda de su caja y el recuadro
+  // la cortaba. La caja crece lo que sale, sin mover el texto; en las unidades del libro, que siguen al ancho
+  var look = b.computedStyleMap(), hang = String(look.get('text-indent')), left = String(look.get('margin-left'));
+  if (hang.charAt(0) === '-' && left !== 'auto') {
+    var was = ['margin-left', 'padding-left'].map(function (p) {
+      return [p, b.style.getPropertyValue(p), b.style.getPropertyPriority(p)];
+    });
+    var pad = String(look.get('padding-left'));
+    b.style.setProperty('margin-left', 'calc(' + left + ' + ' + hang + ')', 'important');
+    b.style.setProperty('padding-left', 'calc(' + pad + ' - ' + hang + ')', 'important');
+    window.lncHanging = function () { was.forEach(function (p) { b.style.setProperty(p[0], p[1], p[2]); }); };
+  }
   if (!reveal)
     return true;
   if (window.lncPaged)
