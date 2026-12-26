@@ -664,7 +664,8 @@ def test_window_device_change_keeps_layout():
 
 
 def test_window_reviews_illustrations():
-    """Las ilustraciones salen en la lista: se pueden quitar, recuperar las descartadas, y eso llega al EPUB."""
+    """Las ilustraciones salen en la lista: se pueden quitar, recuperar las descartadas, y eso llega al EPUB. Al
+    recuperar la revisión se llaman por su página de ahora, no por la que se guardó."""
     import time
     from types import SimpleNamespace
 
@@ -701,7 +702,12 @@ def test_window_reviews_illustrations():
     finally:
         app.filedialog.asksaveasfilename, app.messagebox.showinfo = originals
         after = (window.tree.set(art, "inc"), window.tree.set(decor, "inc"))
+        state = window.review_state()
+        state["rows"][decor][1] = "Ilustración · página 9"
+        window.load_review(state)
+        name = window.tree.set(decor, "title")
         window.close()
+    assert name == "Ilustración · página 3", name
     assert types == (app.DROPPED, app.DROPPED), types  # repetida de la portada; fondo de título
     assert after == (app.CUT, app.IMG), after
     assert message == "Esta ilustración no irá en el EPUB", message

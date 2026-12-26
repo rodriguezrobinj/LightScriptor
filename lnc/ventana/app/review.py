@@ -236,7 +236,8 @@ class ReviewMixin:
         for item, (kind, title, done) in saved_rows(self.book, state["rows"], self.wide).items():
             if self.tree.exists(item):
                 self.set_kind(item, kind, ask=False)
-                self.tree.set(item, "title", title)
+                if not self.is_image(item):  # el de una lámina es su página: el guardado puede ser de otro análisis
+                    self.tree.set(item, "title", title)
                 self.tree.set(item, "ok", done)
         self.update_reviewed()
         self.apply_state(state)
