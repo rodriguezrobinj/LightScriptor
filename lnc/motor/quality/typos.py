@@ -490,7 +490,7 @@ TYPOS = (  # (tipo, título, arreglo de la línea, por qué, solución): erratas
          ("a el ", "e el "))),
      "Delante de un nombre, «a el» y «de el» se contraen: «volvió al asiento del carro». Si «el» es el "
      "pronombre, no se contrae y lleva tilde: «a él».", "Corregirlo."),
-    ("grammar", "Construcción incorrecta", _subs(
+    ("construction", "Construcción incorrecta", _subs(
         (r"\b([Mm])ás (mejor|peor|mejores|peores)\b", lambda m: m[2].capitalize() if m[1] == "M" else m[2],
          ("ás mejor", "ás peor")),
         (r" mí[oa]\b", _after(PLACES, " de mí")), (r" tuy[oa]\b", _after(PLACES, " de ti"))),

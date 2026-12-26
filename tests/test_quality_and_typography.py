@@ -689,7 +689,7 @@ def test_quality_report_fixes_grammar_and_typography():
         ("Pienso de que es tarde.", "dequeismo", "Pienso que es tarde."),
         ("Habían muchos soldados.", "haber", "Había muchos soldados."),
         ("Volvió a el asiento de el carro.", "contraction", "Volvió al asiento del carro."),
-        ("Se sintió más peor detrás mío.", "grammar", "Se sintió peor detrás de mí."),
+        ("Se sintió más peor detrás mío.", "construction", "Se sintió peor detrás de mí."),
         ("¡ Hay una fila!", "space", "¡Hay una fila!"), ("“Pasa ”, dijo.", "space", "“Pasa”, dijo."),
         ("“¡ Láser!\xa0”", "space", "“¡Láser!”"),  # Maryoku: espacio duro antes del cierre
         ("Lo siento,no puedo.", "nospace", "Lo siento, no puedo."),
