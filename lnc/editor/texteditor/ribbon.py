@@ -219,8 +219,8 @@ class RibbonMixin(RibbonTabsMixin):
             heading_font=app.heading_font_var.get(),
             heading_font_file=app.heading_font_file_var.get(),
             template=app.template,
-            css_override=(book.css_overrides or {}).get("OEBPS/style.css", ""),
-            origin=bool(book.origin),
+            css_override=app.own_files().get("OEBPS/style.css", ""),
+            origin=bool(book.origin) and not app.epub_rebuilt(),
         )
 
     def apply_heading_style(self, force=False):
@@ -248,22 +248,21 @@ class RibbonMixin(RibbonTabsMixin):
     def indent_rule(self):
         """(text-indent de un párrafo normal, ¿sin él tras un título?) con el CSS que llevará el libro: estilo,
         «Sangría en todos» y lo escrito en la pestaña CSS (convert.paragraph_indent). Un EPUB de entrada, su CSS."""
-        book = self.app.book
-        if book.origin:
+        if self.app.book.origin and not self.app.epub_rebuilt():
             css = editor.formats.CSS
             return (css.props("p", []).get("text-indent", "0") if css else "0"), False
         app = self.app
         css = convert.indent_css(convert.BASE_CSS + convert.STYLES.get(app.style_var.get(), convert.STYLES["Clásico"])
                                  + convert.TITLE_STYLES.get(app.title_style_var.get(), "")
                                  + convert.TOC_STYLES.get(app.toc_style_var.get(), ""), app.indent_all_var.get())
-        return convert.paragraph_indent(convert.own_css(css, (book.css_overrides or {}).get("OEBPS/style.css", "")))
+        return convert.paragraph_indent(convert.own_css(css, app.own_files().get("OEBPS/style.css", "")))
 
     def sync_indent_all(self):
-        """La casilla, con la opción del libro abierto; un EPUB de entrada conserva su CSS: no se puede usar."""
+        """La casilla, con la opción del libro abierto; un EPUB que conserva su CSS no la usa."""
         self.sheet.indent_rule = self.indent_rule()
         with QSignalBlocker(self.indent_all_box):
             self.indent_all_box.setChecked(bool(self.app.indent_all_var.get()))
-        self.indent_all_box.setEnabled(not self.app.book.origin)
+        self.indent_all_box.setEnabled(not self.app.book.origin or self.app.epub_rebuilt())
 
     def recolor(self, dark):
         """Tema cambiado con el editor abierto: iconos de la cinta, colores de la hoja, código y panel de archivos."""
@@ -447,7 +446,8 @@ class RibbonMixin(RibbonTabsMixin):
     def _book_font(self, style_name):
         """Nombre de la fuente configurada para el libro (o para sus títulos), o '' si usa la del lector."""
         # La fuente de títulos solo llega a h1 y h2; en un EPUB de entrada, también a h3 (write_faithful)
-        if style_name in ("Capítulo", "Subtítulo") or (style_name == "Título 3" and self.app.book.origin):
+        if style_name in ("Capítulo", "Subtítulo") or (style_name == "Título 3" and self.app.book.origin
+                                                       and not self.app.epub_rebuilt()):
             hf = self.app.heading_font_var.get()
             if hf == "Archivo propio":
                 path = self.app.heading_font_file_var.get()

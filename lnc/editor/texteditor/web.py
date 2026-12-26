@@ -225,7 +225,9 @@ class WebMixin:
                 data = (Path(editor.objects.IMAGES) / m[2]).read_bytes()
                 pictures[line.strip()] = pictures[m[0]] = data
         files, objects, path, head, body = websheet.sources(self.app.book, start, end, lines, pictures,
-                                                            self.app.horizontal_var.get(), self.app.indent_all_var.get())
+                                                            self.app.horizontal_var.get(), self.app.indent_all_var.get(),
+                                                            use_origin_css=not self.app.epub_rebuilt(),
+                                                            own_css=self.app.own_files().get("OEBPS/style.css", ""))
         self.version_web_pictures(files, objects)
         if "webview" in self.pending:  # una carga para ver, pendiente: esta la sustituye
             qtk.cancel(self.pending.pop("webview"))

@@ -430,7 +430,8 @@ class TextEditor(
         return (book, app.pdf, app.dark, app.settings.get("accent"), app.settings.get("ui_font"),
                 app.dark_var.get(), app.device_var.get(), app.settings.get("speech_voice"),
                 app.settings.get("speech_rate"), webview.available(), deepcopy(options), self.source_text_stamp(),
-                book.origin, self._file_stamp(book.origin), deepcopy(book.css_overrides))
+                book.origin, self._file_stamp(book.origin), deepcopy(book.css_overrides),
+                app.epub_style_var.get(), app.epub2_var.get())
 
     def can_reuse(self):
         if not self.closed or self.reuse_key is None or not shiboken6.isValid(self.win) or self.app.closed:
@@ -443,7 +444,7 @@ class TextEditor(
         editor.objects.IMAGES = _images()
         editor.formats.LINK_COLOR = self.colors["acc"]  # el azul fijo apenas se leía sobre la hoja oscura (3:1)
         # Las fuentes incrustadas del EPUB también aparecen en el selector de letra de la cinta.
-        origin = self.app.book.origin
+        origin = "" if self.app.epub_rebuilt() else self.app.book.origin  # rehecho, el libro no lleva su CSS
         stamp = self._file_stamp(origin)
         editor.use_css(faithful.book_style(origin, stamp) if stamp else None)
         editor.use_named_styles(self.app.book.named_styles)

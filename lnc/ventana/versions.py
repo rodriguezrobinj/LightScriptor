@@ -30,6 +30,7 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "translator": "Traductor", "illustrator": "Ilustraciones", "proofreader": "Corrección",
                 "editor": "Edición", "original_title": "Título original", "subjects": "Géneros", "date": "Fecha",
                 "lang": "Idioma", "description": "Sinopsis", "cover": "Portada", "style": "Estilo",
+                "epub_style": "Diseño de EPUB importados", "epub_looks": "Opciones y CSS del otro diseño de EPUB",
                 "separator": "Separadores", "separator_icon": "Icono del separador",
                 "separator_color": "Color de separadores", "font": "Fuente", "font_file": "Archivo de fuente", "profile": "Perfil",
                 "typography": "Limpieza tipográfica", "gray": "Imágenes en gris", "shrink": "Reducir imágenes",

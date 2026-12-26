@@ -40,6 +40,11 @@ OPTIONS = (
     Option("Perfil y formato", "lang", "language", "Idioma del libro",
            "Decide cómo se parten las palabras, la voz de lectura y los avisos del informe."),
     _section("Aspecto", "Letra y estilo"),
+    Option("Aspecto", "epub_style", "choice", "Diseño de EPUB importados",
+           "«Original del EPUB» conserva el CSS y HTML originales sin pérdida. "
+           "«Estilo de la aplicación» descarta la maqueta original y rehace el EPUB con el estilo, "
+           "títulos, separadores e ilustraciones de la aplicación (también decide cómo se abren los EPUB nuevos). "
+           "Cada uno recuerda su estilo, su separador, sus páginas y su CSS."),
     Option("Aspecto", "style", "choice", "Estilo",
            "La maqueta del libro: márgenes, sangría, títulos. «Original», con un EPUB: su CSS, sin tocar. También en "
            "la barra de abajo, junto a la vista previa."),
@@ -62,7 +67,7 @@ OPTIONS = (
     Option("Aspecto", "full_page", "check", "Ilustraciones a página completa",
            "Cada ilustración centrada va sola en su página, a pantalla completa y sin márgenes, como en el PDF. "
            "Apple Books, Kobo y Thorium la muestran como página fija; en Kindle llena la pantalla. "
-           "No cambia un EPUB de entrada."),
+           "Un EPUB importado, solo con «Estilo de la aplicación»."),
     Option("Texto", "typography", "check", "Limpieza tipográfica",
            "Comillas «», puntos suspensivos, raya de diálogo y espacios, al estilo RAE."),
     Option("Texto", "hyphenate", "check", "Partir palabras con guiones (Kindle)",
@@ -369,7 +374,7 @@ class OptionsDialog:
     def put(self, key, value):
         """Un cambio del usuario. El perfil arrastra sus opciones; tocar una opción que fija el perfil lo deja en
         «Personalizado»."""
-        changes = {key: value}
+        changes, before = {key: value}, {name: self.get(name) for name in BOOK_KEYS}
         profile = self.get("profile")
         if key == "profile":
             changes.update(self.profiles.get(value, {}))
@@ -387,7 +392,8 @@ class OptionsDialog:
                 self.sync_label_width()
         if key in BOOK_KEYS and self.scope == "book":
             self.owner.update_preview()
-        if len(changes) > 1:
+        # «Diseño de EPUB importados» arrastra «Estilo», «Separador»… y al revés (App.set_epub_style)
+        if len(changes) > 1 or any(self.get(name) != old for name, old in before.items() if name != key):
             self.show(self.category)  # las casillas del perfil cambiaron
 
     def filter(self):

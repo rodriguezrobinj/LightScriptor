@@ -149,6 +149,53 @@ def test_cli_convertir_lote_calidad_y_omnibus():
     assert "tomo1.md -> tomo1 (LNC).txt" in buf.getvalue(), buf.getvalue()
 
 
+def test_cli_epub_style_rebuilds_or_keeps_an_epub():
+    """--estilo-epub app rehace un EPUB con el estilo de la app, también por lote y con una revisión que lo tenía como
+    era; original lo deja como es aunque su revisión lo rehiciera. Un tomo que no es un EPUB no decide el de la serie."""
+    import json
+    import zipfile
+    from lnc.sesion import cli, conversion, fields, review
+    from tests.helpers import sigil_epub
+
+    folder = TMP / f"cli-epub-{time_ns()}"
+    folder.mkdir()
+    src = sigil_epub(folder / "Sigil - Volumen 14.epub")
+
+    def names(path):
+        assert not convert.check_epub(path), convert.check_epub(path)
+        with zipfile.ZipFile(path) as z:
+            return set(z.namelist())
+
+    def run(*args):
+        out = folder / "salida" / f"{time_ns()}.epub"
+        assert cli.main(["convertir", str(src), "-o", str(out), *args]) == 0
+        return names(out)
+
+    theirs = "OEBPS/Styles/style.css"
+    assert theirs in run() and theirs not in run("--estilo-epub", "app")
+    assert cli.main(["lote", str(folder), "-o", str(folder / "lote"), "--estilo-epub", "app"]) == 0
+    batch = list((folder / "lote").glob("*.epub"))
+    assert len(batch) == 1 and theirs not in names(batch[0]), batch
+
+    book, chapters, removed, state = conversion._prepare(src, {"style": "Moderno", "epub_style": fields.EPUB_STYLE_APP})
+    options = conversion._write_options(state)
+    assert (options["style"], options["rebuild_epub"]) == ("Moderno", True), options
+    saved = {"faithful": True, "blocks": len(book.blocks), "rows": {}, "edits": [], "pdf": review._fingerprint(src),
+             "style": "Moderno", "epub_style": fields.EPUB_STYLE_APP}
+    path = review._review_path(src)  # su revisión lo rehacía, con su propio CSS: original no lo lleva, y app sí
+    path.write_text(json.dumps({**saved, "css_overrides": {"OEBPS/style.css": "p.mio { color: red; }"}}), encoding="utf-8")
+    for chosen, style, files in ((fields.EPUB_STYLE_ORIGINAL, convert.ORIGINAL, 0), (fields.EPUB_STYLE_APP, "Moderno", 1)):
+        reviewed, *_, state = conversion._prepare(src, {}, chosen)
+        assert (conversion._write_options(state)["style"], len(reviewed.css_overrides)) == (style, files), state
+    assert theirs in run("--estilo-epub", "original") and theirs not in run()
+    path.unlink()
+
+    for faithful, expected in ((False, None), (True, fields.EPUB_STYLE_APP)):
+        neighbour = {"series": book.series, "volume": "13", "epub_style": fields.EPUB_STYLE_APP, "faithful": faithful}
+        (folder / "Sigil - Volumen 13.lnepub.json").write_text(json.dumps(neighbour), encoding="utf-8")
+        assert review.inherited_for(src, book).get("epub_style") == expected, faithful
+
+
 def test_cli_theme_weight_limit_and_web_page():
     """--theme da el EPUB de ese tema, --budget-mb lo deja por debajo del tope (o avisa) y --export html saca la página
     web, también en una carpeta que aún no existe. Un tema que no existe y una opción que ese formato no puede cumplir

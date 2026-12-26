@@ -330,7 +330,7 @@ class ImageMixin:
         options = self.write_options()
         fonts = 4 * bool(options["font"]) + bool(options["heading_font"])
         rest = artwork.text_overhead(sum(len(b.html) for b in self.book.blocks), fonts)
-        if self.book.origin and Path(self.book.origin).is_file():  # su texto, su CSS y sus fuentes se copian
+        if self.book.origin and not self.epub_rebuilt() and Path(self.book.origin).is_file():  # su texto, su CSS y sus fuentes se copian
             with zipfile.ZipFile(self.book.origin) as z:
                 rest = sum(i.compress_size + 200 for i in z.infolist()
                            if not i.filename.lower().endswith((".jpg", ".jpeg", ".png")))

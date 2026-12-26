@@ -52,8 +52,8 @@ class FileEditorMixin:
         text = "\n\n".join(units)
         out = os.path.join(tempfile.gettempdir(), f"lnepub-archivo-{os.getpid()}.epub")
         try:
-            real, _, _ = self.chapter_epub(text, out, stamp=False)
-            stamped, _, _ = self.chapter_epub(text, out)
+            real, _, _ = self.chapter_epub(text, out, stamp=False, original=True)
+            stamped, _, _ = self.chapter_epub(text, out, original=True)
         finally:
             if os.path.exists(out):
                 os.remove(out)
@@ -128,6 +128,9 @@ class FileEditorMixin:
         if chapter is not None:
             note = ("Archivo del capítulo, como está en la hoja: «Guardar» pasa lo cambiado a la hoja (Ctrl+Z en la "
                     "hoja lo deshace)")
+        elif not editable and self.app.book.origin and not self.app.epub_files():
+            note = ("Lo escribe la app con el texto de la hoja (solo lectura): cámbialo en la hoja o en «Código HTML», que "
+                    "guarda el marcado del EPUB original")
         elif not editable:
             note = "Archivo de otro capítulo: ábrelo en la hoja para editarlo aquí (solo lectura)"
         elif path in overrides:
@@ -301,8 +304,8 @@ class FileEditorMixin:
         mine = overrides.pop(path, None)
         out = os.path.join(tempfile.gettempdir(), f"lnepub-base-{os.getpid()}.epub")
         try:
-            if self.app.book.origin:
-                with zipfile.ZipFile(self.app.book.origin) as z:
+            if origin := self.app.epub_files():
+                with zipfile.ZipFile(origin) as z:
                     return z.read(path)
             self.write_files(out)
             with zipfile.ZipFile(out) as z:

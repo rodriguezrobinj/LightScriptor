@@ -19,6 +19,7 @@ from .epub_render import (
     CONTAINER,
     GENERATOR,
     NOTE_STYLES,
+    ORIGINAL,
     STYLES,
     TITLE_STYLES,
     TOC_STYLES,
@@ -74,6 +75,7 @@ from .markup import (
     TAGS,
     WORD_BOOKMARK,
     _plain,
+    _unhtml,
     box_border,
     box_kind,
     frame_css,
@@ -117,6 +119,7 @@ class _SectionStarts(dict):
         self.restricted_fonts = restricted_fonts
 
 
+READING = re.compile(r"<r([tp])\b[^>]*>.*?</r\1>", re.S)  # la lectura de un furigana y sus paréntesis
 _WORD_ID = re.compile(rf'\bid="({WORD_BOOKMARK}[0-9a-f]+)"')
 _WORD_HREF = re.compile(rf'\bhref="#({WORD_BOOKMARK}[0-9a-f]+)"')
 _WORD_SPOT = re.compile(rf'<span id="{WORD_BOOKMARK}[0-9a-f]+"></span>')
@@ -134,7 +137,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                toc_sub_style="Según el diseño", toc_reading_format="Junto al título", toc_reading_total=False,
                toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
                full_page=False, before=(), template=None, subset_fonts=None, target="epub3", size_budget_mb=0,
-               title_cover=True):
+               title_cover=True, rebuild_epub=False):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     before: los bloques del libro de antes de book, cuando book es un capítulo suelto (la vista del editor): sus
     imágenes, anclas, notas y marcas de página siguen la numeración del libro entero, como en su EPUB.
@@ -178,18 +181,27 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     y la hoja y la vista se encuentran por él, sin adivinar por las letras ni contar imágenes.
     Devuelve {archivo de sección: su primer bloque} (None con un EPUB de entrada: ahí lo dice Block.src).
     Un libro leído de un EPUB (book.origin) se escribe parcheando el original (faithful.write_faithful), salvo en
-    EPUB 2, que no puede llevar su HTML de EPUB 3 y se rehace.
+    EPUB 2, que no puede llevar su HTML de EPUB 3 y se rehace. rebuild_epub: se rehace también en EPUB 3, con el aspecto de
+    la app y sin el CSS ni el HTML del original (faithful.flattened), ni su página de portada (faithful.cover_page: va la
+    de la app); book.css_overrides son entonces archivos de este EPUB nuevo. Con otro libro no cambia nada.
     target: destino de compatibilidad CSS (design.TARGETS); con epub2=True se fuerza "epub2"."""
     if lang is None:
         lang = book.language or "es"
     if book.origin and Path(book.origin).is_file():
         from lnc.motor import faithful
-        if not epub2:
+        if not epub2 and not rebuild_epub:
             options = {k: v for k, v in locals().items()
-                       if k not in ("book", "chapters", "out_path", "faithful", "epub2", "before")}
+                       if k not in ("book", "chapters", "out_path", "faithful", "epub2", "before", "rebuild_epub")}
             options.update(dict.fromkeys(restricted_font_options(font, heading_font), ""))
             return faithful.write_faithful(book, chapters, out_path, **options)
-        book = faithful.flattened(book)
+        own_cover = faithful.cover_page(book) if rebuild_epub else 0
+        book = faithful.flattened(book, keep_ruby=not epub2)
+        if not rebuild_epub:  # lo editado a mano era de los archivos del original: su «OEBPS/style.css» no es el de la app
+            book.css_overrides = {}
+    else:
+        own_cover = 0
+    if style == ORIGINAL:  # solo lo tiene un EPUB que sale con su CSS
+        style = "Clásico"
     rules = _rules(replacements)
     hyphenate = hyphenate and not whole_words and lang.split("-")[0].lower() == "es"
     typo = (lambda s, dashes=False: _typography(s, dashes)) if typography else (lambda s, dashes=False: s)
@@ -197,6 +209,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     limit = SHRINK if shrink is True else int(shrink or 0)
     starts, breaks = dict(chapters), set(breaks)
     skip = skipped(book, chapters, removed)
+    if own_cover < len(book.blocks):  # en la vista previa de esa página sola, se enseña
+        skip.update(range(own_cover))
     sections = []  # [título, es_capítulo, [(índice, bloque)]]
     drawn = {}  # número de sección -> (bloque, imagen) de su título dibujado (Witch 1)
     veiled = set()  # números de sección con el título oculto del editor
@@ -217,7 +231,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                 spots[len(sections)] = "".join(_WORD_SPOT.findall(b.html))
             # el título de la fila es texto; si dice lo mismo que el bloque, el del bloque, con su formato
             if (b.kind == "heading" and "<" in b.html and not NOTE.search(b.html)
-                    and " ".join(_plain(b).split()) == " ".join(starts[k].split())):
+                    and " ".join(starts[k].split()) in {" ".join(_unhtml(text).split())  # el índice dice «橘», sin su lectura
+                                                        for text in (b.html, READING.sub("", b.html))}):
                 styled[len(sections)] = _WORD_SPOT.sub("", b.html)
         else:
             if not sections:
@@ -388,7 +403,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                 level = b.tag if b.tag in HEADING_TAGS - {"h1"} else "h2"  # «Título 3» del editor: <h3>
                 parts.append(f'{mark()}<{level} id="t{k + first}">{NOTE.sub(noteref, fix(b.html))}</{level}>')  # fuera: el título queda limpio
                 # en el índice, texto solo: <i> no vale en el <text> del NCX y la nota no es del título
-                head_label = TAGS.sub("", NOTE.sub("", fix(b.html)))
+                head_label = TAGS.sub("", READING.sub("", NOTE.sub("", fix(b.html))))
                 subtitles.setdefault(name, []).append((here, f"t{k + first}", head_label, head_label))
             else:
                 if framed[at]:

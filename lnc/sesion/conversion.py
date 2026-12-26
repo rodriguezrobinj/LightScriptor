@@ -15,7 +15,8 @@ from lnc.util import sidefiles
 from pathlib import Path
 from lnc.motor.series.files import volume_epub
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
-from .fields import BOOK_FIELDS, EPUB_DEFAULTS, HEADING_OWN, LANG, TOC_TITLES
+from .fields import (BOOK_FIELDS, EPUB_DEFAULTS, EPUB_STYLE_APP, EPUB_STYLE_ORIGINAL, FIELD_DEFAULTS, HEADING_OWN, LANG,
+                     TOC_TITLES, epub_look, switch_epub_style)
 from .profiles import _threshold
 from .review import _fit_review, _read_review, _replay, _review_for, _review_path, inherited_for, unused_entries
 from .rows import _block_title, _new_row_kinds, plan as _plan
@@ -121,9 +122,11 @@ def _write_options(state, breaks=()):
     """Opciones de write_epub a partir de una revisión, de los campos de la ventana o de lo heredado."""
     lang, style = str(state.get("lang", "es")).strip(), state.get("style")
     font, path = state.get("font"), _font_file(state.get("font_file"))
+    rebuild = state.get("epub_style") == EPUB_STYLE_APP
     return {"lang": lang if LANG.fullmatch(lang) else "es",
             "typography": bool(state.get("typography", True)),
-            "style": style if style in convert.STYLES or style == convert.ORIGINAL else "Clásico",
+            "style": style if style in convert.STYLES or style == convert.ORIGINAL and not rebuild else "Clásico",
+            "rebuild_epub": rebuild,
             "separator": convert.separator_choice(str(state.get("separator", "Según el estilo"))),
             "separator_icon": icon if (icon := str(state.get("separator_icon") or "")).startswith("<svg") else "",
             "separator_color": convert.separator_color_value(state.get("separator_color")),
@@ -305,7 +308,7 @@ def _write_book_epub(book, chapters, out, removed, options, unused_removed, prog
             unused = convert.unused_files(out)
             # la hoja es la de la app, con 54 reglas sin uso en cada libro: solo las del usuario. En una hoja entera
             # (FULL_CSS) las suyas no se distinguen de las de la app
-            if not book.origin:
+            if not book.origin or options.get("rebuild_epub") or options.get("epub2"):
                 own = " ".join("".join(css for css in (book.css_overrides or {}).values()
                                        if not css.startswith(convert.FULL_CSS)).split())
                 unused["rules"] = [(name, rule) for name, rule in unused["rules"] if " ".join(rule.split()) in own]
@@ -349,11 +352,12 @@ def _all_caps(titles):
     return bool(titles) and sum(t.isupper() for t in titles) >= 0.8 * len(titles)
 
 
-def _prepare(pdf, options):
+def _prepare(pdf, options, epub_style=""):
     """Un PDF listo para escribir sin pasar por la ventana: con su revisión guardada si la hay y, si no,
     con lo detectado y los datos heredados de otro tomo de la serie (options: las opciones de la ventana
     para los PDF sin revisión). Devuelve (book, chapters, removed, state); state["_stale"]: tiene una revisión, pero
-    ya no encaja con el libro (es de otra versión del archivo) y no se ha aplicado."""
+    ya no encaja con el libro (es de otra versión del archivo) y no se ha aplicado. epub_style: el diseño de un EPUB, por
+    encima del de su revisión o su serie."""
     book = convert.analyze(pdf, threshold=_threshold(pdf, _read_review(pdf)))
     _fit_review(pdf, book)
     state, original = _review_for(pdf, book), list(book.blocks)
@@ -365,9 +369,10 @@ def _prepare(pdf, options):
             rows[str(k)] = [kind, _block_title(book.blocks[k])]
         chapters, removed, breaks = _plan(book, dict(sorted(rows.items(), key=lambda row: int(row[0]))))
     else:
+        inherited = inherited_for(pdf, book)
         # como la ventana: el idioma que declara el libro (EPUB, MOBI, FB2) antes que el de las opciones
-        state = {**options, **(EPUB_DEFAULTS if book.origin else {}),
-                 **({"lang": book.language} if book.language else {}), **inherited_for(pdf, book)}
+        state = {**options, **(epub_look({**options, **inherited}) if book.origin else {}),
+                 **({"lang": book.language} if book.language else {}), **inherited}
         state["author"] = book.author or state.get("author", "")
         book.named_styles = convert.clean_named_styles(state.get("named_styles"))
         chapters = [(k, _block_title(book.blocks[k])) for k in book.candidates]
@@ -380,6 +385,9 @@ def _prepare(pdf, options):
             chapters = [(k, convert.spanish_case(t, words)) for k, t in chapters]
             for k in heads:
                 book.blocks[k].html = html.escape(convert.spanish_case(convert._plain(book.blocks[k]), words))
+    if book.origin and epub_style and state.get("epub_style", EPUB_STYLE_ORIGINAL) != epub_style:
+        state.update(switch_epub_style(state, epub_style, {**FIELD_DEFAULTS, **options}))
+        book.css_overrides = state["css_overrides"]
     for name in BOOK_FIELDS:
         if name in state:
             setattr(book, name, str(state[name]).strip())
@@ -521,7 +529,8 @@ def join(pdfs, options, title="", progress=None, *, out=None):
         notes.append("El recopilatorio no admite el HTML de los EPUB originales: se rehicieron con el aspecto de la app.")
     book, chapters, removed, breaks = convert.combine(parts, title)
     state, written = states[0], [_write_options(state) for state in states]
-    if first.origin:  # salía con el aspecto de su EPUB, que aquí no llega: el de un libro nuevo
+    # salía con el aspecto de su EPUB, que aquí no llega: el de un libro nuevo
+    if first.origin and state.get("epub_style") != EPUB_STYLE_APP:
         state = {**options, **{k: v for k, v in state.items() if EPUB_DEFAULTS.get(k) != v}}
     state = {**state, "_breaks": breaks, "unused_removed": None,
              "replacements": list(dict.fromkeys(rule for one in written for rule in one["replacements"])),

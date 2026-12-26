@@ -3,6 +3,7 @@ import base64
 import copy
 import functools
 import html
+import itertools
 import posixpath
 import re
 import urllib.parse
@@ -358,19 +359,36 @@ def _anchored(book):
     return lambda b, href: targets.get((_resolve(b.src[0], href), _fragment(href)), "") if b.src else "", marks
 
 
-def flattened(book):
+def flattened(book, keep_ruby=False):
     """Copia del libro para rehacerlo con el escritor normal (EPUB 2, recopilatorio): sin el original, con solo el HTML
-    y las imágenes que admiten todos los lectores; el furigana pasa a «base (lectura)»."""
+    y las imágenes que admiten todos los lectores; el furigana pasa a «base (lectura)». keep_ruby: rehecho en EPUB 3
+    («Estilo de la aplicación»), que además conserva el furigana, los colores y tamaños puestos en el texto y lo que
+    escribe el editor de la app: versalitas, notas, tablas, títulos ocultos y el formato de un párrafo."""
     out = with_pictures(with_css(book))
     link, marks = _anchored(book)
     out.origin, out.cover = "", book.cover and artwork.portable(book.cover)
     styles = {s["id"] for s in convert.clean_named_styles(book.named_styles)}
+    openings = _openings(book) if keep_ruby else {}
     blocks, out.blocks = out.blocks, []
     for k, block in enumerate(blocks):
-        if block.kind in ("p", "heading"):
+        if keep_ruby and convert.is_raw_table(block):
+            pass  # la puso el editor: un EPUB de entrada trae cada celda como un párrafo
+        elif block.kind in ("p", "heading"):
             classes = " ".join(key for key in convert.named_style_ids(block.opening) if key in styles)
             opening = f'<p class="{classes}">' if classes and block.kind == "p" else ""
-            flat = _flat(block.html, "<br/>" if block.kind == "p" else " ", functools.partial(link, block))
+            if keep_ruby and block.kind == "heading" and HIDDEN.search(_attr(block.opening, "style")):
+                opening = convert.HIDDEN_TITLE
+            flat = _flat(block.html, "<br/>" if block.kind == "p" else " ", functools.partial(link, block), keep_ruby,
+                         block.orig)
+            if keep_ruby and block.kind == "p" and (style := _attr(block.opening, "style")):
+                theirs = _decls(_attr(openings.get(k, ""), "style"))
+                own = {name: value for name, value in _decls(style).items() if theirs.get(name) != value}
+                if look := _kept_look("; ".join(f"{n}: {v}" for n, v in theirs.items() if n not in own)):
+                    flat = f'<span style="{html.escape(look)}">{flat}</span>'  # el párrafo entero de un color
+                if own:  # puesto en el editor
+                    if block.align in ("center", "right"):  # con style propio no lleva la clase de su alineación
+                        own.setdefault("text-align", block.align)
+                    opening = _set_attr(opening or "<p>", "style", "; ".join(f"{n}: {v}" for n, v in own.items()))
             block = replace(block, html=marks.get(k, "") + flat, opening=opening)
         elif block.image:
             block = replace(block, image=artwork.portable(block.image))
@@ -379,14 +397,79 @@ def flattened(book):
 
 
 FLAT_TAGS = {"i", "b", "em", "strong", "u", "s", "small", "sup", "sub"}
+RUBY_TAGS = {"ruby", "rb", "rt", "rp"}
+APP_CLASSES = {("small", "sc"), ("span", "nota")}  # versalitas y nota al pie, como las escribe el editor (convert.NOTE)
+HIDDEN = re.compile(r"display\s*:\s*none")
+COLOR = re.compile(r"#[0-9a-f]{3,8}|[a-z]+|(?:rgb|hsl)a?\([\d\s.,%/]+\)")
+PLAIN_COLORS = {"black", "#000", "#000000", "white", "#fff", "#ffffff", "windowtext", "inherit", "initial", "currentcolor",
+                "transparent", "auto"}
+RELATIVE_SIZE = re.compile(r"[\d.]+(?:em|rem|%)|smaller|larger")
 
 
-def _flat(inner, br=" ", link=lambda href: ""):
+def _decls(style):
+    """{propiedad: valor} de un atributo style."""
+    parts = (d.partition(":") for d in style.split(";"))
+    return {name.strip().lower(): value.strip() for name, _, value in parts if name.strip() and value.strip()}
+
+
+def _kept_look(style):
+    """De un style del original, lo que dice algo del texto: su color, su fondo, su tamaño relativo y su subrayado. El
+    resto es su maqueta; un negro o un blanco sueltos no se leerían en modo oscuro o claro."""
+    said = {name: " ".join(value.lower().split()) for name, value in _decls(style).items()}
+    out = {}
+    back = said.get("background-color") or said.get("background", "")
+    if COLOR.fullmatch(back) and back not in PLAIN_COLORS - {"black", "#000", "#000000"}:
+        out["background-color"] = back
+    color = said.get("color", "")
+    if COLOR.fullmatch(color) and (out or color not in PLAIN_COLORS):
+        out["color"] = color
+    size = said.get("font-size", "")
+    if RELATIVE_SIZE.fullmatch(size) and size not in ("1em", "1rem", "100%"):
+        out["font-size"] = size
+    line = said.get("text-decoration") or said.get("text-decoration-line", "")
+    if line in ("underline", "line-through"):
+        out["text-decoration"] = line
+    return "; ".join(f"{name}: {value}" for name, value in out.items())
+
+
+def _openings(book):
+    """{bloque: etiqueta de apertura que tenía en el original} de los párrafos con style: lo demás se puso en el editor."""
+    wanted, out = {}, {}
+    for k, b in enumerate(book.blocks):
+        if b.kind == "p" and b.src and b.src[3] >= 0 and "style" in b.opening:
+            wanted.setdefault(b.src[0], []).append(k)
+    if wanted and Path(book.origin).is_file():
+        with zipfile.ZipFile(book.origin) as z:
+            for name, found in wanted.items():
+                text = convert.decode_xml(z.read(name))
+                for k in found:
+                    m = TOKEN.match(text, book.blocks[k].src[3])
+                    out[k] = m[0] if m else ""
+    return out
+
+
+def cover_page(book):
+    """Cuántos bloques del principio son la página de portada del original (su imagen, con o sin título): rehecho, la
+    portada la escribe la app y salía dos veces. 0 si no la tiene, o si se cambió su imagen o se le añadió algo."""
+    first = book.blocks[0].src[:1] if book.blocks else ()
+    if not (first and book.cover and book.cover_src and Path(book.origin).is_file()):
+        return 0
+    page = list(itertools.takewhile(lambda b: b.src[:1] == first, book.blocks))
+    pictures = [b for b in page if b.kind == "image"]
+    if len(pictures) != 1 or pictures[0].ref != book.cover_src or any(b.kind not in ("image", "heading") for b in page):
+        return 0
+    with zipfile.ZipFile(book.origin) as z:
+        return len(page) if pictures[0].image == z.read(book.cover_src) else 0
+
+
+def _flat(inner, br=" ", link=lambda href: "", keep_ruby=False, orig=""):
     """inner con solo FLAT_TAGS, sin sus atributos, los iconos, los enlaces a la web y al propio libro (link(href)) y br en
     cada salto de línea. Cada cierre va con su apertura: quitar «<i class="x">» y dejar su «</i>» daba un capítulo que
-    ningún lector abre."""
-    inner = re.sub(r"<rt\b[^>]*>(.*?)</rt>", r" (\1)", inner, flags=re.S)
-    inner = re.sub(r"<rp\b.*?</rp>", " ", inner, flags=re.S)
+    ningún lector abre. keep_ruby: también RUBY_TAGS, APP_CLASSES y el style: de uno del original (orig, el html leído),
+    solo _kept_look; de uno puesto en el editor, todo. Sin él, el furigana va entre paréntesis."""
+    if not keep_ruby:
+        inner = re.sub(r"<rt\b[^>]*>(.*?)</rt>", r" (\1)", inner, flags=re.S)
+        inner = re.sub(r"<rp\b.*?</rp>", " ", inner, flags=re.S)
     opened = []  # (etiqueta, ¿se conserva?)
 
     def tag(m):
@@ -401,9 +484,15 @@ def _flat(inner, br=" ", link=lambda href: ""):
             href = _attr(m[3], "href") if name == "a" else ""
             if href and not href.lower().startswith(("http://", "https://")):
                 href = link(href)
-            kept = name in FLAT_TAGS or bool(href)
+            own = next((c for c in _attr(m[3], "class").split() if (name, c) in APP_CLASSES), "") if keep_ruby else ""
+            style = _attr(m[3], "style") if keep_ruby else ""
+            if style and m[3] in orig:
+                style = _kept_look(style)
+            kept = (name in FLAT_TAGS or bool(href or own) or name == "span" and bool(style)
+                    or keep_ruby and name in RUBY_TAGS)
             opened.append((name, kept))
-            return (f'<a href="{html.escape(href)}">' if href else f"<{name}>") if kept else ""
+            said = (("href", href), ("class", own), ("style", style))
+            return f"<{name}{''.join(f' {key}="{html.escape(value)}"' for key, value in said if value)}>" if kept else ""
         out = ""
         while any(name == other for other, _ in opened):
             other, kept = opened.pop()

@@ -157,6 +157,7 @@ class ReviewMixin:
                 "editor_history": self.editor_history,
                 "css_overrides": (self.text_editor.saved_css_overrides() if self.text_editor
                                   else dict(getattr(self.book, "css_overrides", None) or {})),
+                "epub_looks": self.epub_looks,
                 "named_styles": convert.clean_named_styles(self.text_editor.opened_named_styles if self.text_editor
                                                           else getattr(self.book, "named_styles", None)),
                 "score": self.book_score, "template": self.template}
@@ -197,16 +198,10 @@ class ReviewMixin:
 
     def apply_state(self, state):
         """Pone en la ventana los campos y reemplazos de una revisión guardada (o heredada)."""
-        for name, var in self.fields().items():
-            if name in state:
-                try:
-                    var.set(state[name])
-                except (ValueError, TypeError):
-                    pass  # valor mal escrito a mano en el .json
+        self.set_linked({name: state[name] for name in self.fields() if name in state})
         fields = {name: var.get() for name, var in self.fields().items()}
         clean, notes = clean_fields(fields)
-        for name, value in clean.items():
-            self.fields()[name].set(value)  # Var.set no avisa si el valor no cambia
+        self.set_linked(clean)  # Var.set no avisa si el valor no cambia
         font, path = clean["font"], Path(clean["font_file"])
         if (font not in FONT_CHOICES or font == "Otra…") and clean["font_file"] and path.name == font:
             self.show_font(font)  # la fuente propia que sí está: su nombre en la lista

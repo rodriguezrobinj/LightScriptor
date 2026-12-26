@@ -16,6 +16,7 @@ from lnc.util import sidefiles, updater
 
 from .conversion import (_batch_sources, _export_options, _pdf_options, _prepare, _write_book_epub, _write_docx,
                          _write_html, _write_options, _write_pdf, join, stale_notes)
+from .fields import EPUB_STYLE_APP, EPUB_STYLE_ORIGINAL
 from .review import _review_path, book_data, issue_key, series_data, unused_entries
 from .series import audit
 
@@ -124,7 +125,8 @@ def _asked(args):
         raise convert.BookError("El peso máximo solo vale para EPUB: quita --peso-mb o elige otro formato.")
     apart = {"style": args.estilo, "indent_all": args.sangria_todos, "lang": args.idioma, "size_budget_mb": args.peso_mb}
     return {**(_theme(args.tema) if args.tema else {}), **{name: value for name, value in apart.items() if value},
-            **({"typography": False} if args.sin_tipografia else {})}
+            **({"typography": False} if args.sin_tipografia else {}),
+            **({"rebuild_epub": args.estilo_epub == "app"} if getattr(args, "estilo_epub", None) else {})}
 
 
 def _options(state, fmt=None, profile=None, asked=None):
@@ -166,7 +168,9 @@ def _convert_one(src, out=None, fmt=None, profile=None, asked=None, pdf_size=Non
     """Convierte un libro con su revisión, si la tiene, como «Convertir carpeta…». Devuelve (archivo, avisos)."""
     if out and sidefiles.same_file(out, src):
         raise convert.BookError(f"La salida «{Path(out).name}» es el archivo original: elige otro nombre con -o.")
-    book, chapters, removed, state = _prepare(src, UNREVIEWED)
+    rebuild = (asked or {}).get("rebuild_epub")
+    book, chapters, removed, state = _prepare(
+        src, UNREVIEWED, "" if rebuild is None else EPUB_STYLE_APP if rebuild else EPUB_STYLE_ORIGINAL)
     options = _options(state, fmt, profile, asked)
     target = Path(out) if out else _output_path(src, fmt, options["kepub"], out_dir, taken)
     notes = stale_notes(state, target)
@@ -327,6 +331,11 @@ def build_parser():
                         help="Antes de convertir, dice qué no cuadra entre los tomos ya revisados: nombres, términos, "
                              "diseño y numeración.")
     add_common(p_lote)
+
+    for p in (p_conv, p_lote):  # un recopilatorio siempre se rehace
+        p.add_argument("--estilo-epub", choices=("original", "app"), default=None,
+                       help="Con un EPUB de entrada: «original» conserva su diseño y «app» lo rehace con el de la "
+                            "aplicación; por defecto, lo que diga su revisión, o el original.")
 
     p_cal = sub.add_parser("calidad", help="Ejecuta el informe de calidad sin abrir la ventana.")
     p_cal.add_argument("entrada", help="Libro a analizar.")

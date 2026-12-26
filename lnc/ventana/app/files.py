@@ -13,13 +13,14 @@ from lnc.editor.texteditor.navigator import warm_pictures
 from lnc.motor import convert
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import StatusLabel, filedialog, messagebox, row as _row
+from lnc.sesion.fields import epub_look
 from lnc.util import sidefiles
 from lnc.util.sidefiles import APP_NAME
 from lnc.ventana.pages import number_source as _number_source
 from lnc.ventana.rows import CUT, DROPPED, plan as _plan
 from lnc.ventana.series_check import book_lock_key, failed_text, lock_revision, new_book_lock
 from pathlib import Path
-from .constants import BLOCK_TOOLS, BOOK_FIELDS, BOOK_TOOLS, EPUB_DEFAULTS, LOG, OUT_NAMES, RECENT, SERIES_VOCAB
+from .constants import BLOCK_TOOLS, BOOK_FIELDS, BOOK_TOOLS, LOG, OUT_NAMES, RECENT, SERIES_VOCAB
 from .conversion import (
     COVER_LOST,
     _all_caps,
@@ -208,7 +209,7 @@ class FilesMixin:
         self.anchor_cache.clear()  # la copia de trabajo era del libro anterior (y retenía sus ilustraciones)
         # Son del libro: llegan con la revisión (el glosario y los fragmentos, también heredados de otro tomo)
         self.glossary, self.tr_glossary, self.snippets, self.comments, self.alts = [], [], [], [], {}
-        self.art_recipes = {}
+        self.art_recipes, self.epub_looks = {}, {}
         self.tr_notes, self.editor_at, self.work, self.marks = "", None, {}, []
         self.editor_history = {}
         if memos:
@@ -226,9 +227,8 @@ class FilesMixin:
         self.stack.setCurrentIndex(1)
         self.update_chrome()
         self.save_thumb()
-        self.apply_state(self.new_book_options())  # la revisión o la serie, si las hay, mandan después
-        if book.origin:
-            self.apply_state(EPUB_DEFAULTS)
+        defaults = self.new_book_options()  # la revisión o la serie, si las hay, mandan después
+        self.apply_state({**defaults, **(epub_look(defaults) if book.origin else {})})
         if book.language:
             self.lang_var.set(book.language)
         self.offer_original(bool(book.origin))
@@ -332,7 +332,9 @@ class FilesMixin:
                 text = ("La revisión guardada no coincide con este análisis: se conservan los datos del libro"
                         + (f"; los cambios de texto y de la lista quedan en {backup.name}" if backup else ""))
             elif restored.inherited:
-                self.apply_state(restored.inherited)
+                # la serie puede traer otro «Diseño de EPUB importados»: con él, sus valores de partida
+                look = epub_look({**defaults, **restored.inherited}) if book.origin else {}
+                self.apply_state({**look, **restored.inherited})
                 # «Sistema», «Carta»… de la serie, listos en el editor de este tomo
                 book.named_styles = convert.clean_named_styles(restored.inherited.get("named_styles"))
                 text += " · datos de la serie tomados de otro tomo"

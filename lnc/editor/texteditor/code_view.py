@@ -45,7 +45,7 @@ class CodeViewMixin:
         units = [x for xs in self.sheet.all_lines() for x in xs] if units is None else list(units)
         out = os.path.join(tempfile.gettempdir(), f"lnepub-codigo-{os.getpid()}.epub")
         try:
-            data, path, override = self.chapter_epub("\n\n".join(units), out)
+            data, path, override = self.chapter_epub("\n\n".join(units), out, original=True)
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 xhtml = (override or {}).get(path) or z.read(path)
         finally:

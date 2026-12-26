@@ -252,6 +252,10 @@ class App(
                           self.heading_font_var, self.heading_font_file_var):
             _head_var.listeners.append(lambda: self.text_editor is not None and not self.text_editor.closed
                                        and self.text_editor.apply_heading_style())
+        # Un EPUB de entrada: lo que tenía con el otro «Diseño de EPUB importados» (switch_epub_style)
+        self.epub_looks, self.linking_styles, self.style_last = {}, False, "Clásico"
+        self.style_var.listeners.append(self.style_changed)
+        self.epub_style_var.listeners.append(self.epub_style_changed)
         self.echoes_var = qtk.Var(False)  # avisos de estilo en el informe: muchos avisos, solo si se piden
         self.quality_language_var = qtk.Var(True)  # avisos de lengua en el informe: activados por defecto
 
