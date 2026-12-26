@@ -174,12 +174,13 @@ class EditingMixin:
         if cursor is not None:
             cursor.endEditBlock()
 
-    def set_text(self, text, sources=None, levels=None):
+    def set_text(self, text, sources=None, levels=None, check=True):
         """Pone text (como dump) en la hoja, en un solo deshacer: lo que vuelve de la vista de código. Un párrafo
         igual que uno de antes sigue siendo de su bloque (su página) y, si es el cargado, recuerda su línea.
         sources: [(bloque, línea)] de text y levels sus títulos, como al cargar: la hoja entera queda de esos bloques
         (replay_history acaba en el texto del libro; versión a versión, un párrafo heredaba el bloque de otro y el
-        panel enseñaba otro párrafo). False: la hoja ya tenía ese texto."""
+        panel enseñaba otro párrafo). check: mirar lo que se escribió a mano; lo guardado por la app (historial,
+        borrador), no: un CSS mal escrito en el libro no dejaba abrir el capítulo. False: ya tenía ese texto."""
         doc = self.document()
         lines = [line for line in text.split("\n\n") if line.strip()]
         old = self.all_lines()
@@ -270,7 +271,7 @@ class EditingMixin:
         loaded = {line for _, line in self.origins.get(doc, [])} | set(self.look.firsts)
         existing = {line for group in old for line in group} | loaded
         for _, line in pairs:
-            if line not in existing:
+            if check and line not in existing:
                 validate_line(line)
         cursor = QTextCursor(doc)
         cursor.beginEditBlock()

@@ -21,7 +21,7 @@ from lnc.qt.qtk import button as _button, label as _label, row as _row
 from lnc.ventana.rows import OFF, ON, SEP_SUB, title_text as _title_text
 from lnc.util.sidefiles import draft_path as _draft_path
 
-from .history import (_history_key, _history_lines, escaped_tags, history_add, history_entry, history_firsts,
+from .history import (_body_key, _history_key, _history_lines, escaped_tags, history_add, history_entry, history_firsts,
                       same_tags, undo_versions)
 from .settings import CHAPTER_WIDTHS, CONTENTS, COVER, COVER_PAGE, FRONT, LOG, TOC_PAGE
 
@@ -129,18 +129,7 @@ class ChapterSessionMixin:
         page = self.pages.get((start, end))
         self.sheet.quiet = quiet
         if page is None:
-            lines, levels = self.section_lines(start, end)
-            doc, look = self.sheet.set_content(lines, self.pictures(start, end), self.colors["muted"], levels,
-                                               toc_sheet=(start < 0))
-            page = self.pages[(start, end)] = {"doc": doc, "look": look, "lines": lines, "levels": levels}
-            if start >= 0:
-                self.replay_history(doc, lines, look, levels)
-            page["mark"] = _steps(doc)  # sin tocar: keep_history lo salta
-            self.mark_writing_base(page)
-            # Tras el historial de otras veces: ese queda en su capítulo, por detrás de lo de hoy en los demás
-            doc.undoCommandAdded.connect(lambda key=(start, end): self.note_step(key))
-            if self.show_changes_action.isChecked():
-                look.show_changes(*self.change_colors(), self.changes_in_view())
+            page = self.load_page(start, end, *self.section_lines(start, end))
         else:
             self.sheet.use(page["doc"], page["look"])
             if page.pop("stale", False):  # «Mostrar cambios» cambió con otro capítulo a la vista
@@ -176,6 +165,21 @@ class ChapterSessionMixin:
         self.sheet.setFocus()
         if self.web is not None and not self.web_on:  # la hoja web enseña el capítulo nuevo
             self.later("webview", 0, self.refresh_web)
+
+    def load_page(self, start, end, lines, levels):
+        """El capítulo start..end en una hoja nueva, con su deshacer de otras veces."""
+        doc, look = self.sheet.set_content(lines, self.pictures(start, end), self.colors["muted"], levels,
+                                           toc_sheet=(start < 0))
+        page = self.pages[(start, end)] = {"doc": doc, "look": look, "lines": lines, "levels": levels}
+        if start >= 0:
+            self.replay_history(doc, lines, look, levels)
+        page["mark"] = _steps(doc)  # sin tocar: keep_history lo salta
+        self.mark_writing_base(page)
+        # Tras el historial de otras veces: ese queda en su capítulo, por detrás de lo de hoy en los demás
+        doc.undoCommandAdded.connect(lambda key=(start, end): self.note_step(key))
+        if self.show_changes_action.isChecked():
+            look.show_changes(*self.change_colors(), self.changes_in_view())
+        return page
 
     @staticmethod
     def heading_texts(doc):
@@ -230,29 +234,39 @@ class ChapterSessionMixin:
         versions, at, first = entry
         look.firsts, look.baseline = history_firsts(first, versions), _history_lines(first)
         doc.setUndoRedoEnabled(False)  # la más vieja es el principio: no se deshace más allá
-        self.sheet.set_text(versions[0])
+        self.sheet.set_text(versions[0], check=False)
         self.sheet.refresh_indents(doc)  # sin deshacer no llega undoCommandAdded: el primer paso se llevaba la sangría
         doc.setUndoRedoEnabled(True)
         ahead = 0  # pasos tras el de ahora: se deshacen y quedan para rehacer
         for n, version in enumerate(versions[1:], 1):
             # la del libro, con los bloques de la carga: por versiones, un párrafo heredaba el de otro
-            ahead += self.sheet.set_text(version, *((lines, levels) if n == at else ())) and n > at
+            ahead += self.sheet.set_text(version, *((lines, levels) if n == at else ()), check=False) and n > at
         for _ in range(ahead):
             doc.undo()
         self.sheet.moveCursor(QTextCursor.MoveOperation.Start)
 
     def chapter_history(self, start, text):
-        """history_entry del capítulo que empieza en el bloque start y dice text. None si es el de otro que dice lo mismo
-        (dos páginas con solo una ilustración): Ctrl+Z traía aquí lo de aquel."""
-        row = self.section_row(start)
-        entry = self.app.editor_history.get(_history_key(text))
+        """history_entry del capítulo que empieza en el bloque start y dice text, o None."""
+        key = self.chapter_key(start, text)
+        return history_entry(self.app.editor_history, text, key) if key else None
+
+    def chapter_key(self, start, text):
+        """Clave en editor_history del capítulo que empieza en el bloque start y dice text, o None. No la de otro que
+        dice lo mismo (dos páginas con solo una ilustración): Ctrl+Z traía aquí lo de aquel. Renombrado fuera de su
+        hoja («Contenido», la lista), la suya se reconoce por su fila y por lo demás del texto."""
+        def said(row):
+            _, first, last, *_ = self.sections[row]
+            return "\n\n".join(x for _, x in self.section_lines(first, last)[0]) if first >= 0 else ""
+        history, row, key, body = self.app.editor_history, self.section_row(start), _history_key(text), _body_key(text)
+        entry = history.get(key)
         saved = entry.get("row") if isinstance(entry, dict) else None
-        if isinstance(saved, int) and saved != row and 0 <= saved < len(self.sections):
-            _, first, last, *_ = self.sections[saved]
-            if first >= 0 and _history_key("\n\n".join(x for _, x in self.section_lines(first, last)[0])) == \
-                    _history_key(text):
-                return None
-        return history_entry(self.app.editor_history, text)
+        if entry is not None and not (isinstance(saved, int) and saved != row and 0 <= saved < len(self.sections)
+                                      and _history_key(said(saved)) == key):
+            return key
+        found = next((k for k, e in reversed(list(history.items())) if body and k != key and isinstance(e, dict)
+                      and e.get("row") == row and e.get("body") == body), None)
+        # si otro capítulo dice lo mismo, no se sabe de cuál es: con uno añadido delante, la fila es la del otro
+        return found if found and [_body_key(said(n)) for n in range(len(self.sections))].count(body) == 1 else None
 
     def section_row(self, start):
         return next((n for n, s in enumerate(self.sections) if s[1] == start), None)
@@ -395,7 +409,7 @@ class ChapterSessionMixin:
             return
         if has_styles:
             self.set_named_styles(listed("named_styles"))
-        lost, blocks = 0, len(self.app.book.blocks)
+        lost, blocks, here = 0, len(self.app.book.blocks), editor.source_of(self.sheet.textCursor().block())
         for p in pages:
             try:
                 start, end, old = int(p["start"]), int(p["end"]), [str(x) for x in p["lines"]]
@@ -411,18 +425,18 @@ class ChapterSessionMixin:
                 continue
             saved = p.get("levels") if isinstance(p.get("levels"), dict) else {}
             wanted = {**levels, **{int(k): v for k, v in saved.items() if str(k).lstrip("-").isdigit() and v in (ON, OFF)}}
-            doc, look = self.sheet.set_draft(lines, text, self.pictures(start, end), self.colors["muted"], wanted)
-            self.pages[(start, end)] = {"doc": doc, "look": look, "lines": lines, "levels": levels}
-            self.mark_writing_base(self.pages[(start, end)])
-            # como open_section: con «Deshacer de todo el libro» lo hecho aquí también cuenta
-            doc.undoCommandAdded.connect(lambda key=(start, end): self.note_step(key))
+            # Sobre la hoja con su deshacer: hecha aparte, Ctrl+Z no tenía nada y Aceptar borraba el guardado
+            page = self.pages.get((start, end)) or self.load_page(start, end, lines, levels)
+            self.sheet.use(page["doc"], page["look"])
+            self.sheet.set_draft(lines, text, wanted)
+            self.mark_writing_base(page)
         bounds = {tuple(s[1:3]) for s in self.sections}
         for start, end, name, head, foot in shells:
             if (start, end) in bounds and all(isinstance(x, str) for x in (name, head, foot)):
                 self.shells[(start, end)] = (name, head, foot)
             else:
                 lost += 1
-        self.open_section(*self.current)
+        self.open_section(*self.current, here)
         if lost:
             what = "sección no se recuperó" if lost == 1 else "secciones no se recuperaron"
             messagebox.showinfo("Recuperar cambios", f"{lost} {what}: el libro cambió desde entonces.", parent=self.win)
@@ -667,11 +681,12 @@ class ChapterSessionMixin:
                 continue
             loaded = "\n\n".join(line for _, line in page["lines"])
             versions, at = undo_versions(doc, self.sheet.dumped)
-            old = self.chapter_history(start, loaded)
+            read = self.chapter_key(start, loaded)
+            old = history_entry(self.app.editor_history, loaded, read) if read else None
             keep = self.kept_objects(versions[at])
             versions = [keep(v) for v in versions]
             history_add(self.app.editor_history, versions, at, keep(old[2] if old else versions[0]),
-                        loaded if old else None, self.section_row(start))
+                        read, self.section_row(start))
 
     def kept_objects(self, final):
         """Para el historial: las ilustraciones y separadores de cada versión que no casan con los de final (quitados

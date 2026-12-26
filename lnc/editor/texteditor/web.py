@@ -762,7 +762,7 @@ class WebMixin:
         prev_lines = self.sheet.trail_lines(doc, *prev) if prev else ""  # el de la hoja de Qt, antes de lo de la web
         self.sheet.trail_hold = True  # llega de golpe: las vueltas, de la web (web_trail)
         try:
-            put = text is not None and changed and self.sheet.set_text(text)
+            put = text is not None and changed and self.sheet.set_text(text, check=False)
         finally:
             self.sheet.trail_hold = False
         if put:

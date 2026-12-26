@@ -55,6 +55,12 @@ def _history_key(text):
     return hashlib.sha1(plain.encode("utf-8")).hexdigest()[:20]
 
 
+def _body_key(text):
+    """Clave del capítulo sin su título, o "" si no tiene más: el nombre se cambia también fuera de su hoja."""
+    lines = _history_lines(text)
+    return _history_key("\n\n".join(lines[1:])) if len(lines) > 1 and lines[0].startswith("# ") else ""
+
+
 def _history_delta(after, before):
     """before escrito frente a after: [i, j] es after[i:j] tal cual y un texto es una línea suya. Así la revisión
     guarda solo lo cambiado, y lo igual toma las marcas de ahora."""
@@ -70,10 +76,11 @@ def _history_apply(delta, text):
     return "\n\n".join(x for part in delta for x in (lines[part[0]:part[1]] if isinstance(part, list) else [part]))
 
 
-def history_entry(history, text):
+def history_entry(history, text, key=None):
     """(versiones del deshacer del capítulo que ahora es text, de la más vieja a la más nueva; posición de text en
-    ellas; el texto del principio), o None si no hay. Lo de después de text es lo que se puede rehacer."""
-    entry = history.get(_history_key(text))
+    ellas; el texto del principio), o None si no hay. Lo de después de text es lo que se puede rehacer. key: la de su
+    entrada, si no es la de text (un capítulo renombrado fuera de su hoja)."""
+    entry = history.get(key or _history_key(text))
     try:
         if isinstance(entry, dict):
             versions, at = [escaped_tags(_history_apply(d, text)) for d in entry["v"]], int(entry["at"])
@@ -93,18 +100,17 @@ def history_entry(history, text):
     return None
 
 
-def history_add(history, versions, at, first, loaded=None, row=None):
+def history_add(history, versions, at, first, read=None, row=None):
     """Al aceptar en el editor: el deshacer del capítulo (versions, de la más vieja a la más nueva), el capítulo como
-    queda (versions[at]) y como estaba al principio. loaded: como estaba al abrir, cuya entrada ya no vale. row: la
+    queda (versions[at]) y como estaba al principio. read: la clave que tenía al abrir, que ya no vale. row: la
     fila del capítulo, por si otro dice lo mismo."""
     text = versions[at]
     key = _history_key(text)
-    if loaded is not None:
-        history.pop(_history_key(loaded), None)
+    history.pop(read, None)
     history.pop(key, None)  # al final: es lo más nuevo
     if len(versions) > 1 or _history_lines(first) != _history_lines(text):
         history[key] = {"v": [_history_delta(text, v) for v in versions], "at": at,
-                        "first": _history_delta(text, first), "row": row}
+                        "first": _history_delta(text, first), "row": row, "body": _body_key(text)}
     for old in list(history)[:-HISTORY_KEPT]:
         del history[old]
 

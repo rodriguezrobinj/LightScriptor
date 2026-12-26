@@ -8,7 +8,7 @@ from lnc.motor import convert
 
 from tests.helpers import (
     add_page, editor_book, editor_on, epub_file, epub_text, make_novel, stretched_times, time_ns, visible_window,
-    wait_for,
+    visual_sheet, wait_for,
 )
 
 TMP = None
@@ -1860,6 +1860,106 @@ def test_editor_draft_recovers_after_crash():
     assert saved_text == ["Capítulo 1", "Primer párrafo.", "Nuevo. Segundo párrafo."] and kept_page == 1, saved_text
     assert accept_drops
     assert "Otro texto." not in stale and infos and "el libro cambió" in infos[0], (stale, infos)
+
+
+def test_editor_draft_keeps_the_undo_of_its_chapter():
+    """Tras un cierre de golpe, lo recuperado llegaba sin nada que deshacer, y Aceptar borraba de la revisión el
+    Ctrl+Z que el capítulo traía de otras veces. Lo recuperado es ahora un paso más, encima de los de antes."""
+    from lnc.editor.editor import original_of
+    from lnc.ventana import app
+    from lnc.util import sidefiles
+    from PySide6.QtGui import QTextCursor
+
+    B = convert.Block
+    odd = '<span style="font-size:1.2.3em">Uno.</span>'  # de un EPUB mal hecho: no debe impedir abrir el capítulo
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, odd), B("p", 2, "Dos.")], [0])
+    path = sidefiles.draft_path(window.pdf)
+    saved = app.messagebox.askyesno
+    app.messagebox.askyesno = lambda title, message, **kw: True
+
+    def texts():
+        return [convert.TAGS.sub("", line) for line in editor.sheet.content().split("\n\n")[1:]]
+
+    def write(n, text):
+        cursor = QTextCursor(editor.sheet.document().findBlockByNumber(n))
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+        cursor.insertText(text)
+
+    def undone():
+        out = [texts()]
+        while editor.undo_btn.isEnabled() and len(out) < 9:
+            editor.do("undo")
+            out.append(texts())
+        return out
+    try:
+        write(1, " aceptado")
+        editor.save()
+        root.update()
+        editor = app.TextEditor(window, "0", *window.section_bounds(0))
+        write(2, " sin aceptar")
+        editor.write_draft()
+        draft = path.read_text(encoding="utf-8")
+        editor.win.done(0)
+        path.write_text(draft, encoding="utf-8")  # como si la aplicación se hubiera cerrado de golpe
+        editor = app.TextEditor(window, "0", *window.section_bounds(0))
+        recovered = undone()
+        while editor.redo_btn.isEnabled():
+            editor.do("redo")
+        editor.save()
+        root.update()
+        editor = app.TextEditor(window, "0", *window.section_bounds(0))
+        reopened = undone()
+        editor.win.done(0)
+    finally:
+        app.messagebox.askyesno = saved
+        window.close()
+    steps = [["Uno. aceptado", "Dos. sin aceptar"], ["Uno. aceptado", "Dos."], ["Uno.", "Dos."]]
+    assert recovered == steps and reopened == steps, (recovered, reopened)
+    rows = [(0, "# Capítulo 1"), (1, "<tabla>Uno | Dos")]  # una fila de tabla recuerda la suya: «nuevo» es lo cambiado
+    sheet = visual_sheet(rows)
+    sheet.set_draft(rows, "# Capítulo 1\n\n<tabla>Uno nuevo | Dos", {})
+    was = original_of(sheet.document().find("nuevo").block())
+    text = sheet.content()
+    sheet.close()
+    assert was == "<tabla>Uno | Dos" and text.endswith("Uno nuevo | Dos"), (was, text)
+
+
+def test_undo_of_a_chapter_survives_a_new_name():
+    """Un capítulo renombrado fuera de su hoja («Contenido», la lista) perdía el Ctrl+Z de otras veces: se guardaba
+    por su texto, con el título."""
+    from lnc.ventana import app
+    from PySide6.QtGui import QTextCursor
+
+    B = convert.Block
+    root, window, editor = editor_on([B("heading", 1, "Alfa"), B("p", 1, "Uno."), B("heading", 2, "Beta"),
+                                      B("p", 2, "Dos.")], [0, 2])
+
+    def write(n, text):
+        cursor = QTextCursor(editor.sheet.document().findBlockByNumber(n))
+        cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+        cursor.insertText(text)
+    try:
+        write(1, " más")
+        editor.open_section(-1, -1)
+        write(0, " 1")
+        editor.save()
+        root.update()
+        window.retitle(lambda title: title.replace("Alfa 1", "Alfa 2"), "")
+        editor = app.TextEditor(window, "0", *window.section_bounds(0))
+        opened, can = editor.sheet.content(), editor.undo_btn.isEnabled()
+        editor.do("undo")
+        undone = editor.sheet.content()
+        editor.win.done(0)
+        # Un capítulo que dice lo mismo, en la fila que tenía aquel (como si se hubiera añadido delante): no es el suyo
+        window.book.blocks[3] = B("p", 2, "Uno. más")
+        next(iter(window.editor_history.values()))["row"] = 2
+        editor = app.TextEditor(window, "2", *window.section_bounds(2))
+        other = editor.undo_btn.isEnabled()
+        editor.win.done(0)
+    finally:
+        window.close()
+    assert opened == "# Alfa 2\n\nUno. más" and can and undone == "# Alfa 2\n\nUno.", (opened, can, undone)
+    assert not other
 
 
 def test_editor_draft_keeps_types_contents_and_page_header():
