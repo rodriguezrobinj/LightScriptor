@@ -139,6 +139,12 @@ def test_pdf_same_banner_position_different_chapters_and_repeated_logo():
         assert not book.candidates and not spy.called
         book = _read(_banners([1, 1, 2, 1]), "banda-mixta")
         assert _titles(book) == ["Capítulo 2: Alba"] and spy.call_count == 1
+        spy.reset_mock()
+        doc = _pdf(*[[PROSE]] * 10)
+        for n, page in enumerate(doc):  # el número de cada página, dibujado: leer uno por página frena el libro
+            page.insert_image(pymupdf.Rect(72, 90, 127, 112), pixmap=painted(55, 22, (20 * n, 90, 60)))
+        _read(doc, "numeros-dibujados")
+        assert not spy.called, spy.call_count
 
 
 def test_pdf_banner_ocr_respects_rotation_and_shifted_cropbox():
