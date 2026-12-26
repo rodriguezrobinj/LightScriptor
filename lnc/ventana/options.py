@@ -8,7 +8,7 @@ from collections import namedtuple
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import QActionGroup, QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QRadioButton, QScrollArea,
                                QSizePolicy, QSpinBox, QSplitter, QToolButton, QVBoxLayout, QWidget)
@@ -928,8 +928,11 @@ class OptionsDialog:
             check.setChecked(kind not in off)
             # Un botón con menú y no una QComboBox: con más de 80, montar las listas congelaba la ventana 2 s
             menu = QMenu(layout.parentWidget())
+            group = QActionGroup(menu)
             for name in self.owner.quality_levels():
-                menu.addAction(name)
+                action = group.addAction(menu.addAction(name))
+                action.setCheckable(True)
+                action.setChecked(name == levels.get(kind, level))
             pick = qtk.menu_button(levels.get(kind, level), menu)
             pick.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)  # todos del mismo ancho
             pick.setAccessibleName(f"Gravedad de «{title}»")

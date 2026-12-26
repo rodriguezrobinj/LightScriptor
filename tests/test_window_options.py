@@ -510,7 +510,11 @@ def test_window_options_new_pages_and_effects():
     rows = dialog.parts["widgets"]["quality"]
     assert len(rows) == len(window.quality_kinds())  # dos avisos con la misma clave pisaban sus filas
     rows["number"][0].setChecked(False)  # «Número suelto», fuera
-    next(a for a in rows["opening"][1].menu().actions() if a.text() == "Grave").trigger()
+    levels = rows["opening"][1].menu().actions()
+    marked = [a.text() for a in levels if a.isChecked()]
+    next(a for a in levels if a.text() == "Grave").trigger()
+    assert len(marked) == 1 and marked != ["Grave"], marked  # la de ahora, con su marca
+    assert [a.text() for a in levels if a.isChecked()] == ["Grave"]
     dialog.parts["show"]("Ortografía")
     words = dialog.parts["widgets"]["words"]
     words.setCurrentRow([words.item(n).text() for n in range(words.count())].index("golem"))
