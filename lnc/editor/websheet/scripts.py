@@ -85,6 +85,8 @@ SHEET_CSS = ("""
 #lnc-sheet p.tabla.juego:not(p.tabla + p.tabla) { border-top-color: #00219b; }
 #lnc-sheet p.tabla.juego > :is(.lnc-cell, .lnc-covered) ~ :is(.lnc-cell, .lnc-covered) { border-left-color: #00219b; }
 #lnc-sheet p.tabla.juego.cabecera { background-color: #001248; }
+/* Título: lo que separa número y nombre no sale en el EPUB; el que solo está en el índice, tampoco (websheet._title) */
+#lnc-sheet .lnc-gap, #lnc-sheet [data-lnc-unseen] { display: none; }
 html { background: #ffffff; } body { margin: 24px 36px !important; }
 """)
 
@@ -96,8 +98,45 @@ SHEET_JS = DIFF_JS + r"""
   // no los vea; el repintado tras escribir los vuelve a poner
   var exec = document.execCommand.bind(document);
   function notify() { console.log('lnc-event'); }
+  // Número y nombre de un título van cada uno en su bloque (websheet._title). Con ellos, Intro no partía el título, y
+  // borrar entre los dos dejaba en el texto un <span style="font-size: …">: antes de una edición así, se sacan de
+  // sus bloques; después, si el título sigue igual (Intro al final), vuelven a ellos
+  var opened = null;
+  function openTitle(kind) {
+    var s = window.getSelection();
+    if (!s.rangeCount || !/^(insert|delete|forwardDelete)/i.test(kind)) return;
+    var r = s.getRangeAt(0), a = [r.startContainer, r.startOffset], z = [r.endContainer, r.endOffset];
+    function part(node) { return (node.nodeType === 1 ? node : node.parentElement).closest('[data-lnc-part]'); }
+    var one = part(a[0]), b = [block(a[0]), block(z[0])];
+    if (one && one === part(z[0]) && !/paragraph/i.test(kind)) {
+      var back = /delete/i.test(kind) && r.collapsed && one.classList.contains('name') && !offset(one, a[0], a[1]);
+      var on = /delete/i.test(kind) && r.collapsed && one.classList.contains('num')
+               && offset(one, a[0], a[1]) === one.textContent.length;
+      if (!back && !on) return;
+    }
+    b.forEach(function (t, i) {
+      var parts = t && (!i || t !== b[0]) ? t.querySelectorAll(':scope > [data-lnc-part]') : [];
+      if (!parts.length) return;
+      var kept = Array.prototype.map.call(parts, function (e) {
+        var kids = Array.prototype.slice.call(e.childNodes);
+        kids.forEach(function (k) { t.insertBefore(k, e); });
+        e.remove();
+        return [e, kids];
+      });
+      opened = {title: t, parts: kept, nodes: Array.prototype.slice.call(t.childNodes), text: t.textContent};
+    });
+    s.setBaseAndExtent(a[0], a[1], z[0], z[1]);
+  }
+  function closeTitle() {
+    var o = opened, now = o && o.title.childNodes;
+    opened = null;
+    if (!o || o.title.textContent !== o.text || now.length !== o.nodes.length
+        || o.nodes.some(function (n, i) { return n !== now[i]; })) return;
+    o.parts.forEach(function (p) { o.title.insertBefore(p[0], p[1][0]); p[1].forEach(function (k) { p[0].appendChild(k); }); });
+  }
   function runCmd(cmd, val) {
     lncClearDiff(sheet);
+    openTitle(cmd);
     var ok = exec(cmd, false, val === undefined ? null : val);
     if (!ok && cmd === 'insertText' && typeof val === 'string') {
       var s = window.getSelection();
@@ -115,7 +154,7 @@ SHEET_JS = DIFF_JS + r"""
     return ok;
   }
   document.execCommand = function (cmd, _ui, val) { return runCmd(cmd, val); };
-  sheet.addEventListener('beforeinput', function () { lncClearDiff(sheet); }, true);
+  sheet.addEventListener('beforeinput', function (e) { lncClearDiff(sheet); openTitle(e.inputType); }, true);
   document.execCommand('defaultParagraphSeparator', false, 'p');
   document.execCommand('styleWithCSS', false, false);
   function block(node) {  // el párrafo (hijo de la hoja) donde está node
@@ -231,6 +270,10 @@ SHEET_JS = DIFF_JS + r"""
   function spot(b, pos, start) {  // (nodo de texto, posición) del carácter pos de b; start: en el límite, el siguiente
     var w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT), n, last = null, from = 0;
     while ((n = w.nextNode())) {
+      // entre el número y el nombre de un título hay texto que no se ve: el cursor, al principio del nombre
+      if (pos >= from && pos <= from + n.data.length && n.parentElement.closest('.lnc-gap')) {
+        pos = from += n.data.length; continue;
+      }
       if (pos < from + n.data.length || (!start && pos === from + n.data.length)) return [n, pos - from];
       from += n.data.length; last = n;
     }
@@ -255,6 +298,7 @@ SHEET_JS = DIFF_JS + r"""
   });
   // Intro: Chromium copia el párrafo con su id; el nuevo no puede llevarlo
   sheet.addEventListener('input', function () {
+    closeTitle();
     lnc.dirty = true;  // palabras nuevas que revisar
     console.log('lnc-paint');  // Qt repinta marcas tras 300 ms (setTimeout no corre con JavascriptEnabled=False)
     var seen = Object.create(null);

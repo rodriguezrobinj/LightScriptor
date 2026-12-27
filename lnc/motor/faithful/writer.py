@@ -8,7 +8,7 @@ import urllib.parse
 import zipfile
 
 from lnc.motor import artwork, convert
-from lnc.motor.design.compile_css import degrade
+from lnc.motor.design.compile_css import degrade, faithful_css
 from lnc.util import registro
 
 from .markup import (
@@ -512,34 +512,13 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 texts[name] = new
 
         # Hoja de la app sobre el original: solo si se eligió otro aspecto o un estilo de títulos propio
-        css = "" if style in (ORIGINAL, "", None) else convert.BASE_CSS + convert.STYLES.get(style, "")
-        if title_style and title_style != "Según el estilo":
-            css += convert.TITLE_STYLES.get(title_style, "")
-        if not css and any(convert.MARKUP_CLASS.search(text) for text in texts.values()):
-            css = convert.MARKUP_CSS  # versalitas, recuadros… escritos en el editor: el original no trae sus reglas
-        fonts = {}
-        if font in convert.FONTS:
-            for weight, slant in (("400", "normal"), ("400", "italic"), ("700", "normal"), ("700", "italic")):
-                fonts[f"fonts/{convert.FONTS[font]}-{weight}-{slant}.ttf"] = convert.FONT_DIR / f"{convert.FONTS[font]}-{weight}-{slant}.ttf"
-                css += (f'@font-face {{ font-family: "{font}"; font-weight: {weight}; font-style: {slant}; '
-                        f'src: url("fonts/{convert.FONTS[font]}-{weight}-{slant}.ttf"); }}\n')
-            css += f'body, p {{ font-family: "{font}", serif; }}\n'
-        elif font and convert.Path(font).is_file():
-            fonts[f"fonts/propia{convert.Path(font).suffix.lower()}"] = convert.Path(font)
-            css += (f'@font-face {{ font-family: "Propia"; src: url("fonts/propia{convert.Path(font).suffix.lower()}"); }}\n'
-                    'body, p { font-family: "Propia", serif; }\n')
-        bundled = convert.HEADING_FONTS.get(heading_font)
-        if bundled or (heading_font and heading_font not in convert.HEADING_FONT_CHOICES
-                       and convert.Path(heading_font).is_file()):
-            src = f"fonts/{bundled}" if bundled else f"fonts/titulos{convert.Path(heading_font).suffix.lower()}"
-            fonts[src] = convert.FONT_DIR / bundled if bundled else convert.Path(heading_font)
-            css += (f'@font-face {{ font-family: "Titulos"; src: url("{src}"); }}\n'
-                    'h1, h1 span, h2, h3 { font-family: "Titulos", serif; }\n')
+        css, fonts = faithful_css(style, title_style, font, heading_font, box_style, template,
+                                  markup=any(convert.MARKUP_CLASS.search(text) for text in texts.values()))
         sep_css = (convert.separator_color_css(sep_color)
                    + f".lnc-sep-color, .lnc-sep-color * {{ color: {sep_color} !important; }}\n"
                    + f"hr.lnc-sep-color {{ border-top-color: {sep_color} !important; border-color: {sep_color} !important; }}\n"
                    if sep_color else "")
-        css += convert.BOX_STYLES.get(box_style, "") + convert.template_css(template) + sep_css + css_extra
+        css += sep_css + css_extra
         orig_css = "\n".join(z.read(n).decode("utf-8", "ignore") for n in names if n.lower().endswith(".css"))
         style_fonts, style_faces = convert.named_style_fonts(book.named_styles, fonts, orig_css + "\n" + css)
         fonts.update(style_fonts)

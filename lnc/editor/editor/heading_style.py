@@ -1,27 +1,31 @@
 """Aspecto visual de los títulos en «Hoja» (proyección a Qt sobre lnc.motor.design.qt_model)."""
 
 from pathlib import Path
+import functools
 import re
 
-from PySide6.QtGui import QColor, QFont, QFontDatabase
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF
 from PySide6.QtWidgets import QApplication
 
 from lnc.motor import convert
+from lnc.motor.design.compile_css import faithful_css
 from lnc.motor.design.qt_model import heading_spec_from_css, qt_heading_spec
 from lnc.motor.design.tokens import theme_from_options
 from lnc.qt import theme
 
 from . import formats
-from .formats import css_color, system_families
+from .document import hidden_title, objects_of
+from .formats import css_color, own_look, system_families
 
+PX_PER_PT = 96 / 72
 _BOOK_FONTS = {}  # str(Path) -> familia registrada en Qt (no contamina system_families)
 
-_GENERIC_MAP = {
-    "serif": ["Georgia", "Times New Roman", "serif"],
-    "sans-serif": ["Segoe UI", "Arial", "sans-serif"],
-    "monospace": ["Consolas", "monospace"],
-    "cursive": ["Segoe Script", "Georgia", "serif"],
-    "fantasy": ["Georgia", "serif"],
+_GENERIC_MAP = {  # las de Chromium en Windows, que dibuja «EPUB» y «Hoja web»
+    "serif": ["Times New Roman", "serif"],
+    "sans-serif": ["Arial", "sans-serif"],
+    "monospace": ["Consolas", "Courier New", "monospace"],
+    "cursive": ["Comic Sans MS", "cursive"],
+    "fantasy": ["Impact", "fantasy"],
 }
 
 _INT_TO_WEIGHT = {
@@ -99,21 +103,8 @@ def parse_heading_css(css, font_map=None):
 def book_heading_style(style="Clásico", title_style="Según el estilo", font="Del lector", font_file="",
                        heading_font="La del texto", heading_font_file="", template=None,
                        css_override="", origin=False):
-    """Construye la especificación visual de títulos para «Hoja» a partir de las opciones actuales del libro."""
-    if origin and style == convert.ORIGINAL:
-        book_css = formats.CSS
-        if book_css is None:
-            return None
-        lines = []
-        for tag in ("body", "h1", "h2", "h3", "h4"):
-            props = book_css.props(tag, [])
-            if props:
-                body = "; ".join(f"{k}: {v}" for k, v in props.items())
-                lines.append(f"{tag} {{ {body}; }}")
-        if not lines:
-            return None
-        return parse_heading_css("\n".join(lines), font_map=dict(formats.FAMILIES))
-
+    """Construye la especificación visual de títulos para «Hoja» a partir de las opciones actuales del libro. origin: un
+    EPUB con su diseño; sus reglas y, si se eligió algo, las que la app le añade (faithful_css)."""
     font_map = {}
     body_font_css = ""
     if font in convert.FONTS:
@@ -125,7 +116,7 @@ def book_heading_style(style="Clásico", title_style="Según el estilo", font="D
         body_font_css = f'body {{ font-family: "{font}", serif; }}\n'
     elif font_file and Path(font_file).is_file():
         if fam := register_book_font(font_file):
-            font_map[fam] = fam
+            font_map[fam] = font_map["Propia"] = fam  # «Propia»: su nombre en un EPUB de entrada (faithful_css)
             font_map[re.sub(r'["\\]', "", Path(font_file).stem)] = fam
             body_font_css = f'body {{ font-family: "{fam}", serif; }}\n'
 
@@ -138,8 +129,15 @@ def book_heading_style(style="Clásico", title_style="Según el estilo", font="D
         if h_fam := register_book_font(h_path):
             font_map["Titulos"] = h_fam
             heading_font_css = 'h1, h1 span, h2 { font-family: "Titulos", serif; font-weight: normal; }\n'
-            if origin:  # un EPUB de entrada la lleva también en h3 (faithful.write_faithful)
-                heading_font_css += 'h3 { font-family: "Titulos", serif; }\n'
+
+    if origin:
+        rules = [(tag, formats.CSS.props(tag, [])) for tag in ("body", "h1", "h2", "h3", "h4")] if formats.CSS else []
+        css = "".join(f"{tag} {{ {_declared(props)} }}\n" for tag, props in rules if props)
+        css += faithful_css(style, title_style, font if font in convert.FONTS else font_file,
+                            heading_font if bundled_h else str(h_path or ""), "", template)[0]
+        font_map = {**formats.FAMILIES, **font_map}
+        # el <h1> del original va tal cual: sin número y nombre en dos líneas. css: para los que llevan clase (own_title)
+        return {**parse_heading_css(css, font_map), "css": css, "fonts": font_map}
 
     # Sin css_override: vía directa sobre las reglas cacheadas del DesignTheme (sin compilar ni volver a leer CSS)
     if not (css_override or ""):
@@ -154,7 +152,7 @@ def book_heading_style(style="Clásico", title_style="Según el estilo", font="D
             "heading_font_file": str(h_path) if h_path and not bundled_h and h_path.is_file() else "",
             "template": template or {},
         }
-        return _to_qt_spec(qt_heading_spec(theme_from_options(state), faithful_h3=origin), font_map)
+        return _to_qt_spec(qt_heading_spec(theme_from_options(state)), font_map)
 
     css = convert.BASE_CSS + convert.STYLES.get(style, convert.STYLES["Clásico"])
     css += convert.TITLE_STYLES.get(title_style, "")
@@ -162,6 +160,90 @@ def book_heading_style(style="Clásico", title_style="Según el estilo", font="D
     css += convert.template_css(template or {})
     css = convert.own_css(css, css_override)
     return parse_heading_css(css, font_map=font_map)
+
+
+def _declared(props):
+    return "; ".join(f"{name}: {value}" for name, value in props.items())
+
+
+@functools.lru_cache(maxsize=256)
+def _own_spec(css, fonts, tag):
+    return parse_heading_css(css, dict(fonts))[tag]
+
+
+def title_tag(block):
+    """(etiqueta con la que sale en el EPUB, ¿la escribe la app?) de un título de la hoja: rehecho, el capítulo es
+    siempre <h1>, y lo demás, <h2> o la de su nivel."""
+    f = block.blockFormat()
+    m = convert.OPENING.match(f.property(formats.OPENING) or "")
+    tag = m[1].lower() if m and m[1].lower() in ("h1", "h2", "h3", "h4") else ""
+    if own_look(f) or formats.CSS is not None:  # el original, con su etiqueta
+        return tag or "h1", False
+    return "h1" if f.property(formats.LEVEL) in (None, "Capítulo") else tag if tag > "h1" else "h2", True
+
+
+def title_look(style, block):
+    """(caja, ::after o None, ¿número y nombre en dos líneas?) de un título de la hoja tal como sale en el EPUB, según
+    style (book_heading_style); None si no es un título que se vea como texto."""
+    f = block.blockFormat()
+    if not style or not f.property(formats.HEADING) or objects_of(block) or hidden_title(block):
+        return None
+    m = convert.OPENING.match(f.property(formats.OPENING) or "")
+    tag, _ = title_tag(block)
+    if own_look(f) and m and "css" in style:  # detrás de todo, lo de sus clases y su style: ganan a las reglas de <h1>
+        classes, own = formats._attr(m[2] or "", "class").split(), {}
+        for _, _, rule_tag, rule_classes, decls in formats.CSS.rules if formats.CSS else ():
+            if rule_classes and rule_tag in ("", tag) and all(c in classes for c in rule_classes):
+                own.update(decls)
+        own.update(formats._style(formats._attr(m[2] or "", "style")))
+        box = _own_spec(f"{style['css']}{tag} {{ {_declared(own)} }}", tuple(style["fonts"].items()), tag)
+    else:
+        box = style[tag]
+    return box, style["after"] if tag == "h1" and style["after"]["kind"] else None, tag == "h1" and "css" not in style
+
+
+def title_parts(style, text):
+    """[(inicio, fin, letra)] del número y del nombre de un título de capítulo, que el EPUB escribe en dos líneas y sin
+    lo que los separa (epub_render._chapter_heading); None si va entero."""
+    lead = len(text) - len(text.lstrip())
+    m = convert.CHAPTER_NUMBER.fullmatch(text.strip())
+    if not m:
+        return None
+    h1, num, name = style["h1"], style["num"], style["name"]
+    size, spacing = (name["size_long_em"], name["letter_spacing_long"]) if len(m[2]) > 45 else (name["size_em"],
+                                                                                              name["letter_spacing"])
+    return [(lead + m.start(1), lead + m.end(1), {**num, "effective_em": h1["size_em"] * num["size_em"]}),
+            (lead + m.start(2), lead + m.end(2), {**name, "letter_spacing": spacing,
+                                                  "effective_em": h1["size_em"] * size})]
+
+
+def title_geometry(style, look, text, base_pt):
+    """(márgenes arriba y abajo, relleno a los lados, alto de línea en %) de un título en la hoja: Qt no tiene relleno
+    ni margen entre dos líneas de un párrafo, y pone encima de cada línea lo que le sobra."""
+    box, after, split = look
+    em = base_pt * PX_PER_PT
+    parts = title_parts(style, text) if split else None
+    last = parts[-1][2] if parts else {**box, "effective_em": box["size_em"]}
+
+    def tall(spec):
+        font = QFont()
+        font.setFamilies(spec["families"])
+        font.setPointSizeF(max(1.0, base_pt * spec["effective_em"]))
+        font.setWeight(spec["weight"])
+        return QFontMetricsF(font).height()
+    line = (box["line_height"] or 1.15) * last["effective_em"] * em
+    gap = style["name"]["margin_top_em"] * em if parts and not parts[0][2]["hidden"] else 0
+    percent = max(100, round((line + gap) / tall(last) * 100))
+    first = parts[0][2] if gap else last
+    # lo que ese alto pone de más sobre la primera línea
+    spare = tall(first) * percent / 100 - (box["line_height"] or 1.15) * first["effective_em"] * em
+    top, right, bottom, left = (side * em for side in box["padding"])
+    extra = 0
+    if after:
+        extra = after["margin_top_em"] * em + (0 if after["kind"] == "line" else (box["line_height"] or 1.15)
+                                               * after["size_em"] * box["size_em"] * em)
+    return (max(0, round(box["margin_top_em"] * em + top - spare)), round(box["margin_bottom_em"] * em + bottom + extra),
+            round(left), round(right), percent)
 
 
 def resolve_heading_color(value, fallback, dark, is_decoration=False):

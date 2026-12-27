@@ -21,6 +21,10 @@ from .document import (
     removed_text,
 )
 from .formats import (
+    own_look,
+    look_format,
+    paragraph_look,
+    visual,
     BOOK_LOOK,
     FONT_SIZE,
     FRAMED,
@@ -33,9 +37,10 @@ from .formats import (
     NAMED_SIZE,
     NOTE,
     OPENING,
-    SIZES,
+    size_of,
+    size_step,
 )
-from .heading_style import resolve_heading_color
+from .heading_style import PX_PER_PT, resolve_heading_color, title_look, title_parts
 from .table_doc import GAME_BG, GAME_INK, cell_blocks, row_cells, row_start, table_of, table_options
 
 REPAINT_BATCH = 40  # párrafos subrayados por tanda (Look._repaint)
@@ -70,6 +75,8 @@ def _with_rows(blocks):
         else:
             out += [b for cell in row_cells(table, table.cellAt(block.position()).row()) for b in cell_blocks(cell)]
     return out
+
+WIDER_THAN_ANY_LINE = 5000  # px
 
 
 class Look(QSyntaxHighlighter):
@@ -189,87 +196,67 @@ class Look(QSyntaxHighlighter):
     def color(self, tag):
         return QColor(self.tags.get(tag, {}).get("foreground", "#888888"))
 
-    def _highlight_styled_heading(self, block, text, at):
-        """Aplica al título en la hoja el estilo real del EPUB (letra, tamaño, peso, versalitas, mayúsculas, color,
-        espaciado y tramos .num / .name), respetando cualquier formato explícito elegido en la cinta."""
-        bf = block.blockFormat()
-        subtitle = bf.property(LEVEL) not in (None, "Capítulo")
+    def _highlight_styled_heading(self, block, text, at, look):
+        """Aplica al título en la hoja lo que lleva en el EPUB (look: title_look): letra, tamaño, peso, versalitas,
+        mayúsculas, color, espaciado y sus tramos .num y .name, en dos líneas; lo elegido en la cinta se respeta."""
+        box, _, split = look
         base_pt = self.document().defaultFont().pointSizeF() or float(FONT_SIZE)
         ink = QColor(theme.colors(self.dark)["ink"])
-        hint = QColor(theme.colors(self.dark)["hint"])
-        style = self.heading_style
-        if subtitle:
-            opening = bf.property(OPENING) or ""
-            m_tag = convert.OPENING.match(opening)
-            tag = m_tag[1].lower() if m_tag and m_tag[1].lower() in ("h2", "h3", "h4") else "h2"
-            sub = style.get(tag, style["h2"])
-            spans = [(0, len(text), {**sub, "effective_em": sub["size_em"]})]
-        else:
-            h1 = style["h1"]
-            stripped = text.strip()
-            lead = len(text) - len(text.lstrip())
-            m = convert.CHAPTER_NUMBER.fullmatch(stripped) if stripped else None
-            if m:
-                num = style["num"]
-                name = style["name"]
-                name_em = name["size_em"]
-                if len(m.group(2)) > 45:
-                    name_em, name = name["size_long_em"], {**name, "letter_spacing": name["letter_spacing_long"]}
-                num_spec = {**num, "effective_em": 0.78 if num["hidden"] else h1["size_em"] * num["size_em"]}
-                sep_spec = {**num_spec, "small_caps": False, "transform": "none", "letter_spacing": 0.0, "_sep": True}
-                name_spec = {**name, "effective_em": h1["size_em"] * name_em}
-                spans = [
-                    (lead + m.start(1), lead + m.end(1), num_spec),
-                    (lead + m.end(1), lead + m.start(2), sep_spec),
-                    (lead + m.start(2), lead + m.end(2), name_spec),
-                ]
-            else:
-                spans = [(0, len(text), {**h1, "effective_em": h1["size_em"]})]
+        parts = title_parts(self.heading_style, text) if split else None
+        for start, end, spec in parts or [(0, len(text), {**box, "effective_em": box["size_em"]})]:
+            self._draw_title_part(block, at(start), at(end), spec, base_pt, ink)
+        if not parts:
+            return
+        (first, end, num), (name, *_) = parts
+        gone = QTextCharFormat()  # lo que el EPUB no escribe: sin ancho y sin color
+        gone.setFontPointSize(1)
+        gone.setFontLetterSpacingType(QFont.SpacingType.AbsoluteSpacing)
+        gone.setFontLetterSpacing(-1)
+        gone.setForeground(QColor(0, 0, 0, 0))
+        start = first if num["hidden"] else end
+        self.setFormat(at(start), at(name) - at(start), gone)
+        if not num["hidden"] and text[name - 1].isspace():
+            # Un espacio que no cabe en la línea: el nombre pasa a la siguiente, sin un salto en el texto
+            wide = QTextCharFormat()
+            wide.setFontPointSize(1)
+            wide.setFontWordSpacing(WIDER_THAN_ANY_LINE)
+            self.setFormat(at(name - 1), at(name) - at(name - 1), wide)
 
+    def _draw_title_part(self, block, start, end, spec, base_pt, ink):
+        bf = block.blockFormat()
+        # lo que su etiqueta (<h1 class="x">) puso a las letras ya está en spec: no es de quien edita
+        own = (look_format(visual((), paragraph_look(bf.property(OPENING))[0])) if bf.property(BOOK_LOOK)
+               else QTextCharFormat())
         it = block.begin()
         while not it.atEnd():
             frag = it.fragment()
             it += 1
             cf = frag.charFormat()
-            if cf.isImageFormat():
+            a = max(frag.position() - block.position(), start)
+            b = min(frag.position() - block.position() + frag.length(), end)
+            if a >= b or cf.isImageFormat():
                 continue
-            f_start = frag.position() - block.position()
-            f_end = f_start + frag.length()
-            for s_start, s_end, spec in spans:
-                u_start, u_end = at(s_start), at(s_end)
-                a, b = max(f_start, u_start), min(f_end, u_end)
-                if a >= b:
-                    continue
-                piece = QTextCharFormat()
-                if not cf.property(MONO) and not cf.fontFamilies() and spec["families"]:
-                    piece.setFontFamilies(spec["families"])
-                pt = base_pt * spec["effective_em"]
-                adj = int(cf.property(QTextFormat.Property.FontSizeAdjustment) or 0)
-                if adj:
-                    pt *= SIZES[max(0, min(len(SIZES) - 1, adj + 2))]
-                pt = max(7.0, pt)
-                piece.setFontPointSize(pt)
-                if cf.fontWeight() < QFont.Weight.DemiBold:
-                    piece.setFontWeight(spec["weight"])
-                if spec["italic"] and not cf.fontItalic():
-                    piece.setFontItalic(True)
-                if cf.fontCapitalization() == QFont.Capitalization.MixedCase:
-                    if spec["transform"] == "uppercase":
-                        piece.setFontCapitalization(QFont.Capitalization.AllUppercase)
-                    elif spec["transform"] == "lowercase":
-                        piece.setFontCapitalization(QFont.Capitalization.AllLowercase)
-                    elif spec["small_caps"]:
-                        piece.setFontCapitalization(QFont.Capitalization.SmallCaps)
-                if spec["letter_spacing"]:
-                    piece.setFontLetterSpacingType(QFont.SpacingType.AbsoluteSpacing)
-                    piece.setFontLetterSpacing(spec["letter_spacing"] * pt * 1.15)
-                if cf.foreground().style() == Qt.BrushStyle.NoBrush and not cf.isAnchor():
-                    if spec.get("hidden") or spec.get("_sep"):
-                        col = hint if spec.get("hidden") else resolve_heading_color(spec["color"], hint, self.dark)
-                    else:
-                        col = resolve_heading_color(spec["color"], ink, self.dark)
-                    piece.setForeground(col)
-                self.setFormat(a, b - a, piece)
+            piece = QTextCharFormat()
+            if spec["letter_spacing"]:  # Qt lo redondea a píxeles enteros: un título largo partía antes que en el EPUB
+                piece.setFontHintingPreference(QFont.HintingPreference.PreferNoHinting)
+            if not cf.property(MONO) and cf.fontFamilies() == own.fontFamilies() and spec["families"]:
+                piece.setFontFamilies(spec["families"])
+            pt = base_pt * spec["effective_em"] * size_of(cf) / size_of(own)
+            piece.setFontPointSize(max(1.0, pt))
+            if cf.fontWeight() == own.fontWeight():
+                piece.setFontWeight(spec["weight"])
+            if cf.fontItalic() == own.fontItalic():
+                piece.setFontItalic(spec["italic"])
+            if cf.fontCapitalization() == own.fontCapitalization():
+                piece.setFontCapitalization(
+                    {"uppercase": QFont.Capitalization.AllUppercase, "lowercase": QFont.Capitalization.AllLowercase}.get(
+                        spec["transform"], QFont.Capitalization.SmallCaps if spec["small_caps"]
+                        else QFont.Capitalization.MixedCase))
+            piece.setFontLetterSpacingType(QFont.SpacingType.AbsoluteSpacing)
+            piece.setFontLetterSpacing(spec["letter_spacing"] * pt * PX_PER_PT)
+            if cf.foreground() == own.foreground() and not cf.isAnchor():
+                piece.setForeground(resolve_heading_color(spec["color"], ink, self.dark))
+            self.setFormat(a, b - a, piece)
 
     def highlightBlock(self, text):
         block = self.currentBlock()
@@ -278,30 +265,36 @@ class Look(QSyntaxHighlighter):
 
         def at(i):
             return u16(text, i) if wide else i
-        if block.blockFormat().property(HEADING) and not block.blockFormat().property(BOOK_LOOK):  # el libro manda
-            if self.heading_style and not self.toc_sheet and not objects_of(block) and not hidden_title(block):
-                self._highlight_styled_heading(block, text, at)
-            else:
-                # Capítulo grande; subtítulo un punto menor, como Título 1 y Título 2 en Word.
-                # Se aplica tramo a tramo para respetar color, resaltado, subrayado, negrita o tamaño elegidos por el usuario.
-                subtitle = block.blockFormat().property(LEVEL) not in (None, "Capítulo")
-                base_adj = 1 if subtitle else 2
-                heading_color = self.color("subheading" if subtitle else "heading")
-                it = block.begin()
-                while not it.atEnd():
-                    frag = it.fragment()
-                    it += 1
-                    cf = frag.charFormat()
-                    if cf.isImageFormat():
-                        continue
-                    piece = QTextCharFormat()
-                    if cf.fontWeight() < QFont.Weight.DemiBold:
-                        piece.setFontWeight(QFont.Weight.DemiBold)
-                    adj = int(cf.property(QTextFormat.Property.FontSizeAdjustment) or 0)
-                    piece.setProperty(QTextFormat.Property.FontSizeAdjustment, max(-2, min(4, base_adj + adj)))
-                    if cf.foreground().style() == Qt.BrushStyle.NoBrush and not cf.isAnchor():
-                        piece.setForeground(heading_color)
-                    self.setFormat(frag.position() - block.position(), frag.length(), piece)
+        styled = None if self.toc_sheet else title_look(self.heading_style, block)
+        if styled:
+            self._highlight_styled_heading(block, text, at, styled)
+        elif (hidden_title(block) or ("",))[0] == "oculto":  # tenue y del tamaño del texto: en la página no se ve
+            piece = QTextCharFormat()
+            piece.setFontPointSize(self.document().defaultFont().pointSizeF() or float(FONT_SIZE))
+            piece.setFontWeight(QFont.Weight.Normal)
+            piece.setForeground(QColor(theme.colors(self.dark)["hint"]))
+            self.setFormat(0, at(len(text)), piece)
+        elif block.blockFormat().property(HEADING) and not own_look(block.blockFormat()):
+            # Capítulo grande; subtítulo un punto menor, como Título 1 y Título 2 en Word.
+            # Se aplica tramo a tramo para respetar color, resaltado, subrayado, negrita o tamaño elegidos por el usuario.
+            subtitle = block.blockFormat().property(LEVEL) not in (None, "Capítulo")
+            base_adj = 1 if subtitle else 2
+            heading_color = self.color("subheading" if subtitle else "heading")
+            it = block.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                it += 1
+                cf = frag.charFormat()
+                if cf.isImageFormat():
+                    continue
+                piece = QTextCharFormat()
+                if cf.fontWeight() < QFont.Weight.DemiBold:
+                    piece.setFontWeight(QFont.Weight.DemiBold)
+                adj = size_step(size_of(cf))
+                piece.setProperty(QTextFormat.Property.FontSizeAdjustment, max(-2, min(4, base_adj + adj)))
+                if cf.foreground().style() == Qt.BrushStyle.NoBrush and not cf.isAnchor():
+                    piece.setForeground(heading_color)
+                self.setFormat(frag.position() - block.position(), frag.length(), piece)
         elif is_scene_block(block):
             scene_color = (QColor(self.separator_color)
                            if self.separator_color and QColor(self.separator_color).isValid()
@@ -350,7 +343,7 @@ class Look(QSyntaxHighlighter):
                     if not piece.isEmpty():
                         self.setFormat(frag.position() - block.position(), frag.length(), piece)
         named = block.blockFormat().property(NAMED_PARA)
-        if named and named.get("named_size"):
+        if named and named.get("named_size") or not styled and own_look(block.blockFormat()):
             size = self.document().defaultFont().pointSizeF()
             it = block.begin()
             while not it.atEnd():
@@ -360,7 +353,6 @@ class Look(QSyntaxHighlighter):
                     a = frag.position() - block.position()
                     f = QTextCharFormat(self.format(a))
                     f.setFontPointSize(size * relative)
-                    f.setProperty(QTextFormat.Property.FontSizeAdjustment, 0)
                     self.setFormat(a, frag.length(), f)
         for m in NOTE.finditer(text):
             f = QTextCharFormat(self.format(at(m.start()))) if named else QTextCharFormat()

@@ -12,11 +12,15 @@ from tests.helpers import (
     epub_text,
     faithful_chapters,
     jpeg,
+    js,
     kadokawa_epub,
     make_novel,
     sigil_epub,
     time_ns,
     visible_window,
+    wait_for,
+    web_editor,
+    with_chromium,
 )
 
 TMP = None
@@ -1128,6 +1132,8 @@ def test_epub_rebuilt_with_the_app_style():
         css = z.read("OEBPS/style.css").decode()
         pages = "".join(z.read(n).decode() for n in names if n.endswith(".xhtml"))
     assert not [n for n in names if "Styles/" in n or "Fonts/" in n or "Text/" in n], names
+    # el título que solo está en el índice del original no aparece ahora en la página
+    assert re.search(r'<h1[^>]*display: none">Página de título</h1>', pages), pages[:3000]
     assert "Lucida" not in css and convert.paragraph_indent(css)[0] != "0", convert.paragraph_indent(css)  # indent_all
     assert re.search(r"<ruby>橘 公司<rp>\(</rp><rt>Koushi Tachibana</rt><rp>\)</rp></ruby>", pages), pages[:3000]
     assert "<b>cielo</b>" in pages and "<i>leyendas</i>" in pages and 'class="lucida"' not in pages
@@ -1959,3 +1965,132 @@ def test_faithful_separator_subtitle_round_trip_without_duplicates():
         chapter_one = page.split("Capítulo 2")[0]  # el subtítulo, bajo su capítulo y solo bajo él
         assert (title in chapter_one if title else "El encuentro" not in page), page
         assert convert.check_epub(out) == [], convert.check_epub(out)
+
+
+def classed_title_epub(path):
+    """EPUB de un capítulo con el título con su propia clase: a la izquierda, sangrado y en negrita."""
+    minimal_faithful_epub(path, '<h1 class="t">Chapter 1: A Topic</h1><p>Uno.</p><p>Dos.</p>')
+    with zipfile.ZipFile(path) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    files["e.css"] = b".t { text-align: left; text-indent: 0; font-weight: bold; font-size: 1.2em }"
+    files["book.opf"] = files["book.opf"].replace(
+        b"</manifest>", b'<item id="e" href="e.css" media-type="text/css"/></manifest>')
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return path
+
+
+def test_window_sheet_draws_titles_as_the_rebuilt_epub():
+    """Con «Estilo de la aplicación» el EPUB escribe los títulos sin su clase, con el estilo del libro: «Hoja» los seguía
+    dibujando con la del original (a la izquierda, sin adornos). El número y el nombre van en dos líneas, cada uno con
+    su letra, como en el EPUB. Con «Diseño original», y al volver a él, manda la suya. Abrir y cambiar de estilo no
+    cuenta como cambio del texto."""
+    from PySide6.QtCore import Qt
+    from lnc.ventana import app
+
+    src = classed_title_epub(TMP / "titulo-con-clase.epub")
+    root, window = visible_window()
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        window.style_var.set("Novela ligera")
+        ed = app.TextEditor(window, "0", 0, len(window.book.blocks))
+        window.text_editor = ed
+        sheet, loaded = ed.sheet, ed.sheet.content()
+
+        def shown():
+            block = sheet.document().firstBlock()
+            lines = [block.layout().lineAt(n) for n in range(block.layout().lineCount())]
+            families = {r.format.fontFamilies()[0] for r in block.layout().formats() if r.format.fontFamilies()}
+            return (bool(block.blockFormat().alignment() & Qt.AlignmentFlag.AlignHCenter), families,
+                    [(block.text()[at:at + n.textLength()], round(n.ascent())) for n in lines
+                     for at in (n.textStart(),)])
+        original = shown()
+        window.epub_style_var.set(app.EPUB_STYLE_APP)
+        rebuilt = shown()
+        same = sheet.content() == loaded and not sheet.changed_blocks()
+        window.epub_style_var.set(app.EPUB_STYLE_ORIGINAL)
+        back = shown()
+        ed.win.done(0)
+    finally:
+        window.close()
+    assert not original[0] and back == original, (original, back)
+    assert len(original[2]) == 1 and original[1] == {"Times New Roman"}, original  # sin letra propia, la del lector
+    (number, small), (name, big) = rebuilt[2]
+    assert rebuilt[0] and (number, name) == ("Chapter 1: ", "A Topic") and small < big, rebuilt
+    assert rebuilt[1] == {"Times New Roman"} and same, rebuilt
+
+
+def test_websheet_draws_titles_as_the_epub():
+    """«Hoja web» llevaba siempre el estilo «Clásico», con el título en una línea: ahora, el estilo, la letra y las dos
+    líneas del EPUB que sale. Escribir en el título, partirlo con Intro o borrar entre el número y el nombre cambia solo
+    eso, sin dejar en el texto lo puesto para dibujarlo."""
+    from lnc.ventana import app
+
+    src = classed_title_epub(TMP / "titulo-hoja-web.epub")
+    with with_chromium():
+        root, window = visible_window()
+        try:
+            window.pdf = src
+            window.show_book(convert.analyze(src))
+            window.epub_style_var.set(app.EPUB_STYLE_APP)
+            window.style_var.set("Novela ligera")
+            window.heading_font_var.set("Eagle Lake")
+            ed = web_editor(window, 0)
+            text = ed.web_base
+            shown = js(ed.web, "(function(){var h=document.querySelector('#lnc-sheet h1'),n=h.querySelector('.num'),"
+                               "m=h.querySelector('.name'),c=getComputedStyle(n);return [h.innerText,c.fontVariantCaps,"
+                               "getComputedStyle(m).fontFamily,n.getBoundingClientRect().bottom<="
+                               "m.getBoundingClientRect().top,document.fonts.check('16px Titulos')].join('|');})()")
+            js(ed.web, "(function(){lnc.select(0, 11, 11);document.execCommand('insertText',false,'New ');return 1;})()")
+            wait_for(lambda: "New" in ed.sheet.dumped(), 3)
+            typed = ed.sheet.dumped()
+            js(ed.web, "(function(){lnc.select(0, 15, 15);document.execCommand('insertParagraph');"
+                       "lnc.select(0, 11, 11);document.execCommand('delete');return 1;})()")
+            wait_for(lambda: "1:New" in ed.sheet.dumped(), 3)
+            split = ed.sheet.dumped()
+            ed.win.done(0)
+        finally:
+            window.epub_style_var.set(app.EPUB_STYLE_ORIGINAL)  # la serie recordaría el otro para las demás pruebas
+            window.close()
+    assert text.split("\n\n")[0] == '<h1 class="t">Chapter 1: A Topic', text
+    assert shown == "Chapter 1\nA Topic|small-caps|Titulos, serif|true|true", shown
+    assert typed == text.replace("A Topic", "New A Topic"), typed
+    assert split.split("\n\n")[:2] == ['<h1 class="t">Chapter 1:New', '<h1 class="t">A Topic'], split
+
+
+def test_window_code_view_of_a_new_chapter_in_an_epub():
+    """«Código HTML» de un EPUB con toda la página en una línea, y de un capítulo añadido a él (sin archivo en el
+    original, acaba en «</h1></body>»): el texto se tomaba por la cabecera o el pie y la vista fallaba con «list index
+    out of range». Se ve entero y lo cambiado en el código llega a la hoja."""
+    from lnc.ventana import app
+
+    src = classed_title_epub(TMP / "capitulo-nuevo.epub")
+    root, window = visible_window()
+
+    def code_edit(ed, old, new):
+        ed.show_view(1)
+        code = ed.code.toPlainText()
+        ed.code.setPlainText(code.replace(old, new))
+        ed.show_view(0)
+        return code, ed.sheet.content()
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        ed = app.TextEditor(window, "0", 0, len(window.book.blocks))
+        whole = code_edit(ed, "Uno.", "Primero.")
+        ed.sheet.moveCursor(ed.sheet.textCursor().MoveOperation.End)
+        ed.sheet.insert_hidden_title("Mapa")  # un capítulo delante de «Dos.»
+        ed.save()
+        root.update()
+        k = next(n for n, b in enumerate(window.book.blocks) if b.html == "Mapa")
+        ed = app.TextEditor(window, str(k), *window.section_bounds(k))
+        new = code_edit(ed, "Mapa", "Plano")
+        ed.save()
+    finally:
+        window.close()
+    assert "Uno." in whole[0] and "Dos." in whole[0], whole
+    assert whole[1].split("\n\n")[1:] == ["Primero.", "Dos."], whole
+    assert "Mapa" in new[0] and "Dos." in new[0], new
+    assert new[1] == f"{convert.HIDDEN_TITLE}Plano\n\nDos.", new

@@ -77,6 +77,7 @@ from .epub_render import (
     merge_edits,
     own_css,
     _chapter_heading,
+    chapter_parts,
     _file_as,
     _fit_style,
     _full_page,

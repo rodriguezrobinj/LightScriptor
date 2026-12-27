@@ -20,6 +20,8 @@ from .formats import (
     MARKED,
     MONO,
     NAMED_SIZE,
+    size_of,
+    size_step,
     SIZES,
     STACK,
     STACK_SEP,
@@ -157,12 +159,13 @@ class FormattingMixin:
 
     def grow_font(self, step):
         """Letra un paso más grande (1) o más pequeña (-1), como Ctrl+Mayús+> y < de Word: sale como font-size."""
-        def change(f, _block):
-            now = f.property(QTextFormat.Property.FontSizeAdjustment) or 0
-            new = max(-2, min(4, int(now) + step))
-            f.setProperty(QTextFormat.Property.FontSizeAdjustment, new)
+        def change(f, block):
+            own = block_look(block)[0].get("size", 1.0) if f.property(NAMED_SIZE) else 1.0  # el de su párrafo
+            new = max(-2, min(4, size_step(size_of(f) / own) + step))
             if f.property(NAMED_SIZE):
-                f.setProperty(NAMED_SIZE, SIZES[new + 2])
+                f.setProperty(NAMED_SIZE, own * SIZES[new + 2])
+            else:
+                f.setProperty(QTextFormat.Property.FontSizeAdjustment, new)
             return self._user_style(f, "font-size", None if new == 0 else f"{SIZES[new + 2]:g}em")
         self._each_piece(change)
 

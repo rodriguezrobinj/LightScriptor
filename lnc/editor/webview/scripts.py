@@ -9,6 +9,12 @@ img, svg, video { -webkit-user-drag: none !important; max-width: 100%% !importan
                   max-height: calc(100vh - %(pad_y2)spx) !important; object-fit: contain; }
 .pagina-completa > svg { max-height: 100vh !important; }
 """
+# Un capítulo que es solo una ilustración (PAGE_JS le pone la clase): una página. Los márgenes del libro sobre la imagen,
+# que ya ocupa el alto de la vista, daban otra en blanco
+PLATE = """
+html.lnc-lamina body * { margin-top: 0 !important; margin-bottom: 0 !important; }
+html.lnc-lamina:not(.lnc-paginada) body:has(.pagina-completa) { padding-top: 0 !important; padding-bottom: 0 !important; }
+"""
 # Paginado, como un lector: el capítulo en columnas de una pantalla de ancho, que se pasan de lado. Los márgenes de la
 # página, en el relleno del <html> (se repite en cada columna); la ilustración a página completa, en su columna
 PAGED = """
@@ -28,6 +34,7 @@ img, svg, video { -webkit-user-drag: none !important; max-width: 100%% !importan
 FLOW_JS = """
 (function (paged) {
   window.lncPaged = paged;
+  document.documentElement.classList.toggle('lnc-paginada', paged);
   function W() { return window.innerWidth || 1; }
   function H() { return window.innerHeight || 1; }
   // Con columnas, el relleno derecho del <html> no cuenta para el desplazamiento: la última página no llegaba a su
@@ -86,7 +93,19 @@ SCROLL_TO = "(window.lncTo || function (v) { window.scrollTo(0, v); })"
 # recoloca, y MARK_JS la recoloca antes de ir (sin ResizeObserver: cambiar el margen desde él avisaba de un bucle)
 PAGE_JS = """
 (function () {
+  // Una imagen sin texto al lado va al borde de su renglón: apoyada en la línea de las letras quedaba debajo un hueco
+  // de unos píxeles, y la ilustración a toda la vista ocupaba dos páginas
+  function plates() {
+    var pics = Array.prototype.filter.call(document.body.querySelectorAll('img, svg'), function (e) {
+      return !e.parentElement.closest('svg');
+    });
+    pics.forEach(function (e) {
+      if (!e.parentElement.textContent.trim()) e.style.setProperty('vertical-align', 'top', 'important');
+    });
+    document.documentElement.classList.toggle('lnc-lamina', pics.length === 1 && !document.body.innerText.trim());
+  }
   function align() {
+    plates();
     if (window.lncPaged) return;  // en columnas, break-before ya la pone en su página
     var h = window.innerHeight;
     document.querySelectorAll('.pagina-completa').forEach(function (e) {
@@ -254,11 +273,45 @@ window.lncFind = function (t, nth) {
   return found[Math.min(nth, found.length - 1)] || null;
 };
 """
-MARK_JS = FIND_JS + """
-(function (t, color, nth, img, line, reveal) {
+# El marco de una ilustración, aparte y sobre lo dibujado: con outline, el libro lo recortaba (overflow: hidden) y solo se
+# veía la raya de abajo, a todo lo ancho, porque la caja de la imagen es más ancha que su dibujo (object-fit)
+FRAME_JS = """
+window.lncFramed = function (pic, color) {
+  var f = document.createElement('div');
+  f.id = 'lnc-marco';
+  f.style.cssText = 'position:absolute;pointer-events:none;box-sizing:border-box;margin:0;padding:0;z-index:9;' +
+                    'background:none;border:3px solid ' + color;
+  function place() {
+    var r = pic.getBoundingClientRect(), root = document.documentElement.getBoundingClientRect();
+    var x = r.left, y = r.top, w = r.width, h = r.height, inner = pic.querySelectorAll('image');
+    if (inner.length === 1) {  // <svg> con la imagen dentro: lo que se ve de ella
+      var i = inner[0].getBoundingClientRect();
+      x = Math.max(r.left, i.left); y = Math.max(r.top, i.top);
+      w = Math.min(r.right, i.right) - x; h = Math.min(r.bottom, i.bottom) - y;
+    } else if (pic.naturalWidth) {
+      var s = Math.min(w / pic.naturalWidth, h / pic.naturalHeight);
+      w = pic.naturalWidth * s; h = pic.naturalHeight * s;
+      x += (r.width - w) / 2; y += (r.height - h) / 2;
+    }
+    f.style.left = (x - root.left) + 'px'; f.style.top = (y - root.top) + 'px';
+    f.style.width = Math.max(0, w) + 'px'; f.style.height = Math.max(0, h) + 'px';
+  }
+  document.documentElement.appendChild(f);
+  place();
+  var watch = new ResizeObserver(place);  // la imagen llega tarde, y otro ancho del panel la mueve
+  watch.observe(pic); watch.observe(document.body);
+  return function () { watch.disconnect(); f.remove(); };
+};
+"""
+MARK_JS = FIND_JS + FRAME_JS + """
+(function (t, color, nth, img, line, reveal, also) {
   if (!document.body) return false;  // a medio cargar: la marca llega con la página
+  (window.lncAlso || []).forEach(function (e) { e.style.outline = ''; });
+  window.lncAlso = also.map(function (n) { return document.querySelector('[data-lnc="' + n + '"]'); }).filter(Boolean);
+  window.lncAlso.forEach(function (e) { e.style.outline = '2px solid ' + color; e.style.outlineOffset = '1px'; });
   if (window.lncMarked) { window.lncMarked.style.outline = ''; window.lncMarked = null; }
   if (window.lncHanging) { window.lncHanging(); window.lncHanging = null; }
+  if (window.lncUnframe) { window.lncUnframe(); window.lncUnframe = null; }
   var b = null;
   if (document.querySelector('[data-lnc]')) {  // sellado: el elemento de la línea, o ninguno (línea vacía, descartada)
     b = line >= 0 ? document.querySelector('[data-lnc="' + line + '"]') : null;
@@ -276,9 +329,10 @@ MARK_JS = FIND_JS + """
   var paged = !!document.querySelector('.pagina-completa');
   var whole = b.classList && b.classList.contains('pagina-completa') ? b : null;
   if (whole) b = whole.querySelector('svg') || whole;
-  // la ilustración llena la página de borde a borde: el recuadro, bien dentro (a −2 px asomaba 1 px a las de al lado)
   // un párrafo, a 1 px: a 3, sin margen entre párrafos, la raya subrayaba el renglón de antes
-  b.style.outline = '2px solid ' + color; b.style.outlineOffset = whole ? '-6px' : '1px';
+  var pic = /^(img|svg)$/i.test(b.tagName) ? b : b.textContent.trim() ? null : b.querySelector('img, svg');
+  if (pic) window.lncUnframe = window.lncFramed(pic, color);
+  else { b.style.outline = '2px solid ' + color; b.style.outlineOffset = '1px'; }
   window.lncMarked = b;
   // Sangría francesa (índices: text-indent negativo): la primera línea sale por la izquierda de su caja y el recuadro
   // la cortaba. La caja crece lo que sale, sin mover el texto; en las unidades del libro, que siguen al ancho
@@ -303,7 +357,7 @@ MARK_JS = FIND_JS + """
   else
     b.scrollIntoView({block: 'center'});
   return true;
-})(%s, %s, %s, %s, %s, %s)
+})(%s, %s, %s, %s, %s, %s, %s)
 """
 # Cada párrafo de la vista del EPUB con el n.º de su párrafo en la hoja (data-lnc-b), buscado como en FIND_JS pero de
 # una vez: items [[n.º, letras, n.º de los que también las tienen, línea sellada o -1]]. Así lo escrito se pone al momento (PATCH_JS)

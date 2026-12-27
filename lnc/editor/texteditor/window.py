@@ -48,7 +48,7 @@ from .dictionary import DictionaryMixin
 from .css_panel import CssPanelMixin
 from .file_editor import FileEditorMixin
 from .design import DesignMixin
-from .epub_device import EPUB_DEVICES, EPUB_FLOWS, EPUB_FREE, EPUB_PAGED, EpubDeviceMixin, _EpubStage
+from .epub_device import EPUB_DEVICES, EPUB_FLOWS, EPUB_FREE, EpubDeviceMixin, _EpubStage
 from .frame_tools import FrameToolsMixin
 from .language_tools import LanguageToolsMixin
 from .navigation_history import NavigationHistoryMixin
@@ -293,7 +293,6 @@ class TextEditor(
                 self.flow_combo.addItem(label_text, key)
             flow = app.settings.get("editor_flow")
             self.flow_combo.setCurrentIndex(max(0, self.flow_combo.findData(flow)))
-            self.side_web.paginated = self.flow_combo.currentData() == EPUB_PAGED
             self.flow_combo.setToolTip("Desplazamiento de la vista previa del EPUB: continuo, hacia abajo, o "
                                        "paginado, de página en página como en un lector")
             self.flow_combo.currentIndexChanged.connect(self.epub_flow_changed)
@@ -446,7 +445,7 @@ class TextEditor(
         # Las fuentes incrustadas del EPUB también aparecen en el selector de letra de la cinta.
         origin = "" if self.app.epub_rebuilt() else self.app.book.origin  # rehecho, el libro no lleva su CSS
         stamp = self._file_stamp(origin)
-        editor.use_css(faithful.book_style(origin, stamp) if stamp else None)
+        editor.use_css(faithful.book_style(origin, stamp) if stamp else None, self.app.epub_rebuilt())
         editor.use_named_styles(self.app.book.named_styles)
 
     def begin(self, item, start, end):
@@ -527,8 +526,11 @@ class TextEditor(
         self.code_marks, self.code_units = [], []  # línea de la hoja de cada línea del código y las de la hoja
         self.epub_overflows, self.turning, self.page_zoom = 0, None, None
         self.used_epub, self.used_web = False, False
+        origin = app.book.origin
+        self.original_epub = origin if origin and os.path.isfile(origin) else ""  # «Original», en Chromium
+        self.original_drawn = None  # sus archivos, los que enseña la vista (load_original)
+        self.sync_side_controls(0)
         if reusing:
-            self.sync_side_controls(0)
             self.apply_source_zoom()
             self.fill_snippets_menu()
             self.fill_saved_searches()
@@ -937,7 +939,7 @@ class TextEditor(
         elif self.page_by_page():  # todas las páginas del PDF, también las que no son del libro
             self.prev_page.setEnabled(self.page > 0)
             self.next_page.setEnabled(self.page + 1 < self.app.pdf_doc.page_count)
-        elif self.web_shown() or self.web_tab():  # bajan una pantalla, también en el último capítulo
+        elif self.reader_shown() or self.web_tab():  # bajan una pantalla, también en el último capítulo
             self.prev_page.setEnabled(True)
             self.next_page.setEnabled(True)
         elif flow and self.app.pdf_doc is not None:

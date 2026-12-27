@@ -76,6 +76,16 @@ def _new_row_kinds(book, saved):
     return kinds
 
 
+HIDDEN_TIP = "Título oculto: sale en el índice del EPUB, no en la página"
+
+
+def title_tip(block, hidden=False):
+    """Ayuda del nombre de una fila de título: si no se ve en el libro y por qué el análisis lo tomó por capítulo; las
+    señales en contra no ayudan a revisarlo."""
+    signs = [convert.EVIDENCE_LABELS.get(code, code) for code, weight, *_ in block.evidence if weight > 0]
+    return "\n".join([HIDDEN_TIP] * hidden + ["Señales de capítulo: " + " · ".join(signs)] * bool(signs))
+
+
 def wide_items(book):
     """Filas de ilustración doble (dos páginas en una): admiten Dividida y Girada."""
     return {str(i) for i, b in enumerate(book.blocks) if b.kind == "image" and b.image and convert.is_wide(b.image)}
@@ -128,12 +138,9 @@ def list_rows(book, rows, defaults=None):
             mark = SEP_SUB
         if block.kind == "heading":  # revisiones de antes guardaron «<b>…» como título
             title = title_text(title)
-        # por qué el análisis lo tomó por capítulo; las señales en contra no ayudan a revisarlo
-        signs = ([convert.EVIDENCE_LABELS.get(code, code) for code, weight, *_ in block.evidence if weight > 0]
-                 if block.kind == "heading" else [])
         out.append({"item": str(i), "kind": mark, "title": title,
                     "reading": f"{minutes[i]} min" if minutes.get(i) else "", "page": block.page,
-                    "done": done[0] if done else "", "tip": "Señales de capítulo: " + " · ".join(signs) if signs else ""})
+                    "done": done[0] if done else "", "tip": title_tip(block) if block.kind == "heading" else ""})
     return out
 
 

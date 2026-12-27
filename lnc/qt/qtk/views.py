@@ -5,7 +5,7 @@ from PySide6.QtCore import (
     QVariantAnimation, Signal,
 )
 from PySide6.QtGui import (
-    QColor, QFontMetrics, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF,
+    QColor, QFontMetrics, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QHBoxLayout, QHeaderView, QLabel, QLayout, QPushButton, QScrollArea,
@@ -145,6 +145,7 @@ class RowList(QTreeWidget):
             return None
         font = item.data(col, Qt.ItemDataRole.FontRole) or self.font()
         pad = _Branches.PAD if isinstance(self.itemDelegateForColumn(col), _Branches) else 0
+        pad += 0 if item.icon(col).isNull() else self.iconSize().width() + 4
         room = self.visualRect(index).width() - pad - 8  # márgenes de la celda (y flecha si la hay)
         return text if QFontMetrics(font).horizontalAdvance(text) > room else None
 
@@ -366,6 +367,10 @@ class RowList(QTreeWidget):
         """El QPixmap puesto en la celda con set_pixmap, o None."""
         val = self.rows[iid].data(self.columns.index(column), PIXMAP)
         return val if isinstance(val, QPixmap) and not val.isNull() else None
+
+    def icon(self, iid, column, pixmap):
+        """Icono pequeño delante del texto de una celda (None lo quita)."""
+        self.rows[iid].setIcon(self.columns.index(column), QIcon(pixmap) if pixmap is not None else QIcon())
 
     def link(self, shapes, column):
         """Flechas de pertenencia en una columna: {iid: "root" (de ella cuelgan las siguientes), "mid" o "last"

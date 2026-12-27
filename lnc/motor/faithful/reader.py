@@ -458,9 +458,11 @@ SIMPLE_SELECTOR = re.compile(r"([a-z][\w-]*)?((?:\.[\w-]+)*)", re.I)
 
 class BookStyle:
     """Lo que la hoja del editor sabe dibujar del CSS de un EPUB: reglas de etiqueta y de clase (h1, .lucida,
-    p.no-indent) y sus fuentes incrustadas. Los selectores compuestos y los @media se ignoran."""
+    p.no-indent) y sus fuentes incrustadas. Los selectores compuestos y los @media se ignoran. edited: {archivo: CSS} de
+    sus hojas cambiadas en el editor."""
 
-    def __init__(self, path):
+    def __init__(self, path, edited=()):
+        edited = dict(edited)
         self.path, self.flows = path, {}  # flows: {archivo: {posición de un elemento: lo que hereda}} (inherited)
         self.rules, self.fonts = [], {}  # [(especificidad, orden, etiqueta, clases, declaraciones)]; {familia: bytes}
         try:
@@ -469,7 +471,7 @@ class BookStyle:
                 names = set(z.namelist())
                 for href, kind, _ in items.values():
                     if kind == "text/css" and href in names:
-                        self._read(z, href, z.read(href).decode("utf-8", "replace"), names)
+                        self._read(z, href, edited.get(href) or z.read(href).decode("utf-8", "replace"), names)
         except (OSError, zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, AttributeError):
             pass  # sin su aspecto: la hoja se ve como la de un PDF
         self.rules.sort(key=lambda rule: rule[:2])
@@ -534,10 +536,10 @@ class BookStyle:
 
 
 @functools.lru_cache(maxsize=4)
-def book_style(path, stamp):
+def book_style(path, stamp, edited=()):
     """BookStyle de un EPUB, recordado mientras no cambie (stamp: su fecha y tamaño): leerlo al abrir cada vez el
-    editor tardaba un segundo."""
-    return BookStyle(path)
+    editor tardaba un segundo. edited: ((archivo, CSS), …) de sus hojas cambiadas a mano."""
+    return BookStyle(path, edited)
 
 
 def _book_meta(opf, path):

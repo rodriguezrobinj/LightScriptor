@@ -34,7 +34,6 @@ from .document import (
     objects_of,
 )
 from .formats import (
-    BOOK_LOOK,
     FONT_SIZE,
     FRAMED,
     FRAME_BORDER,
@@ -50,7 +49,7 @@ from .formats import (
     VOID,
     VOID_CHAR,
 )
-from .heading_style import resolve_heading_color
+from .heading_style import PX_PER_PT, resolve_heading_color, title_look
 from .table_doc import cell_box, table_glow, table_of, table_outer_rect
 
 
@@ -367,40 +366,31 @@ class DrawingMixin:
         bf = block.blockFormat()
         if bf.property(FRAMED):
             return margin + 5, width - 2 * margin - 10  # el rectángulo de paint_frames, 3 px por dentro
-        if (self.heading_style and not doc.property("toc_sheet") and bf.property(HEADING)
-                and not bf.property(BOOK_LOOK) and bf.property(LEVEL) in (None, "Capítulo")
-                and not objects_of(block) and not hidden_title(block)):
-            h1 = self.heading_style["h1"]
-            if any(h1["borders"].values()) or h1["bg"]:
-                inset = 6 if (h1["borders"]["left"] or h1["borders"]["right"]) else 0
-                return margin + inset, max(0.0, width - 2 * margin - 2 * inset)
+        look = None if doc.property("toc_sheet") else title_look(self.heading_style, block)
+        if look and (any(look[0]["borders"].values()) or look[0]["bg"]):
+            inset = 6 if (look[0]["borders"]["left"] or look[0]["borders"]["right"]) else 0
+            return margin + inset, max(0.0, width - 2 * margin - 2 * inset)
         return margin - 10, width - 2 * margin + 20
 
     def paint_headings(self, painter, doc, dx, dy, area, under=False):
         """Pinta los fondos, bordes, líneas y adornos (::after) de los títulos de capítulo según el estilo EPUB."""
         if not self.heading_style or doc.property("toc_sheet"):
             return
-        h1 = self.heading_style["h1"]
-        after = self.heading_style["after"]
-        borders = h1["borders"]
-        if under and not h1["bg"]:
-            return
-        if not under and not any(borders.values()) and not after["kind"]:
-            return
         width = doc.textWidth() if doc.textWidth() > 0 else self.viewport().width()
         margin = doc.documentMargin()
         base_pt = self.font().pointSizeF() or float(FONT_SIZE)
-        base_px = base_pt * 1.33
-        pad_t, _, pad_b, _ = (v * base_px for v in h1["padding"])
+        base_px = base_pt * PX_PER_PT
         dark = self.is_dark()
         fallback = QColor(theme.colors(dark)["muted"])
         area_f = QRectF(area)
         block = doc.firstBlock()
         while block.isValid():
-            bf = block.blockFormat()
-            if (bf.property(HEADING) and not bf.property(BOOK_LOOK)
-                    and bf.property(LEVEL) in (None, "Capítulo")
-                    and not objects_of(block) and not hidden_title(block)):
+            pad_t = 0
+            look = title_look(self.heading_style, block)
+            if look:
+                h1, after = look[0], look[1] or {"kind": ""}
+                borders = h1["borders"]
+                pad_t, _, pad_b, _ = (v * base_px for v in h1["padding"])
                 lay = block.layout()
                 text_rect = lay.boundingRect().translated(lay.position())
                 rect = QRectF(margin - dx, text_rect.top() - pad_t - dy,
@@ -466,17 +456,17 @@ class DrawingMixin:
                             font.setFamilies(["Segoe UI Symbol", "Segoe UI", *h1["families"]])
                             pt = max(7.0, base_pt * h1["size_em"] * after["size_em"])
                             font.setPointSizeF(pt)
-                            font.setWeight(QFont.Weight.Normal)
+                            font.setWeight(after["weight"])
                             if after["letter_spacing"]:
                                 font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing,
-                                                      after["letter_spacing"] * pt * 1.15)
+                                                      after["letter_spacing"] * pt * PX_PER_PT)
                             painter.setFont(font)
                             painter.setPen(col)
                             align_flag = {"left": Qt.AlignmentFlag.AlignLeft,
                                           "right": Qt.AlignmentFlag.AlignRight}.get(h1["align"],
                                                                                     Qt.AlignmentFlag.AlignHCenter)
                             ly = rect.bottom() + after["margin_top_em"] * base_px
-                            lh = max(14.0, QFontMetricsF(font).height())
+                            lh = QFontMetricsF(font).height()
                             painter.drawText(QRectF(rect.left(), ly, rect.width(), lh),
                                              align_flag | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextDontClip,
                                              after["text"])

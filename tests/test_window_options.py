@@ -3,7 +3,7 @@ from pathlib import Path
 import pymupdf
 from lnc.motor import convert
 
-from tests.helpers import JPEG, add_page, editor_book, jpeg, make_novel, time_ns, versioned_window, visible_window
+from tests.helpers import JPEG, add_page, editor_book, jpeg, make_novel, sigil_epub, time_ns, versioned_window, visible_window
 
 TMP = None
 
@@ -137,6 +137,31 @@ def test_window_options_this_book_live_and_cancel():
     window.close()
     assert first == "book" and live is not before and redrawn_after_cancel == before, (first, live, redrawn)
     assert cancelled == before and saved is not before, (cancelled, saved)
+
+
+def test_window_options_list_that_redraws_its_page_survives_its_own_click():
+    """Elegir «Diseño de EPUB importados» en Opciones rehace la página: la lista pulsada se borraba con su clic a
+    medias y la aplicación se cerraba sin aviso."""
+    import shiboken6
+    src = sigil_epub(TMP / f"diseño-{time_ns()}.epub")
+    root, window = visible_window()
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        dialog = window.open_options()
+        dialog.parts["show"]("Aspecto")
+        box = dialog.parts["widgets"]["epub_style"]
+        chosen = next(n for n in range(box.count()) if n != box.currentIndex())
+        box.setCurrentIndex(chosen)
+        box.activated.emit(chosen)
+        alive, redrawn = shiboken6.isValid(box), dialog.parts["widgets"]["epub_style"] is not box
+        root.update()
+        value = window.epub_style_var.get()
+        dialog.parts["cancel"]()
+    finally:
+        window.close()
+    assert redrawn and value, (redrawn, value)
+    assert alive, "la lista se borró dentro de su propia señal"
 
 
 def test_window_options_new_books_without_book():

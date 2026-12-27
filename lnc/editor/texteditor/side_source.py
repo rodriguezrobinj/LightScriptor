@@ -2,6 +2,11 @@
 
 import difflib
 import html
+import re
+import traceback
+import zipfile
+from pathlib import Path
+from urllib.parse import quote
 
 import pymupdf
 from PySide6.QtCore import QEvent, QRectF, Qt
@@ -9,7 +14,8 @@ from PySide6.QtGui import QImage, QKeySequence, QPainter, QTextCursor
 from PySide6.QtWidgets import QApplication, QMenu
 
 from lnc.editor import editor
-from lnc.motor import convert
+from lnc.motor import convert, faithful
+from lnc.motor.convert.storage import decode_xml, xml_to_utf8
 from lnc.qt import qtk, theme
 from lnc.qt.theme import MARK_COLORS
 from lnc.ventana.pages import (
@@ -17,9 +23,17 @@ from lnc.ventana.pages import (
     is_flow as _is_flow,
     page_pixmap as _page_pixmap,
 )
-from lnc.ventana.pages import source_plain as _source_plain
+from lnc.ventana.pages import source_index as _source_index, source_plain as _source_plain
+from lnc.util import sidefiles
 
 from .settings import CONTENTS, COVER, PAGE_GAP, PAGE_PIXELS
+from .web import websheet_text_file
+
+FILE_STEP = 1 << 28  # data-lnc en «Original»: n.º de archivo × FILE_STEP + dónde empieza el elemento en él (Block.src)
+COVER_PAGE = "lnc-portada.xhtml"  # la portada del EPUB de entrada, en una página propia
+UNDER_JS = ("(function(x,y){var e=document.elementFromPoint(x,y);e=e&&e.closest('[data-lnc]');"
+            "return e?+e.getAttribute('data-lnc'):-1;})(%s,%s)")
+
 
 class SideSourceMixin:
     def source_block(self, block=None):
@@ -45,17 +59,22 @@ class SideSourceMixin:
                   if j < len(blocks) and blocks[j].page == blocks[k].page]
         lines = editor.block_lines(here)
         # sin notas: la hoja las escribe «[Nota: …]» y no están en las líneas del PDF
-        text = " ".join(convert.NOTE_MARK.sub("", editor.plain_line(lines[0])).split()) if lines else ""
+        text = _sheet_text(lines[0]) if lines else ""
         stray = text if text.split() and text != convert.body_text(blocks[k]) else None
         near, other = 0, here.previous()
         while stray and other.isValid() and editor.source_of(other) == k:  # sin notas, como text
             before = editor.block_lines(other)
-            near += len(" ".join(convert.NOTE_MARK.sub("", editor.plain_line(before[0])).split()) if before else "") + 1
+            near += len(_sheet_text(before[0]) if before else "") + 1
             other = other.previous()
         return k, joined, id(self.app.pdf_doc), stray, near
 
     def draw_source(self):
         """Panel: la ilustración del bloque del cursor, o su página del PDF con el párrafo recuadrado."""
+        if self.original_shown():
+            self.shown = None
+            self.draw_original()
+            self.update_status()
+            return
         if self.scroll.isHidden():  # con la pestaña EPUB, hoja web o texto original: su etiqueta no es la del PDF
             self.drawn = None
             if self.text_tab_shown():
@@ -130,6 +149,139 @@ class SideSourceMixin:
                 self.source_changes = self.changes_on_source(index)
             self.show_page(index)
         self.update_status()
+
+    def original_shown(self):
+        """¿«Original» está a la vista en Chromium? Con un EPUB de entrada, con los lectores de la pestaña «EPUB»; sin
+        Chromium, un PDF o un Word, lo dibuja MuPDF."""
+        return bool(self.original_epub) and self.side_web is not None and self.side_tabs.currentIndex() == 0
+
+    def reader_shown(self):
+        """¿Está a la vista una pestaña con lector: «EPUB», u «Original» con un EPUB de entrada?"""
+        return self.web_shown() or self.original_shown()
+
+    def original_files(self):
+        """Archivos del EPUB de entrada que tocan en «Original»: los del capítulo, o el de la entrada del cursor en
+        «Contenido». Vacío en una página nueva, que no está en él."""
+        if self.current == COVER:
+            return (COVER_PAGE,)
+        blocks, (start, end) = self.app.book.blocks, self.current
+        here = blocks[start:end] if start >= 0 else [blocks[self.source_block()]]
+        return tuple(dict.fromkeys(b.src[0] for b in here if b.src))
+
+    def draw_original(self):
+        """«Original» de un EPUB: el capítulo como está en su archivo, con el párrafo del cursor recuadrado."""
+        if self.original_drawn and self.original_files() == self.original_drawn:
+            self.mark_original()
+        else:  # al abrir el editor la pestaña aún puede cambiar: no se carga lo que no se va a ver
+            self.later("original", 0, self.load_original)
+
+    def load_original(self, keep=False):
+        """Carga en la vista los archivos de original_files, con cada elemento del libro sellado (data-lnc). keep: otro
+        lector o desplazamiento, en la parte que se veía."""
+        if self.closed or not self.original_shown() or not self.current:
+            return
+        files, view = self.original_files(), self.side_web
+        if not files:
+            self.original_drawn = None
+            view.cover_text("Esta página no está en el EPUB original")
+            self.page_label.setText("")
+            return
+        from lnc.editor import webview
+        try:
+            with zipfile.ZipFile(self.original_epub) as z:
+                if files == (COVER_PAGE,):
+                    path, override = self.original_cover(z)
+                else:
+                    marked = {name: self.stamp_original(z.read(name), name, n) for n, name in enumerate(files)}
+                    path = websheet_text_file([b for b in self.app.book.blocks if b.src and b.src[0] in marked])
+                    override = {path: webview.merge_files(marked, files, path) if len(files) > 1 else marked[path]}
+            data = None if self.original_drawn else Path(self.original_epub).read_bytes()
+        except Exception:
+            sidefiles.log_error(traceback.format_exc())
+            self.page_label.setText("Sin vista del original")
+            return
+        self.original_drawn, self.used_epub = files, True
+        self.fit_epub_box()
+        view.show_file(data, path, self.device_size(), self.side_dark, override=override, keep=keep)
+
+    def original_cover(self, z):
+        """(archivo, sustitutos) de «Portada»: la imagen que el EPUB declara o, sin ella, su primera página."""
+        if cover := self.app.book.cover_src:
+            page = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Portada</title></head><body>'
+                    f'<img src="/{quote(cover)}" alt="" style="display: block; max-width: 100%; margin: 0 auto"/>'
+                    '</body></html>')
+            return COVER_PAGE, {COVER_PAGE: page.encode()}
+        _, _, items, order, _ = faithful.package(z)
+        return next(items[i][0] for i in order if "html" in items[i][1]), {}
+
+    def stamp_original(self, raw, name, n):
+        """El archivo name (el n.º n de la vista) con data-lnc en cada elemento que se leyó como bloque, también los de
+        los párrafos que ya no están en el libro (vuelven con Ctrl+Z)."""
+        text, out, last = decode_xml(raw), [], 0
+        blocks = _source_index(self.app.book, self.app.pdf_doc, 0)[0]
+        for at in sorted({b.src[3] for b in blocks if b.src and b.src[0] == name and b.src[3] >= 0}):
+            if tag := OPENING.match(text, at):
+                out += [text[last:tag.end()], f' data-lnc="{n * FILE_STEP + at}"']
+                last = tag.end()
+        return xml_to_utf8("".join(out) + text[last:])
+
+    def original_line(self, k):
+        """data-lnc del bloque k del libro en lo que enseña «Original» (uno nuevo, el de antes), o -1."""
+        src = self.app.book.blocks[k].src
+        if not src:
+            blocks, n = _source_index(self.app.book, self.app.pdf_doc, k)
+            src = blocks[n].src
+        if not src or src[3] < 0 or src[0] not in (self.original_drawn or ()):  # el título sintético no está escrito
+            return -1
+        return self.original_drawn.index(src[0]) * FILE_STEP + src[3]
+
+    def mark_original(self):
+        """«Original» de un EPUB: el elemento del párrafo del cursor recuadrado (y los unidos a él) y a la vista."""
+        k, count = self.source_block(), len(self.app.book.blocks)
+        lines = [self.original_line(j) for j in [k, *self.sheet.current_sources()[1:]] if j < count]
+        if self.current == COVER or lines == self.drawn:  # el mismo párrafo: no se mueve lo que se está leyendo
+            return
+        self.drawn = lines
+        self.side_web.mark(None, MARK_COLORS["current"], line=lines[0], also=[n for n in lines[1:] if n >= 0])
+
+    def pick_original(self, j):
+        """Clic en el elemento j (data-lnc) de «Original»: la hoja va a su párrafo, si sigue en el libro."""
+        n, at = divmod(j, FILE_STEP)
+        files, blocks = self.original_drawn or (), self.app.book.blocks
+        k = next((k for _, start, end, _ in self.sections for k in range(start, end)
+                  if n < len(files) and blocks[k].src and (blocks[k].src[0], blocks[k].src[3]) == (files[n], at)), None)
+        if k is None:
+            return
+        if self.current == CONTENTS:
+            self.sheet.goto_source(k)
+            self.sheet.ensureCursorVisible()
+        else:
+            self.go_block(k)
+
+    def original_menu(self, pos):
+        """Clic derecho en «Original» de un EPUB: la hoja, a lo pulsado, y copiar de él (source_menu)."""
+        view = self.side_web
+
+        def show(j):
+            if self.closed or view is not self.side_web or not self.original_shown():
+                return
+            menu, blocks = QMenu(view), self.app.book.blocks
+            if j is not None and j >= 0:
+                self.pick_original(int(j))
+                block = blocks[self.source_block()]
+                if block.kind == "image" and block.image:
+                    menu.addAction("Copiar imagen", lambda: self.copy_image(pymupdf.Pixmap(block.image)))
+                else:
+                    menu.addAction("Copiar texto del párrafo", lambda: self.copy_text(_source_plain(block)))
+            if self.current[0] >= 0:
+                menu.addAction("Copiar texto del capítulo", lambda: self.copy_text(
+                    "\n\n".join(filter(None, map(_source_plain, blocks[slice(*self.current)])))))
+            menu.addAction("Copiar la página como imagen", lambda: (
+                QApplication.clipboard().setImage(view.grab().toImage()),
+                self.note.setText("Imagen del original copiada")))
+            menu.popup(view.mapToGlobal(pos))
+        zoom = view.zoomFactor()
+        view.evaluate(UNDER_JS % (pos.x() / zoom, pos.y() / zoom), show)
 
     def draw_cover(self):
         """Panel en «Portada»: la página del PDF de donde sale (la elegida o la primera) o, si no sale de él (un
@@ -533,6 +685,16 @@ class SideSourceMixin:
             if top <= middle <= bottom:  # solo a lo ancho: la caja de la palabra puede abarcar otras líneas
                 box |= pymupdf.Rect(x0, top, x1, bottom)
         return box
+
+
+OPENING = re.compile(r"<[A-Za-z][\w:.-]*")
+
+
+def _sheet_text(line):
+    """Texto de una línea de la hoja como convert.body_text: sin notas, iconos ni el invisible de un <br/> final, que
+    no están en la página (con ellos el párrafo parecía otro y solo se recuadraba su primera línea)."""
+    text = convert.NOTE_MARK.sub("", editor.plain_line(line)).replace("\ufffc", "").replace(editor.VOID_CHAR, "")
+    return " ".join(text.split())
 
 
 def _real_lines(page):

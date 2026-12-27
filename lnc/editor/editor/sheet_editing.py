@@ -47,6 +47,7 @@ from .formats import (
     SCENE_TITLE,
     SOURCE,
     SPACE,
+    UNSEEN,
     _plain_format,
     paragraph_look,
 )
@@ -562,9 +563,22 @@ class EditingMixin:
 
     def insert_hidden_title(self, text):
         """Título de capítulo que no se ve en el EPUB (sí en el índice), antes del párrafo del cursor: un capítulo de
-        solo una ilustración («Contenido») con su nombre. Un deshacer."""
+        solo una ilustración («Contenido») con su nombre. Con el cursor en el título del capítulo, lo oculta a él. Un
+        deshacer."""
         block = self.textCursor().block()
         cursor = QTextCursor(block)
+        f = block.blockFormat()
+        if f.property(HEADING) and f.property(LEVEL) in (None, "Capítulo") and not objects_of(block):
+            # en el título del capítulo, se oculta ese: otro delante era un capítulo vacío y el de siempre seguía a la vista
+            cursor.beginEditBlock()
+            cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+            if block.text() != text:
+                cursor.insertText(text)
+            if not f.property(UNSEEN):  # solo en el índice del original: ya no se ve
+                self._restyle(block, f.property(OPENING) or "", convert.HIDDEN_TITLE)
+            cursor.endEditBlock()
+            self.look.rehighlightBlock(block)
+            return
         cursor.beginEditBlock()
         # el párrafo de ahora pasa entero (con su formato, su línea original) al de abajo; el de arriba es el título
         cursor.insertBlock(block.blockFormat(), cursor.charFormat())

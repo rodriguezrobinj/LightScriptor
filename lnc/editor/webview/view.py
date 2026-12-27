@@ -26,6 +26,7 @@ from .scripts import (
     PAGED,
     PATCH_JS,
     PLACE_PAGE_JS,
+    PLATE,
     SCROLL_JS,
     SCROLL_TO,
     SCROLLED,
@@ -255,12 +256,13 @@ class EpubView(QWebEngineView):
         self.page().runJavaScript(PATCH_JS % (int(n), json.dumps(html)), WORLD,
                                   _alive(self, lambda ok: ok is False and missing and missing()))
 
-    def mark(self, text, color, nth=0, image=-1, line=-1):
+    def mark(self, text, color, nth=0, image=-1, line=-1, also=()):
         """Recuadra el párrafo n.º nth cuyas letras (minúsculas, sin lo demás) contienen text ("": el n.º nth sin
         letras) y lo trae a la vista; con image, la ilustración n.º image. text None quita el recuadro. En una
-        vista sellada (convert._stamp) solo cuenta line, la línea del capítulo: -1 quita el recuadro."""
+        vista sellada (convert._stamp) solo cuenta line, la línea del capítulo: -1 quita el recuadro.
+        also: más líneas que recuadrar (párrafos unidos)."""
         self.page().runJavaScript(MARK_JS % (json.dumps(text), json.dumps(color), int(nth), int(image),
-                                             int(line), json.dumps(not self.keeping)), WORLD)
+                                             int(line), json.dumps(not self.keeping), json.dumps(list(also))), WORLD)
 
     def overflows(self, done, color=None):
         """Busca y marca los elementos que se salen a lo ancho; done(cuántos)."""
@@ -285,7 +287,7 @@ class EpubView(QWebEngineView):
         pad_x, pad_y = round(w * 0.06), round(h * 0.04)
         css = (PAGED if self.paginated else SCROLLED) % {"pad_x": pad_x, "pad_y": pad_y, "pad_x2": pad_x * 2,
                                                           "pad_y2": pad_y * 2}
-        css += DARK if self.dark else ""
+        css += PLATE + (DARK if self.dark else "")
         self.page().runJavaScript(FLOW_JS % json.dumps(self.paginated), WORLD)
         self.page().runJavaScript(SCROLL_JS, WORLD)
         self.page().runJavaScript(CLICK_JS, WORLD)

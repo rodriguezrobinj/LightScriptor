@@ -343,7 +343,7 @@ def _content_line(line):
     return bool(m and m[3].strip() or CODE_TOKEN.fullmatch(line) or CODE_OBJECT.fullmatch(line)
                 or convert.RULE_LINE.fullmatch(line)
                 # un párrafo o título que sigue en otras líneas, o una ilustración (como los escribe el EPUB)
-                or re.match(r"<(?:p|h[1-6]|li|dt|dd|pre|figure|img|hr)\b", line)
+                or re.match(r"<(?:p|h[1-6]|li|dt|dd|pre|figure|img|svg|hr)\b", line)
                 or (line and not line.startswith("<")))
 
 

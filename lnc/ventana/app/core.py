@@ -53,7 +53,7 @@ from lnc.ventana import options
 from lnc.ventana.pages import DEVICES
 from pathlib import Path
 from .chapters import ChapterMixin
-from .constants import FONT_CHOICES, ICON, KEYS, KIND_COLOR, KIND_TAG, LOG, PROFILES, THUMB_HEIGHT
+from .constants import FONT_CHOICES, ICON, KEYS, KIND_COLOR, LOG, PROFILES, THUMB_HEIGHT
 from .conversion import WATCH_MS
 from .delivery import DeliveryMixin
 from .editing import EditingMixin
@@ -592,8 +592,9 @@ class App(
         if self.spare_editor is not None and not self.spare_editor.can_reuse():
             self.discard_spare_editor()
         colors = theme.kind_colors(self.dark)
-        for tag in KIND_TAG.values():
+        for tag in colors:
             self.tree.tag_configure(tag, font=self.fonts[tag], foreground=colors[tag])
+        self.mark_hidden(recolor=True)
         self.refresh_break_icons()
         self.update_quality()
         self.redraw()

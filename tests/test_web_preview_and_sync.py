@@ -106,6 +106,44 @@ def test_web_preview_full_page_illustration_fills_its_own_page():
     assert abs(late[0]) <= 1 and abs(late[1] - round(late[1])) < 0.01, late
 
 
+def test_web_illustration_alone_is_one_page_with_its_frame_on_the_drawing():
+    """Una página de EPUB con solo una ilustración, como las de J-Novel Club (width: 100% en un <div> que recorta): una
+    página, no dos, y el recuadro entero a la vista y pegado al dibujo; solo se veía una raya debajo, más ancha que él."""
+    from lnc.qt import qtk
+    page = ('<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c93</title></head><body style="text-align: center">'
+            '<div style="overflow: hidden; margin-top: 1.2em"><img data-lnc="7" src="a.jpg" style="width: 100%"/></div>'
+            '</body></html>')
+    out = TMP / "lamina-sola.epub"
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("c93.xhtml", page)
+        z.writestr("a.jpg", jpeg(300, 420))
+    got = {}
+    with with_chromium() as webview:
+        qtk.app()
+        for paginated in (False, True):
+            view = webview.EpubView()
+            view.paginated = paginated
+            view.resize(640, 400)
+            view.show()
+            view.show_file(out.read_bytes(), "c93.xhtml", None)
+            assert wait_for(lambda: view.loads and js(view, "document.images[0].naturalWidth") == 300), "no cargó"
+            view.mark(None, "#ff8800", line=7)
+            wait_for(lambda: js(view, "document.getElementById('lnc-marco') ? 1 : 0"), 5)
+            wait_for(lambda: view.pages == 1, 5)
+            got[paginated] = view.pages, json.loads(js(view, """(function () {
+                var f = document.getElementById('lnc-marco'), i = document.images[0].getBoundingClientRect();
+                if (!f) return 'null';
+                f = f.getBoundingClientRect();
+                return JSON.stringify([f.left, f.top, f.width, f.height, i.height, i.left + i.width / 2, innerHeight]);
+            })()""") or "null")
+            view.close()
+    for pages, box in got.values():
+        assert pages == 1 and box, got
+        left, top, width, height, tall, middle, view_height = box
+        assert abs(height - tall) < 1 and abs(width - tall * 300 / 420) < 1.5, got  # el dibujo, no su caja
+        assert abs(left + width / 2 - middle) < 1 and top >= 0 and top + height <= view_height, got
+
+
 def test_view_left_blank_by_the_graphics_card_says_so_and_changes_how_it_draws():
     """Hay gráficas con las que la página carga pero no se pinta, y un panel en blanco no se entiende: tras varias
     capturas lisas la vista dice qué pasa y queda guardado que la próxima vez dibuje el procesador. Una sola no basta:
@@ -233,7 +271,9 @@ def test_editor_epub_tab_follows_what_is_written():
                                                                "return n?n.textContent:'';})()") or "").lower(), 15)
             stayed = ed.side_web.url().path().endswith("capitulo01.xhtml")
             ed.side_tabs.setCurrentIndex(0)
-            back = (ed.scroll.isVisible() or not ed.side_web.isVisible())
+            loads = ed.side_web.loads  # «Original» de un EPUB: la misma vista, con su archivo sin lo escrito
+            back = (wait_for(lambda: ed.side_web.loads > loads)
+                    and not js(ed.side_web, "document.body.textContent.includes('Final escrito ahora')"))
             ed.win.done(0)
         finally:
             window.close()
@@ -600,6 +640,9 @@ def test_editor_original_panel_finds_epub_paragraph_page():
     body = '<section epub:type="chapter">\n  <h1>Capítulo 1: El Templo</h1>\n' + "".join(
         f"  <p>Párrafo número {n} con bastante texto de relleno para que el capítulo ocupe varias páginas.</p>\n"
         for n in range(1, 121)) + "</section>"
+    # con un salto al final, como los de Calibre: solo se recuadraba su primera línea
+    body = body.replace("Párrafo número 100 con", "Párrafo número 100 con mucho " + "más texto " * 20 + "y con")
+    body = body.replace("varias páginas.</p>\n  <p>Párrafo número 101 ", "los cien saltos.<br/></p>\n  <p>Párrafo número 101 ")
     with zipfile.ZipFile(src) as a, zipfile.ZipFile(out, "w") as b:
         for info in a.infolist():
             data = a.read(info)
@@ -619,6 +662,7 @@ def test_editor_original_panel_finds_epub_paragraph_page():
         ed.go_block(k)
         page, box = ed.page, ed.box
         found = "número 100" in window.pdf_doc[page].get_text() if box else False
+        ends = window.pdf_doc[page].search_for("los cien saltos.")
         status = ed.status.text()
         ed.step_page(1)  # ▶: la página siguiente del capítulo, no el capítulo siguiente
         stepped = (ed.current == window.section_bounds(head), ed.page)
@@ -633,9 +677,77 @@ def test_editor_original_panel_finds_epub_paragraph_page():
     finally:
         window.close()
     assert page > blocks[k].page - 1 and found, (page, blocks[k].page, box)
+    assert ends and box.y1 >= ends[-1].y1 - 1, (box, ends)
     assert status.startswith(f"Página {page + 1} del original"), status
     assert picked == k, (picked, k)
     assert stepped == (True, page + 1) and back == page, (stepped, back, page)
+
+
+def test_editor_original_tab_shows_the_source_epub_in_the_reader():
+    """«Original» con un EPUB de entrada: el capítulo de su archivo, sin lo cambiado en la hoja, en la misma vista que
+    «EPUB» y con sus lectores. Recuadra todos los párrafos (también los unidos y el que acaba en <br/>), un clic lleva
+    la hoja al suyo, y al pasar de una pestaña a otra cada una enseña lo suyo."""
+    from lnc.ventana import app
+    from PySide6.QtGui import QTextCursor
+    marked = "window.lncMarked ? window.lncMarked.textContent.replace(/\\s+/g, ' ').trim() || window.lncMarked.tagName : ''"
+    with with_chromium():
+        src = sigil_epub(TMP / "Sigil - Volumen 15.epub")
+        root, window = visible_window()
+        try:
+            window.pdf = src
+            window.show_book(convert.analyze(src))
+            k = next(c for c in window.book.candidates if window.book.blocks[c].title.startswith("Capítulo 1"))
+            window.settings["editor_web"] = False
+            ed = app.TextEditor(window, str(k), *window.section_bounds(k))
+            view = ed.side_web
+            assert wait_for(lambda: view.pages > 0), "«Original» no cargó"
+            reader = ed.device_box.isVisibleTo(ed.win) and ed.scroll.isHidden()
+            missing = []
+            for b in list(ed.blocks()):
+                if not b.text().strip():
+                    continue
+                js(view, "window.lncMarked && (window.lncMarked.style.outline = ''); window.lncMarked = null")
+                ed.drawn = None
+                ed.sheet.setTextCursor(QTextCursor(b))
+                ed.draw_source()
+                if not wait_for(lambda: js(view, marked), 5):
+                    missing.append(b.text() + " ".join(editor_objects(b)))
+            # un clic en el último párrafo lleva la hoja a él
+            ed.sheet.setTextCursor(QTextCursor(ed.sheet.document().firstBlock()))
+            last = js(view, "var p = Array.from(document.querySelectorAll('p[data-lnc]')).pop(); p.click(); p.textContent")
+            clicked = wait_for(lambda: ed.sheet.textCursor().blockNumber() > 0, 5)
+            here = ed.sheet.textCursor().block().text()
+            # lo escrito en la hoja sale en «EPUB» y no en «Original»
+            plain = [b for b in ed.blocks() if len(b.text()) > 20 and not editor_objects(b)][0]
+            QTextCursor(plain).insertText("RECIÉN ESCRITO ")
+            loads = view.loads
+            ed.side_tabs.setCurrentIndex(1)
+            wait_for(lambda: view.loads > loads)
+            has = "document.body.textContent.includes('RECIÉN ESCRITO')"
+            in_epub = wait_for(lambda: js(view, has), 5)
+            loads = view.loads
+            ed.side_tabs.setCurrentIndex(0)
+            wait_for(lambda: view.loads > loads)
+            in_original = js(view, has)
+            # otro lector: la misma pestaña, con su tamaño
+            loads = view.loads
+            ed.device_combo.setCurrentIndex((ed.device_combo.currentIndex() + 1) % 3)
+            resized = wait_for(lambda: view.loads > loads) and not js(view, has)
+            # dos párrafos unidos: los dos recuadrados
+            texts = [b for b in ed.blocks() if len(b.text()) > 5 and not editor_objects(b)]
+            pair = next(b for b in texts if b.next() in texts and b.blockNumber())
+            ed.sheet.setTextCursor(QTextCursor(pair))
+            ed.sheet.join_next()
+            ed.draw_source()
+            joined = wait_for(lambda: js(view, "(window.lncAlso || []).length") == 1, 5)
+            ed.win.done(0)
+        finally:
+            window.close()
+    assert reader, "«Original» sin los lectores de «EPUB»"
+    assert not missing, missing
+    assert clicked and here and here.split()[0] in last, (clicked, here, last)
+    assert in_epub and not in_original and resized, (in_epub, in_original, resized)
+    assert joined, "el segundo de los unidos, sin recuadro"
 
 
 def test_websheet_shows_removed_paragraphs_and_format_changes():

@@ -331,9 +331,12 @@ def _run_tests(part, parts, tests, lines=None):
                 print(lines[-1])
                 traceback.print_exc()
                 sys.stdout.flush()
+    from PySide6.QtCore import QEvent
     from PySide6.QtWidgets import QApplication
     if QApplication.instance():  # el portapapeles de Qt puede provocar un fallo al salir
         QApplication.clipboard().clear()
+        # las vistas de Chromium con deleteLater, como al acabar exec(): destruidas al salir de Python, se caía
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     return failed
 
 

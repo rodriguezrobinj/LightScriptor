@@ -153,7 +153,7 @@ class WebMixin:
         old = self.web_lines
         if new == old:
             return
-        ops, placed = [], websheet.placed_lines(new)
+        ops, placed, titles = [], websheet.placed_lines(new), self.web_titles()
         # con su sitio en la tabla: añadir una fila cambia el fondo de las de debajo, que dicen lo mismo
         for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, [repr(p) for p in websheet.placed_lines(old)],
                                                           [repr(p) for p in placed], autojunk=False).get_opcodes():
@@ -164,7 +164,8 @@ class WebMixin:
                    and line.strip() not in self.web_objects and m[0] not in self.web_objects for line in fresh):
                 self.load_web(active=False)  # una ilustración que la página no tiene
                 return
-            ops.append([i1, i2, [websheet.element(p, self.web_objects, self.web_page) for p in placed[j1:j2]]])
+            ops.append([i1, i2, [websheet.element(p, self.web_objects, self.web_page, titles)
+                                 for p in placed[j1:j2]]])
         self.web_lines, self.web_rev = new, self.doc_rev()
         gen, section = getattr(self, "web_gen", 0), self.current
 
@@ -207,6 +208,17 @@ class WebMixin:
         self.fit_ribbon_to_view()
         self.update_tools()
 
+    def web_titles(self):
+        """{línea: (etiqueta en el EPUB, ¿la escribe la app?, ¿no se ve?)} de los títulos con texto del capítulo."""
+        out, block = {}, self.sheet.document().firstBlock()
+        while block.isValid():
+            veiled = editor.hidden_title(block)
+            if block.blockFormat().property(editor.HEADING) and (veiled or ("",))[0] != "dibujado":
+                for line in editor.block_lines(block):
+                    out[line] = (*editor.title_tag(block), bool(veiled))
+            block = block.next()
+        return out
+
     def load_web(self, active=True):
         """Pone en la hoja web el capítulo de la hoja (con lo que lleve escrito). active: se escribe en ella."""
         from lnc.editor import websheet
@@ -227,7 +239,8 @@ class WebMixin:
         files, objects, path, head, body = websheet.sources(self.app.book, start, end, lines, pictures,
                                                             self.app.horizontal_var.get(), self.app.indent_all_var.get(),
                                                             use_origin_css=not self.app.epub_rebuilt(),
-                                                            own_css=self.app.own_files().get("OEBPS/style.css", ""))
+                                                            own_css=self.app.own_files().get("OEBPS/style.css", ""),
+                                                            options=self.app.write_options())
         self.version_web_pictures(files, objects)
         if "webview" in self.pending:  # una carga para ver, pendiente: esta la sustituye
             qtk.cancel(self.pending.pop("webview"))
@@ -238,7 +251,7 @@ class WebMixin:
             css += (convert.separator_color_css(sep_color)
                     + f"#lnc-sheet p.brk, #lnc-sheet p.brk *, #lnc-sheet p.lnc-break, #lnc-sheet p.lnc-break * {{ color: {sep_color} !important; }}\n"
                     + f"#lnc-sheet hr.brk, #lnc-sheet hr.separador {{ border-top-color: {sep_color}; border-color: {sep_color}; }}\n")
-        text = websheet.page(lines, objects, head, body, path, css)
+        text = websheet.page(lines, objects, head, body, path, css, self.web_titles())
         self.note_scripts(files.get(path))  # el archivo original del capítulo: su head ya va sin <script>
         self.web_gen = getattr(self, "web_gen", 0) + 1
         self.web.load_sheet(files, path, text)

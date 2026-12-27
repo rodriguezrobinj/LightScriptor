@@ -6,11 +6,12 @@ import shiboken6
 from PySide6.QtCore import QEvent, QRect, Qt
 from PySide6.QtGui import QCursor, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QApplication, QLineEdit, QListWidget, QListWidgetItem
-from lnc.motor import convert
+from lnc.motor import convert, faithful
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import button as _button, row as _row
-from lnc.sesion.rows import CUT, DROPPED, IMG, OFF, ON, SEP, SEP_SUB, _block_title, _new_row_kinds, break_label, list_rows, row_cycle, wide_items
+from lnc.sesion.rows import CUT, DROPPED, IMG, OFF, ON, SEP, SEP_SUB, _block_title, _new_row_kinds, break_label, list_rows, row_cycle, title_tip, wide_items
 from .constants import BREAK_NEXT, CONTENTS, COVER, IMAGE_NEXT, KIND_TAG, NEXT, WIDE_NEXT
+from .home import _stroke_icon
 
 
 class ChapterMixin:
@@ -160,6 +161,23 @@ class ChapterMixin:
             elif group:
                 group.append(i)
         self.tree.link(shapes, "inc")
+
+    def mark_hidden(self, recolor=False):
+        """Los títulos que no se ven en el libro (faithful.hidden_titles), en gris y con un ojo tachado: un EPUB con cada
+        ilustración en su archivo llenaba la lista de capítulos «c93» que nadie encontraba en la página."""
+        hidden = faithful.hidden_titles(self.book) if self.book else set()
+        for item in self.tree.get_children():
+            if not self.is_title(item):
+                continue
+            tags = tuple(t for t in self.tree.item(item)["tags"] if t != "hidden")
+            unseen = int(item) in hidden and self.tree.set(item, "inc") in (ON, OFF)
+            icon = self.tree.rows[item].icon(1)
+            if unseen == ("hidden" in self.tree.item(item)["tags"]) and unseen != icon.isNull() and not recolor:
+                continue
+            self.tree.item(item, tags=("hidden", *tags) if unseen else tags)
+            self.tree.icon(item, "title", _stroke_icon("unseen", 16, theme.kind_colors(self.dark)["hidden"],
+                                                       self.tree.devicePixelRatioF()) if unseen else None)
+            self.tree.tip(item, "title", title_tip(self.book.blocks[int(item)], unseen))
 
     def cycle(self, item):
         """Orden de tipos de una fila al hacer clic: título, separador, ilustración o ilustración doble."""

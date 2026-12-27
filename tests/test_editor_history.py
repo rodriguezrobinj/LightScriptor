@@ -818,13 +818,19 @@ def test_window_reviewer_comments():
 
 def test_window_editor_hidden_chapter_title():
     """Insertar → «Título oculto»: un capítulo nuevo antes del párrafo del cursor, en la lista y en el índice del
-    EPUB, pero sin verse en su página. El párrafo de abajo queda como estaba (sin cambios) y Ctrl+Z lo quita."""
+    EPUB, pero sin verse en su página. El párrafo de abajo queda como estaba (sin cambios) y Ctrl+Z lo quita. Con el
+    cursor en el título del capítulo se oculta ese, sin otro capítulo vacío delante."""
     from lnc.ventana import app
     from PySide6.QtGui import QTextCursor
     B = convert.Block
     root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), B("p", 1, "Uno."), B("p", 2, "Dos.")], [0])
     sheet = editor.sheet
     before = sheet.content()
+    sheet.setTextCursor(QTextCursor(sheet.document().firstBlock()))
+    sheet.insert_hidden_title("Uno")
+    own = sheet.content()
+    sheet.undo()
+    own_undone = sheet.content()
     sheet.setTextCursor(QTextCursor(sheet.document().findBlockByNumber(2)))
     sheet.insert_hidden_title("Contenido")
     changed = [b.text() for b in sheet.changed_blocks()]
@@ -841,6 +847,7 @@ def test_window_editor_hidden_chapter_title():
     names = zipfile.ZipFile(epub).namelist()
     second = next(epub_file(epub, n) for n in names if n.endswith("sec002.xhtml"))
     nav = next(epub_file(epub, n) for n in names if n.endswith("nav.xhtml"))
+    assert own == before.replace("# Capítulo 1", f"{convert.HIDDEN_TITLE}Uno") and own_undone == before, own
     assert changed == ["Contenido"] and undone == before, (changed, undone)
     assert ("Contenido", app.ON) in rows, rows
     assert '<h1 id="titulo" class="oculto" style="display: none">Contenido</h1>' in second, second

@@ -368,6 +368,7 @@ def flattened(book, keep_ruby=False):
     link, marks = _anchored(book)
     out.origin, out.cover = "", book.cover and artwork.portable(book.cover)
     styles = {s["id"] for s in convert.clean_named_styles(book.named_styles)}
+    hidden = hidden_titles(book)
     openings = _openings(book) if keep_ruby else {}
     blocks, out.blocks = out.blocks, []
     for k, block in enumerate(blocks):
@@ -376,9 +377,9 @@ def flattened(book, keep_ruby=False):
         elif block.kind in ("p", "heading"):
             classes = " ".join(key for key in convert.named_style_ids(block.opening) if key in styles)
             opening = f'<p class="{classes}">' if classes and block.kind == "p" else ""
-            if keep_ruby and block.kind == "heading" and HIDDEN.search(_attr(block.opening, "style")):
+            if k in hidden:  # «c93», que solo estaba en el índice, salía impreso en la página de su ilustración
                 opening = convert.HIDDEN_TITLE
-            flat = _flat(block.html, "<br/>" if block.kind == "p" else " ", functools.partial(link, block), keep_ruby,
+            flat = _flat(block.html, "<br/>" if block.kind == "p" or keep_ruby else " ", functools.partial(link, block), keep_ruby,
                          block.orig)
             if keep_ruby and block.kind == "p" and (style := _attr(block.opening, "style")):
                 theirs = _decls(_attr(openings.get(k, ""), "style"))
@@ -430,6 +431,29 @@ def _kept_look(style):
     if line in ("underline", "line-through"):
         out["text-decoration"] = line
     return "; ".join(f"{name}: {value}" for name, value in out.items())
+
+
+def hidden_titles(book):
+    """Bloques de los títulos que salen en el índice pero no se ven en la página: el oculto que escribe la app y, de un
+    EPUB de entrada, el que solo está en su índice y el que oculta su hoja de estilo (también si se rehace)."""
+    from .reader import book_style  # reader importa este módulo
+
+    props = None
+    if book.origin:
+        try:
+            stat = Path(book.origin).stat()
+            props = book_style(book.origin, (stat.st_mtime_ns, stat.st_size)).props
+        except (OSError, zipfile.BadZipFile):  # el EPUB ya no está: sin su hoja de estilo
+            pass
+    out = set()
+    for k, b in enumerate(book.blocks):
+        if b.kind != "heading":
+            continue
+        unwritten = bool(book.origin) and b.src[3:4] == (-1,)
+        styled = props and props(b.tag, tuple(_attr(b.opening, "class").split())).get("display", "").lower() == "none"
+        if unwritten or styled or HIDDEN.search(_attr(b.opening, "style")):
+            out.add(k)
+    return out
 
 
 def _openings(book):

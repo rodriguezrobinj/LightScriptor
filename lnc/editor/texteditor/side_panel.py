@@ -20,9 +20,10 @@ from lnc.qt import qtk
 from lnc.util import sidefiles
 from lnc.qt import theme
 from lnc.qt.qtk import button as _button, label as _label, row as _row
-from lnc.ventana.pages import DEVICES, is_flow as _is_flow
+from lnc.ventana.pages import is_flow as _is_flow
 from lnc.qt.theme import MARK_COLORS
 
+from .epub_device import EPUB_PAGED
 from .settings import CONTENTS, COVER, WEB_TAB
 from .web import websheet_text_file
 
@@ -64,14 +65,26 @@ class SidePanelMixin:
     def _build_epub_view(self):
         from lnc.editor import webview
         view = self.side_web = webview.EpubView(self.epub_stage)
+        view.paginated = self.app.settings.get("editor_flow") == EPUB_PAGED  # también al reabrir el editor guardado
         row = self.epub_box.layout()
         row.addWidget(self.epub_stage, 1)  # centrada a proporción del lector, o entera en «Libre»
         row.addWidget(view.bar)
-        view.moved.connect(lambda: self.web_shown() and self.show_web_page(view))
+        view.moved.connect(lambda: self.reader_shown() and self.show_web_page(view))
         view.page().clicked.connect(self.epub_clicked)
         view.page().picked.connect(self.epub_picked)
         view.page().lined.connect(self.epub_line)
-        view.paged.connect(lambda _: self.closed or (self.mark_epub(), self.tag_epub(), self.check_epub_overflows()))
+        view.customContextMenuRequested.connect(self.original_menu)
+        view.paged.connect(lambda _: self.closed or self.reader_paged())
+
+    def reader_paged(self):
+        """La página del lector llegó: el recuadro del cursor en ella y lo que se sale del ancho."""
+        if self.original_shown():
+            self.drawn = None
+            self.mark_original()
+        else:
+            self.mark_epub()
+            self.tag_epub()
+        self.check_epub_overflows()
 
     def _build_web_sheet(self):
         from lnc.editor import webview
@@ -190,7 +203,8 @@ class SidePanelMixin:
 
     def sync_side_controls(self, index):
         """Actualiza los controles de la pestaña sin escribir preferencias ni dibujar el capítulo."""
-        web = index == 1 and self.side_web is not None
+        original = self.original_shown()
+        web = original or index == 1 and self.side_web is not None
         sheet_web = index == WEB_TAB and self.web is not None
         text_src = self.text_tab is not None and index == self.text_tab
         if self.web is not None:
@@ -201,9 +215,10 @@ class SidePanelMixin:
         if self.side_web is not None:
             self.epub_box.setVisible(web)
             self.device_box.setVisible(web)
-            if not web:
-                self.overflow_btn.hide()
-                self.epub_overflows = 0
+            self.side_web.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu if original
+                                               else Qt.ContextMenuPolicy.NoContextMenu)
+            self.overflow_btn.hide()  # el aviso es de lo que había; lo nuevo se mira al cargar
+            self.epub_overflows = 0
         # «Título en imagen» solo guarda su hueco en «Original» para no estrechar el selector de lector en «EPUB»
         policy = self.source_note.sizePolicy()
         retain = not web and not sheet_web and not text_src
@@ -280,6 +295,7 @@ class SidePanelMixin:
             self.web.call("dump", done=lambda d: self.draw_web(self.web_text(d) or editor.dump(self.sheet.document()),
                                                                keep))
             return
+        self.original_drawn = None  # la vista deja de ser la del original
         self.epub_drawn, self.epub_stale = self.sheet.all_lines(), False  # lo escrito después lo pone patch_epub
         text = "\n\n".join(line for lines in self.epub_drawn for line in lines) if text is None else text
         try:
@@ -289,14 +305,9 @@ class SidePanelMixin:
             self.page_label.setText("Sin vista del EPUB")
             return
         self.fit_epub_box()
-        if self.epub_device in DEVICES:
-            width, height = DEVICES[self.epub_device]
-            size = (round(width * 16 / 11), round(height * 16 / 11))
-        else:
-            size = None
         with contextlib.suppress(KeyError, zipfile.BadZipFile):
             self.note_scripts((override or {}).get(path) or zipfile.ZipFile(io.BytesIO(data)).read(path))
-        self.side_web.show_file(data, path, size, self.side_dark, override=override, keep=keep)
+        self.side_web.show_file(data, path, self.device_size(), self.side_dark, override=override, keep=keep)
 
     def draw_web_contents(self, keep=False):
         """Pestaña EPUB en «Portada» (cover.xhtml) o «Contenido»: dibuja contents.xhtml con los títulos actuales (renombrados incluidos) y las
@@ -306,13 +317,9 @@ class SidePanelMixin:
             self.page_label.setText("Sin vista del índice")
             return
         self.fit_epub_box()
-        if self.epub_device in DEVICES:
-            width, height = DEVICES[self.epub_device]
-            size = (round(width * 16 / 11), round(height * 16 / 11))
-        else:
-            size = None
+        self.original_drawn = None
         self.epub_drawn, self.epub_stale, self.epub_lines = None, False, None
-        self.side_web.show_file(data, self.special_file(), size, self.side_dark, keep=keep)
+        self.side_web.show_file(data, self.special_file(), self.device_size(), self.side_dark, keep=keep)
         if self.current == CONTENTS and not self.app.contents_var.get():
             self.page_label.setText("Índice desactivado (vista previa)")
 
@@ -390,6 +397,9 @@ class SidePanelMixin:
 
     def epub_line(self, j):
         """Clic en la línea j de la pestaña EPUB sellada (convert._stamp): la hoja va a su párrafo."""
+        if self.original_shown():
+            self.pick_original(j)
+            return
         if self.web_on:  # lo escrito en la web, antes a la hoja
             self.flush_web(lambda: (self.web_done(), self.epub_line(j)))
             return
@@ -509,6 +519,8 @@ class SidePanelMixin:
 
     def epub_picked(self, n):
         """Clic en la imagen n.º n de la pestaña EPUB: la hoja va a la ilustración (o separador dibujado) n.º n."""
+        if self.original_shown():  # las del libro van selladas (epub_line): esta no está en él
+            return
         if self.web_on:
             self.flush_web(lambda: (self.web_done(), self.epub_picked(n)))
             return
@@ -602,8 +614,8 @@ class SidePanelMixin:
                         return
             self.step_section(delta, at_end=delta < 0)
             return
-        if self.web_shown() or self.web_tab():  # una pantalla más abajo o más arriba, como la barra
-            view = self.side_web if self.web_shown() else self.web
+        if self.reader_shown() or self.web_tab():  # una pantalla más abajo o más arriba, como la barra
+            view = self.web if self.web_tab() else self.side_web
             # Recién pasado de capítulo, la barra sigue siendo la del anterior (al final) hasta que Chromium carga el
             # nuevo: con clics rápidos cada uno saltaba otro capítulo. Hasta que llegue (3 s como mucho), se ignoran
             waiting = getattr(self, "turning", None)
@@ -613,7 +625,9 @@ class SidePanelMixin:
             if bar.value() >= bar.maximum() if delta > 0 else bar.value() <= 0:  # al final: el capítulo de al lado
                 before = self.current
                 self.step_section(delta, at_end=delta < 0)
-                if self.current != before:
+                # «Original» no recarga si el capítulo de al lado está en el mismo archivo: no hay nada que esperar
+                if self.current != before and not (self.original_shown()
+                                                   and self.original_files() == self.original_drawn):
                     self.turning = (view, view.loads, time.monotonic())
             else:
                 view.step(delta)
@@ -703,7 +717,7 @@ class SidePanelMixin:
             self.web.scale = percent / 100
             self.web.fit()
             return
-        if self.web_shown():
+        if self.reader_shown():
             self.epub_zoom = percent
             self.side_web.scale = percent / 100
             self.side_web.fit()
@@ -718,7 +732,7 @@ class SidePanelMixin:
 
     def zoom(self, delta):
         """−, + y Ctrl+rueda del panel: el zoom de la pestaña a la vista (original, EPUB, hoja web o texto)."""
-        now = (self.web_zoom if self.web_tab() else self.epub_zoom if self.web_shown()
+        now = (self.web_zoom if self.web_tab() else self.epub_zoom if self.reader_shown()
                else self.source_zoom if self.text_tab_shown() else round(self.pdf_zoom * 100))
         target = min(300, max(50, now + delta))
         if self.side_zoom.value() != target:
@@ -741,8 +755,7 @@ class SidePanelMixin:
             self.app.save_settings()
         self.drawn = None
         self.redraw()
-        if self.web_shown():
-            self.draw_web()
+        self.redraw_reader()
         if self.web is not None:
             self.web.set_dark(on or self.app.dark)  # con el tema oscuro, la hoja web nunca en blanco
             if self.web.loaded:

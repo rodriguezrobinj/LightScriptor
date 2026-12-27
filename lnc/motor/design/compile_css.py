@@ -22,6 +22,7 @@ from .cssrules import (
 from .stylesheets import (
     BASE_CSS,
     BOX_STYLES,
+    MARKUP_CSS,
     ORIGINAL,
     STYLES,
     TITLE_STYLES,
@@ -377,6 +378,18 @@ def _faithful_faces(font, heading_font):
     return css, fonts
 
 
+def faithful_css(style=ORIGINAL, title_style="", font="", heading_font="", box_style="", template=None, markup=False):
+    """(CSS que write_faithful añade a un EPUB de entrada, {ruta: fuente}): solo si se eligió otro aspecto o un estilo de
+    títulos propio. markup: con algo escrito en el editor (versalitas, recuadros), cuyas reglas no trae el original."""
+    css = "" if style in (ORIGINAL, "", None) else BASE_CSS + STYLES.get(style, "")
+    if title_style and title_style != "Según el estilo":
+        css += TITLE_STYLES.get(title_style, "")
+    if not css and markup:
+        css = MARKUP_CSS
+    faces, fonts = _faithful_faces(font, heading_font)
+    return css + faces + BOX_STYLES.get(box_style, "") + template_css(template), fonts
+
+
 def compile_css(theme, target="epub3"):
     """Compila el CSS completo de un DesignTheme para target (idéntico al style.css que escribe write_epub)."""
     opts = theme_to_options(theme)
@@ -388,11 +401,7 @@ def compile_css(theme, target="epub3"):
                     and Path(opts["heading_font_file"]).is_file() else "")
 
     if theme.base_style == ORIGINAL:
-        css = TITLE_STYLES.get(opts["title_style"], "") if opts["title_style"] != "Según el estilo" else ""
-        faces, fonts = _faithful_faces(font, heading_font)
-        css += faces
-        css += BOX_STYLES.get(opts["box_style"], "")
-        css += template_css(opts["template"])
+        css, fonts = faithful_css(ORIGINAL, opts["title_style"], font, heading_font, opts["box_style"], opts["template"])
         css += separator_color_css(opts["separator_color"])
         _, style_faces = named_style_fonts(opts["named_styles"], fonts, css)
         css += style_faces + named_styles_css(opts["named_styles"])
