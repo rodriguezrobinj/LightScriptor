@@ -118,16 +118,19 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         return (self.palette().color(self.backgroundRole()).lightness() < 128
                 if self.dark is None else bool(self.dark))
 
-    def set_content(self, lines, pictures, color="#888888", levels=None, toc_sheet=False, inherited=None, unseen=()):
+    def set_content(self, lines, pictures, color="#888888", levels=None, toc_sheet=False, inherited=None, unseen=(),
+                    plain_h1=()):
         """Hoja nueva con lines; la de antes sigue viva (con su deshacer) para volver con use(). levels: {k:
         tipo de fila} de los títulos; inherited: {k: INHERITED} de un EPUB; unseen: los
-        que solo están en su índice (UNSEEN). Devuelve (documento, aspecto)."""
+        que solo están en su índice (UNSEEN); plain_h1: los que él escribe como <h1> a secas, sea cual sea el tipo de su
+        fila (title_tag). Devuelve (documento, aspecto)."""
         quiet, self.quiet = self.quiet, False  # vale para esta carga: tras un error no se queda puesto
         self.pictures.update(pictures)
         self.color = color
         document = QTextDocument(self)
         document.setDocumentMargin(48)
         document.setProperty("toc_sheet", bool(toc_sheet))
+        document.setProperty("plain_h1", tuple(plain_h1))
         load(document, lines, self.pictures, color, levels, self.indent_rule, inherited, not self.heading_style,
              unseen)
         if self.separator_color:

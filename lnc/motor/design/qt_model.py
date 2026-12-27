@@ -15,10 +15,10 @@ from .tokens import _resolve_system_font_file
 
 _BORDER_STYLE_RE = re.compile(r"\b(solid|double|dashed|dotted|none|hidden)\b", re.I)
 _BORDER_WIDTH_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(px|pt|em|rem)\b", re.I)
-UA_SIZES = {"h1": 2.0, "h2": 1.5, "h3": 1.17, "h4": 1.0}  # sin font-size, las de un navegador
+UA_SIZES = {"h1": 2.0, "h2": 1.5, "h3": 1.17, "h4": 1.0, "h5": 0.83, "h6": 0.67}  # sin font-size, las de un navegador
 SIZE_WORDS = {"xx-small": 0.5625, "x-small": 0.625, "small": 0.8125, "medium": 1.0, "large": 1.125, "x-large": 1.5,
               "xx-large": 2.0, "smaller": 1 / 1.2, "larger": 1.2}
-_TARGETS = ("body", "h1", "h1_num", "h1_name", "h1_name_long", "h1_after", "h2", "h3", "h4")
+_TARGETS = ("body", "h1", "h1_num", "h1_name", "h1_name_long", "h1_after", "h2", "h3", "h4", "h5", "h6")
 
 
 def css_number(value, units):
@@ -138,8 +138,8 @@ def _match_selector(sel):
         return []
     if s == "body":
         return [("body", (0, 1))]
-    if s == "h1":
-        return [("h1", (0, 1))]
+    if s in UA_SIZES:
+        return [(s, (0, 1))]
     if s == "h1 span":
         return [("h1_num", (0, 2)), ("h1_name", (0, 2)), ("h1_name_long", (0, 2))]
     if s in ("h1 .num", "h1 span.num", ".num"):
@@ -150,12 +150,6 @@ def _match_selector(sel):
         return [("h1_name_long", (2, 1))]
     if s in ("h1::after", "h1:after"):
         return [("h1_after", (0, 2))]
-    if s == "h2":
-        return [("h2", (0, 1))]
-    if s == "h3":
-        return [("h3", (0, 1))]
-    if s == "h4":
-        return [("h4", (0, 1))]
     return []
 
 
@@ -290,7 +284,7 @@ def _box_spec(props, char, size, line_height):
 
 
 def _build_heading_spec(raw):
-    """Arma el diccionario completo de h1, num, name, after y h2..h4 a partir de las declaraciones resueltas."""
+    """Arma el diccionario completo de h1, num, name, after y h2..h6 a partir de las declaraciones resueltas."""
     body_fams = _parse_raw_families(raw["body"].get("font-family", "")) or ["serif"]
     body_line = _line_height(raw["body"], 1.0, None)
 
@@ -351,7 +345,7 @@ def _build_heading_spec(raw):
             after["color"] = after_char["color"]
 
     subs = {}
-    for tag in ("h2", "h3", "h4"):
+    for tag in ("h2", "h3", "h4", "h5", "h6"):
         char = _char_spec(raw[tag], parent_families=body_fams, default_size=UA_SIZES[tag], default_weight=700)
         subs[tag] = _box_spec(raw[tag], char, char["size_em"], body_line)
 

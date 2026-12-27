@@ -506,6 +506,7 @@ class CssPanelMixin:
         self.files_written = False
         self.code.classes = self.book_classes()
         self.app.save_review()
+        self.app.mark_hidden()  # el CSS puede esconder un título o enseñarlo
         self._redraw_css_previews()
         self.app.update_preview()
         self._hide_css_panel()

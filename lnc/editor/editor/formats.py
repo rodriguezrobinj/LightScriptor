@@ -89,6 +89,9 @@ SIZES = (0.7, 0.8, 1.0, 1.2, 1.5, 2.0, 2.4)  # tamaños relativos de Qt: FontSiz
 NAMED_SIZE = QTextFormat.Property.UserProperty + 120
 NAMED_PARA = QTextFormat.Property.UserProperty + 121
 UNSEEN = QTextFormat.Property.UserProperty + 122  # título que solo está en el índice del EPUB de entrada (faithful.hidden_titles)
+# aspecto (paragraph_look) con que se pusieron las letras del párrafo: con el libro abierto puede cambiar el CSS («Estilo
+# de la aplicación»), y lo que venía de su etiqueta no es de quien edita
+LETTERS = QTextFormat.Property.UserProperty + 123
 HEADING_SIZES = {"h1": "1.5em", "h2": "1.3em", "h3": "1.15em", "h4": "1.05em"}
 CSS = None  # hoja del EPUB de entrada (faithful.BookStyle): sus clases y fuentes se ven en la hoja; None con un PDF
 REBUILT = False  # EPUB de entrada rehecho por la app («Estilo de la aplicación»): sus títulos salen con el estilo de ella

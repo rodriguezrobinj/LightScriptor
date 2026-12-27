@@ -689,6 +689,7 @@ def test_editor_original_tab_shows_the_source_epub_in_the_reader():
     la hoja al suyo, y al pasar de una pestaña a otra cada una enseña lo suyo."""
     from lnc.ventana import app
     from PySide6.QtGui import QTextCursor
+    from PySide6.QtWidgets import QMenu
     marked = "window.lncMarked ? window.lncMarked.textContent.replace(/\\s+/g, ' ').trim() || window.lncMarked.tagName : ''"
     with with_chromium():
         src = sigil_epub(TMP / "Sigil - Volumen 15.epub")
@@ -740,6 +741,25 @@ def test_editor_original_tab_shows_the_source_epub_in_the_reader():
             ed.sheet.join_next()
             ed.draw_source()
             joined = wait_for(lambda: js(view, "(window.lncAlso || []).length") == 1, 5)
+            # clic derecho en un párrafo borrado de la hoja: se copia ese, no el del cursor
+            gone = [b for b in ed.blocks() if len(b.text()) > 5 and not editor_objects(b)][-1]
+            words, line = gone.text(), ed.original_line(ed.source_block(gone))
+            cut = QTextCursor(gone)
+            cut.select(QTextCursor.SelectionType.BlockUnderCursor)
+            cut.removeSelectedText()
+            home = QTextCursor(ed.sheet.document().firstBlock())
+            ed.sheet.setTextCursor(home)
+            copied, real = [], view.evaluate
+            ed.copy_text = copied.append
+            view.evaluate = lambda script, done, world=None: done(line)
+            ed.original_menu(view.rect().center())
+            view.evaluate = real
+            menu = view.findChildren(QMenu)[-1]
+            next(a for a in menu.actions() if a.text() == "Copiar texto del párrafo").trigger()
+            menu.close()
+            # y un clic en algo del original que no es un párrafo del libro no mueve la hoja
+            ed.epub_clicked([b.text() for b in ed.blocks() if len(b.text()) > 5 and not editor_objects(b)][-1])
+            stayed = ed.sheet.textCursor().blockNumber() == 0
             ed.win.done(0)
         finally:
             window.close()
@@ -748,6 +768,7 @@ def test_editor_original_tab_shows_the_source_epub_in_the_reader():
     assert clicked and here and here.split()[0] in last, (clicked, here, last)
     assert in_epub and not in_original and resized, (in_epub, in_original, resized)
     assert joined, "el segundo de los unidos, sin recuadro"
+    assert copied and words.split()[-1] in copied[0] and stayed, (words, copied, stayed)
 
 
 def test_websheet_shows_removed_paragraphs_and_format_changes():

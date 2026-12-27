@@ -445,7 +445,7 @@ class TextEditor(
         # Las fuentes incrustadas del EPUB también aparecen en el selector de letra de la cinta.
         origin = "" if self.app.epub_rebuilt() else self.app.book.origin  # rehecho, el libro no lleva su CSS
         stamp = self._file_stamp(origin)
-        editor.use_css(faithful.book_style(origin, stamp) if stamp else None, self.app.epub_rebuilt())
+        editor.use_css(stamp and faithful.book_style(origin, stamp, self.app.original_css()), self.app.epub_rebuilt())
         editor.use_named_styles(self.app.book.named_styles)
 
     def begin(self, item, start, end):

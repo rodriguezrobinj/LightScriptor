@@ -165,13 +165,13 @@ class ChapterMixin:
     def mark_hidden(self, recolor=False):
         """Los títulos que no se ven en el libro (faithful.hidden_titles), en gris y con un ojo tachado: un EPUB con cada
         ilustración en su archivo llenaba la lista de capítulos «c93» que nadie encontraba en la página."""
-        hidden = faithful.hidden_titles(self.book) if self.book else set()
+        hidden = faithful.hidden_titles(self.book, self.original_css()) if self.book else set()
         for item in self.tree.get_children():
             if not self.is_title(item):
                 continue
             tags = tuple(t for t in self.tree.item(item)["tags"] if t != "hidden")
             unseen = int(item) in hidden and self.tree.set(item, "inc") in (ON, OFF)
-            icon = self.tree.rows[item].icon(1)
+            icon = self.tree.rows[item].icon(self.tree.columns.index("title"))
             if unseen == ("hidden" in self.tree.item(item)["tags"]) and unseen != icon.isNull() and not recolor:
                 continue
             self.tree.item(item, tags=("hidden", *tags) if unseen else tags)

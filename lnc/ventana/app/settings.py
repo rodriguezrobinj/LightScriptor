@@ -230,6 +230,12 @@ class SettingsMixin:
         """Los archivos editados a mano que van al libro. En EPUB 2 con el diseño original, ninguno: eran de los suyos."""
         return {} if self.epub_rebuilt() and self.epub_files() else dict(self.book.css_overrides or {})
 
+    def original_css(self):
+        """((archivo, CSS), …) de las hojas de estilo del EPUB de entrada cambiadas a mano (faithful.book_style); ninguna
+        si el libro se rehace: entonces lo cambiado es de la hoja de la app."""
+        return () if self.epub_rebuilt() else tuple(sorted(
+            (name, text) for name, text in self.own_files().items() if name.lower().endswith(".css")))
+
     def set_linked(self, values):
         """Pone a la vez campos que vienen juntos (una revisión, Cancelar), sin que «Estilo» y «Diseño de EPUB
         importados» se corrijan el uno al otro a medio poner."""

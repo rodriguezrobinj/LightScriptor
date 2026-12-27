@@ -22,9 +22,9 @@ STRUCTURE = re.compile(r"</?(?:html|head|body|section|div|ul|ol|nav|aside|figure
 # Elementos de texto que pueden ocupar varias líneas en un EPUB de entrada (un <h1> con <br/>): van enteros
 GROUPED = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "pre", "figcaption", "caption", "td", "th"}
 WRAPPER = re.compile(r'<div\b(?: data-lnc="\d+")? style="page-break-after: always">')
-_BLOCK = r"(?:p|h[1-6]|li|dt|dd|pre|div|figure|section|article|main|blockquote|table|ul|ol|hr)"
+_BLOCK = r"(?:p|h[1-6]|li|dt|dd|pre|div|figure|section|article|main|blockquote|table|ul|ol|hr|img|svg)"
 # Dos elementos de la hoja en la misma línea del archivo (un EPUB sin saltos de línea)
-SAME_LINE = re.compile(rf'(</{_BLOCK}>|<(?:body|section|article|main|div)\b[^>]*>|<hr\b[^>]*/>)(?=<{_BLOCK}\b[^>]*\sdata-lnc=")')
+SAME_LINE = re.compile(rf'(</{_BLOCK}>|<(?:body|section|article|main|div)\b[^>]*>|<(?:hr|img)\b[^>]*/>)(?=<{_BLOCK}\b[^>]*\sdata-lnc=")')
 PAGE_END = re.compile(r"(?:\s*</(?:section|article|main|div|body|html)>)+\s*$")
 SPANS = re.compile(r'<span class="(?:num|name(?: long)?)">(.*?)</span>', re.S)
 

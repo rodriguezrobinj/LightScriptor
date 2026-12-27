@@ -245,18 +245,23 @@ class SideSourceMixin:
         self.side_web.mark(None, MARK_COLORS["current"], line=lines[0], also=[n for n in lines[1:] if n >= 0])
 
     def pick_original(self, j):
-        """Clic en el elemento j (data-lnc) de «Original»: la hoja va a su párrafo, si sigue en el libro."""
+        """Clic en el elemento j (data-lnc) de «Original»: la hoja va a su párrafo, si sigue en el libro. Devuelve el
+        bloque pulsado como se leyó del EPUB, también el de uno que ya no está; None si no es de ninguno."""
         n, at = divmod(j, FILE_STEP)
         files, blocks = self.original_drawn or (), self.app.book.blocks
-        k = next((k for _, start, end, _ in self.sections for k in range(start, end)
-                  if n < len(files) and blocks[k].src and (blocks[k].src[0], blocks[k].src[3]) == (files[n], at)), None)
+        spot = (files[n], at) if n < len(files) else None
+
+        def there(b):
+            return bool(b.src) and (b.src[0], b.src[3]) == spot
+        k = next((k for _, start, end, _ in self.sections for k in range(start, end) if there(blocks[k])), None)
         if k is None:
-            return
-        if self.current == CONTENTS:
+            pass
+        elif self.current == CONTENTS:
             self.sheet.goto_source(k)
             self.sheet.ensureCursorVisible()
         else:
             self.go_block(k)
+        return next(filter(there, _source_index(self.app.book, self.app.pdf_doc, 0)[0]), None)
 
     def original_menu(self, pos):
         """Clic derecho en «Original» de un EPUB: la hoja, a lo pulsado, y copiar de él (source_menu)."""
@@ -266,9 +271,7 @@ class SideSourceMixin:
             if self.closed or view is not self.side_web or not self.original_shown():
                 return
             menu, blocks = QMenu(view), self.app.book.blocks
-            if j is not None and j >= 0:
-                self.pick_original(int(j))
-                block = blocks[self.source_block()]
+            if j is not None and j >= 0 and (block := self.pick_original(int(j))):
                 if block.kind == "image" and block.image:
                     menu.addAction("Copiar imagen", lambda: self.copy_image(pymupdf.Pixmap(block.image)))
                 else:

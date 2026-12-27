@@ -1666,3 +1666,9 @@ def test_code_view_of_a_page_with_only_a_picture():
         lines, marks = editor.chapter_code(page % body, frame)
         assert lines == [wanted] and marks == [1 if wanted else None], (lines, marks)
         assert editor.read_code(units, lines, lines, marks) == units, lines
+    # con texto detrás y toda la página en una línea, cada uno en la suya
+    for picture in ('<img data-lnc="0" src="a.jpg"/>', '<svg data-lnc="0"><image href="a.jpg"/></svg>'):
+        both = editor.chapter_code(f'<html><body>{picture}<p data-lnc="1">Hola</p>{picture}</body></html>',
+                                   (["<html>", "<body>"], ["</body>", "</html>"]))
+        bare = picture.replace(' data-lnc="0"', "")
+        assert both == ([bare, "<p>Hola</p>", bare], [0, 1, 0]), both

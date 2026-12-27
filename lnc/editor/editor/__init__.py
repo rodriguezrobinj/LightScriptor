@@ -134,6 +134,7 @@ from .formats import (
     HEADING_SIZES,
     ICON,
     KEPT_TAGS,
+    LETTERS,
     LEVEL,
     LINE_BREAK,
     LISTS,

@@ -10,6 +10,7 @@ from lnc.qt.qtk import u16
 from .changes import Changes, group_changes, mark_changes, original_group, removed_pieces, settle, watch_groups
 from .document import (
     _matches,
+    block_look,
     block_lines,
     compared,
     deleted_paragraphs,
@@ -23,7 +24,6 @@ from .document import (
 from .formats import (
     own_look,
     look_format,
-    paragraph_look,
     visual,
     BOOK_LOOK,
     FONT_SIZE,
@@ -36,11 +36,10 @@ from .formats import (
     NAMED_PARA,
     NAMED_SIZE,
     NOTE,
-    OPENING,
     size_of,
     size_step,
 )
-from .heading_style import PX_PER_PT, resolve_heading_color, title_look, title_parts
+from .heading_style import PX_PER_PT, resolve_heading_color, title_look, title_parts, two_lines
 from .table_doc import GAME_BG, GAME_INK, cell_blocks, row_cells, row_start, table_of, table_options
 
 REPAINT_BATCH = 40  # párrafos subrayados por tanda (Look._repaint)
@@ -203,6 +202,8 @@ class Look(QSyntaxHighlighter):
         base_pt = self.document().defaultFont().pointSizeF() or float(FONT_SIZE)
         ink = QColor(theme.colors(self.dark)["ink"])
         parts = title_parts(self.heading_style, text) if split else None
+        if parts and not parts[0][2]["hidden"] and not two_lines(parts, text):  # en una: con lo que los separa
+            parts = [(parts[0][0], parts[1][0], parts[0][2]), parts[1]]
         for start, end, spec in parts or [(0, len(text), {**box, "effective_em": box["size_em"]})]:
             self._draw_title_part(block, at(start), at(end), spec, base_pt, ink)
         if not parts:
@@ -215,7 +216,7 @@ class Look(QSyntaxHighlighter):
         gone.setForeground(QColor(0, 0, 0, 0))
         start = first if num["hidden"] else end
         self.setFormat(at(start), at(name) - at(start), gone)
-        if not num["hidden"] and text[name - 1].isspace():
+        if end < name and two_lines(parts, text):
             # Un espacio que no cabe en la línea: el nombre pasa a la siguiente, sin un salto en el texto
             wide = QTextCharFormat()
             wide.setFontPointSize(1)
@@ -223,9 +224,8 @@ class Look(QSyntaxHighlighter):
             self.setFormat(at(name - 1), at(name) - at(name - 1), wide)
 
     def _draw_title_part(self, block, start, end, spec, base_pt, ink):
-        bf = block.blockFormat()
         # lo que su etiqueta (<h1 class="x">) puso a las letras ya está en spec: no es de quien edita
-        own = (look_format(visual((), paragraph_look(bf.property(OPENING))[0])) if bf.property(BOOK_LOOK)
+        own = (look_format(visual((), block_look(block)[0])) if block.blockFormat().property(BOOK_LOOK)
                else QTextCharFormat())
         it = block.begin()
         while not it.atEnd():
