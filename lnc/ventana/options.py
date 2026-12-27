@@ -476,7 +476,11 @@ class OptionsDialog:
             layout.addLayout(copy_row)
             self.parts["copy"] = copy_btn
         layout.addStretch(1)
-        self.scroll.setWidget(page)  # la página anterior se borra con su scroll
+        old = self.scroll.takeWidget()  # setWidget la borraría ya, con la señal de su lista desplegable a medias: se cerraba
+        self.scroll.setWidget(page)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
 
     def reset_page(self):
         """«Restablecer»: pide confirmación y vuelve las opciones de la página a sus valores de fábrica."""

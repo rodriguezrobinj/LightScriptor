@@ -8,14 +8,34 @@ import zipfile
 from urllib.parse import quote
 
 from lnc.motor import convert
+from lnc.motor.design.compile_css import faithful_css, font_faces, sheet_css
 from lnc.editor import editor
 
 from .scripts import SHEET_CSS
 
 
-def _element(line, objects, base, layout=None):
+_TITLE_PART = re.compile(r'<span\b[^>]*\sdata-lnc-part="[^"]*"[^>]*>', re.I)
+_TITLE_PART_ATTR = re.compile(r'\s(?:class|data-lnc-part)="[^"]*"', re.I)
+
+
+def _title(code, look):
+    """El título como sale en el EPUB: con su etiqueta y, si la escribe la app, número y nombre en dos líneas. look:
+    (etiqueta, ¿la escribe la app?, ¿no se ve?). El texto queda igual (positions) y lines_of deshace el resto."""
+    tag, made, unseen = look
+    old, attrs, inner = re.fullmatch(r"<(h\d)([^>]*)>(.*)</h\d>", code, re.S | re.I).groups()
+    attrs += f' data-lnc-tag="{old}"' if old != tag else ""
+    if unseen:
+        attrs += ' data-lnc-unseen="true"'
+    if made and tag == "h1" and (parts := convert.chapter_parts(inner)):
+        num, between, name, kind = parts
+        inner = (f'<span class="num" data-lnc-part="true">{num}</span><span class="lnc-gap" data-lnc-part="true">'
+                 f'{between}</span><span class="{kind}" data-lnc-part="true">{name}</span>')
+    return f"<{tag}{attrs}>{inner}</{tag}>"
+
+
+def _element(line, objects, base, layout=None, titles=None):
     """Línea del editor -> su elemento en la hoja. objects: {marca: (ruta en el zip, bytes)} de las ilustraciones;
-    base: archivo de la página (para la ruta de sus imágenes)."""
+    base: archivo de la página (para la ruta de sus imágenes); titles: {línea de un título: look de _title}."""
     bare = line.strip()
     img_align, img_tok, img_pic = convert.split_image_token(bare)
     token = convert.object_match(bare)
@@ -36,6 +56,8 @@ def _element(line, objects, base, layout=None):
         styled = f' style="font-size: {size}"' if size else ""
         return f'<p class="lnc-obj lnc-break" contenteditable="false" data-token="{mark}"{sub_attr}{styled}>{escaped}</p>'
     code = editor.to_code(line)
+    if titles and line in titles:
+        return _title(code, titles[line])
     return _cells(line, code, layout) if convert.TABLE_PREFIX.match(line) else code
 
 
@@ -142,16 +164,17 @@ def placed_lines(lines):
     return out
 
 
-def element(placed, objects, path):
-    """Elemento de la hoja de una línea de placed_lines; la marca de fila par la quita lines_of."""
+def element(placed, objects, path, titles=None):
+    """Elemento de la hoja de una línea de placed_lines; la marca de fila par la quita lines_of. titles: ver _element."""
     line, layout, even = placed
-    code = _element(line, objects, path, layout)
+    code = _element(line, objects, path, layout, titles)
     return code.replace("<p", '<p data-lnc-par="true"', 1) if even else code
 
 
-def page(lines, objects, head="", body_attrs="", path="hoja.xhtml", css=""):
-    """XHTML de la hoja con las líneas; head: el <head> del archivo original (su CSS y sus fuentes) o el de la app."""
-    body = "\n".join(element(placed, objects, path) for placed in placed_lines(lines) if placed[0].strip())
+def page(lines, objects, head="", body_attrs="", path="hoja.xhtml", css="", titles=None):
+    """XHTML de la hoja con las líneas; head: el <head> del archivo original (su CSS y sus fuentes) o el de la app;
+    titles: ver _element."""
+    body = "\n".join(element(placed, objects, path, titles) for placed in placed_lines(lines) if placed[0].strip())
     head = head or '<head><meta charset="utf-8"/><title>Hoja</title></head>'
     head = _head_css(head, SHEET_CSS + css)
     return ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" '
@@ -320,6 +343,8 @@ def clean(inner):
         # la «|» escrita en una celda es de su texto: solo la escondida entre dos las separa
         inner = _CELL_BAR.sub(lambda m: m[1].replace("|", "\0"), _CELL_COVERED.sub("", inner))
         inner = _CELL_OPEN.sub("<span>", inner.replace("|", convert.BAR).replace("\0", "|"))
+    if "data-lnc-part" in inner:  # número y nombre de _title: con un style que les puso Chromium, solo ese se queda
+        inner = _TITLE_PART.sub(lambda m: _TITLE_PART_ATTR.sub("", m[0]), inner)
     inner = re.sub(r"\s*\r?\n\s*", " ", inner)  # un salto literal dentro de un párrafo rompía editor.from_code
     inner = re.sub(r'\sstyle="([^"]*)"',
                    lambda m: f' style="{html.escape(style_attr(html.unescape(m[1])))}"', inner)
@@ -429,6 +454,8 @@ def lines_of(dumped, known=()):
         if item.get("token"):
             code.append(f"<!-- {item['token']} -->")
             continue
+        if re.fullmatch(r"h\d", item["tag"]):  # la etiqueta del EPUB (_title); en la hoja, la suya
+            item["tag"] = item["attrs"].get("data-lnc-tag", item["tag"])
         values = {k: (style_attr(v) if k == "style" else v) for k, v in item["attrs"].items()
                   if k not in ("contenteditable", "spellcheck", "data-token") and not k.startswith("data-lnc")}
         values = _normalize_block_align(item["tag"], values, kept_openings)
@@ -451,12 +478,21 @@ def text_file(blocks):
 
 
 def sources(book, start, end, lines, pictures, horizontal=False, indent_all=False, use_origin_css=True,
-            own_css=""):
+            own_css="", options=None):
     """Lo que la hoja web necesita para dibujar el capítulo start..end del libro: (archivos del zip, ruta de la
     página, su <head>, atributos de su <body>). Con un EPUB de entrada, los del original (su CSS, sus fuentes, sus
     imágenes) y la página en el sitio de su archivo; si no, la hoja de estilo de la app (indent_all: con sangría en
     todos los párrafos; sin él, en ninguno: convert.indent_css). use_origin_css: False con un EPUB que se rehace: la de
-    la app, en el sitio de su archivo (las imágenes de sus párrafos son las suyas), con own_css detrás."""
+    la app, en el sitio de su archivo (las imágenes de sus párrafos son las suyas), con own_css detrás. options: las de
+    write_epub (App.write_options), para el mismo estilo, títulos, letras y plantilla que el EPUB."""
+    options = options or {}
+    look = {name: options.get(name, "") for name in ("title_style", "font", "heading_font")}
+    look["template"] = options.get("template")
+
+    def add_fonts(folder, fonts):
+        for src, target in fonts.items():
+            f_path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
+            files[posixpath.join(folder, src)] = convert.font_data(f_path, ttc_idx)
     files, objects = {}, {}
     origin = book.origin
     first = text_file(book.blocks[start:end]) if origin else None
@@ -467,29 +503,28 @@ def sources(book, start, end, lines, pictures, horizontal=False, indent_all=Fals
         for name, css_text in (book.css_overrides or {}).items():
             files[name] = css_text.encode("utf-8")
         orig_css = "\n".join(data.decode("utf-8", "ignore") for name, data in files.items() if name.lower().endswith(".css"))
-        style_fonts, style_faces = convert.named_style_fonts(book.named_styles, css=orig_css)
+        app_css, fonts = faithful_css(options.get("style", convert.ORIGINAL), **look)
+        style_fonts, style_faces = convert.named_style_fonts(book.named_styles, fonts, orig_css + app_css)
         text = files.get(first, b"").decode("utf-8", "replace")
         # lo que el editor escribe con clases propias (versalitas, recuadro): al EPUB van con él (faithful)
         head = _head_css(_sheet_head(text), convert.MARKUP_CSS + style_css)
-        if style_faces:
+        if app_css or style_faces:
             font_css = posixpath.join(posixpath.dirname(first), "lnc-estilos/fuentes.css")
-            files[font_css] = style_faces.encode("utf-8")
+            files[font_css] = (app_css + style_faces).encode("utf-8")
             head = head.replace("</head>", '<link rel="stylesheet" href="lnc-estilos/fuentes.css"/></head>', 1)
-            for src, target in style_fonts.items():
-                f_path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
-                files[posixpath.join(posixpath.dirname(font_css), src)] = convert.font_data(f_path, ttc_idx)
+            add_fonts(posixpath.dirname(font_css), {**fonts, **style_fonts})
         b = re.search(r"<body\b([^>]*)>", text, re.I)
         body_attrs = _EVENT_ATTR.sub("", b[1]) if b else ""
         path = first
     else:
-        style_fonts, style_faces = convert.named_style_fonts(book.named_styles)
+        faces, fonts = font_faces(look["font"], look["heading_font"])
         extra = own_css if origin else (book.css_overrides or {}).get("OEBPS/style.css", "")
-        css = convert.BASE_CSS + convert.STYLES["Clásico"]
-        files["lnc/estilo.css"] = (convert.own_css(convert.indent_css(css, indent_all), extra)
-                                   + "\n" + style_faces + style_css).encode("utf-8")
-        for src, target in style_fonts.items():
-            f_path, ttc_idx = target if isinstance(target, tuple) else (target, 0)
-            files[f"lnc/{src}"] = convert.font_data(f_path, ttc_idx)
+        css = convert.own_css(sheet_css(options.get("style", "Clásico"), look["title_style"], indent_all=indent_all,
+                                        faces=faces, template=look["template"],
+                                        target=options.get("target", "epub3")), extra)
+        style_fonts, style_faces = convert.named_style_fonts(book.named_styles, fonts, css)
+        files["lnc/estilo.css"] = (css + "\n" + style_faces + style_css).encode("utf-8")
+        add_fonts("lnc", {**fonts, **style_fonts})
         head = ('<head><meta charset="utf-8"/><title>Hoja</title>'
                 '<link rel="stylesheet" type="text/css" href="estilo.css"/></head>')
         path = "lnc/hoja.xhtml"

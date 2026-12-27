@@ -10,6 +10,7 @@ from tests.helpers import (
     epub_text,
     first_title,
     jpeg,
+    sigil_epub,
     line,
     make_covers,
     make_novel,
@@ -424,6 +425,34 @@ def test_window_list_styles_follow_type():
         styles.append(window.tree.item(item)["tags"])
     window.close()
     assert [tuple(s) for s in styles] == [("chapter",), ("subtitle",), ("separator",), ("cut",)], styles
+
+
+def test_window_list_marks_titles_that_are_not_on_the_page():
+    """Un EPUB con títulos que solo están en su índice, o que oculta su hoja de estilo: la lista los distingue de los
+    que se ven en la página, también si se rehace con el estilo de la aplicación."""
+    src = sigil_epub(TMP / "titulos-ocultos.epub")
+    root, window = visible_window()
+    window.pdf = src
+    window.show_book(convert.analyze(src))
+
+    def marked():
+        return [window.tree.set(i, "title") for i in window.tree.get_children()
+                if "hidden" in window.tree.item(i)["tags"] and not window.tree.rows[i].icon(1).isNull()
+                and "oculto" in window.tree.rows[i].toolTip(1)]
+    first = marked()
+    item = next(i for i in window.tree.get_children() if window.tree.set(i, "title") == first[0])
+    window.set_kind(item, "Quitar")
+    window.update_reviewed()
+    cut = marked()
+    window.undo()
+    undone = marked()
+    window.epub_style_var.set("Estilo de la aplicación")
+    rebuilt = marked()
+    window.epub_style_var.set("Diseño original")  # la serie recordaría el otro para las demás pruebas
+    window.close()
+    assert first == ["Cubierta", "Página de título"], first
+    assert cut == first[1:] and undone == first, (cut, undone)
+    assert rebuilt == first, rebuilt
 
 
 def test_window_device_preview_and_dark_mode():

@@ -44,7 +44,7 @@ class _EpubStage(QWidget):
 
 
 class EpubDeviceMixin:
-    """Ajusta el tamaño del lector simulado y gestiona los avisos de desborde horizontal en la pestaña EPUB."""
+    """Ajusta el tamaño del lector simulado y gestiona los avisos de desborde horizontal en las pestañas con lector."""
 
     def fit_epub_box(self):
         """Encaja y centra la vista EPUB en el panel según el lector elegido (proporción fija o libre)."""
@@ -66,8 +66,22 @@ class EpubDeviceMixin:
             self.epub_stage.framed = False
         self.side_web.fit()
         self.epub_stage.update()
-        if self.web_shown() and device == EPUB_FREE and self.side_web.loads:
+        if self.reader_shown() and device == EPUB_FREE and self.side_web.loads:
             self.later("overflow", 150, self.check_epub_overflows)
+
+    def device_size(self):
+        """Tamaño en px de CSS del lector elegido, o None en «Libre»."""
+        if self.epub_device not in DEVICES:
+            return None
+        width, height = DEVICES[self.epub_device]
+        return round(width * 16 / 11), round(height * 16 / 11)
+
+    def redraw_reader(self, keep=False):
+        """Vuelve a dibujar la pestaña con lector que esté a la vista: «EPUB», u «Original» con un EPUB de entrada."""
+        if self.web_shown():
+            self.draw_web(keep=keep)
+        elif self.original_shown():
+            self.load_original(keep)
 
     def epub_device_changed(self, index):
         """Cambio del lector simulado en la pestaña EPUB: se recuerda aparte de la ventana y se redibuja."""
@@ -80,8 +94,7 @@ class EpubDeviceMixin:
         self.app.settings["editor_device"] = key
         self.app.save_settings()
         self.fit_epub_box()
-        if self.web_shown():
-            self.draw_web(keep=True)
+        self.redraw_reader(keep=True)
 
     def epub_flow_changed(self, index):
         """Cambio de desplazamiento en la pestaña EPUB (continuo o paginado): se recuerda y se vuelve a dibujar."""
@@ -91,18 +104,17 @@ class EpubDeviceMixin:
         self.side_web.paginated = key == EPUB_PAGED
         self.app.settings["editor_flow"] = key
         self.app.save_settings()
-        if self.web_shown():
-            self.draw_web(keep=True)
+        self.redraw_reader(keep=True)
 
     def check_epub_overflows(self):
         """Busca elementos que se salen a lo ancho en la pestaña EPUB y actualiza el aviso de la fila."""
-        if self.closed or not self.web_shown() or self.overflow_btn is None:
+        if self.closed or not self.reader_shown() or self.overflow_btn is None:
             return
         view = self.side_web
         loads = view.loads
 
         def show(count):
-            if self.closed or view is not self.side_web or not self.web_shown() or view.loads != loads:
+            if self.closed or view is not self.side_web or not self.reader_shown() or view.loads != loads:
                 return
             self.epub_overflows = count
             if count > 0:
@@ -116,5 +128,5 @@ class EpubDeviceMixin:
 
     def goto_epub_overflow(self):
         """Desplaza la vista EPUB hasta el primer elemento que se sale del ancho."""
-        if self.web_shown():
+        if self.reader_shown():
             self.side_web.goto_overflow(0)

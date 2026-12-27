@@ -102,14 +102,23 @@ CHAPTER_NUMBER = re.compile(  # "Capítulo 3: Nombre" -> número y nombre, para 
     r"|historia (?:paralela|adicional|corta))(?: [\w.]+|\d+(?:[.,]\d+)?\b)?)\s*[:.\-–—]\s*(.+)", re.I)
 
 
+def chapter_parts(title):
+    """(número, lo que los separa, nombre, clase del nombre) de un título de capítulo que se escribe en dos líneas, con
+    sus etiquetas; None si va en una."""
+    m = CHAPTER_NUMBER.fullmatch(title)
+    if not m or not (_balanced(m.group(1)) and _balanced(m.group(2))):
+        return None
+    # los nombres largos, algo menores
+    return m[1], title[m.end(1):m.start(2)], m[2], "name long" if len(html.unescape(m[2])) > 45 else "name"
+
+
 def _chapter_heading(title):
     """<h1> de un capítulo: si empieza por "Capítulo 3:" o similar, número y nombre en dos líneas. Con formato
     (<i>), solo si cada parte cierra sus etiquetas."""
-    m = CHAPTER_NUMBER.fullmatch(title)
-    if not m or not (_balanced(m.group(1)) and _balanced(m.group(2))):
+    if not (parts := chapter_parts(title)):
         return f"<h1>{title}</h1>"
-    name = "name long" if len(html.unescape(m.group(2))) > 45 else "name"  # los nombres largos, algo menores
-    return f'<h1><span class="num">{m.group(1)}</span> <span class="{name}">{m.group(2)}</span></h1>'
+    num, _, name, kind = parts
+    return f'<h1><span class="num">{num}</span> <span class="{kind}">{name}</span></h1>'
 
 CONTAINER = """<?xml version="1.0" encoding="utf-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">

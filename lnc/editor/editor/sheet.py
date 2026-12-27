@@ -9,6 +9,7 @@ from PySide6.QtCore import QEvent, QMimeData, QUrl, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QImage,
+    QTextBlockFormat,
     QTextCursor,
     QTextDocument,
     QTextOption,
@@ -23,6 +24,9 @@ from .changes import (
     settle,
 )
 from .document import (
+    block_look,
+    inherited_of,
+    shape_format,
     DocumentMixin,
     _canonical,
     _qt_align,
@@ -53,6 +57,7 @@ from .formats import (
     _name,
 )
 from .objects import PictureMixin, _insert_object, _symbol
+from .heading_style import title_geometry, title_look
 from .paste_tables import html_paste_lines, tsv_paste_lines
 from .sheet_drawing import DrawingMixin
 from .sheet_editing import EditingMixin
@@ -113,16 +118,18 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         return (self.palette().color(self.backgroundRole()).lightness() < 128
                 if self.dark is None else bool(self.dark))
 
-    def set_content(self, lines, pictures, color="#888888", levels=None, toc_sheet=False, inherited=None):
+    def set_content(self, lines, pictures, color="#888888", levels=None, toc_sheet=False, inherited=None, unseen=()):
         """Hoja nueva con lines; la de antes sigue viva (con su deshacer) para volver con use(). levels: {k:
-        tipo de fila} de los títulos; inherited: {k: INHERITED} de un EPUB. Devuelve (documento, aspecto)."""
+        tipo de fila} de los títulos; inherited: {k: INHERITED} de un EPUB; unseen: los
+        que solo están en su índice (UNSEEN). Devuelve (documento, aspecto)."""
         quiet, self.quiet = self.quiet, False  # vale para esta carga: tras un error no se queda puesto
         self.pictures.update(pictures)
         self.color = color
         document = QTextDocument(self)
         document.setDocumentMargin(48)
         document.setProperty("toc_sheet", bool(toc_sheet))
-        load(document, lines, self.pictures, color, levels, self.indent_rule, inherited, not self.heading_style)
+        load(document, lines, self.pictures, color, levels, self.indent_rule, inherited, not self.heading_style,
+             unseen)
         if self.separator_color:
             self.refresh_separator_objects(document)
         # cada paso de deshacer nuevo (tecla, título, recuadro, pegar…) puede cambiar la sangría de su párrafo o del
@@ -226,56 +233,37 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         if fresh:  # recién cargada: ponerla no es algo que deshacer
             document.clearUndoRedoStacks()
 
-    def _heading_geometry(self, base_px):
-        """(alineación_qt, top_m, bottom_m, left_m, right_m) de un título de capítulo (h1) según self.heading_style."""
-        h1 = self.heading_style["h1"]
-        after = self.heading_style["after"]
-        align = {"center": Qt.AlignmentFlag.AlignHCenter,
-                 "right": Qt.AlignmentFlag.AlignRight}.get(h1["align"], Qt.AlignmentFlag.AlignLeft)
-        pad_t, pad_r, pad_b, pad_l = (round(v * base_px) for v in h1["padding"])
-        after_extra = 0
-        if after["kind"] == "line":
-            after_extra = round((after["margin_top_em"] + 0.35) * base_px)
-        elif after["kind"] == "text":
-            after_extra = round((after["margin_top_em"] + after["size_em"] * h1["size_em"] * 1.25) * base_px)
-        m_top = max(SPACE * 2, min(42, round(h1["margin_top_em"] * base_px)))
-        m_bot = max(SPACE, min(32, round(h1["margin_bottom_em"] * base_px)))
-        return align, m_top + pad_t, m_bot + pad_b + after_extra, pad_l, pad_r
-
-    def refresh_headings(self, document=None):
+    def refresh_headings(self, document=None, restore=False):
         """Alineación y márgenes/rellenos visuales de los títulos de la hoja según el estilo EPUB del libro
-        (sin alterar lo que devuelve dump ni añadir pasos de deshacer)."""
+        (sin alterar lo que devuelve dump ni añadir pasos de deshacer). restore: también los que ya no lo llevan, como
+        recién cargados (al volver de «Estilo de la aplicación»)."""
         document = document or self.document()
         # shortcut: con algo por rehacer no se pone, como la sangría (refresh_indents)
-        if (not self.heading_style or self.adjusting() or document.isRedoAvailable()
+        if (not (self.heading_style or restore) or self.adjusting() or document.isRedoAvailable()
                 or document.property("toc_sheet")):
             return
-        base_px = (self.font().pointSizeF() or FONT_SIZE) * 1.33
-        h1_geo = self._heading_geometry(base_px)
+        base_pt = self.font().pointSizeF() or FONT_SIZE
         changes = []
         block = document.firstBlock()
         while block.isValid():
             bf = block.blockFormat()
-            if (bf.property(HEADING) and not bf.property(BOOK_LOOK)
-                    and not objects_of(block) and not hidden_title(block)):
-                subtitle = bf.property(LEVEL) not in (None, "Capítulo")
-                if subtitle:
-                    opening = bf.property(OPENING) or ""
-                    m_tag = convert.OPENING.match(opening)
-                    tag = m_tag[1].lower() if m_tag and m_tag[1].lower() in ("h2", "h3", "h4") else "h2"
-                    sub = self.heading_style.get(tag, self.heading_style["h2"])
-                    align = {"center": Qt.AlignmentFlag.AlignHCenter,
-                             "right": Qt.AlignmentFlag.AlignRight}.get(sub["align"], Qt.AlignmentFlag.AlignLeft)
-                    want = (align, SPACE * 2, SPACE, 0, 0)
-                else:
-                    sub, want = self.heading_style["h1"], h1_geo
-                side = (bf.property(INHERITED) or "").partition("|")[0]
-                if side and not sub["aligned"]:
-                    want = (_qt_align({"align": side}), *want[1:])
-                cur = (bf.alignment(), round(bf.topMargin()), round(bf.bottomMargin()),
-                       round(bf.leftMargin()), round(bf.rightMargin()))
-                if cur != want:
-                    changes.append((block, want))
+            cur = (bf.alignment(), round(bf.topMargin()), round(bf.bottomMargin()), round(bf.leftMargin()),
+                   round(bf.rightMargin()), round(bf.textIndent()), round(bf.lineHeight()) or 100)
+            want = (*cur[:6], 100)  # el alto de línea solo lo lleva un título: el párrafo partido de uno lo heredaba
+            if look := title_look(self.heading_style, block):
+                box = look[0]
+                side = inherited_of(bf).partition("|")[0]
+                align = _qt_align({"align": side if side and not box["aligned"] else box["align"]})
+                top, bottom, left, right, tall = title_geometry(self.heading_style, look, block.text(), base_pt)
+                indent = 0 if formats.REBUILT or not bf.property(BOOK_LOOK) and not side else cur[5]
+                want = (align, top, bottom, left, right, indent, tall)
+            elif bf.property(HEADING) and restore and not objects_of(block):
+                was = QTextBlockFormat(bf)
+                shape_format(was, block_look(block)[1])
+                want = (was.alignment(), round(was.topMargin()), round(was.bottomMargin()), round(was.leftMargin()),
+                        round(was.rightMargin()), round(was.textIndent()), 100)
+            if cur != want:
+                changes.append((block, want))
             block = block.next()
         if not changes:
             return
@@ -283,13 +271,17 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         self.heading_styling = True
         try:
             with self.joined(document) as cursor:
-                for block, (align, top_m, bot_m, left_m, right_m) in changes:
+                for block, (align, top_m, bot_m, left_m, right_m, indent, tall) in changes:
                     f = block.blockFormat()
                     f.setAlignment(align)
                     f.setTopMargin(top_m)
                     f.setBottomMargin(bot_m)
                     f.setLeftMargin(left_m)
                     f.setRightMargin(right_m)
+                    f.setTextIndent(indent)
+                    kinds = QTextBlockFormat.LineHeightTypes
+                    f.setLineHeight(0 if tall == 100 else tall,
+                                    (kinds.SingleHeight if tall == 100 else kinds.ProportionalHeight).value)
                     cursor.setPosition(block.position())
                     cursor.setBlockFormat(f)
         finally:

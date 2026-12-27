@@ -22,6 +22,10 @@ STRUCTURE = re.compile(r"</?(?:html|head|body|section|div|ul|ol|nav|aside|figure
 # Elementos de texto que pueden ocupar varias líneas en un EPUB de entrada (un <h1> con <br/>): van enteros
 GROUPED = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd", "pre", "figcaption", "caption", "td", "th"}
 WRAPPER = re.compile(r'<div\b(?: data-lnc="\d+")? style="page-break-after: always">')
+_BLOCK = r"(?:p|h[1-6]|li|dt|dd|pre|div|figure|section|article|main|blockquote|table|ul|ol|hr)"
+# Dos elementos de la hoja en la misma línea del archivo (un EPUB sin saltos de línea)
+SAME_LINE = re.compile(rf'(</{_BLOCK}>|<(?:body|section|article|main|div)\b[^>]*>|<hr\b[^>]*/>)(?=<{_BLOCK}\b[^>]*\sdata-lnc=")')
+PAGE_END = re.compile(r"(?:\s*</(?:section|article|main|div|body|html)>)+\s*$")
 SPANS = re.compile(r'<span class="(?:num|name(?: long)?)">(.*?)</span>', re.S)
 
 
@@ -53,15 +57,26 @@ def chapter_code(xhtml, frame):
     """(líneas del texto, marcas) del XHTML sellado de un capítulo: lo de entre su cabecera y su pie (frame: las
     líneas de la cabecera y del pie de la página, como frame_of), sin data-lnc; marcas: la línea de la hoja de cada
     una (data-lnc) o None (lo que envuelve, las notas)."""
-    lines = [line.strip() for line in unwrap_preview(xhtml).split("\n") if line.strip()]
-    head, foot = frame
-    plain = [STAMP.sub("", line) for line in lines]
-    if head and plain[:len(head)] == head and plain[len(plain) - len(foot):] == foot:
-        h, f = len(head), len(plain) - len(foot)
+    # Cada elemento en su línea: con la página entera en una, el texto se tomaba por la cabecera y se perdía
+    xhtml = SAME_LINE.sub(r"\1\n", unwrap_preview(xhtml))
+    # La cabecera y el pie, sin mirar los saltos de línea («<div><img/></div>») ni la declaración, que se reescribe
+    head, foot = (r"\s*".join(re.escape(x) for x in part if not x.startswith("<?xml")) for part in frame)
+    first = re.search(head, xhtml) if head else None
+    last = re.search(rf"{foot}\s*$", xhtml) if foot else None
+    if first and last and first.end() <= last.start():
+        lines = [line.strip() for line in xhtml[first.end():last.start()].split("\n") if line.strip()]
+        h, f = 0, len(lines)
+        plain = [STAMP.sub("", line) for line in lines]
     else:
+        # un capítulo nuevo de un EPUB acaba en «</h1></body>»: en una línea, el título se tomaba por el pie
+        xhtml = PAGE_END.sub(lambda m: re.sub(r"\s*(?=</)", "\n", m[0]), xhtml)
+        lines = [line.strip() for line in xhtml.split("\n") if line.strip()]
+        plain = [STAMP.sub("", line) for line in lines]
         h, f = split_page(plain)
         while f > h and STRUCTURE.fullmatch(plain[f - 1]) and plain[f - 1].startswith("</"):
             f -= 1  # el cierre de <section>: del pie
+    if h >= f:  # un capítulo sin nada en su página
+        return [""], [None]
     return plain[h:f], [int(m[1]) if (m := STAMP.search(line)) else None for line in lines[h:f]]
 
 

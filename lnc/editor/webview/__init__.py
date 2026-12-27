@@ -19,6 +19,7 @@ from .scripts import (
     PAGED,
     PATCH_JS,
     PLACE_PAGE_JS,
+    PLATE,
     SCROLL_JS,
     SCROLL_TO,
     SCROLLED,

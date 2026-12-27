@@ -84,13 +84,28 @@ VOID_TAGS = convert.VOID_ELEMENTS  # los de MDN: sin cierre
 KEPT_TAGS = set(convert.RAW_TAG_NAMES) | {"i", "b", "sup", "sc", "a"}
 MARK_COLOR = HIGHLIGHTS[0][1]  # el amarillo con que los lectores pintan <mark>
 SIZES = (0.7, 0.8, 1.0, 1.2, 1.5, 2.0, 2.4)  # tamaños relativos de Qt: FontSizeAdjustment de -2 a 4
+# tamaño exacto de una letra de un título o de un estilo con nombre, en veces el texto. Sin FontSizeAdjustment: con él
+# puesto, Qt no hace caso del tamaño en puntos que le da la hoja
 NAMED_SIZE = QTextFormat.Property.UserProperty + 120
 NAMED_PARA = QTextFormat.Property.UserProperty + 121
+UNSEEN = QTextFormat.Property.UserProperty + 122  # título que solo está en el índice del EPUB de entrada (faithful.hidden_titles)
 HEADING_SIZES = {"h1": "1.5em", "h2": "1.3em", "h3": "1.15em", "h4": "1.05em"}
 CSS = None  # hoja del EPUB de entrada (faithful.BookStyle): sus clases y fuentes se ven en la hoja; None con un PDF
+REBUILT = False  # EPUB de entrada rehecho por la app («Estilo de la aplicación»): sus títulos salen con el estilo de ella
 FAMILIES = {}  # familia del CSS del libro abierto -> familia registrada en Qt (sus fuentes incrustadas)
 _REGISTERED = {}  # sha1 de la fuente -> (id en QFontDatabase, familia en Qt) de las del libro abierto
 _SYSTEM_FAMILIES = None  # fuentes instaladas en el equipo, tomadas antes de registrar las incrustadas de un EPUB
+
+
+def own_look(f):
+    """¿El título se ve con su etiqueta y no con el estilo de la app? Un EPUB rehecho por ella los escribe sin sus
+    clases (faithful.flattened), salvo el oculto."""
+    return bool(f.property(BOOK_LOOK)) and not (REBUILT and f.property(OPENING) != convert.HIDDEN_TITLE)
+
+
+def _look_plain(f):
+    """Aspecto de las letras de un párrafo sin etiqueta propia: el de siempre; en un título, con su tamaño exacto."""
+    return {"named_size": True} if f.property(HEADING) else {}
 
 
 def system_families():
@@ -108,18 +123,18 @@ def system_families():
     return list(_SYSTEM_FAMILIES)
 
 
-def use_css(style):
+def use_css(style, rebuilt=False):
     """La hoja se ve con el CSS de un EPUB de entrada (faithful.BookStyle), con sus fuentes incrustadas; None: la de
     siempre. FAMILIES es solo del libro de ahora: con un mapa para siempre, otro EPUB con el mismo nombre de familia
     («body-font») y otra fuente se veía con la del primero. Las fuentes del libro anterior se quitan de Qt: dos con
-    el mismo nombre interno y distinto dibujo hacían que Qt eligiera la que quisiera."""
+    el mismo nombre interno y distinto dibujo hacían que Qt eligiera la que quisiera. rebuilt: ver REBUILT."""
     from PySide6.QtCore import QByteArray
     from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication
-    global CSS
+    global CSS, REBUILT
     if _SYSTEM_FAMILIES is None and QApplication.instance() is not None:
         system_families()  # instantánea antes de registrar las fuentes incrustadas del libro
-    CSS = style
+    CSS, REBUILT = style, rebuilt
     FAMILIES.clear()  # se vacía y no se reasigna: editor.FAMILIES es el mismo dict
     fonts = {hashlib.sha1(data).digest(): (family, data) for family, data in (style.fonts.items() if style else ())}
     for key in [key for key in _REGISTERED if key not in fonts]:
@@ -263,6 +278,16 @@ def highlight_ink(color):
     return DARK["ink"] if lum < 0.5 else HIGHLIGHT_INK
 
 
+def size_step(size):
+    """El FontSizeAdjustment (-2 a 4) más parecido a size veces la letra del texto."""
+    return min(range(len(SIZES)), key=lambda n: abs(SIZES[n] - size)) - 2
+
+
+def size_of(f):
+    """Tamaño de una letra de la hoja, en veces el del texto."""
+    return f.property(NAMED_SIZE) or SIZES[int(f.property(QTextFormat.Property.FontSizeAdjustment) or 0) + 2]
+
+
 def look_format(v):
     """QTextCharFormat de un aspecto de visual()."""
     f = link_format(v["href"]) if v.get("href") else QTextCharFormat()
@@ -275,11 +300,10 @@ def look_format(v):
         v.get("valign"), QTextCharFormat.VerticalAlignment.AlignNormal))
     f.setFontCapitalization(QFont.Capitalization.SmallCaps if v.get("smallcaps") else QFont.Capitalization.MixedCase)
     size = 0.7 if v.get("hidden") else v.get("size", 1.0)
-    step = min(range(len(SIZES)), key=lambda n: abs(SIZES[n] - size)) - 2
-    if step:
-        f.setProperty(QTextFormat.Property.FontSizeAdjustment, step)
     if v.get("named_size"):
         f.setProperty(NAMED_SIZE, size)
+    elif step := size_step(size):
+        f.setProperty(QTextFormat.Property.FontSizeAdjustment, step)
     if v.get("family"):
         f.setFontFamilies([v["family"]])
     if v.get("mono"):
@@ -495,7 +519,7 @@ def paragraph_look(opening, inherited=""):
     _css(v, decls)
     if style and style.get("font-family") in ("serif", "sans-serif") and "font-family" not in inline_decls:
         v["family"] = "Georgia" if style["font-family"] == "serif" else "Segoe UI"
-    if style and "font-size" in style:
+    if style and "font-size" in style or tag in convert.HEADING_TAGS:
         v["named_size"] = True
     v.pop("background", None)  # el fondo de un párrafo del CSS (p { background: #fff }) pintaba cada letra en la hoja
     return v, {"align": decls.get("text-align", "").lower(), "indent": decls.get("text-indent", "").lower(),

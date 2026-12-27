@@ -5,7 +5,7 @@
 from lnc.motor.convert.named_styles import clean_named_styles as _clean  # noqa: F401
 
 from .compat import CompatWarning, READERS, SEVERITY_ORDER, check_reader_compatibility
-from .compile_css import TARGETS, compile_css, degrade, font_faces, sheet_css, target_for
+from .compile_css import TARGETS, compile_css, degrade, faithful_css, font_faces, sheet_css, target_for
 from .cssrules import Rule, blend_on_white, contrast, luminance, parse, parse_color
 from .packages import ImportedTheme, MAX_PACKAGE_BYTES, export_theme, import_theme
 from .qt_model import heading_spec_from_css, qt_heading_spec, qt_paragraph_specs
@@ -135,6 +135,7 @@ __all__ = [
     "contrast",
     "degrade",
     "export_theme",
+    "faithful_css",
     "font_faces",
     "gallery_theme",
     "heading_spec_from_css",

@@ -30,7 +30,7 @@ def _epub_with_body(name, body):
 
 
 def test_editor_epub_device_selector_saves_and_keeps_ratio():
-    """Selector «Lector:» solo en la pestaña EPUB; guarda settings['editor_device'] sin tocar app.device_var,
+    """Selector «Lector:» en la pestaña EPUB y en «Original» de un EPUB; guarda settings['editor_device'] sin tocar app.device_var,
     mantiene la proporción del dispositivo centrada en el panel y llena el panel con zoom 1×scale en «Libre»."""
     from lnc.ventana import app
     from lnc.util import sidefiles
@@ -55,8 +55,8 @@ def test_editor_epub_device_selector_saves_and_keeps_ratio():
             ed.win.resize(1366, 760)
             root.update()
 
-            # En «Original» el selector está oculto
-            hidden_original = not ed.device_box.isVisible()
+            # En «Original» de un EPUB también está
+            shown_original = ed.device_box.isVisible()
             labels = [ed.device_combo.itemText(i) for i in range(ed.device_combo.count())]
             keys = [ed.device_combo.itemData(i) for i in range(ed.device_combo.count())]
             initial_editor_dev = ed.epub_device
@@ -114,7 +114,7 @@ def test_editor_epub_device_selector_saves_and_keeps_ratio():
         finally:
             window.close()
 
-    assert hidden_original and hidden_web and shown_epub, (hidden_original, hidden_web, shown_epub)
+    assert shown_original and hidden_web and shown_epub, (shown_original, hidden_web, shown_epub)
     assert labels == ["Móvil", "E-reader 6″", "Tablet", "Libre"], labels
     assert keys == ["Móvil", 'E-reader 6"', "Tablet", "Libre"], keys
     assert initial_editor_dev == initial_window_dev, (initial_editor_dev, initial_window_dev)

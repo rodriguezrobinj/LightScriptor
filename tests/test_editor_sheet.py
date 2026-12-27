@@ -3403,12 +3403,12 @@ def test_paint_headings_stops_below_the_view():
 
     sheet = visual_sheet([(None, text) for n in range(200) for text in (f"# Título {n}", f"Párrafo {n}.")])
     module, seen = editor.sheet_drawing, []
-    real = module.objects_of
+    real = module.title_look
     editor.settle(sheet.document())
     sheet.heading_style = editor.parse_heading_css("h1 { border-bottom: 2px solid #c00000; }")
     image = QImage(400, 300, QImage.Format.Format_RGB32)
     painter = QPainter(image)
-    module.objects_of = lambda block: seen.append(block) or real(block)
+    module.title_look = lambda style, block: seen.append(block) or real(style, block)
     try:
         for top in (0, 2000):  # arriba y con la hoja desplazada
             seen.clear()
@@ -3417,7 +3417,7 @@ def test_paint_headings_stops_below_the_view():
             assert 0 < found < 100, (top, found)
     finally:
         painter.end()
-        module.objects_of = real
+        module.title_look = real
 
 
 def test_heading_letter_spacing_absolute_and_inherited_keep_their_length():

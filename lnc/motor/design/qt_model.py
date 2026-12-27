@@ -15,6 +15,9 @@ from .tokens import _resolve_system_font_file
 
 _BORDER_STYLE_RE = re.compile(r"\b(solid|double|dashed|dotted|none|hidden)\b", re.I)
 _BORDER_WIDTH_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(px|pt|em|rem)\b", re.I)
+UA_SIZES = {"h1": 2.0, "h2": 1.5, "h3": 1.17, "h4": 1.0}  # sin font-size, las de un navegador
+SIZE_WORDS = {"xx-small": 0.5625, "x-small": 0.625, "small": 0.8125, "medium": 1.0, "large": 1.125, "x-large": 1.5,
+              "xx-large": 2.0, "smaller": 1 / 1.2, "larger": 1.2}
 _TARGETS = ("body", "h1", "h1_num", "h1_name", "h1_name_long", "h1_after", "h2", "h3", "h4")
 
 
@@ -45,15 +48,18 @@ def _parse_raw_families(raw):
     return out
 
 
-def _em_value(raw, default=0.0, pct_scale=0.18):
-    """Convierte un valor CSS (em, rem, px, pt, %) a unidades em aproximadas."""
+def _em_value(raw, default=0.0, pct_scale=0.3, em=1.0):
+    """Convierte un valor CSS (em, rem, px, pt, %) a tamaños de letra del texto. em: lo que mide la letra de quien lo
+    lleva; un % es del ancho de la página, unas 30 letras en un lector."""
     val = (raw or "").strip().lower().removesuffix("!important").strip()
     if not val or val in ("0", "auto", "normal", "none"):
         return 0.0
     num, unit = css_number(val, "(em|rem|px|pt|%)?")
     if unit is None:
         return default
-    if unit in ("em", "rem"):
+    if unit == "em":
+        return num * em
+    if unit == "rem":
         return num
     if unit == "px":
         return num / 16.0
@@ -64,12 +70,12 @@ def _em_value(raw, default=0.0, pct_scale=0.18):
     return default
 
 
-def _four_sides(raw):
-    """Expande un shorthand CSS de 1..4 valores a (top, right, bottom, left) en em."""
+def _four_sides(raw, em=1.0):
+    """Expande un shorthand CSS de 1..4 valores a (top, right, bottom, left) en tamaños de letra del texto."""
     parts = [p for p in (raw or "").strip().split() if p]
     if not parts:
         return None
-    vals = [_em_value(p, 0.0) for p in parts[:4]]
+    vals = [_em_value(p, 0.0, em=em) for p in parts[:4]]
     if len(vals) == 1:
         return (vals[0], vals[0], vals[0], vals[0])
     if len(vals) == 2:
@@ -77,6 +83,15 @@ def _four_sides(raw):
     if len(vals) == 3:
         return (vals[0], vals[1], vals[2], vals[1])
     return tuple(vals)
+
+
+def _size_em(raw, parent=1.0):
+    """font-size en veces la letra de quien lo contiene, que mide parent; 0 si no se entiende."""
+    raw = raw.strip().lower()
+    if raw in SIZE_WORDS:
+        return SIZE_WORDS[raw] / (1.0 if raw in ("smaller", "larger") else parent)
+    n, unit = css_number(raw, "(em|rem|px|pt|%)?")
+    return {"em": n, "%": n / 100.0, "rem": n / parent, "px": n / 16.0 / parent, "pt": n / 12.0 / parent}.get(unit, 0)
 
 
 def _parse_border(raw):
@@ -156,13 +171,17 @@ def _collect_from_rules(parsed_rules):
                 order += 1
                 buckets[target].append((spec, order, rule.decls))
 
-    resolved = {}
-    for target, entries in buckets.items():
+    resolved, sizes = {}, {}
+    for target, entries in buckets.items():  # body y h1 van antes que sus tramos (_TARGETS)
         entries.sort(key=lambda r: (r[0], r[1]))
         props = {}
         borders = {"top": None, "right": None, "bottom": None, "left": None}
         padding = [0.0, 0.0, 0.0, 0.0]
         margin = [None, None, None, None]
+        said = [v for wanted in (False, True) for _, _, decls in entries for k, v, important in decls
+                if k == "font-size" and important == wanted]
+        parent = sizes.get("h1", 1.0) if target.startswith("h1_") else 1.0
+        em = sizes[target] = parent * (_size_em(said[-1], parent) if said else 0) or parent * UA_SIZES.get(target, 1.0)
         for wanted in (False, True):  # las !important, detrás de todas: ganan aunque su selector sea menos específico
             for key, clean_val in [(k, v) for _, _, decls in entries for k, v, important in decls if important == wanted]:
                 if key == "border":
@@ -180,22 +199,22 @@ def _collect_from_rules(parsed_rules):
                     if borders[side] is not None:
                         borders[side] = (borders[side][0], borders[side][1], clean_val)
                 elif key == "padding":
-                    sides = _four_sides(clean_val)
+                    sides = _four_sides(clean_val, em)
                     if sides is not None:
                         padding = list(sides)
                 elif key in ("padding-top", "padding-right", "padding-bottom", "padding-left"):
                     idx = ("top", "right", "bottom", "left").index(key.split("-", 1)[1])
-                    padding[idx] = _em_value(clean_val, 0.0)
+                    padding[idx] = _em_value(clean_val, 0.0, em=em)
                 elif key == "margin":
                     parts = [p for p in clean_val.split() if p]
                     if parts:
                         props["_margin_raw"] = parts
-                        sides = _four_sides(clean_val)
+                        sides = _four_sides(clean_val, em)
                         if sides is not None:
                             margin = list(sides)
                 elif key in ("margin-top", "margin-right", "margin-bottom", "margin-left"):
                     idx = ("top", "right", "bottom", "left").index(key.split("-", 1)[1])
-                    margin[idx] = _em_value(clean_val, 0.0)
+                    margin[idx] = _em_value(clean_val, 0.0, em=em)
                 else:
                     props[key] = clean_val
         props["_borders"] = borders
@@ -213,13 +232,7 @@ def _char_spec(props, *, parent_families, default_size, default_weight,
     size_em = default_size
     if "font-size" in props:
         raw_sz = props["font-size"].strip().lower()
-        n, unit = css_number(raw_sz, "(em|rem|%)?")
-        if unit == "em" and n > 0:
-            size_em = n
-        elif unit == "rem" and n > 0:
-            size_em = n / rem_base
-        elif unit == "%" and n > 0:
-            size_em = n / 100.0
+        size_em = _size_em(raw_sz, rem_base) or default_size
     weight = _weight_int(props["font-weight"], default_weight) if "font-weight" in props else default_weight
     italic = props["font-style"].lower() in ("italic", "oblique") if "font-style" in props else parent_italic
     small_caps = ("small-caps" in props["font-variant"].lower()) if "font-variant" in props else parent_sc
@@ -248,32 +261,46 @@ def _char_spec(props, *, parent_families, default_size, default_weight,
     }
 
 
+def _line_height(props, size, default):
+    """Alto de línea, en veces la letra, de quien mide size; default: el que hereda (None: el de la fuente)."""
+    raw = props.get("line-height", "").strip().lower()
+    n, unit = css_number(raw, "(em|rem|px|pt|%)?")
+    if not n:
+        return None if raw == "normal" else default
+    return n if unit is None else n / 100.0 if unit == "%" else n if unit == "em" else _em_value(raw) / size
+
+
+def _box_spec(props, char, size, line_height):
+    """El título como caja: alineación, fondo, bordes, relleno y márgenes, en tamaños de letra del texto."""
+    align = props.get("text-align", "left").strip().lower()
+    align = {"start": "left", "end": "right"}.get(align, align)
+    back = (props.get("background-color") or props.get("background") or "").strip()
+    top, _, bottom, _ = props["_margin"]
+    return {
+        **char,
+        "align": align if align in ("left", "center", "right") else "left",
+        "aligned": "text-align" in props,  # sin decirla, la hereda del <body>
+        "bg": "" if back.lower() in ("", "transparent", "none") else back,
+        "borders": props["_borders"],
+        "padding": props["_padding"],
+        "margin_top_em": 0.67 * size if top is None else min(8.0, top),
+        "margin_bottom_em": 0.67 * size if bottom is None else min(8.0, bottom),
+        "line_height": _line_height(props, size, line_height),
+    }
+
+
 def _build_heading_spec(raw):
     """Arma el diccionario completo de h1, num, name, after y h2..h4 a partir de las declaraciones resueltas."""
     body_fams = _parse_raw_families(raw["body"].get("font-family", "")) or ["serif"]
+    body_line = _line_height(raw["body"], 1.0, None)
 
     h1_raw = raw["h1"]
-    h1_char = _char_spec(h1_raw, parent_families=body_fams, default_size=1.4, default_weight=700)
-    h1_align = h1_raw.get("text-align", "left").strip().lower()
-    if h1_align not in ("left", "center", "right"):
-        h1_align = "left"
-    bg_raw = (h1_raw.get("background-color") or h1_raw.get("background") or "").strip()
-    h1_bg = "" if bg_raw.lower() in ("", "transparent", "none") else bg_raw
-    m_top = h1_raw["_margin"][0]
-    m_bot = h1_raw["_margin"][2]
-    h1 = {
-        **h1_char,
-        "align": h1_align,
-        "aligned": "text-align" in h1_raw,  # sin decirla, la hereda del <body>
-        "bg": h1_bg,
-        "borders": h1_raw["_borders"],
-        "padding": h1_raw["_padding"],
-        "margin_top_em": 1.6 if m_top is None else max(0.8, min(2.4, m_top)),
-        "margin_bottom_em": 1.0 if m_bot is None else max(0.6, min(1.8, m_bot)),
-    }
+    h1_char = _char_spec(h1_raw, parent_families=body_fams, default_size=UA_SIZES["h1"], default_weight=700)
+    h1 = _box_spec(h1_raw, h1_char, h1_char["size_em"], body_line)
+    h1_align = h1["align"]
 
     num = _char_spec(
-        raw["h1_num"], parent_families=h1["families"], default_size=0.75, default_weight=h1["weight"],
+        raw["h1_num"], parent_families=h1["families"], default_size=1.0, default_weight=h1["weight"],
         rem_base=h1["size_em"], parent_italic=h1["italic"], parent_sc=h1["small_caps"],
         parent_transform=h1["transform"], parent_spacing=h1["letter_spacing"], parent_color=h1["color"],
     )
@@ -288,16 +315,17 @@ def _build_heading_spec(raw):
         parent_transform=name["transform"], parent_spacing=name["letter_spacing"] * name["size_em"],
         parent_color=name["color"], rem_base=h1["size_em"],
     )
+    name["margin_top_em"] = raw["h1_name"]["_margin"][0] or 0.0
     name["size_long_em"], name["letter_spacing_long"] = name_long["size_em"], name_long["letter_spacing"]
 
     after_raw = raw["h1_after"]
     after = {"kind": "", "text": "", "width_frac": 0.32, "align": h1_align, "border": None,
-             "color": h1["color"], "size_em": 0.7, "letter_spacing": 0.0, "margin_top_em": 0.45}
+             "color": h1["color"], "size_em": 1.0, "letter_spacing": 0.0, "margin_top_em": 0.0}
     content = after_raw.get("content", "").strip()
     if content and content.lower() not in ("none", "normal"):
         unquoted = content[1:-1] if len(content) >= 2 and content[0] == content[-1] and content[0] in ("'", '"') else content
         if after_raw["_margin"][0] is not None:
-            after["margin_top_em"] = max(0.2, min(1.5, after_raw["_margin"][0]))
+            after["margin_top_em"] = min(8.0, after_raw["_margin"][0])
         if not unquoted:
             border = after_raw["_borders"].get("bottom") or after_raw["_borders"].get("top")
             if border:
@@ -316,18 +344,16 @@ def _build_heading_spec(raw):
         else:
             after["kind"] = "text"
             after["text"] = unquoted
-            after_char = _char_spec(after_raw, parent_families=h1["families"], default_size=0.7,
-                                    default_weight=400, parent_color=h1["color"], rem_base=h1["size_em"])
-            after["size_em"] = after_char["size_em"]
+            after_char = _char_spec(after_raw, parent_families=h1["families"], default_size=1.0,
+                                    default_weight=h1["weight"], parent_color=h1["color"], rem_base=h1["size_em"])
+            after["size_em"], after["weight"] = after_char["size_em"], after_char["weight"]
             after["letter_spacing"] = after_char["letter_spacing"]
             after["color"] = after_char["color"]
 
     subs = {}
-    for tag, default_sz in (("h2", 1.15), ("h3", 1.08), ("h4", 1.02)):
-        sr = raw[tag]
-        sc = _char_spec(sr, parent_families=body_fams, default_size=default_sz, default_weight=700)
-        al = sr.get("text-align", "left").strip().lower()
-        subs[tag] = {**sc, "align": al if al in ("left", "center", "right") else "left", "aligned": "text-align" in sr}
+    for tag in ("h2", "h3", "h4"):
+        char = _char_spec(raw[tag], parent_families=body_fams, default_size=UA_SIZES[tag], default_weight=700)
+        subs[tag] = _box_spec(raw[tag], char, char["size_em"], body_line)
 
     return {"h1": h1, "num": num, "name": name, "after": after, **subs}
 
@@ -354,7 +380,7 @@ def _cached_template_rules(align, number, ornament, band, size, opening, box, no
     return _cached_rules(css)
 
 
-def _theme_font_rules(theme, *, faithful_h3=False):
+def _theme_font_rules(theme):
     """Reglas sintéticas de font-family equivalentes a las que generan font_faces / write_faithful."""
     ty = theme.typography
     rules = []
@@ -375,12 +401,10 @@ def _theme_font_rules(theme, *, faithful_h3=False):
             rules.append(Rule(("h1", "h1 span", "h2", "h3"), [("font-family", '"Titulos", serif', False)]))
         else:
             rules.append(Rule(("h1", "h1 span", "h2"), [("font-family", '"Titulos", serif', False), ("font-weight", "normal", False)]))
-            if faithful_h3:
-                rules.append(Rule(("h3",), [("font-family", '"Titulos", serif', False)]))
     return rules
 
 
-def qt_heading_spec(theme, *, faithful_h3=False):
+def qt_heading_spec(theme):
     """Especificación de títulos desde DesignTheme aplicando la cascada a reglas cacheadas, sin compilar CSS."""
     ch, ty, bl = theme.chapter_heading, theme.typography, theme.blocks
     rules = []
@@ -392,7 +416,7 @@ def qt_heading_spec(theme, *, faithful_h3=False):
         rules.extend(_cached_rules(STYLES.get(theme.base_style, STYLES["Clásico"])))
         if ts := TITLE_STYLES.get(ch.title_style, ""):
             rules.extend(_cached_rules(ts))
-    rules.extend(_theme_font_rules(theme, faithful_h3=faithful_h3))
+    rules.extend(_theme_font_rules(theme))
     if box_css := BOX_STYLES.get(bl.box_style, ""):
         rules.extend(_cached_rules(box_css))
     rules.extend(_cached_template_rules(

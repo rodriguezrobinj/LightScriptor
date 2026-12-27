@@ -1646,3 +1646,23 @@ def test_last_view_tab_pressed_wins_over_a_late_web_reply():
     for reply in list(late):
         reply()
     assert toggled == [1]
+
+
+def test_code_view_of_a_page_with_only_a_picture():
+    """«Código HTML» de un capítulo de un EPUB con solo una ilustración, o sin nada en su página: la ilustración se
+    tomaba por la cabecera, el código salía vacío y la vista fallaba con «list index out of range»."""
+    from lnc.editor import editor
+
+    head = ["<?xml version='1.0' encoding='utf-8'?>", "<html>", "<body>"]
+    page = "<?xml version='1.0' encoding=\"utf-8\"?>\n<html>\n<body>\n%s\n</body>\n</html>"
+    units = ["# Mapa", "[Ilustración 1]"]
+    preview = '<div data-lnc="1" style="page-break-after: always">%s</div>'
+    svg, img = '<svg><image href="a.jpg"/></svg>', '<img src="a.jpg" class="x"/>'
+    for body, frame, wanted in (
+            (preview % svg, (head, ["</body>", "</html>"]), svg),
+            (f'<div class="lamina">{preview % img}</div>',
+             ([*head, '<div class="lamina">'], ["</div>", "</body>", "</html>"]), img),
+            ("", (head, ["</body>", "</html>"]), "")):
+        lines, marks = editor.chapter_code(page % body, frame)
+        assert lines == [wanted] and marks == [1 if wanted else None], (lines, marks)
+        assert editor.read_code(units, lines, lines, marks) == units, lines

@@ -236,11 +236,11 @@ class RibbonMixin(RibbonTabsMixin):
             doc, look = page["doc"], page["look"]
             seen.add(id(look))
             look.heading_style = style
-            self.sheet.refresh_headings(doc)
+            self.sheet.refresh_headings(doc, restore=force)
             look.rehighlight()
         if self.sheet.look is not None and id(self.sheet.look) not in seen:
             self.sheet.look.heading_style = style
-            self.sheet.refresh_headings(self.sheet.document())
+            self.sheet.refresh_headings(self.sheet.document(), restore=force)
             self.sheet.look.rehighlight()
         self.sheet.settle_shown()
         self.sheet.viewport().update()

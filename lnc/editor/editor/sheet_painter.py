@@ -28,8 +28,10 @@ from .formats import (
     LISTS,
     MARKED,
     MONO,
+    NAMED_SIZE,
     OPENING,
     RIGHTED,
+    SIZES,
     SPACE,
     STACK,
     STACK_SEP,
@@ -41,6 +43,8 @@ from .formats import (
     _with_style,
     link_format,
     look_format,
+    size_of,
+    size_step,
     visual,
 )
 
@@ -126,6 +130,7 @@ class PainterMixin:
         stack = tuple(t for t in _stack_of(cf) if _name(t) not in ("a", "ruby", "rt", "rp"))
         align = "center" if bf.property(CENTERED) else "right" if bf.property(RIGHTED) else None
         framed = bool(bf.property(FRAMED))
+        own = block_look(block)[0].get("size", 1.0) if cf.property(NAMED_SIZE) else 1.0  # el de su párrafo no se copia
         return {
             "paragraph_style": self.paragraph_style(),
             "opening": _strip_id(bf.property(OPENING) or ""),
@@ -149,7 +154,7 @@ class PainterMixin:
             "small_caps": cf.fontCapitalization() == QFont.Capitalization.SmallCaps,
             "color": color,
             "family": family,
-            "size": int(cf.property(QTextFormat.Property.FontSizeAdjustment) or 0),
+            "size": size_step(size_of(cf) / own),
             "user_style": user_style,
             "mono": bool(cf.property(MONO)),
             "marked": bool(cf.property(MARKED)),
@@ -200,7 +205,9 @@ class PainterMixin:
         new.setFontCapitalization(QFont.Capitalization.SmallCaps if fmt.get("small_caps")
                                   else QFont.Capitalization.MixedCase)
         size = int(fmt.get("size") or 0)
-        if size:
+        if new.property(NAMED_SIZE):
+            new.setProperty(NAMED_SIZE, para.get("size", 1.0) * SIZES[size + 2])
+        elif size:
             new.setProperty(QTextFormat.Property.FontSizeAdjustment, size)
         else:
             new.clearProperty(QTextFormat.Property.FontSizeAdjustment)

@@ -56,9 +56,11 @@ from .formats import (
     STACK,
     STACK_SEP,
     SUB,
+    UNSEEN,
     VOID,
     VOID_CHAR,
     _attr,
+    _look_plain,
     _plain_format,
     _serialize,
     _stack_of,
@@ -98,11 +100,13 @@ def _look_of(f):
     """paragraph_look de un formato de párrafo con lo que hereda. Sin etiqueta propia (<p> o <h1> a secas), solo la
     alineación y la sangría: sus letras son las de siempre."""
     opening, inherited = f.property(OPENING) or "", inherited_of(f)
-    if opening or not inherited:
+    if opening:
         return paragraph_look(opening, inherited)
+    if not inherited:
+        return _look_plain(f), {}
     bare = "<p>" if not f.property(HEADING) else "<h1>" if f.property(LEVEL) in (None, "Capítulo") else "<h2>"
     shape = paragraph_look(bare, inherited)[1]
-    return {}, {key: shape[key] for key in ("align", "indent")}
+    return _look_plain(f), {key: shape[key] for key in ("align", "indent")}
 
 
 def block_look(block):
@@ -324,7 +328,7 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
                                                  or convert.PICTURE.fullmatch(sep_rest))
         opened = None if raw or token else convert.OPENING.match(line)  # <p class="no-indent">, <h3>: su etiqueta
         heading = not raw and not token and (line.startswith("# ") or bool(opened and opened[1].lower() in convert.HEADING_TAGS))
-        para, shape = paragraph_look(opened[0]) if opened else ({}, {})
+        para, shape = paragraph_look(opened[0]) if opened else ({"named_size": True} if heading else {}, {})
         align = "" if raw or token else align_of(line)
         centered, right = side_of(align) == "center", side_of(align) == "right"
         listed = align[5:] if align.startswith("list-") else None
@@ -415,10 +419,10 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
 
 
 def load(document, lines, pictures, color="#888888", levels=None, indent_rule=("0", False), inherited=None,
-         headings=True):
+         headings=True, unseen=()):
     """Llena la hoja con las líneas de section_text de cada bloque ([(k, línea)]); pictures: {N: QImage o
     texto del separador}; levels: {k: tipo de fila} de los títulos; indent_rule: (base, flat_after) de
-    first_line_indent; inherited, headings: los de flow_changes. Deshacer empieza vacío."""
+    first_line_indent; inherited, headings: los de flow_changes; unseen: bloques UNSEEN. Deshacer empieza vacío."""
     document.clear()
     cursor = QTextCursor(document)
     cursor.beginEditBlock()  # un solo aviso de cambio: Qt rehacía la maquetación en cada párrafo (−30 % al abrir)
@@ -426,6 +430,13 @@ def load(document, lines, pictures, color="#888888", levels=None, indent_rule=("
     cursor.endEditBlock()
     cursor.beginEditBlock()  # ya cerrada la carga: dentro, las celdas aún no se veían en su tabla y sangraban
     set_flow(cursor, flow_changes(document, *indent_rule, inherited, headings))
+    block = document.firstBlock()
+    while unseen and block.isValid():
+        f = block.blockFormat()
+        if f.property(HEADING) and source_of(block) in unseen:
+            f.setProperty(UNSEEN, True)
+            set_flow(cursor, [(block, f)])
+        block = block.next()
     cursor.endEditBlock()
     document.clearUndoRedoStacks()
 
@@ -814,7 +825,8 @@ def hidden_title(block):
     f = block.blockFormat()
     if not f.property(HEADING):
         return None
-    if f.property(OPENING) == convert.HIDDEN_TITLE:  # igual que write_epub: con otro estilo ya se ve
+    # igual que write_epub: con otro estilo ya se ve; el que solo está en el índice del original, nunca
+    if f.property(UNSEEN) or f.property(OPENING) == convert.HIDDEN_TITLE:
         return "oculto", block.text()
     it = block.begin()
     while not it.atEnd():

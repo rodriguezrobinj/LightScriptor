@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication, QFrame, QListWidgetItem
 
-from lnc.motor import convert
+from lnc.motor import convert, faithful
 from lnc.motor.convert.markup import _strip_section_line
 from lnc.editor import editor
 from lnc.util import sidefiles
@@ -169,7 +169,8 @@ class ChapterSessionMixin:
     def load_page(self, start, end, lines, levels):
         """El capítulo start..end en una hoja nueva, con su deshacer de otras veces."""
         doc, look = self.sheet.set_content(lines, self.pictures(start, end), self.colors["muted"], levels,
-                                           toc_sheet=(start < 0), inherited=self.inherited_looks(start, end))
+                                           toc_sheet=(start < 0), inherited=self.inherited_looks(start, end),
+                                           unseen=faithful.hidden_titles(self.app.book) if start >= 0 else ())
         page = self.pages[(start, end)] = {"doc": doc, "look": look, "lines": lines, "levels": levels}
         if start >= 0:
             self.replay_history(doc, lines, look, levels)
