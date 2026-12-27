@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from lnc.qt.qtk import button as _button, label as _label, messagebox, row as _row
 from lnc.util import registro, sidefiles, updater
 from lnc.util.sidefiles import APP_NAME
-from lnc.ventana import options, palette
+from lnc.ventana import options, palette, translation
 from .constants import ICON
 
 
@@ -287,7 +287,7 @@ class HelpMixin:
                     parent=win,
                 )
                 return
-            if self.translations_running():
+            if self.translations_running() or translation.queues_running():
                 messagebox.showinfo(
                     "Actualizaciones",
                     "Espera a que termine o pausa la traducción en curso antes de actualizar.",

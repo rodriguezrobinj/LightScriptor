@@ -7,7 +7,10 @@ ENGINES = {
     "DeepL": {"kind": "deepl", "key": True},
     "OpenAI (ChatGPT)": {"kind": "openai", "base": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "key": True},
     # «deepseek-chat» ya no sale en la lista de modelos de DeepSeek (noviembre de 2026): flash y v4-pro
-    "DeepSeek": {"kind": "openai", "base": "https://api.deepseek.com", "model": "deepseek-flash", "key": True},
+    # calm: lo que hay que mandarle para que no razone antes de contestar. Sin eso razona siempre, y lo cobra como respuesta
+    # (api-docs.deepseek.com/guides/thinking_mode, 27-12-2026; medido: 600 tokens sin empezar a traducir cinco frases)
+    "DeepSeek": {"kind": "openai", "base": "https://api.deepseek.com", "model": "deepseek-flash", "key": True,
+                 "calm": {"thinking": {"type": "disabled"}}},
     "Claude": {"kind": "anthropic", "base": "https://api.anthropic.com/v1", "model": "claude-sonnet-5-5", "key": True},
     "Gemini": {"kind": "openai", "base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-2.5-flash", "key": True},

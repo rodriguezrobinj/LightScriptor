@@ -1,28 +1,37 @@
 """Construcción y edición de la ventana «Traducir»."""
-import collections
-import re
+import types
+from pathlib import Path
 
 import shiboken6
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QLabel, QLineEdit,
-                               QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QProgressBar,
+                               QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from lnc.editor import editor
 from lnc.motor import convert, translate
+from lnc.motor.translate import profile_name
 from lnc.qt import qtk, theme
-from lnc.qt.qtk import messagebox
-from lnc.util import sidefiles
+from lnc.qt.qtk import filedialog, messagebox
+from lnc.sesion import translation as session
+from lnc.sesion.translation.exchange import DAMAGED
 
+from .deferred import bind_deferred
+from .glossary_view import show_glossary
+from .history_view import show_history
 from .jobs import bind_jobs
-from .storage import path, read, remember_series, series_memory
-from .views import DONE_STATES, LANG_ROLE, MARKUP, _Cards, bind_views, lang_code
+from .plan_view import show_plan
+from .rows import bind_rows
+from .spanish import bind_spanish
+from .storage import series_memory
+from .views import _Cards, bind_views
 
 
 def show(owner):
     """Traducción automática con revisión lado a lado, como Ebook Translator de Calibre: cada párrafo con su
     traducción, que se corrige a mano o se pide otra vez; «Aplicar al libro» los cambia de una vez. Lo traducido
-    se guarda junto al PDF tras cada lote: se puede cerrar y seguir otro día sin pagar dos veces lo mismo."""
+    se guarda tras cada lote: se puede cerrar y seguir otro día sin pagar dos veces lo mismo. Aquí se monta la ventana; lo
+    que hace cada parte está en rows, jobs, spanish y views, que comparten ui."""
     if not (owner.book and owner.pdf):
         return None
     old = getattr(owner, "translate_window", None)
@@ -35,19 +44,28 @@ def show(owner):
         old.activateWindow()
         return old
     pdf = owner.pdf  # la ventana guarda siempre en su libro, aunque mientras tanto se abra otro
+    if not isinstance(owner.settings.get("translate"), dict):
+        owner.settings["translate"] = {}
+    prefs = owner.settings["translate"]  # el mismo dict que edita Opciones → Traducción
     try:
-        saved = read(pdf)
+        book = session.open_book(pdf, bool(prefs.get("classic")))
     except OSError as e:  # sin abrirla: lo que se guardara borraría lo que hay en el archivo
         messagebox.showerror("Traducir", f"No se pudo leer la traducción guardada: {e.strerror or e}.\n\nPuede tenerla "
                              "abierta OneDrive u otro programa. Prueba otra vez en un momento.")
         return None
-    done = saved["done"]
+    except session.Busy:
+        messagebox.showerror("Traducir", "Otra ventana de LightScriptor tiene abierta la traducción de este libro. Ciérrala allí y "
+                                         "vuelve a intentarlo.")
+        return None
+    except (session.Newer, session.NewerFile):
+        messagebox.showerror("Traducir", "La traducción de este libro la guardó una versión más nueva de LightScriptor. Actualiza la "
+                                         "aplicación para abrirla: con esta se perdería parte.")
+        return None
+    view = session.View(book)
+    done = view.done
     series = owner.series_var.get()
     memory = series_memory(pdf, series)  # lo ya traducido en los otros tomos de la serie
     sources = {v["source"]: k for k, v in memory.items() if v.get("source")}  # original -> su clave
-    if not isinstance(owner.settings.get("translate"), dict):
-        owner.settings["translate"] = {}
-    prefs = owner.settings["translate"]  # el mismo dict que edita Opciones → Traducción
     for name in ("models", "keys"):
         if not isinstance(prefs.get(name), dict):
             prefs[name] = {}
@@ -59,8 +77,8 @@ def show(owner):
         src.addItem(name, code)
         if code != "auto":
             dst.addItem(name, code)
-    src.setCurrentIndex(max(0, src.findData(saved["src"] if done else prefs.get("src", "auto"))))
-    dst.setCurrentIndex(max(0, dst.findData(saved["dst"] if done else prefs.get("dst", "es"))))
+    src.setCurrentIndex(max(0, src.findData(book.src if done else prefs.get("src", "auto"))))
+    dst.setCurrentIndex(max(0, dst.findData(book.dst if done else prefs.get("dst", "es"))))
     engine.addItems(list(translate.ENGINES))
     engine.setCurrentIndex(max(0, engine.findText(str(prefs.get("engine", "")))))
     sections = owner.translation_sections()
@@ -75,12 +93,14 @@ def show(owner):
     model.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     model.setPlaceholderText("Elige uno")
     qtk.ask_other(model, lambda now: qtk.ask_line(win, "Modelo", "Nombre del modelo:", now))
-    models_btn = qtk.button("Buscar modelos", lambda: find_models())
+    models_btn = qtk.button("Buscar modelos", lambda: ui.find_models())
     api_key.setEchoMode(QLineEdit.EchoMode.Password)
     base.setPlaceholderText("http://localhost:11434/v1")
     base.setMinimumWidth(260)
     model_label, base_label, key_label = QLabel("Modelo:"), QLabel("URL:"), QLabel("Clave:")
-    glossary_btn = qtk.button("Glosario y estilo…", lambda: edit_glossary())
+    glossary_btn = qtk.button("Glosario y estilo…", lambda: ui.edit_glossary())
+    plan_btn = qtk.button("Plan y presupuesto…", lambda: show_plan(ui))
+    plan_btn.setToolTip("Qué ve la IA, cuántas peticiones salen, lo que cuesta y cuánto puede gastar como mucho")
     settings = QFrame()
     settings.setObjectName("card")
     inside = QVBoxLayout(settings)
@@ -94,7 +114,7 @@ def show(owner):
     engine_box.setLayout(qtk.row(engine, model_label, model, models_btn, base_label, base, key_label, api_key))
     engine_box.hide()
     inside.addLayout(qtk.row(QLabel("De:"), src, QLabel("A:"), dst, summary, engine_btn, 1, QLabel("Alcance:"),
-                          scope, glossary_btn))
+                          scope, glossary_btn, plan_btn))
     inside.addLayout(qtk.row(engine_box, 1))
     hint = qtk.label("", "muted")
     hint.setWordWrap(True)
@@ -103,26 +123,29 @@ def show(owner):
     # Filtros por estado con su cuenta y buscador: entre miles de párrafos se va directo a lo que falta
     chips, chip_group = {}, QButtonGroup(win)
     for key, label in (("all", "Todos"), ("Pendiente", "Pendientes"), ("Dudoso", "Dudosos"),
-                       ("Con fallos", "Con fallos"), ("warn", "Con avisos"), ("De la serie", "De la serie"),
+                       ("Con fallos", "Con fallos"), ("decide", "Por decidir"), ("warn", "Con avisos"),
+                       ("De la serie", "De la serie"),
                        ("A mano", "A mano"), ("done", "Traducidos")):
         chip = QPushButton(label)
         chip.setObjectName("chip")
         chip.setCheckable(True)
-        chip.clicked.connect(lambda _=False: (work.update(only=None), show_rows()))
+        chip.clicked.connect(lambda _=False: (work.update(only=None), ui.show_rows()))
         chip_group.addButton(chip)
         chips[key] = chip
     chips["all"].setChecked(True)
+    chips["decide"].setToolTip("Párrafos con otra traducción que mirar: llegó tarde, viene de otra copia o la frase se repite en "
+                               "el libro traducida de otra forma")
     search = QLineEdit()
     search.setPlaceholderText("Buscar en original y traducción")
     search.setClearButtonEnabled(True)
     search.setMinimumWidth(220)
-    search.textChanged.connect(lambda _: show_rows())
+    search.textChanged.connect(lambda _: ui.show_rows())
     lang_filter = QComboBox()
     lang_filter.setMinimumContentsLength(20)
     lang_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     lang_filter.setToolTip("Solo los párrafos traducidos de un idioma a otro: para encontrar los que se tradujeron "
                            "a un idioma por error y volver a traducirlos")
-    lang_filter.activated.connect(lambda _: show_rows())
+    lang_filter.activated.connect(lambda _: ui.show_rows())
     inside.addLayout(qtk.row(search, 1, qtk.label("Idioma:"), lang_filter))
     column.addLayout(qtk.row(*chips.values(), 1))
     panes = QSplitter(Qt.Orientation.Vertical)
@@ -142,6 +165,7 @@ def show(owner):
         lower.setColumnStretch(side, 1)
         lower.setColumnMinimumWidth(side, 300)
     original_box, translation_box = QPlainTextEdit(), QPlainTextEdit()
+    translation_box.setTabChangesFocus(True)  # aquí un tabulador no pinta nada, y sin ratón no se salía de la caja
     for pane in (original_box, translation_box):
         font = pane.font()
         font.setPointSizeF(10.5)
@@ -153,16 +177,16 @@ def show(owner):
     look = editor.Look(translation_box.document())
     look.set_tags(theme.editor_tags(owner.dark))
     translation_box.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-    translation_box.customContextMenuRequested.connect(lambda pos: spell_menu(pos))
+    translation_box.customContextMenuRequested.connect(lambda pos: ui.spell_menu(pos))
     typing = QTimer(win)  # lo que se escribe se revisa al parar un momento
     typing.setSingleShot(True)
     typing.setInterval(800)
-    typing.timeout.connect(lambda: send_words([translation_box.toPlainText()]))
-    translation_box.textChanged.connect(typing.start)
+    typing.timeout.connect(lambda: ui.typed_words())
+    translation_box.textChanged.connect(lambda: (typing.start(), ui.typed()))
     doubt = qtk.label("", "warn")
     doubt.setWordWrap(True)
-    prev_btn = qtk.ArrowButton(-1, lambda: step(-1), "Párrafo anterior")
-    next_btn = qtk.ArrowButton(1, lambda: step(1), "Párrafo siguiente")
+    prev_btn = qtk.ArrowButton(-1, lambda: ui.step(-1), "Párrafo anterior")
+    next_btn = qtk.ArrowButton(1, lambda: ui.step(1), "Párrafo siguiente")
     orig_lbl, trans_lbl = qtk.label("Original", "muted"), qtk.label("Traducción (se corrige aquí)", "muted")
     for lbl in (orig_lbl, trans_lbl):
         f = QFont(lbl.font())
@@ -184,21 +208,27 @@ def show(owner):
     right.addWidget(fix_box)
     lower.addLayout(right, 1, 1)
     # Lo que propone la IA revisora para el párrafo elegido: se acepta o se da por bueno lo que hay
-    accept_btn = qtk.button("Aceptar corrección", lambda: settle(True), "accent")
-    discard_btn = qtk.button("Descartar", lambda: settle(False))
+    accept_btn = qtk.button("Aceptar corrección", lambda: ui.settle(True), "accent")
+    discard_btn = qtk.button("Descartar", lambda: ui.settle(False))
     discard_btn.setToolTip("La traducción se queda como está y cuenta como revisada")
-    accept_all_btn = qtk.button("Aceptar todas", lambda: settle_all())
+    accept_all_btn = qtk.button("Aceptar todas", lambda: ui.settle_all())
     accept_all_btn.setToolTip("Pone la corrección de la IA en todos los párrafos «Con fallos» de una vez")
     accept_btn.hide()
     discard_btn.hide()
     accept_all_btn.hide()
-    lower.addLayout(qtk.row(prev_btn, next_btn, 1), 2, 0)
+    same_btn = qtk.button("", lambda: ui.spread_same())
+    same_btn.setToolTip("Esta frase sale más veces en el libro con otra traducción o sin ella")
+    others_btn = qtk.button("", lambda: ui.others_menu().exec(others_btn.mapToGlobal(others_btn.rect().bottomLeft())))
+    others_btn.setToolTip("Las traducciones que tuvo este párrafo, para volver a una")
+    same_btn.hide()
+    others_btn.hide()
+    lower.addLayout(qtk.row(prev_btn, next_btn, 1, same_btn, others_btn), 2, 0)
     fixes = qtk.row(doubt, accept_btn, accept_all_btn, discard_btn)
     fixes.setStretch(0, 1)
     lower.addLayout(fixes, 2, 1)
     win.recolor = lambda dark: (look.set_tags(theme.editor_tags(dark)), table.viewport().update())
     # Un párrafo pendiente que se parece a uno ya traducido en otro tomo de la serie
-    similar_label, similar_btn = qtk.label("", "muted"), qtk.button("Usar esta", lambda: use_similar())
+    similar_label, similar_btn = qtk.label("", "muted"), qtk.button("Usar esta", lambda: ui.use_similar())
     similar_label.setWordWrap(True)
     similar_row = QWidget()
     similar_row.setLayout(qtk.row(similar_label, similar_btn))
@@ -213,28 +243,60 @@ def show(owner):
     progress.setTextVisible(False)
     progress.hide()
     column.addWidget(progress)
+    # Lo que no se pudo guardar, o una traducción que se puede recuperar: se queda hasta que se arregla
+    notice = qtk.label("", "warn")
+    notice.setWordWrap(True)
+    notice_btn, copy_btn = qtk.button("", lambda: work["remedy"]()), qtk.button("Guardar copia en…", lambda: save_copy())
+    notices = qtk.row(notice, notice_btn, copy_btn)
+    notices.setStretch(0, 1)
+    column.addLayout(notices)
     status = qtk.StatusLabel()
     column.addWidget(status)
-    run_btn = qtk.button("Traducir", lambda: run(), "primary")  # abajo a la derecha, junto a «Cerrar» (guía)
-    again_btn = qtk.button("Retraducir selección", lambda: run(again=True))
-    apply_btn = qtk.button("Aplicar al libro", lambda: apply())
-    coherence_btn = qtk.button("Coherencia…", lambda: coherence())
+    run_btn = qtk.button("Traducir", lambda: ui.run(), "primary")  # abajo a la derecha, junto a «Cerrar» (guía)
+    again_btn = qtk.button("Retraducir selección", lambda: ui.run(again=True))
+    apply_btn = qtk.button("Aplicar al libro", lambda: ui.apply())
+    coherence_btn = qtk.button("Coherencia…", lambda: ui.coherence())
     coherence_btn.setToolTip("Nombres y términos del original que la traducción escribe de varias formas")
-    review_btn = qtk.button("Revisar con IA", lambda: review())
+    review_btn = qtk.button("Revisar con IA", lambda: ui.review())
     review_btn.setToolTip("La IA compara cada traducción con su original y marca las que cambian el sentido, se "
                           "dejan algo o no suenan naturales, con una corrección. Revisa los párrafos elegidos "
                           "(dos o más) o, si no, todo lo traducido que aún no miró.")
-    column.addLayout(qtk.row(again_btn, review_btn, coherence_btn, 1, apply_btn, run_btn,
+    cancel_btn = qtk.button("Cancelar", lambda: ui.cancel())
+    cancel_btn.setToolTip("Corta también lo que está en camino, aunque quizá se cobre. Lo guardado se queda")
+    resume_btn = qtk.button("Continuar", lambda: ui.resume_last())
+    more = QMenu(win)
+    more.addAction("Historial de trabajos…", lambda: show_history(ui))
+    more.addAction("Guardar una copia de la traducción…", lambda: save_copy())
+    more.addAction("Recuperar de una copia…", lambda: load_copy())
+    more_btn = qtk.menu_button("Más", more)
+    for widget in (cancel_btn, resume_btn, notice, notice_btn, copy_btn):
+        widget.hide()
+    column.addLayout(qtk.row(again_btn, review_btn, coherence_btn, more_btn, 1, apply_btn, cancel_btn, resume_btn, run_btn,
                           qtk.button("Cerrar", lambda: close())))
-    # only: claves que se dejan a la vista (las de «Coherencia…»), hasta que se pulsa un filtro
-    work = {"thread": None, "stop": None, "queue": None, "shown": None, "again": set(), "engine": "", "count": 0,
-            "total": 0, "closing": False, "langs": None, "only": None, "check": 0, "quality": {},
-            "series": translate.SeriesTerms(), "blocks": None}
-    warnings = {}  # clave -> avisos de español de su traducción (informe de calidad y ortografía)
+    for widget, name in ((table, "Párrafos del libro"), (original_box, "Original"), (translation_box, "Traducción, editable"),
+                         (fix_box, "Corrección que propone la IA"), (doubt, "Avisos de este párrafo"), (notice, "Aviso"),
+                         (status, "Estado"), (progress, "Progreso"), (scope, "Alcance"), (src, "Idioma de origen"),
+                         (dst, "Idioma de destino"), (lang_filter, "Filtro de idioma"), (search, "Buscar")):
+        widget.setAccessibleName(name)
+    # only: ids que se dejan a la vista (los de «Coherencia…»), hasta que se pulsa un filtro. loaded: lo que se puso en el
+    # cuadro de la traducción: si dice otra cosa, se escribió a mano
+    work = {"thread": None, "shown": None, "loaded": "", "edited": None, "engine": "", "count": 0, "total": 0, "closing": False,
+            "only": None, "check": 0, "guess": 0, "quality": {}, "series": translate.SeriesTerms(), "blocks": None, "line": "",
+            "failed": {}, "estimate": None, "remedy": None}
+    warnings = {}  # id -> avisos de español de su traducción (informe de calidad y ortografía)
     # Proceso de ortografía (arranca con la primera traducción al español), lo que ya dijo y lo que se le pidió
-    spell = {"proc": None, "unknown": set(), "checked": set(), "suggestions": {}}
-    rows = {}  # fila (índice del bloque) -> (clave, prefijo, texto original)
-    index = {}  # clave -> sus filas: un lote no recorre la lista entera (miles de párrafos)
+    spell = {"proc": None, "unknown": set(), "checked": set(), "suggestions": {}, "words": {}}
+    rows = {}  # fila (índice del bloque) -> (id de su aparición, prefijo, texto original)
+    index = {}  # id -> sus filas: un lote no recorre la lista entera (miles de párrafos)
+    ui = types.SimpleNamespace(
+        win=win, owner=owner, pdf=pdf, series=series, book=book, view=view, done=done, work=work, prefs=prefs, rows=rows, index=index,
+        places={}, twins={}, sections=sections, memory=memory, sources=sources, warnings=warnings, spell=spell, look=look, typing=typing,
+        src=src, dst=dst, engine=engine, model=model, base=base, api_key=api_key, scope=scope, chips=chips, search=search,
+        lang_filter=lang_filter, table=table, original_box=original_box, translation_box=translation_box, doubt=doubt, fix_box=fix_box,
+        accept_btn=accept_btn, discard_btn=discard_btn, accept_all_btn=accept_all_btn, same_btn=same_btn, others_btn=others_btn,
+        similar_label=similar_label, similar_row=similar_row, progress=progress, status=status, run_btn=run_btn, apply_btn=apply_btn,
+        cancel_btn=cancel_btn, resume_btn=resume_btn, models_btn=models_btn, notice_btn=notice_btn,
+        idle_only=(again_btn, src, dst, engine, scope, model, models_btn, base, api_key, glossary_btn, coherence_btn, review_btn))
     again = " Un párrafo sin los términos del glosario se pide otra vez con ellos"
     hints = {"google": "Gratis y sin cuenta, frase a frase: los diálogos salen más literales. Si Google corta por "
                        "exceso de peticiones, la traducción espera y lo vuelve a intentar." + again + ".",
@@ -263,6 +325,7 @@ def show(owner):
             if translate.ENGINES[name].get("custom"):
                 prefs["base"] = base.text().strip()
         prefs.update(engine=engine.currentText(), src=src.currentData(), dst=dst.currentData())
+        book.languages(src.currentData(), dst.currentData())
         owner.settings["translate"] = prefs
         owner.save_settings()
 
@@ -270,6 +333,13 @@ def show(owner):
         """Lo que los otros tomos de la serie saben de los términos y personajes que salen en este."""
         whole = "\n".join(t for _, _, t in translate.units(owner.book, 0, len(owner.book.blocks)))
         work["series"] = owner.series_terms(whole, dst.currentData())
+
+    def merge(arrived):
+        """Pone traducciones de fuera ({id: texto}), salvo donde ya hay algo escrito a mano."""
+        ui.keep()
+        ui.put({k: {"text": text, "hand": False, "src": src.currentData(), "dst": dst.currentData(),
+                    "source": ui.places[k].text if k in ui.places else ""}
+                for k, text in arrived.items() if not done.get(k, {}).get("hand")})
 
     def show_hint():
         """Qué da el motor elegido y lo que además recibe de la serie: las notas de personajes, solo una IA."""
@@ -297,301 +367,83 @@ def show(owner):
         missing = info.get("key") and not api_key.text().strip()
         summary.setText(f"Motor: {name}" + (f" · {model.currentText().strip()}" if "model" in info else "")
                         + (" · falta la clave" if missing else ""))
+        plan_btn.setText("Plan y presupuesto…" if info["kind"] not in translate.AI
+                         else f"Plan: {translate.PROFILES[profile_name(prefs)].title}…")
 
     def reload():
         """Tras «Opciones»: el motor y la clave de las preferencias, que acaban de cambiar."""
         if shiboken6.isValid(win):
             engine.setCurrentIndex(max(0, engine.findText(str(prefs.get("engine", "")))))
             show_engine()
+            if not work["thread"]:
+                ui.count()  # lo que costaría, con el motor nuevo
 
-    def applied():
-        """Textos ya puestos en el libro: un párrafo así está «Aplicado», no pendiente."""
-        return {" ".join(v["text"].split()) for v in done.values()}
+    # Guardar y recuperar
+    def say_notice(text="", action="", remedy=None, copy=False):
+        work["remedy"] = remedy
+        notice.setText(text)
+        notice_btn.setText(action)
+        for widget, on in ((notice, text), (notice_btn, action), (copy_btn, copy)):
+            widget.setVisible(bool(on))
 
-    def reviewed(k):
-        """Lo que dijo la IA revisora de la traducción de clave k tal como está ahora, o None: si la traducción
-        cambió después, aquello ya no vale."""
-        entry = done.get(k) or {}
-        found = entry.get("review")
-        return found if found and found.get("for") == translate.key(entry["text"]) else None
+    def show_trouble():
+        """El aviso de lo que no se pudo guardar: no se va hasta que se guarda."""
+        if book.trouble:
+            say_notice(f"▲ No se pudo guardar la traducción: {book.trouble}. Lo que falta sigue en esta ventana: no la cierres sin "
+                       "guardarlo.", "Guardar otra vez", retry_save, copy=True)
+        elif book.copy_trouble:
+            say_notice(f"La traducción está guardada en este equipo. Falta su copia junto al libro: {book.copy_trouble}.",
+                       "Copiar otra vez", retry_save)
+        elif work["remedy"] is retry_save:
+            say_notice()
 
-    def state_of(k, text, texts, glossary):
-        if k in done:
-            if done[k]["hand"]:
-                return "A mano"
-            found = reviewed(k)
-            if found and found.get("problem"):
-                return "Con fallos"
-            if translate.doubts(text, done[k]["text"], done[k].get("dst", dst.currentData()), glossary):
-                return "Dudoso"
-            return "Revisado" if found else "De la serie" if done[k].get("memory") else "Traducido"
-        return "Aplicado" if " ".join(text.split()) in texts else "Pendiente"
+    def retry_save():
+        """Guarda lo que quedó pendiente. Cierto si ya no falta nada."""
+        done_now = book.retry()
+        show_trouble()
+        if done_now:
+            status.setText("Guardado: no queda nada pendiente.")
+        return not book.trouble
 
-    def renew(event):
-        """Al volver a esta ventana tras cambiar el libro en la principal (Ctrl+Z): las filas y los tramos eran de antes."""
-        if (event.type() == QEvent.Type.WindowActivate and owner.book is win.parts["book"]
-                and work["blocks"] is not owner.book.blocks and not work["thread"]):
-            fill()
-
-    def fill():
-        keep()
-        before, work["shown"], work["blocks"] = work["blocks"], None, owner.book.blocks
-        now = owner.translation_sections()
-        if now != sections:
-            # el mismo capítulo aunque haya cambiado de sitio: con su posición, se traducía otro
-            old = sections[scope.currentData()] if scope.currentData() is not None and before else None
-            chosen = next((n for same in (lambda a, title: owner.book.blocks[a] == before[old[0]],
-                                          lambda a, title: title == old[2])
-                           for n, (a, _, title) in enumerate(now, 1) if same(a, title)), 0) if old else 0
-            sections[:] = now
-            scope.clear()
-            scope.addItem("Todo el libro", None)
-            for n, (_, _, title) in enumerate(sections):
-                scope.addItem(title, n)
-            scope.setCurrentIndex(chosen)
-        table.delete(*table.get_children())
-        rows.clear()
-        index.clear()
-        texts, taken, glossary = applied(), 0, work["series"].glossary(owner.tr_glossary)
-        for start, end, _ in sections if scope.currentData() is None else [sections[scope.currentData()]]:
-            for k, prefix, text in translate.units(owner.book, start, end):
-                code = translate.key(text)
-                known = memory.get(code)
-                # Ya traducido en otro tomo de la serie, a este idioma: no se paga otra vez
-                if (known and code not in done and known["dst"] == dst.currentData()
-                        and " ".join(text.split()) not in texts):
-                    done[code] = {"text": known["text"], "hand": False, "src": known["src"], "dst": known["dst"],
-                                  "memory": True, "source": text}
-                    taken += 1
-                rows[str(k)] = code, prefix, text
-                index.setdefault(code, []).append(str(k))
-                table.insert("", "end", iid=str(k), values=(("# " if prefix == "# " else "") + text,
-                                                             done.get(code, {}).get("text", ""),
-                                                             state_of(code, text, texts, glossary)))
-                mark_langs(str(k))
-        if taken:
-            save()
-        pick()
-        count()
-        check()
-        if taken:
-            status.setText(f"{convert.counted(taken, 'párrafo')} ya traducidos en otros tomos de la serie: están "
-                           f"en el filtro «De la serie».")
-
-    def langs(k):
-        """(origen, destino) con que se tradujo el párrafo de clave k, o None si no tiene traducción."""
-        entry = done.get(k)
-        return (entry.get("src", "auto"), entry.get("dst", dst.currentData())) if entry else None
-
-    def mark_langs(iid):
-        """«EN → ES» bajo el estado; en color de aviso si el destino no es el elegido arriba."""
-        pair = langs(rows[iid][0])
-        item = table.rows[iid]
-        item.setData(2, LANG_ROLE, (f"{lang_code(pair[0])} → {lang_code(pair[1])}", pair[1] != dst.currentData())
-                     if pair else None)
-
-    def count():
-        todo = [rows[i][2] for i in table.get_children() if table.set(i, "state") == "Pendiente"]
-        letters = f"{sum(map(len, todo)):,}".replace(",", ".")
-        est = ""
-        info = translate.ENGINES.get(engine.currentText(), {})
-        if todo and info.get("kind") in translate.AI:
-            est_summary = translate.estimate_cost(todo, model.currentText().strip())["summary"]
-            est = f" · {est_summary}" if est_summary else ""
-        status.setText(f"{convert.counted(len(todo), 'párrafo pendiente', 'párrafos pendientes')} de {len(rows)} · "
-                       f"{letters} caracteres por traducir{est}")
-        apply_btn.setEnabled(bool(done) and work["thread"] is None)
-        states = collections.Counter(item.text(2) for item in table.rows.values())
-        for key, chip in chips.items():
-            label = re.sub(r" \(\d+\)$", "", chip.text())
-            many = (len(rows) if key == "all" else sum(states[s] for s in DONE_STATES) if key == "done"
-                    else sum(1 for i in rows if rows[i][0] in warnings) if key == "warn" else states[key])
-            chip.setText(f"{label} ({many})")  # como los del informe: «Todos (12)»
-        pairs = collections.Counter(langs(rows[i][0]) for i in rows if rows[i][0] in done)
-        chosen = lang_filter.currentData()
-        lang_filter.clear()
-        lang_filter.addItem("Todos los idiomas", None)
-        for (a, b), many in sorted(pairs.items(), key=lambda p: -p[1]):
-            # «es>ja» y no la tupla: Qt la devuelve como lista y no se encontraría
-            lang_filter.addItem(f"{translate.LANGS.get(a, a)} → {translate.LANGS.get(b, b)} ({many})", f"{a}>{b}")
-        lang_filter.setCurrentIndex(max(0, lang_filter.findData(chosen)))
-        show_rows()
-
-    def show_rows():
-        """Solo las filas del filtro elegido que tienen lo buscado, en el original o en la traducción."""
-        want = next(key for key, chip in chips.items() if chip.isChecked())
-        query, pair, only = search.text().strip().lower(), lang_filter.currentData(), work["only"]
-        for iid, item in table.rows.items():
-            state = item.text(2)
-            shown = (want == "all" or state == want or (want == "done" and state in DONE_STATES)
-                     or (want == "warn" and rows[iid][0] in warnings))
-            shown = shown and (only is None or rows[iid][0] in only)
-            shown = shown and (pair is None or ">".join(langs(rows[iid][0]) or ()) == pair)
-            item.setHidden(not shown or bool(query and query not in item.text(0).lower()
-                                              and query not in item.text(1).lower()))
-
-    def step(delta):
-        """«Anterior» y «Siguiente»: la fila de al lado que se ve, sin perder lo corregido."""
-        current = table.currentItem()
-        item = (table.itemBelow if delta > 0 else table.itemAbove)(current) if current else table.topLevelItem(0)
-        while item is not None and item.isHidden():
-            item = (table.itemBelow if delta > 0 else table.itemAbove)(item)
-        if item is not None:
-            table.selection_set(item.data(0, qtk.IID))
-            table.see(item.data(0, qtk.IID))
-            translation_box.setFocus()
-
-    def refresh(keys):
-        texts, glossary = applied(), work["series"].glossary(owner.tr_glossary)
-        for k in keys:
-            for iid in index.get(k, ()):
-                table.set(iid, "trans", done.get(k, {}).get("text", ""))
-                table.set(iid, "state", state_of(k, rows[iid][2], texts, glossary))
-                mark_langs(iid)
-                if iid == work["shown"]:
-                    translation_box.setPlainText(done.get(k, {}).get("text", ""))
-        count()
-
-    def save():
+    def save_copy():
+        ui.keep()
+        chosen = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("Traducción de LightScriptor", "*.json")],
+                                              initialfile=f"{pdf.stem} - traducción.json", parent=win)
+        if not chosen:
+            return
         try:
-            sidefiles.write_json(path(pdf), {"src": src.currentData(), "dst": dst.currentData(), "done": done})
-            remember_series(pdf, series)
+            book.save_copy(chosen)
         except OSError as e:
-            status.setText(f"No se pudo guardar la traducción: {e.strerror or e}")
-
-    def keep():
-        """Lo corregido a mano en el párrafo que se estaba viendo."""
-        iid = work["shown"]
-        if iid not in rows:
+            messagebox.showerror("Guardar copia", f"No se pudo guardar: {e.strerror or e}", parent=win)
             return
-        k = rows[iid][0]
-        new = " ".join(translation_box.toPlainText().split())
-        if new == " ".join(done.get(k, {}).get("text", "").split()):
+        status.setText(f"Copia guardada en {chosen}")
+
+    def load_copy():
+        chosen = filedialog.askopenfilename(filetypes=[("Traducción de LightScriptor", "*.json")], parent=win)
+        if chosen:
+            bring_back(Path(chosen))
+
+    def bring_back(source):
+        """Junta lo de una copia o de otra base: rellena lo que falta y lo distinto queda en «Por decidir»."""
+        ui.keep()
+        try:
+            many = book.bring_back(source)
+        except (OSError, session.Busy, session.Newer, session.NewerFile, *DAMAGED) as e:
+            messagebox.showerror("Recuperar", f"No se pudo leer esa copia: {getattr(e, 'strerror', '') or 'no es una traducción que '
+                                 'esta versión entienda'}.", parent=win)
             return
-        if new:
-            old = done.get(k, {})
-            done[k] = {"text": new, "hand": True, "src": old.get("src", src.currentData()),
-                       "dst": old.get("dst", dst.currentData()), "source": rows[iid][2]}
-        else:
-            done.pop(k, None)
-        refresh({k})
-        save()
-        count()
-        check()
-
-    def faulty():
-        """Claves de los párrafos con una corrección de la IA pendiente («Con fallos»)."""
-        return [k for k in done if (reviewed(k) or {}).get("problem")]
-
-    def settle_one(k, accept):
-        entry, found = done[k], reviewed(k)
-        if accept:
-            entry["text"] = found["fix"]
-            entry.pop("memory", None)  # ya no es la del otro tomo
-        entry["review"] = {"for": translate.key(entry["text"]), "ok": True}
-
-    def settle(accept):
-        """Cierra la revisión de la IA del párrafo elegido: con accept, su corrección pasa a ser la traducción; si
-        no, vale la que hay. De las dos formas queda «Revisado»."""
-        iid = work["shown"]
-        found = reviewed(rows[iid][0]) if iid in rows else None
-        if not (found and found.get("problem")):
-            return
-        settle_one(rows[iid][0], accept)
-        refresh({rows[iid][0]})
-        save()
-        notes()
-        check()
-
-    def settle_all():
-        """Todas las correcciones de la IA de una vez: en un tomo entero son cientos (Making Magic: 9 de 117
-        párrafos, 8 de ellas buenas), una a una no se acaba. Pregunta antes, con cuántas son."""
-        keys = faulty()
-        if not keys or not messagebox.askyesno(
-                "Aceptar correcciones",
-                f"¿Poner la corrección de la IA en {convert.counted(len(keys), 'párrafo')} «Con fallos»?\n\n"
-                "La IA revisora también se equivoca a veces: si puedes, míralas antes con el filtro «Con fallos». "
-                "Quedan como revisados; las que no te convenzan, corrígelas después a mano.",
-                parent=win):
-            return
-        for k in keys:
-            settle_one(k, True)
-        refresh(set(keys))
-        save()
-        notes()
-        check()
-
-    def pick():
-        keep()
-        selected = table.selection()
-        iid = work["shown"] = selected[0] if selected else None
-        original_box.setPlainText(rows[iid][2] if iid else "")
-        translation_box.setPlainText(done.get(rows[iid][0], {}).get("text", "") if iid else "")
-        translation_box.setEnabled(iid is not None)
-        typing.stop()  # el texto puesto ya está revisado: no es algo que se haya escrito
-        found = notes()
-        if found and found[0].startswith("Dudoso"):
-            status.setText(found[0])
-        near = (translate.similar(rows[iid][2], sources)
-                if iid and sources and table.set(iid, "state") == "Pendiente" else None)
-        work["similar"] = memory[sources[near[0]]]["text"] if near else None
-        similar_row.setVisible(bool(near))
-        if near:
-            entry = memory[sources[near[0]]]
-            where = f"el tomo {entry['volume']}" if entry["volume"] else "otro tomo"
-            similar_label.setText(f"Parecido ({round(100 * near[1])} %) en {where} de la serie: "
-                                  f"«{convert._cut(MARKUP.sub('', near[0]))}» → "
-                                  f"«{convert._cut(MARKUP.sub('', entry['text']))}»")
-
-    def use_similar():
-        """La traducción del párrafo parecido de otro tomo, para corregir lo que cambia: queda «A mano»."""
-        if work.get("similar") and work["shown"] in rows:
-            translation_box.setPlainText(work["similar"])
-            keep()
-            similar_row.hide()
-            translation_box.setFocus()
-
-    def apply():
-        keep()
-        book_keys = {translate.key(t) for _, _, t in translate.units(owner.book, 0, len(owner.book.blocks))}
-        other = collections.Counter(done[k]["dst"] for k in book_keys
-                                    if k in done and done[k].get("dst", dst.currentData()) != dst.currentData())
-        if other:
-            where = ", ".join(f"{translate.LANGS.get(c, c)}: {n}" for c, n in other.most_common())
-            if not messagebox.askyesno(
-                    "Traducir", f"{convert.counted(sum(other.values()), 'párrafo está traducido', 'párrafos están traducidos')} "
-                                f"a otro idioma que el elegido ({dst.currentText()}): {where}.\n\nPara "
-                                f"encontrarlos, elige su idioma en el filtro de la lista, selecciónalos con Ctrl+A "
-                                f"y pulsa «Retraducir selección».\n\n¿Aplicar igual?", parent=win):
-                return
-        changed = owner.apply_translation(done, dst.currentData())
-        if changed is None:
-            messagebox.showerror("Traducir", "No se pudo guardar la versión «Antes de traducir»: el libro queda "
-                                             "como estaba.", parent=win)
-            return
-        fill()
-        status.setText(f"{convert.counted(changed, 'párrafo cambiado', 'párrafos cambiados')} en el libro; el idioma "
-                       f"pasa a {dst.currentText()}. Ctrl+Z en la lista lo deshace."
-                       if changed else "Nada que cambiar: lo traducido ya está en el libro.")
-
-    (send_words, stop_spell, add_word, spell_menu, check, notes, run, review, merge, merge_review,
-     find_models) = bind_jobs(
-        win, owner, pdf, work, done, rows, index, prefs, sections, spell, warnings,
-        src, dst, engine, model, base, api_key, scope, table, look, translation_box,
-        progress, status, doubt, fix_box, accept_btn, discard_btn, accept_all_btn,
-        run_btn, again_btn, models_btn, glossary_btn, coherence_btn, review_btn,
-        count, faulty, keep, refresh, remember, reviewed, save)
-    coherence, edit_glossary = bind_views(
-        win, owner, work, done, prefs, src, dst, engine, model, base, api_key,
-        scope, chips, lang_filter, search, table, status, fill, keep, refresh, show_rows, save)
+        say_notice()
+        show_trouble()
+        ui.refresh(view.sync())
+        ui.check()
+        status.setText(f"Recuperados {convert.counted(many, 'párrafo')}. Los que aquí decían otra cosa siguen igual, con la otra "
+                       "versión en «Por decidir».")
 
     def close():
-        keep()
+        ui.keep()
         remember()
-        stop_spell()
-        if work["thread"]:  # a mitad de lote: corta en vuelo, guarda lo recibido y cierra (poll)
-            work["stop"].set()
-            translate.abort_requests(work["stop"])
+        if work["thread"]:  # a mitad de lote: lo que está en camino se espera, se guarda y se cierra (finish_close)
+            work["thread"].pause()
             work["closing"] = True
             run_btn.setEnabled(False)
             run_btn.setText("Pausando…")
@@ -599,30 +451,86 @@ def show(owner):
             win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)  # cerrar desde fuera solo la oculta
             win.hide()
             return
-        win.on_reject = None
-        win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        win.close()
+        if release():
+            win.on_reject = None
+            win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            win.close()
 
+    def release():
+        """Suelta la traducción del libro. Falso si algo no se pudo guardar y se prefiere no cerrar."""
+        if not book.close(view):
+            show_trouble()
+            if not messagebox.askyesno("Traducir", f"No se pudo guardar la traducción: {book.trouble}.\n\nSi cierras ahora se pierde "
+                                                   "lo que falta por guardar. ¿Cerrar igual?", parent=win):
+                return False
+            book.close(view, force=True)
+        ui.stop_spell()
+        for timer in (typing, news):
+            timer.stop()
+        return True
+
+    def finish_close():
+        """Acabó lo que estaba en camino con la ventana ya cerrada. Falso si hay que volver a enseñarla."""
+        if book.trouble and not book.retry():
+            work["closing"] = False
+            win.show()  # oculta, nadie vería que falta algo por guardar
+            show_trouble()
+            return False
+        book.close(view)
+        ui.stop_spell()
+        win.deleteLater()
+        return True
+
+    def look_for_news():
+        """Lo que cambió en otra ventana del mismo libro o al juntar el archivo con otra copia."""
+        if view.news and not work["thread"]:
+            ui.keep()
+            ui.refresh(view.sync())
+            show_trouble()
+
+    for fn in (remember, say_notice, show_trouble, retry_save, finish_close, show_hint, show_engine):
+        setattr(ui, fn.__name__, fn)
+    bind_spanish(ui)
+    bind_rows(ui)
+    bind_jobs(ui)
+    bind_deferred(ui)
+    bind_views(ui)
+    ui.edit_glossary = lambda: show_glossary(ui)
+    news = QTimer(win)
+    news.timeout.connect(look_for_news)
+    news.start(1000)
     win.on_reject = close
-    table.selected.connect(pick)
-    engine.activated.connect(lambda _: (remember(), show_engine()))
-    scope.activated.connect(lambda _: fill())
-    dst.activated.connect(lambda _: (ask_series(), show_hint(), fill()))  # con lo de la serie que esté en ese idioma
+    table.selected.connect(ui.pick)
+    engine.activated.connect(lambda _: (remember(), show_engine(), ui.count()))
+    scope.activated.connect(lambda _: ui.fill())
+    src.activated.connect(lambda _: ui.count())
+    dst.activated.connect(lambda _: (ask_series(), show_hint(), ui.fill()))  # con lo de la serie que esté en ese idioma
     ask_series()
     show_engine()
-    fill()
+    ui.fill()
+    win.ui = ui
     win.parts = {"summary": summary, "engine_btn": engine_btn, "reload": reload, "hint": hint, "show_hint": show_hint,
-                 "table": table, "run": run, "apply": apply, "translation": translation_box, "engine": engine,
+                 "table": table, "run": ui.run, "apply": ui.apply, "translation": translation_box, "engine": engine,
                  "scope": scope, "dst": dst, "src": src, "key": api_key, "status": status, "work": work, "done": done,
-                 "glossary": edit_glossary, "close": close, "merge": merge, "merge_review": merge_review, "pdf": pdf, "book": owner.book,
-                 "model": model, "models": find_models, "chips": chips, "search": search, "step": step,
-                 "doubt": doubt, "progress": progress, "langs": lang_filter, "coherence": coherence,
-                 "warnings": warnings, "check": check, "look": look, "spell": spell, "add_word": add_word,
-                 "similar": similar_label, "similar_row": similar_row, "use_similar": use_similar,
-                 "review": review, "accept": lambda: settle(True), "discard": lambda: settle(False),
-                 "accept_btn": accept_btn, "fix": fix_box, "accept_all": settle_all, "accept_all_btn": accept_all_btn}
-    qtk.watch(win, renew)
-    if "backup" in saved:
-        status.setText(f"La traducción guardada estaba dañada: copia en {saved['backup'].name}")
+                 "glossary": ui.edit_glossary, "close": close, "merge": merge, "pdf": pdf, "book": owner.book,
+                 "model": model, "models": ui.find_models, "chips": chips, "search": search, "step": ui.step,
+                 "doubt": doubt, "progress": progress, "langs": lang_filter, "coherence": ui.coherence,
+                 "warnings": warnings, "check": ui.check, "look": look, "spell": spell, "add_word": ui.add_word,
+                 "similar": similar_label, "similar_row": similar_row, "use_similar": ui.use_similar,
+                 "review": ui.review, "accept": lambda: ui.settle(True), "discard": lambda: ui.settle(False),
+                 "accept_btn": accept_btn, "fix": fix_box, "accept_all": ui.settle_all, "accept_all_btn": accept_all_btn,
+                 "alternatives": ui.alternatives, "notice": notice, "retry_save": retry_save, "resume": ui.resume_last,
+                 "resume_btn": resume_btn, "cancel": ui.cancel}
+    qtk.watch(win, ui.renew)
+    ui.offer_resume()
+    ui.offer_remote()
+    show_trouble()
+    lost = book.older() if not (done or work["remedy"]) else ()  # un aviso a la vez: este vuelve al abrir otro día
+    if lost:
+        say_notice(f"Hay una traducción de este libro con {convert.counted(len(lost[0]['ids']), 'párrafo')} que ya no está junto a él: "
+                   "su archivo se borró o se cambió.", "Recuperarla", lambda: bring_back(lost[0]["id"]))
+    said = [*book.notices, *([f"La traducción guardada estaba dañada: copia en {book.backup}"] if book.backup else [])]
+    if said:
+        status.setText(" ".join(said))
     win.show()
     return win

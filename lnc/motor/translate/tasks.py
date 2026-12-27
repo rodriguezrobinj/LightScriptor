@@ -1,130 +1,242 @@
-"""Lo que se pide a un motor: traducir un lote, revisarlo, proponer glosario y personajes, ayudar en el editor y su
-lista de modelos."""
-import json
+"""Lo que se pide a un motor: traducir un lote, revisarlo, resumir un capítulo, proponer glosario y personajes, ayudar en el
+editor y su lista de modelos."""
+import math
 import re
 
 from lnc.util import registro
 
 from . import transport
-from .chat import _chat, _json, _Mismatch, _parse
-from .checks import faults
-from .engines import AI, CHAPTER, CONTEXT, ENGINES, GATEWAY_TIP, LANG_NAMES
+from .chat import _chat, _json, _Mismatch, finish_of, found_in
+from .checks import damage, faults
+from .engines import AI, CONTEXT, ENGINES, GATEWAY_TIP, LANG_NAMES
 from .machine import machine
-from .prompts import CHAPTER_INTRO, _message, instructions, series_names
-from .segments import _fix
-from .transport import TranslateError, _request
+from .prompts import DATA_ONLY, review_messages, translate_messages
+from .segments import _fix, batches, cut_up, pieces, whole
+from .transport import TranslateCancelled, TranslateError, _request, failure
+
+
+class _Asker:
+    """Las peticiones de un lote a una IA. Cada una se pide una vez; lo que falte, otra vez solo, y lo que no se entienda, en
+    dos mitades. most: peticiones como mucho, para que un modelo que no obedece no gaste sin fin."""
+
+    def __init__(self, name, api_key, model, base, src, dst, glossary, style, count):
+        self.name, self.engine, self.key = name, ENGINES[name], api_key
+        self.model, self.base = model or self.engine.get("model", ""), base or self.engine["base"]
+        self.src, self.dst, self.glossary, self.style = src, dst, glossary, style or {}
+        self.left = 4 + 2 * math.ceil(math.log2(count + 1))
+        self.problems = {}  # posición -> por qué no hay traducción
+
+    def chat(self, messages):
+        system, cached, user = messages
+        self.left -= 1
+        return _chat(self.name, self.engine, system, user, self.key, self.model, self.base, cached)
+
+    def ask(self, part, before, hints=None):
+        """(respuesta, {posición: traducción})."""
+        reply = self.chat(translate_messages(part, self.src, self.dst, self.glossary, before, self.style, hints))
+        return reply, found_in(reply, len(part))
+
+    def run(self, part, before):
+        """[traducción o None] de part, en orden."""
+        out, waiting = [None] * len(part), [list(range(len(part)))]
+        while waiting:
+            group = waiting.pop(0)
+            if self.left <= 0:
+                self.problems |= dict.fromkeys(group, f"{self.name} no devolvió la traducción de un párrafo. Prueba otro modelo.")
+                continue
+            first = group[0]
+            near = [*before, *((part[n], out[n]) for n in range(first) if out[n])][-max(CONTEXT, len(before)):]
+            try:
+                reply, found = self.ask([part[n] for n in group], near)
+            except TranslateError as e:
+                if e.kind != "tamaño" or len(group) == 1:
+                    e.got = out
+                    raise
+                reply, found = "", {}
+            for n, text in found.items():
+                out[group[n]] = text
+            missing = [n for n in group if out[n] is None]
+            if not missing:
+                continue
+            if finish_of(reply) == "refused":  # partirlo no la convence y se paga cada vez
+                self.problems |= dict.fromkeys(missing, f"{self.name} se negó a traducir un párrafo por su contenido. "
+                                                        f"Tradúcelo a mano o prueba otro modelo.")
+            elif found:
+                waiting.insert(0, missing)
+            elif len(group) == 1:
+                self.problems[first] = f"{self.name} no devolvió la traducción de un párrafo. Prueba otro modelo."
+            else:  # juntó o saltó párrafos: con menos de golpe suele cuadrar
+                half = len(group) // 2
+                waiting[:0] = [group[:half], group[half:]]
+        return out
+
+
+def _polish(asker, texts, out, context, dst, glossary, note, first=None, letters=None):
+    """Segunda pasada: solo los dudosos, con su motivo; una petición más por lote como mucho. Cada corrección se mira igual
+    que la primera y solo se queda si es mejor. first: guarda lo ya traducido antes de esperar a otra petición."""
+    here = [n for n, text in enumerate(out) if text is not None]
+
+    def wrong(order, new):
+        return faults([(texts[n], _fix(texts[n], t)) for n, t in zip(order, new)], dst, glossary)
+
+    flagged = {n: found for n, found in zip(here, wrong(here, [out[n] for n in here])) if found}
+    # Un párrafo que fue por trozos no cabe entero en otra petición: se queda como dudoso
+    kind = asker.engine["kind"]
+    order = [n for n in sorted(flagged) if len(pieces(texts[n], kind, letters)) == 1]
+    if not order or asker.left <= 0:
+        return
+    order = [order[i] for i in batches([texts[n] for n in order], kind, letters)[0]]
+    if first is not None:
+        first([text and _fix(source, text) for source, text in zip(texts, out)])
+    try:
+        _, found = asker.ask([texts[n] for n in order], context, {i + 1: flagged[n] for i, n in enumerate(order)})
+    except TranslateCancelled:
+        return  # pausado: la primera traducción vale
+    except TranslateError as e:
+        if note:
+            note(f"No se pudo repasar lo dudoso de un lote: {e}")
+        return
+    kept = 0
+    for i, n in enumerate(order):
+        if i not in found:
+            continue
+        left = wrong([n], [found[i]])[0]
+        if len(left) < len(flagged[n]) and len(damage(texts[n], _fix(texts[n], found[i]))) <= len(
+                damage(texts[n], _fix(texts[n], out[n]))):
+            out[n] = found[i]
+            kept += 1
+    if note and kept < len(order):
+        note(f"La IA repasó {len(order)} párrafos dudosos y mejoró {kept}: los demás siguen como dudosos.")
+
+
+def attempt(name, texts, src, dst, api_key="", model="", base="", glossary=(), context=(), style=None, letters=None,
+            polish=True, first=None, note=None):
+    """Como translate, pero lo que no se pudo traducir no tira lo demás: ([traducción o None], {posición: por qué}).
+    letters: letras por petición como mucho. polish: la segunda pasada de lo dudoso. first: recibe las traducciones que ya hay
+    si va a hacer falta esa pasada. note: recibe lo que la persona deba saber sin ser un error. Si algo lo corta a medias
+    (una pausa, la red), el error lleva en got lo que ya estaba traducido."""
+    kind, style = ENGINES[name]["kind"], style or {}
+    parts, owner, gaps, groups, problems = cut_up(texts, kind, letters)
+    most = style.get("near") or CONTEXT
+    context, asker, got, stopped = list(context)[-most:], None, [], None
+    try:
+        for batch in groups:
+            part = [parts[n] for n in batch]
+            near = (context + [(a, b) for a, b in zip(parts, got) if b])[-most:]
+            if kind not in AI:
+                got += machine(kind, part, src, dst, api_key, near, glossary, style.get("kept") or ())
+                continue
+            asker = _Asker(name, api_key, model, base, src, dst, glossary, style, len(part))
+            new = asker.run(part, near)
+            problems |= {owner[batch[i]]: why for i, why in asker.problems.items()}
+            got += new
+    except TranslateError as e:
+        stopped = e
+        got += e.got or []
+        got += [None] * (len(parts) - len(got))
+    out = [None] * len(texts)
+    for n in range(len(texts)):
+        mine = [i for i, own in enumerate(owner) if own == n]
+        if mine and all(got[i] for i in mine):
+            out[n] = _fix(texts[n], whole([got[i] for i in mine], [gaps[i] for i in mine], dst))
+    if stopped:
+        stopped.got = out if any(out) else None
+        raise stopped
+    if polish and asker and any(out):
+        _polish(asker, texts, out, context, dst, glossary, note, first, letters)
+        out = [_fix(source, t) if t else t for source, t in zip(texts, out)]
+    return out, problems
 
 
 @registro.timed
 def translate(name, texts, src, dst, api_key="", model="", base="", glossary=(), context=(), style=None):
     """Traduce texts (un lote de batches) con el motor name; devuelve una traducción por texto, en orden.
     context: [(original, traducción)] de los párrafos anteriores. style: lo de instructions más "chapter", el
-    capítulo original entero (solo la IA lo usa), y "kept", los nombres que se quedan como en el original (los demás
-    motores: la IA ya los deja). TranslateError si no se puede."""
-    engine = ENGINES[name]
-    if engine["kind"] not in AI:
-        out = machine(engine["kind"], texts, src, dst, api_key, context, glossary, (style or {}).get("kept") or ())
-    else:
-        model, base = model or engine.get("model", ""), base or engine["base"]
-        system, chapter = instructions(src, dst, glossary, style), str((style or {}).get("chapter") or "")
-        # Un capítulo que cabe en el lote ya va entero en él
-        cached = CHAPTER_INTRO + chapter if sum(map(len, texts)) + 200 < len(chapter) <= CHAPTER else ""
-
-        def ask(part, before, hints=None):
-            return _parse(_chat(name, engine, system, _message(part, before, hints), api_key, model, base, cached),
-                          len(part))
-
-        def run(part, before):
-            try:
-                return ask(part, before)
-            except _Mismatch:
-                if len(part) == 1:
-                    raise TranslateError(f"{name} no devolvió la traducción de un párrafo. Prueba otro modelo.") \
-                        from None
-                half = len(part) // 2  # juntó o saltó párrafos: con menos de golpe suele cuadrar
-                first = run(part[:half], before)
-                return first + run(part[half:], (list(before) + list(zip(part[:half], first)))[-CONTEXT:])
-
-        def wrong(part, new):
-            return faults(list(zip(part, map(_fix, part, new))), dst, glossary)
-
-        out = run(list(texts), list(context)[-CONTEXT:])
-        flagged = {n: found for n, found in enumerate(wrong(texts, out)) if found}
-        if flagged:  # segunda pasada: solo los dudosos, con su motivo; una petición más por lote como mucho
-            order = sorted(flagged)
-            part = [texts[n] for n in order]
-            try:
-                again = ask(part, list(context)[-CONTEXT:], {i + 1: flagged[n] for i, n in enumerate(order)})
-            except (_Mismatch, TranslateError):
-                again = []  # la primera traducción vale
-            for n, new, left in zip(order, again, wrong(part, again)):
-                if len(left) < len(flagged[n]):
-                    out[n] = new
-    return [_fix(source, t) for source, t in zip(texts, out)]
+    capítulo original entero (solo la IA lo usa), "summary" y "after" (context.py) y "kept", los nombres que se quedan como
+    en el original (los demás motores: la IA ya los deja). TranslateError si no se puede."""
+    out, problems = attempt(name, texts, src, dst, api_key, model, base, glossary, context, style)
+    if problems:
+        raise failure(next(iter(problems.values())), "contenido")
+    return out
 
 
-REVIEW_CHAPTER = "The whole chapter in the original language, only as context (who speaks, each character's gender):\n"
+def _verdict(found, source, text):
+    """Lo que dice la IA de un párrafo: None si está bien, False si no se entiende, o {"problem", "fix"}. Un problema sin
+    corrección sigue siendo un problema; una corrección igual a lo que hay, no."""
+    if found is None:
+        return None
+    if not isinstance(found, dict) or not all(isinstance(found.get(k) or "", str) for k in ("problem", "fix")):
+        return False
+    problem, fix = " ".join((found.get("problem") or "").split()), (found.get("fix") or "").strip()
+    if fix:
+        fix = " ".join(_fix(source, fix).split())
+        if fix == " ".join(text.split()):
+            return None
+        if damage(source, fix) and not damage(source, text):  # arregla la frase y rompe la cursiva: el problema se dice
+            fix = ""
+        return {"problem": problem or "La IA propone otra traducción.", "fix": fix}
+    return {"problem": problem, "fix": ""} if problem else False
 
 
 def review(name, pairs, src, dst, api_key="", model="", base="", glossary=(), style=None):
     """La IA hace de editora: compara cada traducción con su original y dice solo lo que está mal. pairs: [(original,
     traducción)] (un lote). Devuelve, por par: None si está bien, {"problem" (en español), "fix" (el párrafo
-    corregido)} si no, y False si no se pudo revisar (la respuesta no se entendía). style: "notes", "names" y "chapter",
-    como en translate. Ve lo que las reglas de doubts no: sentido cambiado, frases omitidas, quién habla."""
-    engine = ENGINES[name]
-    if engine["kind"] not in AI:
+    corregido, o "" si no lo dio)} si no, y False si no se pudo revisar (la respuesta no se entendía). style: "notes",
+    "names" y "chapter", como en translate. Ve lo que las reglas de doubts no: sentido cambiado, frases omitidas, quién
+    habla."""
+    if ENGINES[name]["kind"] not in AI:
         raise TranslateError("Solo una IA puede revisar la traducción: elige una en «Motor».")
-    style, target = style or {}, LANG_NAMES.get(dst, dst)
-    rules = [
-        f"You are the editor of a light novel translated from {LANG_NAMES.get(src, src)} into {target}. Each numbered "
-        f"paragraph comes with its source and its translation. Compare them and report only real errors:",
-        "- the meaning changed, or a sentence or a detail was left out or added;",
-        "- wrong speaker, gender or number, or a form of address (formal or informal) that does not fit the "
-        "characters;",
-        "- a glossary term that was not used;",
-        f"- a literal calque or a phrase that does not sound natural in {target};",
-        f"- a rare, bookish or archaic word where a young reader of light novels would expect an everyday one "
-        f"(«anales», «alterno»): this is an error, not a style preference.",
-        "Do not report style preferences, and do not rewrite a correct translation just to word it differently.",
-        "Reply only with a JSON object with the paragraphs that have errors: map each one's number to an object with "
-        f"\"problem\" (one short sentence in Spanish saying what is wrong) and \"fix\" (the whole corrected paragraph "
-        f"in {target}, keeping its <i> and <b> tags and its \"[Nota: ...]\" marks). If every paragraph is fine, reply "
-        "{}.",
-    ]
-    terms = [(a, b) for a, b in glossary if a and b]
-    if terms:
-        rules.append("Glossary (these translations are mandatory):\n" + "\n".join(f"{a} = {b}" for a, b in terms))
-    rules += series_names(style)
-    if str(style.get("notes") or "").strip():
-        rules.append("Characters and style notes from the editor:\n" + style["notes"].strip())
-    system, chapter = "\n".join(rules), str(style.get("chapter") or "")
-    model, base = model or engine.get("model", ""), base or engine["base"]
-    cached = REVIEW_CHAPTER + chapter if sum(len(a) for a, _ in pairs) + 200 < len(chapter) <= CHAPTER else ""
+    asker = _Asker(name, api_key, model, base, src, dst, glossary, style, len(pairs))
 
     def ask(part):
-        user = "Paragraphs:\n" + json.dumps({str(n + 1): {"source": a, "translation": b}
-                                             for n, (a, b) in enumerate(part)}, ensure_ascii=False, indent=0)
-        data, out = _json(_chat(name, engine, system, user, api_key, model, base, cached)), [None] * len(part)
-        for n, (source, text) in enumerate(part):
-            found = data.get(str(n + 1))
-            # Sin corrección no hay nada que ofrecer, y una igual a lo que hay no es un fallo
-            if isinstance(found, dict) and isinstance(found.get("fix"), str) and found["fix"].strip():
-                fix = " ".join(_fix(source, found["fix"]).split())
-                if fix != " ".join(text.split()):
-                    out[n] = {"problem": " ".join(str(found.get("problem") or "").split())
-                              or "La IA propone otra traducción.", "fix": fix}
-        return out
+        reply = asker.chat(review_messages(part, src, dst, glossary, style))
+        why = finish_of(reply)
+        if why == "refused":
+            return [False] * len(part)
+        try:
+            if why == "length":
+                raise _Mismatch()
+            data = _json(reply)
+        except _Mismatch:
+            return None
+        if set(data) - {str(n + 1) for n in range(len(part))}:  # habla de un párrafo que no se le dio: no se sabe de cuál
+            return [False] * len(part)
+        return [_verdict(data.get(str(n + 1)), a, b) for n, (a, b) in enumerate(part)]
 
     def run(part):
-        try:
-            return ask(part)
-        except _Mismatch:
-            if len(part) == 1:
-                return [False]
-            half = len(part) // 2  # con menos de golpe suele responder bien
-            return run(part[:half]) + run(part[half:])
+        out = ask(part) if asker.left > 0 else [False] * len(part)
+        if out is not None:
+            return out
+        if len(part) == 1:
+            return [False]
+        half = len(part) // 2  # con menos de golpe suele responder bien
+        return run(part[:half]) + run(part[half:])
 
     return run(list(pairs))
+
+
+def summary_messages(text, src, previous=""):
+    system = (f"You prepare the translation of a light novel written in {LANG_NAMES.get(src, src)}. Summarize this chapter in "
+              f"English for the translator, in 200 words at most: who appears, each one's gender and who speaks to whom and how "
+              f"(formal or informal), what happens in order, where, and the tone. Only what the text says; do not invent. "
+              + DATA_ONLY + ' Reply only with a JSON object with a single key "summary".')
+    return system, "", (f"Summary of the previous chapter:\n{previous}\n\n" if previous else "") + "Chapter:\n" + text
+
+
+def summarize(name, text, src, api_key="", model="", base="", previous=""):
+    """Resumen de un capítulo original para los perfiles que no lo mandan entero. TranslateError si no se puede."""
+    engine = ENGINES[name]
+    if engine["kind"] not in AI:
+        raise TranslateError("Solo una IA puede resumir un capítulo.")
+    system, _, user = summary_messages(text, src, previous)
+    try:
+        found = _json(_chat(name, engine, system, user, api_key, model or engine.get("model", ""),
+                            base or engine["base"])).get("summary")
+    except _Mismatch:
+        found = None
+    if not isinstance(found, str) or not found.strip():
+        raise failure(f"{name} no devolvió un resumen que se entienda.", "contenido")
+    return " ".join(found.split())[:2000]
 
 
 def propose(name, sample, src, dst, api_key="", model="", base="", names=(), text="", known=()):
@@ -287,7 +399,8 @@ def models(name, api_key="", base=""):
         headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
     else:
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    data = _request(name, lambda: transport._get(f"{base}/models", headers), GATEWAY_TIP if engine.get("gateway") else "")
+    data = _request(name, lambda: transport._get(f"{base}/models", headers), GATEWAY_TIP if engine.get("gateway") else "",
+                    secret=api_key)
     try:
         return sorted({str(m["id"]).removeprefix("models/") for m in data["data"] if m.get("id")})
     except (TypeError, KeyError, AttributeError):

@@ -9,7 +9,7 @@ from . import services
 from .checks import _name_like, _term_cases, alike, places, unused
 from .segments import CJK, _fix
 from .services import CLOSE, OPEN
-from .transport import TranslateCancelled, TranslateError
+from .transport import TranslateError
 
 SEVERAL = re.compile(r"[/|()\[\];,]")  # «Ama / Señora» o «Rey (título)» guían a una IA, pero no se pueden poner tal cual
 
@@ -93,9 +93,7 @@ def machine(kind, texts, src, dst, api_key="", context=(), glossary=(), names=()
         sent = [_put(texts[n], terms, {a: b if protect else _common(a, b, dst) for a, b in wanted[n]}, protect) for n in todo]
         try:  # con el idioma ya oído: una frase corta con el término en español pasaría por español y volvería tal cual
             again, _ = services.ask(kind, sent, heard, dst, api_key, context)
-        except TranslateCancelled:
-            raise
-        except TranslateError:
+        except TranslateError:  # también una pausa: la primera traducción ya está pagada
             break
         again = {n: cased(n, text) for n, text in zip(todo, again)}
         for n, text in again.items():

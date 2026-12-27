@@ -154,7 +154,8 @@ class ReviewMixin:
                 "replacements": self.replacements, "rows": self.rows(), "problems": self.last_problems,
                 "words": self.words, "glossary": self.glossary, "tr_glossary": self.tr_glossary,
                 "snippets": self.snippets, "ignored": self.ignored, "comments": self.comments, "marks": self.marks,
-                "alts": self.alts, "art_recipes": self.art_recipes, "tr_notes": self.tr_notes, "editor_at": self.editor_at, "work": self.work,
+                "alts": self.alts, "art_recipes": self.art_recipes, "tr_notes": self.tr_notes, "tr_cards": self.tr_cards,
+                "editor_at": self.editor_at, "work": self.work,
                 "editor_history": self.editor_history,
                 "css_overrides": (self.text_editor.saved_css_overrides() if self.text_editor
                                   else dict(getattr(self.book, "css_overrides", None) or {})),

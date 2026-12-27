@@ -467,3 +467,35 @@ def test_character_page_offers_the_ones_of_the_series():
                 [("Kaito", "el héroe", True)]
         finally:
             window.close()
+
+
+def test_a_proposal_never_beats_what_someone_decided():
+    """Lo que la IA propuso y nadie confirmó cede ante lo decidido en otro tomo, y lo de un tomo posterior no llega. Las fichas
+    viajan por la serie: con ellas la IA sabe quién es alguien aunque lo llamen de otra forma."""
+    from lnc.motor.translate.context import relevant_notes
+    from lnc.sesion import series as jobs
+    text = "Lady Mira and Rook climbed the Mountain to find the Silver Key and the Old Gate."
+    with own_index():
+        folder = TMP / f"fichas-{time_ns()}"
+        review(folder, "1", lang="es", tr_glossary=[["Mountain", "Monte"], ["Silver Key", "Llave Rara"]],
+               tr_notes="Mira: chica seria",
+               tr_cards={"terms": {"Silver Key": {"state": "propuesta"}},
+                         "people": {"Mira": {"gender": "mujer", "aliases": "Lady Mira, La Relojera", "manner": "de usted"}}})
+        review(folder, "2", lang="es", tr_glossary=[["Silver Key", "Llave de Plata"], ["Old Gate", "Puerta Vieja"]],
+               tr_cards={"terms": {"Old Gate": {"state": "propuesta"}}})
+        mine = review(folder, "3", lang="es")
+        review(folder, "4", lang="es", tr_notes="Rook: es el traidor", tr_glossary=[["Old Gate", "SECRETO"]],
+               tr_cards={"people": {"Rook": {"gender": "SECRETO"}}})
+        found = jobs.terms(mine, "Saga", "3", text, "es")
+        own, guess = [["Mountain", "Cumbre"]], {"terms": {"Mountain": {"state": "propuesta"}}}
+        proposed, decided = dict(found.glossary(own, guess)), dict(found.glossary(own, {}))
+        notes = found.notes("Tono ligero", {})
+        # sin número no se sabe qué tomos van después: de los personajes, nada
+        loose = jobs.terms(mine, "Saga", "", text, "es")
+    assert proposed == {"Mountain": "Monte", "Silver Key": "Llave de Plata", "Old Gate": "Puerta Vieja"}, proposed
+    assert decided["Mountain"] == "Cumbre" and found.conflicts(own) == {"Mountain": ("Monte", "1")}, decided
+    assert "old gate" in found.guesses and "silver key" not in found.guesses, found.guesses
+    assert notes.startswith("Tono ligero\nMira: mujer; trato: de usted;") and "chica seria" in notes and "SECRETO" not in notes, notes
+    assert "Mira" in relevant_notes(notes, "—dijo La Relojera.", found.called()), "la llaman de otra forma"
+    assert "Mira" not in relevant_notes(notes, "Rook siguió andando.", found.called())
+    assert not loose.cards.get("people") and "Mira" not in loose.notes("", {}), loose

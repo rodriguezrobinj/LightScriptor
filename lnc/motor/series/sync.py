@@ -14,6 +14,7 @@ from lnc.motor import convert
 from lnc.util import sidefiles
 
 from .canon import NOTE
+from .cards import merge_cards
 from .catalog import digest
 from .files import in_cloud, outdate_epub, read_review, review_path
 from .model import DESIGN, ISSUES, KINDS, VOCAB
@@ -96,6 +97,10 @@ def _merge_vocab(source, target):
     have = set(map(about, lines))
     out["tr_notes"] = "\n".join(lines + [line for line in theirs["tr_notes"].splitlines()
                                          if line.strip() and about(line) not in have])
+    # como el glosario y las notas: en los términos gana source; en los personajes, lo que target ya decía
+    ours, other = mine.get("tr_cards"), theirs.get("tr_cards")
+    out["tr_cards"] = {part: cards for part, first, second in (("terms", other, ours), ("people", ours, other))
+                       if (cards := merge_cards(first, second).get(part))}
     snippets = {s["name"]: s for state in (source, target) for s in state.get("snippets") or ()
                 if isinstance(s, dict) and isinstance(s.get("name"), str)}
     out["snippets"] = list(snippets.values())

@@ -1,20 +1,13 @@
-"""Tarjetas de traducción y diálogos de coherencia y glosario."""
-import concurrent.futures
-import queue
+"""Tarjetas de la lista de «Traducir» y el diálogo «Coherencia…»."""
 import re
-import threading
-import time
 
-import shiboken6
 from PySide6.QtCore import QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTextLayout
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QPlainTextEdit, QStyle, QStyleOptionViewItem, QStyledItemDelegate,
-                               QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QComboBox, QLabel, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from lnc.motor import convert, translate
-from lnc.qt import qtk, theme
-from lnc.qt.qtk import filedialog, messagebox
+from lnc.qt import qtk
+from lnc.qt.qtk import messagebox
 
 
 MARKUP = re.compile(r"</?(?:i|b|sup|sc)>")  # cursiva y negrita de section_text: en la lista no se leen las etiquetas
@@ -77,7 +70,7 @@ class _Cards(QStyledItemDelegate):
             hint.setItalic(True)
             blocks = [(original, head, tones["muted"]),
                       (MARKUP.sub("", translation), head, tones["ink"]) if translation
-                      else ("Sin traducir", hint, tones["hint"])]
+                      else ("Sin traducir", hint, tones["muted"])]
             parts = [(font, color, [p for p in _two_lines(text, font, box.width()) if p]) for text, font, color in blocks]
             # Los dos juntos y en el centro de la fila: un original de una línea no deja hueco antes de su traducción
             y = option.rect.top() + (option.rect.height() - step * sum(len(p) for *_, p in parts) - self.PAD // 2) // 2
@@ -121,37 +114,18 @@ class _Cards(QStyledItemDelegate):
 
 
 
-def _propose_glossary(found, samples, name, args, known, known_names):
-    got_terms, got_people = {}, {}
-    try:
-        with concurrent.futures.ThreadPoolExecutor(len(samples)) as pool:
-            jobs = [pool.submit(translate.propose, name, sample, *args, known=known) for sample in samples]
-            for n, job in enumerate(concurrent.futures.as_completed(jobs), 1):
-                got = job.result()
-                for a, b in got[0]:
-                    got_terms.setdefault(a, b)
-                for line in got[1]:  # el mismo personaje en dos trozos: la primera nota, o la más larga
-                    who = line.split(":")[0]  # de un conocido (cada trozo amplía lo suyo)
-                    if who not in got_people or (who in known_names and len(line) > len(got_people[who])):
-                        got_people[who] = line
-                found.put(("progress", n))
-        found.put(([[a, b] for a, b in got_terms.items()], list(got_people.values())))
-    except Exception as e:  # TranslateError ya viene en español
-        found.put(str(e) or type(e).__name__)
+def bind_views(ui):
+    """Pone en ui el diálogo coherence."""
+    win, owner, work, done = ui.win, ui.owner, ui.work, ui.done
+    table, status = ui.table, ui.status
 
-
-def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api_key,
-               scope, chips, lang_filter, search, table, status, fill, keep, refresh, show_rows, save):
-    """Enlaza los diálogos secundarios con esta ventana."""
     def coherence():
         """Términos del original que la traducción escribe de varias formas: se elige una, entra en el glosario de
         la serie y la lista deja a la vista los párrafos con las otras, para retraducirlos o corregirlos. No se
         cambia el texto solo: el género y el número romperían la frase."""
-        keep()
-        pairs = list({code: (code, text, done[code]["text"])
-                      for _, _, text in translate.units(owner.book, 0, len(owner.book.blocks))
-                      if (code := translate.key(text)) in done}.values())
-        found = translate.inconsistent(pairs, work["series"].glossary(owner.tr_glossary))
+        ui.keep()
+        pairs = [(k, p.text, done[k]["text"]) for k, p in ui.places.items() if k in done]
+        found = translate.inconsistent(pairs, work["series"].glossary(owner.tr_glossary, owner.tr_cards))
         if not found:
             messagebox.showinfo("Coherencia", "No se ve ningún término traducido de varias formas."
                                 if pairs else "Aún no hay nada traducido que comparar.", parent=win)
@@ -181,19 +155,20 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
                 return
             term, forms = found[int(terms.selection()[0])]
             owner.tr_glossary = [pair for pair in owner.tr_glossary if pair[0] != term] + [[term, choice.currentText()]]
+            owner.tr_cards.get("terms", {}).get(term, {}).pop("state", None)  # ya no es una propuesta de la IA: lo eligió alguien
             owner.save_review()  # el glosario va con la serie: que no dependa de otro guardado
             others = {k for n, (_, keys) in enumerate(forms) if n != choice.currentIndex() for k in keys}
             box.close()
-            if scope.currentData() is not None:  # los párrafos pueden estar en cualquier capítulo
-                scope.setCurrentIndex(0)
-                fill()
+            if ui.scope.currentData() is not None:  # los párrafos pueden estar en cualquier capítulo
+                ui.scope.setCurrentIndex(0)
+                ui.fill()
             else:
-                refresh(set(done))  # el término nuevo deja en «Dudoso» los que no lo siguen
+                ui.refresh(set(done))  # el término nuevo deja en «Dudoso» los que no lo siguen
             work["only"] = others
-            chips["all"].setChecked(True)
-            search.clear()
-            lang_filter.setCurrentIndex(0)
-            show_rows()
+            ui.chips["all"].setChecked(True)
+            ui.search.clear()
+            ui.lang_filter.setCurrentIndex(0)
+            ui.show_rows()
             table.clearSelection()
             shown = [iid for iid, item in table.rows.items() if not item.isHidden()]
             for iid in shown:
@@ -211,393 +186,4 @@ def bind_views(win, owner, work, done, prefs, src, dst, engine, model, base, api
         box.show()
         win.coherence_box = {"box": box, "table": terms, "forms": choice, "use": use}
 
-    def edit_glossary():
-        """Lo que guía a la IA, en pestañas: glosario (tabla con las veces que sale cada término), personajes (una
-        fila por personaje) y estilo. Glosario y personajes son de la serie; el estilo, de las preferencias. En
-        dos cajas de texto, con muchos términos y notas largas, todo se leía como un solo párrafo."""
-        box, inner = owner.dialog("Glosario y estilo de traducción", modal=True)
-        box.resize(820, 600)
-        whole = "\n".join(t for _, _, t in translate.units(owner.book, 0, len(owner.book.blocks)))
-        # Lo de otros tomos se ve y se usa sin copiarlo en este: {nombre: (traducción o nota, tomo)}
-        series = work["series"]
-        lent_terms = {a: (b, volume) for a, b, volume in series.new_pairs(owner.tr_glossary)}
-        lent_people = {a: (b, volume) for a, b, volume in series.new_people(owner.tr_notes)}
-        tabs = QTabWidget()
-        inner.addWidget(tabs, 1)
-
-        def table(headings):
-            grid = QTableWidget(0, len(headings))
-            grid.setHorizontalHeaderLabels(headings)
-            grid.verticalHeader().hide()
-            grid.setAlternatingRowColors(True)
-            grid.setShowGrid(False)
-            grid.setWordWrap(True)
-            grid.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-            grid.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft)
-            return grid
-
-        def page(*parts):
-            widget = QWidget()
-            lay = QVBoxLayout(widget)
-            lay.setContentsMargins(0, 10, 0, 0)
-            lay.setSpacing(8)
-            for part in parts:
-                if isinstance(part, QHBoxLayout):
-                    lay.addLayout(part)
-                else:
-                    lay.addWidget(part, 1 if isinstance(part, (QTableWidget, QPlainTextEdit)) else 0)
-            return widget
-
-        def explain(text):
-            label = qtk.label(text, "muted")
-            label.setWordWrap(True)
-            return label
-
-        # Glosario
-        terms = table(["Original", "Traducción", "En el tomo"])
-        head = terms.horizontalHeader()
-        head.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        head.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        head.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-
-        def add_term(a="", b=""):
-            n = terms.rowCount()
-            terms.insertRow(n)
-            times = whole.count(a) if a else 0
-            cells = [QTableWidgetItem(a), QTableWidgetItem(b),
-                     QTableWidgetItem(convert.counted(times, "vez", "veces") if a else "")]
-            cells[2].setFlags(cells[2].flags() & ~Qt.ItemFlag.ItemIsEditable)  # se cuenta, no se escribe
-            cells[2].setForeground(QColor(theme.colors(owner.dark)["muted"]))
-            for c, cell in enumerate(cells):
-                terms.setItem(n, c, cell)
-            return n
-
-        term_search = QLineEdit()
-        term_search.setPlaceholderText("Buscar término")
-        term_search.setClearButtonEnabled(True)
-
-        def find_terms():
-            query = term_search.text().strip().lower()
-            for n in range(terms.rowCount()):
-                terms.setRowHidden(n, bool(query) and not any(
-                    query in (terms.item(n, c).text() if terms.item(n, c) else "").lower() for c in (0, 1)))
-
-        term_search.textChanged.connect(lambda _: find_terms())
-
-        def new_row(grid, add):
-            term_search.clear()
-            n = add()
-            grid.setCurrentCell(n, 0)
-            grid.scrollToItem(grid.item(n, 0))
-            grid.editItem(grid.item(n, 0))
-
-        def remove(grid):
-            lent, rows_now, kept = lent_terms if grid is terms else lent_people, cells(grid), False
-            for n in sorted({i.row() for i in grid.selectedIndexes()}, reverse=True):
-                if borrowed(lent, *rows_now[n]):
-                    kept = True
-                else:
-                    grid.removeRow(n)
-            if kept:
-                note.setText("Lo que viene en cursiva es de otro tomo y no se quita aquí: cámbialo y este tomo usará lo tuyo.")
-            titles()
-
-        def borrowed(lent, a, b):
-            """La fila (a, b) está como la dejó otro tomo."""
-            return a in lent and lent[a][0] == b
-
-        def lend(grid, n, volume):
-            """Marca la fila n como de otro tomo."""
-            for c in (0, 1):
-                item = grid.item(n, c)
-                font = item.font()
-                font.setItalic(True)
-                item.setFont(font)
-                item.setToolTip(f"Viene del tomo {volume}. Se usa sin copiarlo en este; si lo cambias, el cambio es de este.")
-
-        def import_csv():
-            chosen = filedialog.askopenfilename(filetypes=[("CSV o TSV", "*.csv *.tsv *.txt")], parent=box)
-            if not chosen:
-                return
-            try:
-                loaded = translate.import_glossary_csv(chosen)
-            except OSError as e:
-                messagebox.showerror("Importar glosario", f"No se pudo leer el archivo: {e.strerror or e}", parent=box)
-                return
-            existing = {(terms.item(r, 0).text().strip().casefold() if terms.item(r, 0) else "")
-                        for r in range(terms.rowCount())}
-            added = 0
-            for a, b in loaded:
-                if a.casefold() not in existing:
-                    add_term(a, b)
-                    existing.add(a.casefold())
-                    added += 1
-            titles()
-            status.setText(f"Glosario: {convert.counted(added, 'término importado', 'términos importados')}.")
-
-        def export_csv():
-            chosen = filedialog.asksaveasfilename(filetypes=[("CSV", "*.csv"), ("TSV", "*.tsv")],
-                                                  initialfile="glosario.csv", parent=box)
-            if not chosen:
-                return
-            delim = "\t" if chosen.lower().endswith(".tsv") else ","
-            pairs = [(terms.item(r, 0).text().strip() if terms.item(r, 0) else "",
-                      terms.item(r, 1).text().strip() if terms.item(r, 1) else "")
-                     for r in range(terms.rowCount())]
-            try:
-                translate.export_glossary_csv(pairs, chosen, delimiter=delim)
-            except OSError as e:
-                messagebox.showerror("Exportar glosario", f"No se pudo guardar: {e.strerror or e}", parent=box)
-                return
-            status.setText(f"Glosario exportado ({convert.counted(len(pairs), 'término')}).")
-
-        def export_tmx():
-            chosen = filedialog.asksaveasfilename(filetypes=[("Memoria TMX", "*.tmx")],
-                                                  initialfile="memoria.tmx", parent=box)
-            if not chosen:
-                return
-            out = chosen if chosen.lower().endswith(".tmx") else chosen + ".tmx"
-            try:
-                n = translate.export_memory_tmx(done, out, src=src.currentData(), dst=dst.currentData())
-            except OSError as e:
-                messagebox.showerror("Exportar memoria", f"No se pudo guardar: {e.strerror or e}", parent=box)
-                return
-            status.setText(f"Memoria TMX exportada ({convert.counted(n, 'párrafo')}).")
-
-        def import_tmx():
-            chosen = filedialog.askopenfilename(filetypes=[("Memoria TMX", "*.tmx")], parent=box)
-            if not chosen:
-                return
-            try:
-                entries = translate.import_memory_tmx(chosen, dst=dst.currentData())
-            except Exception as e:
-                messagebox.showerror("Importar memoria", f"No se pudo leer el archivo TMX: {e}", parent=box)
-                return
-            added = 0
-            for s_text, t_text, s_lang, d_lang in entries:
-                code = translate.key(s_text)
-                if code not in done:
-                    done[code] = {"text": t_text, "hand": False, "src": s_lang, "dst": d_lang,
-                                  "source": s_text, "memory": True}
-                    added += 1
-            if added:
-                fill()
-                save()
-            status.setText(f"Memoria TMX: {convert.counted(added, 'párrafo importado', 'párrafos importados')}.")
-
-        others = ""
-        if series.names:
-            others = (" La IA ve además cómo escriben ellos " + convert.counted(len(series.names), "nombre") + ": "
-                      + ", ".join(series.names[:6]) + ("…" if len(series.names) > 6 else "."))
-        elif not series.numbered:
-            others = (" Este tomo no tiene número: de los demás solo valen los términos y nombres que salen en él, no las notas "
-                      "de personajes. Ponlo en «Editar datos».")
-        tabs.addTab(page(explain("Cada término se traduce siempre así («Witch Cult» → «Culto de la Bruja»). Un nombre que "
-                                 "debe quedar igual, igual en las dos columnas. Pasa a los tomos siguientes de la serie. "
-                                 "Doble clic en una celda para cambiarla."
-                                 + ("" if not lent_terms else " En cursiva, los de otros tomos hasta este."
-                                    if series.numbered else " En cursiva, los de otros tomos.") + others),
-                         qtk.row(term_search, 1, qtk.button("Añadir término", lambda: new_row(terms, add_term)),
-                              qtk.button("Quitar", lambda: remove(terms)),
-                              qtk.button("Importar CSV…", import_csv), qtk.button("Exportar CSV…", export_csv),
-                              qtk.button("Importar TMX…", import_tmx), qtk.button("Exportar TMX…", export_tmx)), terms), "")
-
-        # Personajes
-        people = table(["Personaje", "Cómo es, cómo habla y a quién trata de tú o de usted"])
-        people.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        people.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        people.setColumnWidth(0, 190)
-
-        def add_person(name="", about=""):
-            n = people.rowCount()
-            people.insertRow(n)
-            first = QTableWidgetItem(name)
-            bold = first.font()
-            bold.setBold(True)
-            first.setFont(bold)
-            people.setItem(n, 0, first)
-            people.setItem(n, 1, QTableWidgetItem(about))
-            people.resizeRowToContents(n)
-            return n
-
-        people.itemChanged.connect(lambda item: people.resizeRowToContents(item.row()))
-        tabs.addTab(page(explain("Una fila por personaje: así la IA no equivoca el género ni el trato (Google y DeepL no "
-                                 "las leen). Pasa a los tomos siguientes de la serie." + (" En cursiva, los de otros tomos hasta este."
-                                                                    if lent_people else "")),
-                         qtk.row(1, qtk.button("Añadir personaje", lambda: new_row(people, add_person)),
-                              qtk.button("Quitar", lambda: remove(people))), people), "")
-
-        # Estilo
-        variant, honorifics = QComboBox(), QCheckBox("Mantener honoríficos (-san, -kun…)")
-        chapter = QCheckBox("La IA ve el capítulo entero")
-        for code, label in translate.VARIANTS.items():
-            variant.addItem(label, code)
-        variant.setCurrentIndex(max(0, variant.findData(prefs.get("variant", ""))))
-        honorifics.setChecked(bool(prefs.get("honorifics", True)))
-        chapter.setChecked(bool(prefs.get("chapter", True)))
-        general = QPlainTextEdit()
-        general.setPlaceholderText("Indicaciones para todo el libro, una por línea (p. ej. «Los monstruos hablan "
-                                   "en tercera persona»)")
-        tabs.addTab(page(qtk.row(QLabel("Español de:"), variant, 1),
-                         explain("Solo cuando el destino es español: España usa «vosotros» y su vocabulario; "
-                                 "Latinoamérica, «ustedes» y palabras que se entienden en todos los países."),
-                         honorifics,
-                         explain("Marcado, «Subaru-kun» se queda igual. Sin marcar, la IA lo cambia por la forma "
-                                 "de tratarse del español (el tono, «señorita», «maestro»…)."),
-                         chapter,
-                         explain("Con el capítulo original delante, la IA sabe quién habla y qué viene después. "
-                                 "Gasta más texto de entrada, que las API cobran rebajado al repetirse; los "
-                                 "modelos en tu equipo no lo reciben."),
-                         qtk.label("INDICACIONES GENERALES", "muted"), general), "Estilo")
-
-        # tr_notes guarda personajes («Nombre: nota») e indicaciones generales, una por línea
-        for line in owner.tr_notes.splitlines():
-            found = re.match(r"\s*([^:]{1,40}?)\s*:\s*(\S.*)", line)
-            if found and len(found[1].split()) <= 4:
-                add_person(found[1], found[2].strip())
-            elif line.strip():
-                general.appendPlainText(line.strip())
-        for a, b in owner.tr_glossary:
-            add_term(a, b)
-        for grid, add, lent in ((terms, add_term, lent_terms), (people, add_person, lent_people)):
-            for a, (b, volume) in lent.items():
-                lend(grid, add(a, b), volume)
-
-        def cells(grid):
-            return [[(grid.item(n, c).text() if grid.item(n, c) else "").strip() for c in (0, 1)]
-                    for n in range(grid.rowCount())]
-
-        def pairs():
-            out = {}
-            for a, b in cells(terms):
-                if a and b and not borrowed(lent_terms, a, b):
-                    out.setdefault(a, b)
-            return [[a, b] for a, b in out.items()]
-
-        def notes():
-            lines = [line.strip() for line in general.toPlainText().splitlines() if line.strip()]
-            return "\n".join(lines + [f"{a}: {b}" for a, b in cells(people)
-                                      if a and b and not borrowed(lent_people, a, b)])
-
-        def titles():
-            tabs.setTabText(0, f"Glosario ({terms.rowCount()})")
-            tabs.setTabText(1, f"Personajes ({people.rowCount()})")
-
-        terms.model().rowsInserted.connect(lambda *_: titles())
-        people.model().rowsInserted.connect(lambda *_: titles())
-        titles()
-        note = qtk.label("", "muted")
-        note.setWordWrap(True)
-        inner.addWidget(note)
-
-        def add_names():
-            """Los nombres propios de este tomo que salen 5 veces o más, iguales en los dos lados para corregir."""
-            have = {a for a, _ in cells(terms)}
-            names = sorted(((n, f) for f, n in convert.proper_names(owner.book).items() if n >= 5 and f not in have),
-                           reverse=True)
-            if not names:
-                messagebox.showinfo("Glosario de traducción", "No hay nombres nuevos que salgan 5 veces o más en "
-                                                              "este tomo.", parent=box)
-                return
-            for _, f in names:
-                add_term(f, f)
-            tabs.setCurrentIndex(0)
-            note.setText(f"{convert.counted(len(names), 'nombre añadido', 'nombres añadidos')} al glosario, igual "
-                         f"en los dos lados: cambia la traducción de los que no se queden así.")
-
-        def suggest():
-            """La IA lee el libro y propone términos y personajes; nada se guarda sin «Aceptar»."""
-            name, info = engine.currentText(), translate.ENGINES[engine.currentText()]
-            if info["kind"] not in translate.AI:
-                messagebox.showinfo("Glosario y estilo", "Esto lo propone una IA: elige una en «Motor» (OpenAI, "
-                                                         "DeepSeek, Claude, Gemini…).", parent=box)
-                return
-            if info.get("key") and not api_key.text().strip():
-                messagebox.showerror("Glosario y estilo", f"Falta la clave de {name}.", parent=box)
-                return
-            # Cuatro trozos repartidos por el libro (el principio solo trae créditos y pocos personajes), pedidos a
-            # la vez: tarda lo que uno y la ventana puede decir cuántos van
-            step = max(1, (len(whole) - 7500) // 3)
-            samples = [whole[n * step:n * step + 7500] for n in range(4)] if len(whole) > 30000 else [whole]
-            names = [f for f, _ in sorted(convert.proper_names(owner.book).items(), key=lambda p: -p[1])[:60]]
-            args = (src.currentData(), dst.currentData(), api_key.text().strip(), model.currentText().strip(),
-                    base.text().strip() if info.get("custom") else "", names, whole)
-            found, started = queue.Queue(), time.time()
-            # Las notas de los tomos anteriores: la IA amplía la de un personaje si este tomo cuenta algo nuevo
-            known = [f"{a}: {b}" for a, b in cells(people) if a and b]
-            known_names = {line.split(":")[0] for line in known}
-
-            suggest_btn.setEnabled(False)
-            suggest_btn.setText(f"Leyendo el libro… 0 de {len(samples)}")
-            threading.Thread(target=_propose_glossary, args=(found, samples, name, args, known, known_names),
-                             daemon=True).start()
-
-            def wait():
-                if not shiboken6.isValid(box):
-                    return
-                try:
-                    result = found.get_nowait()
-                    while result[0] == "progress":
-                        suggest_btn.setText(f"Leyendo el libro… {result[1]} de {len(samples)}")
-                        result = found.get_nowait()
-                except queue.Empty:
-                    note.setText(f"La IA lee {convert.counted(len(samples), 'trozo', 'trozos')} del libro a la "
-                                 f"vez; suele tardar un minuto. Van {int(time.time() - started)} s.")
-                    qtk.after(200, wait)
-                    return
-                suggest_btn.setText("Proponer con la IA")
-                suggest_btn.setEnabled(True)
-                if isinstance(result, str):
-                    note.setText("")
-                    messagebox.showerror("Glosario y estilo", result, parent=box)
-                    return
-                have, known = {a for a, _ in cells(terms)}, {a for a, _ in cells(people)}
-                new_terms = [(a, b) for a, b in result[0] if a not in have]
-                new_people = [line.partition(":")[::2] for line in result[1] if line.split(":")[0] not in known]
-                for a, b in new_terms:
-                    add_term(a, b)
-                # La nota ampliada de un conocido, en su fila: en cursiva y con la anterior en el tooltip
-                rows_now, grown = {a: (n, b) for n, (a, b) in enumerate(cells(people))}, 0
-                for line in result[1]:
-                    who, _, about = (part.strip() for part in line.partition(":"))
-                    if who in rows_now and about and about != rows_now[who][1] and people.item(rows_now[who][0], 1):
-                        item = people.item(rows_now[who][0], 1)
-                        item.setText(about)
-                        font = item.font()
-                        font.setItalic(True)
-                        item.setFont(font)
-                        item.setToolTip(f"Antes: {rows_now[who][1]}")
-                        grown += 1
-                for a, b in new_people:
-                    add_person(a.strip(), b.strip())
-                found_text = [convert.counted(len(new_terms), 'término nuevo', 'términos nuevos'),
-                              convert.counted(len(new_people), 'personaje nuevo', 'personajes nuevos')]
-                if grown:
-                    found_text.append(convert.counted(grown, "nota ampliada", "notas ampliadas")
-                                      + " (en cursiva; la anterior, al pasar el ratón)")
-                note.setText(f"La IA propone {', '.join(found_text[:-1])} y {found_text[-1]}: revísalos antes de "
-                             f"aceptar.")
-
-            qtk.after(200, wait)
-
-        def accept():
-            owner.tr_glossary, owner.tr_notes = pairs(), notes()
-            prefs.update(variant=variant.currentData(), honorifics=honorifics.isChecked(),
-                         chapter=chapter.isChecked())
-            owner.settings["translate"] = prefs
-            owner.save_settings()
-            owner.save_review()  # glosario y personajes van con la serie: que no dependan de otro guardado
-            refresh(set(done))  # un término nuevo del glosario puede dejar traducciones en «Dudoso»
-            win.parts["show_hint"]()  # lo que aún viene de otros tomos
-            box.close()
-
-        suggest_btn = qtk.button("Proponer con la IA", suggest)
-        inner.addLayout(qtk.row(qtk.button("Añadir nombres de este tomo", add_names), suggest_btn, 1,
-                             qtk.button("Aceptar", accept, "primary"), qtk.button("Cancelar", box.close)))
-        box.show()
-        win.glossary_box = {"box": box, "terms": terms, "people": people, "general": general, "tabs": tabs,
-                            "variant": variant, "honorifics": honorifics, "chapter": chapter, "suggest": suggest,
-                            "accept": accept, "note": note, "add_term": add_term, "add_person": add_person,
-                            "add_names": add_names, "pairs": pairs, "notes": notes}
-
-    return coherence, edit_glossary
+    ui.coherence = coherence

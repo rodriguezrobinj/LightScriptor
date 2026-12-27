@@ -12,7 +12,8 @@ from lnc.motor.series.files import in_cloud
 
 from .conversion import _cached_analysis
 from .profiles import _threshold
-from .review import _fit_review, _read_review, _replay, _review_for
+from .review import _fit_review, _read_review, _replay, _review_for, inherited_for, series_data
+from .rows import ON, _new_row_kinds, list_rows, saved_rows, wide_items
 
 LOG = logging.getLogger("series")
 
@@ -73,6 +74,28 @@ def terms(path, name, volume, text, dst):
     here = series.discover_series((), (Path(path).parent,)) if key else ()
     record = next((r for r in here if r.series_id == key), None) or series.load_series(name)
     return translate.from_series(record, path, volume, text, dst)
+
+
+def to_translate(path, dst):
+    """Lo que la cola de la serie necesita de un tomo para traducirlo sin abrirlo: sus capítulos como los enseña la ventana,
+    [(título, [texto])], su serie y con qué se traduce: su glosario y sus personajes con lo de la serie hasta él."""
+    book = _cached_analysis(path, None, _threshold(path, _read_review(path)), keep=False)
+    _fit_review(path, book)
+    state = _review_for(path, book)
+    if state:
+        _replay(book, state)
+    state, rows = state or inherited_for(path, book) | {"series": book.series, "volume": book.volume}, state["rows"] if state else {}
+    heads = {int(row["item"]): row["title"] for row in list_rows(book, saved_rows(book, rows, wide_items(book)), _new_row_kinds(book, rows))
+             if row["kind"] == ON}
+    starts = sorted({0, *heads})
+    sections = [(heads.get(a, "Inicio del libro"), [text for _, _, text in translate.units(book, a, b)])
+                for a, b in zip(starts, [*starts[1:], len(book.blocks)])]
+    own = series_data(state, {"tr_glossary": [], "tr_notes": "", "tr_cards": {}})
+    name, volume, cards = str(state.get("series", "")).strip(), str(state.get("volume", "")).strip(), own["tr_cards"]
+    known = terms(path, name, volume, "\n".join(text for _, texts in sections for text in texts), dst)
+    return {"sections": sections, "series": name, "glossary": known.glossary(own["tr_glossary"], cards),
+            "style": {"notes": known.notes(own["tr_notes"], cards), "names": list(known.names), "called": known.called(cards),
+                      "kept": list(known.kept)}}
 
 
 def _master(name):

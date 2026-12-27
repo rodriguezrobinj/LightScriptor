@@ -71,6 +71,7 @@ MODULES = [
     "test_quality_style",
     "test_logging_and_workers",
     "test_translation",
+    "test_translation_protection", "test_translation_engine", "test_translation_store", "test_translation_remote", "test_translation_window",
     "test_external_tools",
 ]
 
@@ -81,12 +82,13 @@ MOTOR = "test_pdf_*,test_epub_output,test_epub_unused,test_faithful_epub,test_do
 # --cambios: prefijo de ruta → módulos que la prueban; manda el primero que encaja. Una ruta de código sin área
 # (lnc/qt, lnc/util, tests/helpers.py…) la usa todo: pide la suite entera.
 AREAS = [
-    ("lnc/motor/translate", "test_translation,test_editor_assistant,test_editor_source_text"),
+    ("lnc/motor/translate", "test_translation*,test_editor_assistant,test_editor_source_text"),
     ("lnc/motor/grammar", "test_quality_and_typography,test_external_tools,test_editor_review_tools"),
     ("lnc/motor/upscale", "test_external_tools"),
     ("lnc/motor/export", "test_export_engine,test_text_and_export,test_docx_input,test_export_and_delivery,test_architecture"),
     ("lnc/motor/artwork", "test_artwork_engine,test_pdf_images,test_window_previews_and_images,test_architecture"),
     ("lnc/motor/series", "test_series_engine,test_window_series,test_translation,test_architecture"),
+    ("lnc/sesion/translation/", "test_translation*,test_editor_source_text,test_architecture"),
     ("lnc/sesion/series", "test_series_engine,test_window_series,test_translation,test_editor_assistant,test_architecture"),
     ("lnc/motor/online_metadata", "test_window_series"),
     ("lnc/motor/quality", "test_quality_and_typography,test_quality_language,test_quality_style,test_window_search_and_commands,test_external_tools,test_translation,test_window_options,test_architecture"),
@@ -96,7 +98,7 @@ AREAS = [
     ("lnc/editor/websheet/", "test_web_*"),
     ("lnc/editor/webview", "test_web_*"),
     ("lnc/editor/", "test_editor_*,test_web_*"),
-    ("lnc/ventana/translation/", "test_translation"),
+    ("lnc/ventana/translation/", "test_translation*"),
     ("lnc/sesion/cli", "test_text_and_export,test_design_engine,test_series_engine,test_architecture"),
     ("lnc/sesion/", "test_sesion,test_window_*,test_export_and_delivery,test_logging_and_workers,test_architecture"),
     ("lnc/ventana/unused.py", "test_epub_unused,test_architecture"),

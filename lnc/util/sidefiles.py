@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import time
+import uuid
 
 from lnc.util import registro
 
@@ -75,9 +76,16 @@ def backup(file_path):
 
 def write_json(file_path, data):
     """Escribe el .json entero o nada: un corte a mitad dejaba el archivo roto y la revisión se ignoraba."""
-    tmp = file_path.with_name(f"{file_path.name}.{os.getpid()}.tmp")  # propio: dos ventanas renombraban el mismo a medias
+    write_text(file_path, (json.dumps(data, ensure_ascii=False, indent=1),))
+
+
+def write_text(file_path, parts):
+    """Lo mismo con un texto que llega en trozos: uno enorme de una vez deja parada la ventana mientras se arma."""
+    # propio: dos ventanas, o dos hilos, renombraban el mismo a medias
+    tmp = file_path.with_name(f"{file_path.name}.{os.getpid()}-{uuid.uuid4().hex[:8]}.tmp")
     try:
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        with open(tmp, "w", encoding="utf-8") as out:
+            out.writelines(parts)
         for attempt in range(5):  # OneDrive o el antivirus tienen el archivo abierto un momento al sincronizarlo
             try:
                 os.replace(tmp, file_path)

@@ -49,7 +49,7 @@ from lnc.qt.qtk import (
 from lnc.sesion.fields import FIELD_DEFAULTS
 from lnc.util import registro, sidefiles, updater
 from lnc.util.sidefiles import APP_NAME
-from lnc.ventana import options
+from lnc.ventana import options, translation
 from lnc.ventana.pages import DEVICES
 from pathlib import Path
 from .chapters import ChapterMixin
@@ -220,6 +220,7 @@ class App(
         self.tr_glossary = []                  # glosario de traducción de la serie: [[original, traducción]]
         self.snippets = []                     # fragmentos reutilizables de la serie: [{"name": str, "lines": [str]}]
         self.tr_notes = ""                     # personajes y estilo para la IA que traduce, de la serie
+        self.tr_cards = {}                     # y la ficha de cada término y personaje (series.cards)
         self.comments = []                     # comentarios del revisor: {"text", "page", "note"}; no van al EPUB
         self.marks = []                        # marcadores «por revisar»: {"k", "text", "page", "note"}; no van al EPUB
         self.mark_prints = {}                  # (id, html, tamaño de imagen) de un bloque -> su mark_print
@@ -674,10 +675,16 @@ class App(
                 parent=editor.win):
             editor.win.raise_()
             return False
-        if self.translations_running() and not messagebox.askyesno(
-                "Cerrar", "Hay una traducción en curso: si sales ahora se pierde el lote que se está traduciendo (hasta "
-                          "30 párrafos; lo anterior ya está guardado). ¿Salir igual?"):
+        if (self.translations_running() or translation.queues_running()) and not messagebox.askyesno(
+                "Cerrar", "Hay una traducción en curso: si sales ahora se corta lo que está en camino, aunque quizá se cobre "
+                          "(lo anterior ya está guardado y se puede continuar otro día). ¿Salir igual?"):
             return False
+        for win in self.translate_windows():
+            win.ui.keep()  # lo que se está escribiendo no se ha guardado: se hace al cambiar de párrafo
+            if win.ui.book.trouble and not win.ui.book.retry() and not messagebox.askyesno(
+                    "Cerrar", f"No se pudo guardar la traducción: {win.ui.book.trouble}.\n\n¿Cerrar igual? Se pierde lo que falta "
+                              "por guardar."):
+                return False
         if not self.save_review() and not messagebox.askyesno(
                 "Cerrar", f"{self.status.text()}.\n\n¿Cerrar igual? Se pierde lo revisado desde la última vez que se "
                           "guardó."):
@@ -686,6 +693,7 @@ class App(
             editor.reuse_key = None
             editor.win.done(0)
             self.save_review()  # con dónde quedó el editor (editor_at)
+        translation.close_all()  # la copia junto al libro, al día
         self.anchor_cache.clear()  # ya guardado: suelta la copia del libro y sus ilustraciones
         self.discard_spare_editor()
         self.poller.stop()

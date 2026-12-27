@@ -14,6 +14,7 @@ from pathlib import Path
 from lnc.motor import convert
 from lnc.util import sidefiles
 
+from .cards import clean_cards
 from .files import epub_state, exported_volume, in_cloud, path_key, review_matches, review_path, sources
 from .model import DESIGN, SeriesRecord, VolumeRef, volume_number
 
@@ -115,7 +116,8 @@ def digest(state):
             "design": design, "meta": {k: str(state.get(k) or "").strip() for k in META},
             "vocab": {"words": _texts(state.get("words")), "glossary": _texts(state.get("glossary")),
                       "tr_glossary": _pairs(state.get("tr_glossary")), "replacements": _pairs(state.get("replacements")),
-                      "tr_notes": state["tr_notes"] if isinstance(state.get("tr_notes"), str) else ""},
+                      "tr_notes": state["tr_notes"] if isinstance(state.get("tr_notes"), str) else "",
+                      "tr_cards": clean_cards(state.get("tr_cards"))},
             # cambia con el texto del tomo, no con cada guardado: dice si los nombres leídos siguen valiendo
             "text_key": hashlib.sha1(json.dumps([text, edits]).encode()).hexdigest()}
 

@@ -8,7 +8,7 @@ from lnc.motor import convert
 from lnc.motor.convert.language import _fold
 from lnc.motor.quality.lemma import _plural
 
-from .segments import CJK, TAG
+from .segments import CJK, ICON_MARK, TAG
 
 
 def _formatting(text):
@@ -24,6 +24,56 @@ def _formatting(text):
     return None if stack else counts
 
 
+NOTE = "[Nota: "
+DIGITS = re.compile(r"\d+")
+
+
+def damage(source, text):
+    """Marcas rotas, que estropearían el libro al aplicar: [motivo…]. source: con los iconos como «⟦1⟧», igual que text."""
+    out = []
+    if not text.strip():
+        return ["está vacía"]
+    expected = collections.Counter(name.lower() for closing, name in TAG.findall(source) if not closing)
+    if _formatting(text) != expected:
+        out.append("las cursivas o negritas (<i>, <b>) del original se perdieron o no se cierran")
+    if source.count(NOTE) != text.count(NOTE):
+        out.append("las marcas [Nota: …] no coinciden con las del original")
+    icons = ICON_MARK.findall(source)
+    # Con «Pone ⟦1⟧ en la pared» también se cumple: lo que se escribió se conserva
+    if icons and sorted(icons) != sorted(ICON_MARK.findall(text)):
+        out.append("los dibujos del texto (⟦1⟧, ⟦2⟧…) no coinciden con los del original")
+    return out
+
+
+def _numbers(text):
+    """Los números escritos con cifras, sin separadores de miles: «1,200», «1.200» y «１２００» son el mismo."""
+    plain = re.sub(r"(?<=\d)[.,\s](?=\d{3}(?!\d))", "", ICON_MARK.sub("", text))
+    return {str(int(n)) for n in DIGITS.findall(plain)}
+
+
+SENTENCE = re.compile(r"[^.!?…]*[^\W_][^.!?…]*[.!?…]+")
+
+
+def _sentences(text):
+    """Las frases acabadas de un párrafo, en minúsculas y sin los signos de alrededor."""
+    return [" ".join(re.findall(r"[\w'’-]+", s)).casefold() for s in SENTENCE.findall(TAG.sub("", text))]
+
+
+def _sentence_doubts(source, text):
+    """Una frase que se quedó en el idioma original, que se repite (la IA que entra en bucle) o que falta o sobra. Entre idiomas
+    con letras parecidas: del japonés, las frases no se cuentan igual."""
+    there, here, out = _sentences(source), _sentences(text), []
+    if any(len(s.split()) >= 4 and s in there for s in here) and here != there:
+        out.append("una frase quedó sin traducir")
+    if max(collections.Counter(s for s in here if len(s.split()) > 2).values(), default=1) > max(
+            collections.Counter(there).values(), default=1):
+        out.append("repite una frase")
+    ratio = len(text) / max(1, len(source))  # dos frases unidas en una son normales; con mucho menos texto, falta una
+    if len(source) >= 60 and (len(here) < len(there) and ratio < 0.72 or len(here) > len(there) and ratio > 1.7):
+        out.append(f"es mucho más {'corta' if ratio < 1 else 'larga'} que el original: falta o sobra una frase")
+    return out
+
+
 def doubts(source, text, dst, glossary=()):
     """Por qué una traducción merece otro vistazo, en frases cortas; [] si no se ve nada raro. Solo señales claras:
     cada una cuesta volver a pedir el párrafo a la IA."""
@@ -36,11 +86,12 @@ def doubts(source, text, dst, glossary=()):
         ratio, asian = len(text) / max(1, len(source)), len(CJK.findall(source)) > len(source) / 3
         if len(source) >= (30 if asian else 80) and not (0.9 if asian else 0.5) <= ratio <= (8 if asian else 2.2):
             out.append("es mucho más " + ("corta" if ratio < 1 else "larga") + " que el original: falta o sobra texto")
-    expected = collections.Counter(name.lower() for closing, name in TAG.findall(source) if not closing)
-    if _formatting(text) != expected:
-        out.append("las cursivas o negritas (<i>, <b>) del original se perdieron o no se cierran")
-    if source.count("[Nota: ") != text.count("[Nota: "):
-        out.append("las marcas [Nota: …] no coinciden con las del original")
+        elif not CJK.search(source) and not out:
+            out += _sentence_doubts(source, text)
+    out += damage(source, text) if plain else []
+    there, here = _numbers(source), _numbers(text)
+    if there - here and here - there:  # «12» por «doce» vale; «12» por «21», no
+        out.append(f"cambia un número: {', '.join(sorted(there - here))} por {', '.join(sorted(here - there))}")
     if dst == "es":
         if plain[:1] in ('"', "“", "«"):  # Making Magic: con el original en «», un capítulo entero salió con comillas
             out.append("el diálogo va con comillas en vez de raya (—)")
