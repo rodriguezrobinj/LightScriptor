@@ -275,7 +275,7 @@ class MetadataMixin:
                 widget = var.entry(QLineEdit())
                 if var is self.date_var:  # «AAAA o AAAA-MM-DD» no cabía en la columna: el resto, en la ayuda
                     widget.setPlaceholderText("AAAA-MM-DD")
-                    widget.setToolTip("El año (AAAA) o la fecha entera (AAAA-MM-DD)")
+                    widget.setToolTip("El año (AAAA), el año y el mes (AAAA-MM) o la fecha entera (AAAA-MM-DD)")
                     widget.setMinimumWidth(widget.fontMetrics().horizontalAdvance("AAAA-MM-DD") + 24)
                     self.date_btn = _button("Elegir…", self.pick_date)
                     self.date_btn.setToolTip("Elegir la fecha en un calendario")

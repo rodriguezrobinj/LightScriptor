@@ -1,4 +1,7 @@
-# Integración pendiente de los motores editoriales
+# Integración de los motores editoriales
+
+**Completada el 27 de diciembre de 2026.** Los tres parches ya se aplicaron en `master` tras fusionar las ramas.
+Se conservan como referencia histórica. Las instrucciones siguientes corresponden al estado previo a la integración.
 
 Estos cambios están hechos y probados, pero tocan archivos que otra sesión tiene abiertos. No están aplicados en la rama
 `feat/motores-editoriales`. Se probaron en una copia de `origin/master` (`bdc1ea5`) con el trabajo de la rama encima.

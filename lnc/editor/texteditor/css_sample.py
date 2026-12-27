@@ -3,13 +3,13 @@ del libro, y a su lado el mismo sin ese atributo. Sin Qt: css_panel la enseña e
 
 import html
 import json
-import posixpath
 import re
 from dataclasses import dataclass
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 from xml.etree import ElementTree
 
 from lnc.editor import editor
+from lnc.motor.convert.epub_paths import zip_path
 
 NAME = "lnc-muestra.xhtml"  # junto al .css: sus url(…) relativas siguen valiendo
 _PAGES = "Actúa al pasar de página en el lector: en una muestra suelta no se ve."
@@ -107,7 +107,7 @@ def _links(path, raw):
     for tag in re.findall(r"<link\b[^>]*>", raw, re.I):
         href = re.search(r"""\bhref\s*=\s*["']([^"']+)""", tag, re.I)
         if href and re.search(r"\brel\s*=\s*[\"'][^\"']*stylesheet", tag, re.I):
-            out.append(posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(html.unescape(href[1])))))
+            out.append(zip_path(path, html.unescape(href[1])))
     return out
 
 
@@ -160,7 +160,7 @@ def _open(node, path):
         if prefix is None:
             continue
         if name in ("src", "href") and _local(node) != "a" and not re.match(r"[\w.+-]+:|#", value):
-            value = "/" + quote(posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(value))))
+            value = "/" + quote(zip_path(path, value))
         out.append(f'{prefix}{name}="{html.escape(value)}"')
     return "<" + " ".join(out) + ">"
 

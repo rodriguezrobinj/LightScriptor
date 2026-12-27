@@ -897,6 +897,32 @@ def test_book_catalogs_parse_merge_and_partial_failure():
         online_metadata._get_json = saved_get
 
 
+def test_window_versions_belong_to_the_whole_original():
+    """La revisión y las versiones guardan el resumen del archivo leído: la de otra edición igual de larga y con el mismo
+    final no se puede restaurar encima de esta."""
+    root, window = visible_window()
+    window.pdf = make_novel()
+    book = convert.analyze(window.pdf)
+    book.source_id, book.source_print = series.files.identity(window.pdf), series.files.fingerprint(window.pdf)
+    window.show_book(book)
+    try:
+        assert window.save_review() and window.add_version("mía")
+        saved = json.loads(series.review_path(window.pdf).read_text(encoding="utf-8"))
+        assert saved["source_id"] == book.source_id
+        state = window.review_state() | {"pdf": series.files.fingerprint(window.pdf)}
+        assert window.restorable(state) and not window.restorable(state | {"source_id": "sha256:otra"})
+        del state["source_id"]  # las de antes no lo traen y siguen valiendo
+        assert window.restorable(state)
+        # otra edición ocupa su sitio con el libro abierto: lo guardado sigue valiendo cuando vuelve la buena
+        original = window.pdf.read_bytes()
+        window.pdf.write_bytes(original + b"\n% otra")
+        assert window.save_review()
+        window.pdf.write_bytes(original)
+        assert series.read_review(window.pdf)
+    finally:
+        window.close()
+
+
 def test_catalog_answers_are_remembered_for_a_day_without_the_key():
     """Repetir una búsqueda no vuelve a preguntar al catálogo; un fallo y una respuesta rara sí, y la clave no se guarda."""
     import urllib.request

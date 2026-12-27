@@ -9,6 +9,7 @@ from datetime import datetime
 import shiboken6
 
 from lnc.motor import convert, series
+from lnc.motor.series.files import SOURCE_ID
 from lnc.qt import qtk
 from lnc.qt.qtk import messagebox
 from lnc.util import sidefiles
@@ -171,6 +172,8 @@ class ReviewMixin:
             state["unused_removed"] = self.unused_removed
         if self.word_goal:
             state["word_goal"] = self.word_goal
+        if self.book.source_id:  # el del archivo que se leyó, no el de lo que haya ahora en el disco
+            state[SOURCE_ID] = self.book.source_id
         return state
 
     def remember_unused(self, files, rules):
@@ -182,13 +185,18 @@ class ReviewMixin:
                 self.unused_removed.append(entry)
         self.save_review()
 
+    def source_print(self):
+        """La huella rápida del archivo que se leyó: si luego cambia en el disco, la revisión sigue siendo de aquel."""
+        now = _fingerprint(self.pdf)  # OSError si ya no está
+        return self.book.source_print or now
+
     def save_review(self):
         """Guarda la revisión del libro abierto. False si no se pudo (el motivo queda en la línea de estado)."""
         if not (self.book and self.pdf):
             return True
         state = self.review_state()
         try:
-            state["pdf"] = _fingerprint(self.pdf)
+            state["pdf"] = self.source_print()
             sidefiles.write_json(_review_path(self.pdf), state)
             _remember_series(state)
             series.register_volume(self.pdf, state)
@@ -258,7 +266,7 @@ class ReviewMixin:
         if not (self.book and self.pdf):
             return False
         try:
-            state = json.loads(json.dumps(self.review_state() | {"pdf": _fingerprint(self.pdf)}))
+            state = json.loads(json.dumps(self.review_state() | {"pdf": self.source_print()}))
             saved, backup = versions.load(self.pdf)
             if backup:
                 self.status.setText(f"El archivo de versiones estaba dañado: copia en {backup.name}")
@@ -277,6 +285,7 @@ class ReviewMixin:
         """El recuento puede coincidir aunque el análisis haya desplazado una corrección."""
         try:
             if (state.get("blocks") == self.analyzed and isinstance(state.get("rows"), dict)
+                    and len({state.get(SOURCE_ID), self.book.source_id} - {None, ""}) < 2  # de otra edición igual de larga
                     and _same_pdf(state["pdf"], self.pdf)):
                 book = dataclasses.replace(self.book, blocks=list(self.pristine[0]), candidates=list(self.pristine[1]))
                 return _match_review(state, book)

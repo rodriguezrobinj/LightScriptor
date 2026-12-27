@@ -471,7 +471,7 @@ def test_css_sample_takes_the_rule_of_the_cursor_and_an_element_of_the_book():
     assert css_sample.rule_at("/* nada */", 3) == (None, None)
 
     page = ('<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="../S/a.css"/>'
-            '<link href="../S/otra%20hoja.css" rel="stylesheet"/></head><body class="cap"><div class="main"><p>Antes&nbsp;ya.</p>'
+            '<link href="../S/otra%20hoja.css?v=2" rel="stylesheet"/></head><body class="cap"><div class="main"><p>Antes&nbsp;ya.</p>'
             '<h2 class="sub">Título <i>propio</i></h2><p>Después.</p><p><img src="../I/a.jpg" alt=""/></p></div></body></html>')
     files = {"T/c1.xhtml": page.encode(), "S/a.css": css.encode()}
 
