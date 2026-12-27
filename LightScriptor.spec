@@ -14,7 +14,9 @@ a = Analysis(
     runtime_hooks=[],
     # QtNetwork, QtQml, QtQuick y QtOpenGL ya no se quitan: la vista previa (QtWebEngine, Chromium) los usa
     excludes=['pymupdf.layout', 'pymupdf4llm', 'onnxruntime', 'numpy', 'tkinter', 'PySide6.QtTest', 'PySide6.QtPdf',
-              'PySide6.QtDBus', 'PIL._avif', 'PIL.AvifImagePlugin'],
+              'PySide6.QtDBus', 'PIL._avif', 'PIL.AvifImagePlugin',
+              # CVE-2026-137940: la aplicación no necesita ImageMath ni su extensión nativa.
+              'PIL.ImageMath', 'PIL._imagingmath'],
     noarchive=False,
     optimize=0,
 )

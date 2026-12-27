@@ -65,6 +65,14 @@ def _imports(name, path, modules):
             yield target
 
 
+def test_pillow_imagemath_is_not_used():
+    """CVE-2026-137940: ImageMath está excluido del ejecutable y no se debe usar al ejecutar desde Python."""
+    excluded = {"PIL.ImageMath", "PIL._imagingmath"}
+    for name, path in _modules().items():
+        for target in _imports(name, path, excluded):
+            assert target not in excluded, f"{name} importa {target}"
+
+
 def test_each_area_imports_only_the_areas_below_it():
     """motor y util no tocan la interfaz; qt no conoce la ventana ni el editor; fuera de la ventana nadie importa app
     (el editor llega al libro y a la ventana por self.app). Una excepción nueva se anota en EXCEPTIONS con su motivo."""
