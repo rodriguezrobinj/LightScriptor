@@ -122,6 +122,7 @@ class Book:
     cover_src: str = ""          # y la imagen suya que se leyó como portada, la declarada o la primera ilustración
     vertical: bool = False       # EPUB japonés escrito en vertical (de derecha a izquierda)
     css_overrides: dict = field(default_factory=dict)  # {ruta_epub: texto_css} editado por el usuario en el editor
+    extra_files: dict = field(default_factory=dict)    # {ruta_epub: entrada} archivos añadidos manualmente en el editor
     language: str = ""   # idioma declarado por el libro de entrada
     source_id: str = ""  # resumen de todo el archivo que se analizó (series.files.identity)
     source_print: list = field(default_factory=list)  # y su huella rápida (series.files.fingerprint)
@@ -202,7 +203,8 @@ def combine(parts, title):
     # sección que tenía ese nombre en su tomo; el CSS propio sí vale para todo el libro.
     merged = replace(first, title=title, blocks=blocks, candidates=candidates, volume="", skipped=[], toc=[],
                      credit_pages=[], dropped_titles=[], named_styles=definitions,
-                     css_overrides={k: v for k, v in (first.css_overrides or {}).items() if k.lower().endswith(".css")})
+                     css_overrides={k: v for k, v in (first.css_overrides or {}).items() if k.lower().endswith(".css")},
+                     extra_files={})
     return merged, chapters, removed, breaks
 
 

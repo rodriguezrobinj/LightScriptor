@@ -39,6 +39,38 @@ from .text_input import TEXT_EXTS, _natural_key, create_blank_file, new_blank_bo
 from .elements import cells_text, line_element
 from .epub_checks import IMAGE_MAGIC, XHTML, _zip_path, check_accessibility, check_epub, remove_unused, unused_files
 from .epub_output import OUTPUT_PROFILES, write_epub
+from .extra_files import (
+    EXTRA_CSS_EXTS,
+    EXTRA_FONT_EXTS,
+    EXTRA_IMAGE_EXTS,
+    EXTRA_MEDIA_TYPES,
+    EXTRA_SECTIONS,
+    EXTRA_TEXT_EXTS,
+    EXTRA_XHTML_EXTS,
+    asset_extra_files,
+    clean_extra_files,
+    copy_extra_files,
+    default_extra_content,
+    default_extra_folder,
+    extra_file_bytes,
+    extra_media_type,
+    extra_section,
+    inject_css_links,
+    is_extra_css,
+    is_extra_text,
+    is_extra_xhtml,
+    linked_extra_css,
+    normalize_extra_path,
+    overlay_epub_bytes,
+    place_extra_in_spine,
+    prepare_extra_entries,
+    rel_href,
+    rename_extra_file,
+    unique_extra_name,
+    valid_spine_placement,
+    validate_extra_path,
+    xhtml_properties,
+)
 from .epub_render import (
     AFTERWORD,
     APPLE_OPTIONS,

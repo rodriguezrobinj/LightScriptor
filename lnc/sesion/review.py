@@ -20,7 +20,7 @@ from lnc.util.sidefiles import images as _images
 
 from .fields import INHERITED, SERIES_VOCAB, WORK_KEYS, clean_looks
 from .migrate import anchors_match, build_anchors, migrate_by_anchors
-from .paths import _stored_image
+from .paths import _stored_extra, _stored_image
 from .profiles import _learn
 
 
@@ -293,6 +293,12 @@ def _own_files(state):
     return {str(k): str(v) for k, v in own.items() if isinstance(v, str)} if isinstance(own, dict) else None
 
 
+def _extra_files(state):
+    """Los archivos añadidos manualmente en el explorador ({ruta: entrada}), validados, o None si no vienen."""
+    raw = state.get("extra_files")
+    return convert.clean_extra_files(raw, allowed_file=_stored_extra) if isinstance(raw, dict) else None
+
+
 def _replay(book, state, samples=None):
     """Vuelve a aplicar al libro recién analizado los cambios de bloques de una revisión, en su orden
     (cada uno cuenta los bloques tal como los dejó el anterior): textos editados [inicio, fin, texto],
@@ -305,6 +311,9 @@ def _replay(book, state, samples=None):
     own = _own_files(state)
     if own is not None:  # aquí y no solo en la ventana: «Convertir carpeta…» escribía el EPUB sin ellos
         book.css_overrides = own
+    extra = _extra_files(state)
+    if extra is not None:
+        book.extra_files = extra
     done = []
     for edit in state.get("edits", []):
         try:
@@ -400,7 +409,8 @@ def book_data(state):
         "art_recipes": {str(k): {"source": r["source"], "recipe": r["recipe"]} for k, r in recipes.items()
                         if isinstance(r, dict) and isinstance(r.get("source"), str) and _stored_image(r["source"])
                         and isinstance(r.get("recipe"), list)} if isinstance(recipes, dict) else {},
-        "css_overrides": _own_files(state), "epub_looks": clean_looks(state.get("epub_looks")),
+        "css_overrides": _own_files(state), "extra_files": _extra_files(state),
+        "epub_looks": clean_looks(state.get("epub_looks")),
         "comments": [c for c in state.get("comments", []) if isinstance(c, dict)
                      and isinstance(c.get("note"), str) and isinstance(c.get("text"), str)],
         "marks": [{"k": m["k"] if isinstance(m.get("k"), int) else -1, "text": m["text"],
@@ -479,7 +489,7 @@ def replay_saved(pdf, book, state, moved):
 DATA_KEYS = (("edits", []), ("description", ""), ("cover", None), ("replacements", []), ("rows", {}),
              ("problems", None), ("words", []), ("glossary", []), ("tr_glossary", []), ("snippets", []),
              ("ignored", []), ("comments", []), ("marks", []), ("alts", {}), ("art_recipes", {}), ("tr_notes", ""), ("tr_cards", {}), ("editor_at", None),
-             ("work", {}), ("editor_history", {}), ("css_overrides", {}), ("epub_looks", {}), ("named_styles", []),
+             ("work", {}), ("editor_history", {}), ("css_overrides", {}), ("extra_files", {}), ("epub_looks", {}), ("named_styles", []),
              ("score", None), ("template", {}))
 
 

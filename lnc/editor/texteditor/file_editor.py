@@ -82,11 +82,13 @@ class FileEditorMixin:
             chapter = None
         text = chapter[0] if chapter else data.decode("utf-8", "replace")
         overrides = self.app.book.css_overrides
+        extra = self.app.book.extra_files or {}
+        is_extra = path in extra
         of_chapter = self.file_sections.get(path, self.file_sections.get(self.file_base(path))) is not None
         # El archivo de un capítulo que no se pudo escribir desde la hoja: solo se mira (editado a mano iría al
         # EPUB por encima de la hoja). La página de una ilustración a página completa no tiene nada de la hoja: se
         # edita como un archivo que escribe la app
-        editable = chapter is not None or not of_chapter or '<body class="pagina"' in text
+        editable = is_extra or chapter is not None or not of_chapter or '<body class="pagina"' in text
         win = Dialog(self.win)
         win.setWindowTitle(path.rsplit("/", 1)[-1])
         win.setProperty("path", path)
@@ -125,7 +127,9 @@ class FileEditorMixin:
         status = _button("", lambda: code.goto_line(errors[0][0]) if errors else None, "ok")
         status.setFlat(True)
         errors = []
-        if chapter is not None:
+        if is_extra:
+            note = "Archivo añadido manualmente: al guardar, va tal cual al EPUB"
+        elif chapter is not None:
             note = ("Archivo del capítulo, como está en la hoja: «Guardar» pasa lo cambiado a la hoja (Ctrl+Z en la "
                     "hoja lo deshace)")
         elif not editable and self.app.book.origin and not self.app.epub_files():
@@ -147,7 +151,7 @@ class FileEditorMixin:
         column.addWidget(hint)
         reset_btn = _button("Restablecer", lambda: reset())
         reset_btn.setToolTip("Vuelve al archivo como lo escribe la app (sin tus cambios)")
-        reset_btn.setVisible(chapter is None and editable and path in overrides)
+        reset_btn.setVisible(not is_extra and chapter is None and editable and path in overrides)
         save_btn = _button("Guardar", lambda: save(), "primary")
         save_btn.setVisible(editable)
         close_btn = _button("Cerrar", win.close, None if editable else "primary")
@@ -238,6 +242,17 @@ class FileEditorMixin:
                         self.tell("Lo cambiado en el archivo, en la hoja · Ctrl+Z para deshacer")
                     reload()
                 self.on_sheet(put)  # con la hoja web activa, también a ella
+                return True
+            if is_extra:
+                if path in extra:
+                    extra[path]["text"] = new
+                    extra[path].pop("file", None)
+                self.app.save_review()
+                self.tell(f"{path.rsplit('/', 1)[-1]} guardado")
+                self.files_written = False
+                self.fill_files()
+                self.app.update_preview()
+                saved[0] = new
                 return True
             base = self.app_file(path)
             overrides.pop(path + "#base", None)

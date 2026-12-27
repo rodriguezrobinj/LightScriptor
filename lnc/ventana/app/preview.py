@@ -249,6 +249,7 @@ class PreviewMixin:
             self.book.title, "", self.book.cover, blocks, [],
             description=self.description if (caps["synopsis"] and options.get("toc_inc_synopsis")) else "",
             css_overrides=self.own_files(),
+            extra_files=convert.asset_extra_files(self.own_extra_files()),
         )
         options.update(  # la imagen mínima de «Ilustraciones» no se decodifica: ni gris ni página completa
             shrink=False, size_budget_mb=0, trim=False, gray=False, full_page=False, epub2=False, contents=True, logo="", kepub=False,
@@ -326,8 +327,10 @@ class PreviewMixin:
                     inner = {k - index: self.tree.set(str(k), "inc") for k in range(index + 1, end)
                              if self.tree.exists(str(k)) and self.is_title(str(k))}
                 # Una ilustración sola, sin el EPUB de origen: la copia fiel solo sabe escribir bloques de sus archivos
+                assets = convert.asset_extra_files(self.own_extra_files())
                 part = convert.Book(self.book.title, "", self.book.cover, part_blocks, [],
-                                    origin=None if is_image else self.book.origin, vertical=self.book.vertical)
+                                    origin=None if is_image else self.book.origin, vertical=self.book.vertical,
+                                    extra_files=assets)
                 # una fila de separador que ya es un separador (el dibujo de un EPUB) va como es, no como título
                 options = self.write_options([0] * (kind == SEP and block.kind != "break")
                                              + [k for k, v in inner.items() if v == SEP])
@@ -340,6 +343,7 @@ class PreviewMixin:
                 options["fit"] = DEVICES[self.device_var.get()]  # ilustraciones que caben en la página de MuPDF
                 options["preview"] = True  # un EPUB de entrada: sin las imágenes del resto del libro
                 key = (self.book.title, self.book.cover, chapters, sorted(options.items()),
+                       tuple(sorted((k, v.get("text"), v.get("file"), v.get("link")) for k, v in assets.items())),
                        [(b.kind, b.page, b.html, b.image, b.layout, b.align, b.keep, b.title) for b in part_blocks])
                 if key != self.preview_key:  # lo mismo que ya está escrito y maquetado: no se rehace
                     self.preview_key, self.preview_doc = None, self.preview_doc and self.preview_doc[1].close()

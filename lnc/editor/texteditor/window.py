@@ -47,6 +47,7 @@ from .bookmarks import BookmarksMixin
 from .dictionary import DictionaryMixin
 from .css_panel import CssPanelMixin
 from .file_editor import FileEditorMixin
+from .file_manager import FileManagerMixin
 from .design import DesignMixin
 from .epub_device import EPUB_DEVICES, EPUB_FLOWS, EPUB_FREE, EpubDeviceMixin, _EpubStage
 from .frame_tools import FrameToolsMixin
@@ -85,8 +86,7 @@ class TextEditor(
     BookmarksMixin,
     DictionaryMixin,
     AssistantMixin,
-    NavigatorMixin,
-    NavigationHistoryMixin,
+    NavigatorMixin, FileManagerMixin, NavigationHistoryMixin,
     CssPanelMixin,
     FileEditorMixin,
     LanguageToolsMixin,
@@ -223,7 +223,8 @@ class TextEditor(
         side_column = QVBoxLayout(side)
         side_column.setContentsMargins(8, 8, 8, 8)  # con 0 abajo, « ‹ Página n de m › » y − + tocaban la barra de estado
         # «Original»: la página de la que sale el párrafo; «EPUB»: el capítulo como saldrá, con lo que se va escribiendo
-        self.side_tabs = QTabBar()
+        # Sin flechas: al pasar a una pestaña más ancha en negrita («Texto original»), Qt sacaba dos botones vacíos
+        self.side_tabs = QTabBar(usesScrollButtons=False, drawBase=False)
         self.side_tabs.addTab("Original")
         self.side_web = self.web = None
         self.epub_box = self.epub_stage = self.web_box = None
@@ -231,7 +232,6 @@ class TextEditor(
         self.epub_device = None
         from lnc.editor import webview
         has_web = webview.available()
-        self.side_tabs.setDrawBase(False)
         self.side_tabs.currentChanged.connect(self.show_side)
         self.web_path = os.path.join(tempfile.gettempdir(), f"lnepub-vista-editor-{os.getpid()}.epub")
         # A la derecha de las pestañas, lo propio de cada una (el aviso, el lector): en la fila de ◀ ▶ el panel pedía
@@ -309,10 +309,9 @@ class TextEditor(
             side_head.addWidget(self.device_box)
         side_column.addLayout(_row(*controls, 1, self.side_zoom_bar))
         # Sobre la hoja, como «Original | EPUB» del panel: una sola vista a la vez, la hoja o su código HTML
-        self.view_tabs = QTabBar()
+        self.view_tabs = QTabBar(usesScrollButtons=False, drawBase=False)
         self.view_tabs.addTab("Hoja")
         self.view_tabs.addTab("Código HTML")
-        self.view_tabs.setDrawBase(False)
         self.view_tabs.currentChanged.connect(self.show_view)
         left = QWidget()
         left_column = QVBoxLayout(left)

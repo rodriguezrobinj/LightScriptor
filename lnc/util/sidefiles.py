@@ -124,6 +124,16 @@ def images():
     return SETTINGS.parent / "ilustraciones"
 
 
+def extra_files():
+    """Carpeta de archivos binarios añadidos manualmente al EPUB, junto a las preferencias."""
+    return SETTINGS.parent / "archivos"
+
+
+def store_extra(data, suffix):
+    """Guarda un archivo binario añadido en el explorador con su contenido por nombre."""
+    return store_image(data, suffix, folder=extra_files())
+
+
 def store_image(data, suffix, folder=None):
     """Guarda una imagen hecha o pegada en la app en folder (images() si no se da), con su contenido por nombre.
     Devuelve la ruta. Se escribe aparte y se renombra: un corte a medias dejaba un archivo truncado que, por existir

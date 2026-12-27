@@ -50,6 +50,12 @@ from .epub_render import (
     _xhtml,
     separator_color_css,
 )
+from .extra_files import (
+    inject_css_links,
+    is_extra_xhtml,
+    place_extra_in_spine,
+    prepare_extra_entries,
+)
 from .fonts import (
     FONTS,
     FONT_DIR,
@@ -555,27 +561,40 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     extra = [("synopsis", "sinopsis.xhtml", synopsis)] + [(name, name, True) for name in front] + [
         ("credits", "credits.xhtml", credits), ("logo", "logo.xhtml", bool(logo_src)),
         ("contents", "contents.xhtml", contents)]
-    spine = ['<itemref idref="cover"/>']
+    spine_pairs = [("OEBPS/cover.xhtml", '<itemref idref="cover"/>')]
 
     def refs(name):
         """Las entradas del spine de una sección: su archivo y los que siguen a sus ilustraciones a página completa,
         que en EPUB 3 son de página fija: Apple Books, Kobo y Thorium las muestran sin márgenes."""
         own = [(ids[name], name)] + [(f"{ids[name]}p{j}", where) for j, (where, _) in enumerate(more.get(name, ()), 1)]
         props = ' properties="rendition:layout-pre-paginated rendition:spread-none"'
-        return [f'<itemref idref="{ident}"{props if where in fixed and not epub2 else ""}/>' for ident, where in own]
+        return [(f"OEBPS/{where}", f'<itemref idref="{ident}"{props if where in fixed and not epub2 else ""}/>')
+                for ident, where in own]
     contents_svg = (not epub2 and contents and toc_subtitles
                     and any("<svg" in shown_html for subs in subtitles.values() for _, _, _, shown_html in subs))
     for ident, href, on in extra:
         if on and href in files:
-            spine += refs(href)
+            spine_pairs += refs(href)
         elif on:
             props = ' properties="svg"' if ident == "contents" and contents_svg else ""
             manifest.append(f'<item id="{ident}" href="{href}" media-type="application/xhtml+xml"{props}/>')
-            spine.append(f'<itemref idref="{ident}"/>')
-    spine += [ref for name in files if name not in front for ref in refs(name)]
+            spine_pairs.append((f"OEBPS/{href}", f'<itemref idref="{ident}"/>'))
+    spine_pairs += [pair for name in files if name not in front for pair in refs(name)]
     if endnotes:
         manifest.append('<item id="notas" href="notas.xhtml" media-type="application/xhtml+xml"/>')
-        spine.append('<itemref idref="notas"/>')
+        spine_pairs.append(("OEBPS/notas.xhtml", '<itemref idref="notas"/>'))
+    taken_paths = {f"OEBPS/{n}" for n in (
+        "content.opf", "nav.xhtml", "toc.ncx", "style.css", "cover.jpg", "cover.xhtml",
+        "contents.xhtml", "credits.xhtml", "sinopsis.xhtml", "logo.xhtml", "notas.xhtml",
+        *files, *(w for items in more.values() for w, _ in items), *images, *(svg_images or ()), *fonts)}
+    extra_entries, linked_css = prepare_extra_entries(book.extra_files, taken_paths, "OEBPS", epub2=epub2)
+    extra_spine = []
+    for k, (zip_path, href, data, media, props, entry) in enumerate(extra_entries):
+        ident = f"ext{k}"
+        manifest.append(f'<item id="{ident}" href="{href}" media-type="{media}"{props}/>')
+        if is_extra_xhtml(zip_path):
+            extra_spine.append((zip_path, f'<itemref idref="{ident}"/>', entry.get("spine", "end")))
+    spine = [ref for _, ref in place_extra_in_spine(spine_pairs, extra_spine)]
     # Inicio de la lectura: el primer capítulo (no "Inicio", que son las láminas del principio)
     reading_start = next((name for name, sec in zip(files, sections) if sec[1]), next(iter(files), "cover.xhtml"))
     manifest_xml, spine_xml, meta_xml = "\n".join(manifest), "\n".join(spine), "\n".join(meta)
@@ -736,6 +755,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                                             (synopsis, "sinopsis.xhtml", synopsis_page),
                                             (logo_src, "logo.xhtml", logo_page), (endnotes, "notas.xhtml", notes_page))
                    if on)
+    written.extend(data.decode("utf-8", "ignore") for _, _, data, media, _, _ in extra_entries
+                   if media == "application/xhtml+xml")
     chars = _needed_chars(written)
 
     tmp = partial_path(out_path)
@@ -748,16 +769,16 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             if not epub2:  # en EPUB 2 el índice es toc.ncx
                 z.writestr("OEBPS/nav.xhtml", mine("OEBPS/nav.xhtml", nav))
             if contents:
-                z.writestr("OEBPS/contents.xhtml", mine("OEBPS/contents.xhtml", contents_page))
+                z.writestr("OEBPS/contents.xhtml", inject_css_links(mine("OEBPS/contents.xhtml", contents_page), "OEBPS/contents.xhtml", linked_css))
             for on, name, text in ((credits, "credits.xhtml", credits_page), (synopsis, "sinopsis.xhtml", synopsis_page),
                                    (logo_src, "logo.xhtml", logo_page), (endnotes, "notas.xhtml", notes_page)):
                 if on:
-                    text = mine(f"OEBPS/{name}", text)
+                    text = inject_css_links(mine(f"OEBPS/{name}", text), f"OEBPS/{name}", linked_css)
                     z.writestr(f"OEBPS/{name}", _kepub(text) if kepub else text)
             z.writestr("META-INF/com.apple.ibooks.display-options.xml", APPLE_OPTIONS)
             z.writestr("OEBPS/toc.ncx", mine("OEBPS/toc.ncx", BAD_XML.sub("", ncx)))
             z.writestr("OEBPS/style.css", css)
-            z.writestr("OEBPS/cover.xhtml", mine("OEBPS/cover.xhtml", cover))
+            z.writestr("OEBPS/cover.xhtml", inject_css_links(mine("OEBPS/cover.xhtml", cover), "OEBPS/cover.xhtml", linked_css))
             cover_data = book.cover or (artwork.text_cover(book) if title_cover and not preview else b"")
             if cover_data and image_extension(cover_data) != "jpg":
                 with contextlib.suppress(ValueError):  # BookError, dañada: el libro sale igual y check_epub la señala
@@ -768,11 +789,13 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             if progress:
                 progress(done, total)
             for name, text in pieces.items():  # una página fija no tiene frases que contar: sin koboSpan
-                text = mine(f"OEBPS/{name}", text)
+                text = inject_css_links(mine(f"OEBPS/{name}", text), f"OEBPS/{name}", linked_css)
                 z.writestr(f"OEBPS/{name}", _kepub(text) if kepub and name not in fixed else text)
                 done += 1
                 if progress:
                     progress(done, total)
+            for zip_path, _, data, _, _, _ in extra_entries:
+                z.writestr(zip_path, data)
             for src, original in list(images.items()):
                 if src.endswith(".gif"):  # las operaciones de preprensa descartarían los fotogramas
                     z.writestr(f"OEBPS/{src}", original)

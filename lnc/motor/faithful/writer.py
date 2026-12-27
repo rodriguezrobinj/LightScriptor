@@ -735,10 +735,29 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             if new != source(path):
                 texts[path] = new
 
+        # Archivos añadidos manualmente desde el explorador «Archivos»
+        extra_entries, linked_css = convert.prepare_extra_entries(
+            book.extra_files, (set(names) - gone) | set(added), root_dir, epub2=old_opf)
+        extra_paths, extra_spine, item_props = set(), [], {}
+        for zip_path, _, data, media, props, entry in extra_entries:
+            add(zip_path, data, media)
+            extra_paths.add(zip_path)
+            if props:
+                item_props[zip_path] = props
+            if convert.is_extra_xhtml(zip_path):
+                extra_spine.append((zip_path, entry.get("spine", "end")))
+        if linked_css:
+            for name in spine:
+                if "html" in kinds.get(name, "") and name in names and name not in gone:
+                    text = texts.get(name) or source(name)
+                    new = convert.inject_css_links(text, name, linked_css)
+                    if new != text:
+                        texts[name] = new
         # OPF: spine, manifiesto, guía y, si cambiaron, los datos del libro
         opf_text = decode_xml(z.read(opf_path))
         new_opf = _patch_opf(opf_text, opf, opf_path, items, order, gone, file_order, new_items,
-                             cover_page and cover_page[0], [p for p, _ in pages], notes_page and notes_page[0], book, lang)
+                             cover_page and cover_page[0], [p for p, _ in pages], notes_page and notes_page[0], book, lang,
+                             extra_spine=extra_spine, item_props=item_props)
         for ident, (path, kind, props) in items.items():  # un separador hecho icono: SVG en el XHTML (EPUB 3)
             if (opf.get("version", "").startswith("3") and path in texts and "svg" not in props.split()
                     and "<svg" in texts[path] and "<svg" not in source(path)):
@@ -832,7 +851,7 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                     done += 1
                     if progress:
                         progress(done, total)
-                    if size_budget_mb and path.lower().endswith((".jpg", ".png")):
+                    if size_budget_mb and path.lower().endswith((".jpg", ".png")) and path not in extra_paths:
                         held[path] = data
                         continue
                     out.writestr(path, xml_to_utf8(data) if isinstance(data, str) else data)
