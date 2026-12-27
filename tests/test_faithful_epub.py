@@ -2143,12 +2143,14 @@ def test_window_sheet_follows_the_edited_css():
     """El CSS del EPUB cambiado en la ventana CSS, con el editor abierto: los títulos, los párrafos, sus letras y lo que
     reciben de «p», <body> o un <div> se ven en «Hoja» como al volver a abrirlo, y Cancelar lo deshace. El texto no cambia: la negrita
     que una clase deja de tener no la quitó nadie. Al guardar, la lista marca el título que ya no se ve."""
+    from PySide6.QtCore import Qt
+
     from lnc.ventana import app
 
     css = (".t { color: #cc0000; text-align: center } .c { text-align: center; text-indent: 2em; font-weight: bold }"
            " p { text-indent: 1em } div { text-align: center }")
     edited = (".t { color: #0000cc; text-align: right; font-style: italic } .c { text-align: right; margin-left: 2em;"
-              " font-style: normal; color: #00aa00 } p { text-indent: 3em; font-weight: bold }"
+              " font-style: normal; color: #00aa00 } p { text-indent: 3em; text-align: justify; font-weight: bold }"
               " div { text-align: right; color: #7700aa } body { font-style: italic; color: #aa0000 }")
     src = classed_title_epub(TMP / "css-cambiado.epub", CLASSED, css)
     root, window = visible_window()
@@ -2194,6 +2196,9 @@ def test_window_sheet_follows_the_edited_css():
     seen = [[letter[1:4] for letter in letters[:2]] for *_, letters in again[2][1:]]
     red, purple, green = (700, True, "#aa0000"), (700, True, "#7700aa"), (700, False, "#00aa00")
     assert seen == [[green, green], [red, green], [purple, green]], seen
+    sides = [[where for where, *_ in look[2][1:]] for look in (first, again)]
+    left, right, center, justify = (Qt.AlignmentFlag[f"Align{name}"] for name in ("Left", "Right", "HCenter", "Justify"))
+    assert sides == [[center, left, center], [right, justify, justify]], sides
     assert plain == reopened, (plain, reopened)
     assert len(texts) == 1 and not any(dirty) and hidden, (texts, dirty, hidden)
 
@@ -2291,6 +2296,103 @@ def test_window_sheet_draws_and_edits_the_tables_of_an_epub():
         target = re.search(r'<a href="#([^"]+)">Ver</a>', page)
         assert re.search(r'<table class="tabla">.*Objetos</th><th>Efecto</th>.*<td>Pocións</td><td></td></tr>', page), page
         assert target and f'id="{target[1]}"' in page and not convert.check_epub(out), (page, convert.check_epub(out))
+
+
+FICHA = ('<h1>Cap</h1><p>Uno</p><table class="ficha"><tr class="par"><th>Nombre</th><td><p class="c" id="q">Kai</p><p>Mago</p>'
+         '</td></tr><tr><th>Nivel</th><td>5 <img src="i.png" alt=""/></td></tr></table><p>Fin</p>')
+
+
+def test_window_sheet_draws_an_epub_table_as_its_css():
+    """Una tabla de un EPUB se ve en «Hoja» con el CSS de su clase, sus filas y sus celdas («.ficha tr.par td»), también al
+    cambiarlo con el editor abierto, y con los párrafos y las imágenes de las celdas, que antes la deshacían en párrafos
+    sueltos. Escribir en ella cambia solo ese párrafo, uno nuevo repite la etiqueta del suyo, y los botones de la tabla
+    ganan al CSS sin perder las clases ni los <th>."""
+    from PySide6.QtCore import Qt
+
+    from lnc.ventana import app
+
+    css = ("p { text-indent: 2em; text-align: justify } table.ficha { width: 60%; margin: 0 auto; background: #102030; color: #ffffff }"
+           " .ficha td, .ficha th { border: 2px solid #ff0000 } .ficha .c { font-weight: bold; text-align: center }"
+           " .ficha > tr.par > td { background-color: #004400; border-color: #0000ff; text-align: right }")
+    src = classed_title_epub(TMP / "ficha.epub", FICHA, css)
+    picture = io.BytesIO()
+    Image.new("RGB", (40, 30), "red").save(picture, "PNG")
+    with zipfile.ZipFile(src, "a") as z:
+        z.writestr("i.png", picture.getvalue())
+    root, window = visible_window()
+
+    def opened():
+        return app.TextEditor(window, "0", 0, len(window.book.blocks))
+
+    def table_of(ed):
+        return next(t for t in ed.sheet.document().rootFrame().childFrames() if hasattr(t, "cellAt"))
+
+    def shown(ed):
+        """[(fondo, borde, [(alineación, sangrado, letras)])] de cada celda, y el ancho de la tabla."""
+        table, out = table_of(ed), []
+        for n in range(table.rows() * 2):
+            cell, lines = table.cellAt(n // 2, n % 2), []
+            f, b = cell.format().toTableCellFormat(), cell.firstCursorPosition().block()
+            while b.position() <= cell.lastPosition():
+                lines.append((b.blockFormat().alignment(), b.blockFormat().textIndent() > 0, letters_shown(b)))
+                b = b.next()
+            out.append((f.background().color().name(), (f.leftBorder(), f.leftBorderBrush().color().name()), lines))
+        return out, table.format().width().rawValue()
+
+    def write(ed, after, text):
+        cursor = ed.sheet.textCursor()
+        cursor.setPosition(ed.sheet.toPlainText().index(after) + len(after))
+        ed.sheet.setTextCursor(cursor)
+        for n, line in enumerate(text.split("\n")):
+            if n:
+                ed.sheet.textCursor().insertBlock()
+            ed.sheet.insertPlainText(line)
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        ed = opened()
+        first, text = shown(ed), ed.sheet.content()
+        css_in_the_editor(ed, css.replace("#ff0000", "#00ff00").replace("60%", "80%").replace("bold", "normal"))
+        live, same = shown(ed), ed.sheet.content() == text and not ed.dirty()
+        ed.css_panel.parts["save"].click()
+        ed.win.done(0)
+        ed = opened()
+        again = shown(ed)
+        write(ed, "Kai", "")
+        cursor = ed.sheet.textCursor()
+        cursor.movePosition(cursor.MoveOperation.StartOfBlock, cursor.MoveMode.KeepAnchor)
+        cursor.removeSelectedText()  # vacía, la celda conserva las letras de su párrafo
+        ed.sheet.insertPlainText("Kais")
+        write(ed, "Mago", "\nElfo")
+        typed = ed.sheet.content()
+        write(ed, "Nivel", "")
+        ed.sheet.insert_row()
+        write(ed, "Elfo", "")
+        ed.sheet.align_cells("i")
+        tools, line = shown(ed)[0], ed.sheet.content().split("\n\n")[2]
+        ed.save()
+        book = window.book
+    finally:
+        window.close()
+    left, center, justify = (Qt.AlignmentFlag[f"Align{name}"] for name in ("Left", "HCenter", "Justify"))
+    (name, kai, level, five), width = first
+    assert width == 60 and [cell[0] for cell in first[0]] == ["#102030", "#004400", "#102030", "#102030"], first
+    assert [cell[1] for cell in first[0]] == [(2, "#ff0000"), (2, "#0000ff"), (2, "#ff0000"), (2, "#ff0000")], first
+    assert name[2] == [(center, False, [("Nombre", 700, False, "#ffffff", 1.0)])], name
+    assert kai[2] == [(center, True, [("Kai", 700, False, "#ffffff", 1.0)]),
+                      (justify, True, [("Mago", 400, False, "#ffffff", 1.0)])], kai
+    assert [piece[0] for piece in five[2][0][2]] == ["5 ", "\ufffc"], five
+    assert same and live == again != first and again[1] == 80 and again[0][0][1] == (2, "#00ff00"), (same, live, again)
+    edited = FICHA[FICHA.index("<table"):FICHA.index("<p>Fin")].replace("Kai", "Kais").replace(
+        "<p>Mago</p>", "<p>Mago</p><p>Elfo</p>")
+    assert typed.split("\n\n")[2] + "</table>" == edited, typed
+    assert line.count('<tr class="par">') == 1 and line.count("<th>") == 3, line
+    # la fila nueva rehace la tabla: sus celdas no toman la alineación de los párrafos de alrededor
+    assert [[side for side, *_ in cell[2]] for cell in tools] == [
+        [center], [left] * 3, [center], [left], [center], [left]], tools
+    out = TMP / "ficha-editada.epub"
+    convert.write_epub(book, faithful_chapters(book), out, style=convert.ORIGINAL, contents=False)
+    assert line in epub_file(out, "c.xhtml") and '<img src="i.png" alt=""/>' in line, (line, epub_file(out, "c.xhtml"))
 
 
 def test_review_from_before_whole_tables_is_carried_over():

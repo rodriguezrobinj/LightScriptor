@@ -12,7 +12,7 @@ from lnc.motor import convert
 from lnc.qt import theme
 from lnc.ventana import versions
 
-_P_CELL = re.compile(r"<p\b[^>]*>(.*?)</p>", re.I | re.S)
+_CELL_IMG = re.compile(r"<img\b[^>]*>")
 
 
 def _contrast_ink(color):
@@ -26,7 +26,7 @@ def _contrast_ink(color):
 
 def _raw_cell_plain(inner):
     """Texto plano de una celda HTML preservada, conservando saltos entre párrafos y <br/>."""
-    text = _P_CELL.sub(lambda m: m[1] + "\n", inner or "")
+    text = _CELL_IMG.sub("[Ilustración]", "\n".join(inner[b:c] for _, b, c, _ in editor.cell_parts(inner)))
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
     text = convert.NOTE.sub(r"[Nota: \1]", text)
     text = html.unescape(convert.TAGS.sub("", text))
@@ -35,12 +35,8 @@ def _raw_cell_plain(inner):
 
 def _raw_cell_rich(inner):
     """HTML interior de una celda preservada adaptado a QTextBrowser (sin <p> anidados que añadan márgenes)."""
-    if _P_CELL.search(inner or ""):
-        parts = [m[1].strip() for m in _P_CELL.finditer(inner)]
-        body = "<br/>".join(parts)
-    else:
-        body = (inner or "").strip()
-    return convert.NOTE.sub(r"[Nota: \1]", body)
+    body = "<br/>".join(inner[b:c].strip() for _, b, c, _ in editor.cell_parts(inner))
+    return convert.NOTE.sub(r"[Nota: \1]", _CELL_IMG.sub("[Ilustración]", body))
 
 
 def _diff_text_html(pieces, skip, tint):

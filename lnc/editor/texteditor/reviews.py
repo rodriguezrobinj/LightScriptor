@@ -75,7 +75,6 @@ def _work_summary(work, today):
 
 
 from .review_diff import (
-    _P_CELL,
     _cell_tag,
     _change_html,
     _char_stacks,

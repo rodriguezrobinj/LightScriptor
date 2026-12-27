@@ -55,21 +55,6 @@ def _fold_filter(text):
 
 
 
-def picture_key(data, ink=None):
-    """Clave de una lámina en picture_memo (de la ventana): su contenido y, si es un adorno, el color del texto."""
-    return hash(data), len(data), ink
-
-
-def warm_pictures(memo, images):
-    """En un hilo al abrir el libro: las láminas JPEG ya reducidas para la hoja. La primera vez que se abría un
-    capítulo con láminas a color, leerlas paraba la ventana hasta 2,4 s. Solo JPEG: MuPDF no admite dos hilos."""
-    for data in images:
-        key = picture_key(data)
-        if key not in memo and len(memo) < 300:
-            image = qtk.scaled_jpeg(data, 1260, 3 * editor.THUMB)
-            if image is not None:
-                memo[key] = image
-
 class NavigatorMixin:
     """Abre bloques, capítulos y archivos desde el panel."""
 
@@ -880,44 +865,3 @@ class NavigatorMixin:
         column.addLayout(_row(1, _button("Cerrar", win.close, None if has_actions else "primary")))
         win.show()
         self.file_view = win
-
-    def cover_name(self):
-        """Nombre de [Imagen …] de la portada en la hoja «Portada»: el de su contenido, como las imágenes nuevas."""
-        return hashlib.sha1(self.app.book.cover).hexdigest()[:16] + ".jpg"
-
-    def pictures(self, start, end):
-        """Miniaturas de las ilustraciones y adornos de la sección, y el texto de los separadores escritos."""
-        found = {}
-        if (start, end) == COVER:  # «Portada»: la imagen de la portada, del alto de una página de la hoja
-            image = QImage.fromData(self.app.book.cover)
-            found[self.cover_name()] = image.scaledToHeight(min(image.height(), 3 * editor.THUMB),
-                                                            Qt.TransformationMode.SmoothTransformation)
-        # Ya leídas y reducidas, de una vez a otra del editor (registro.log: abrir un capítulo con láminas a color
-        # congelaba la ventana 1,6 s leyéndolas enteras cada vez, para verlas de 160 px de alto)
-        memo = self.app.__dict__.setdefault("picture_memo", {})
-        sep_ink = convert.separator_color_value(self.app.separator_color_var.get()) or self.colors["ink"]
-        for k in range(start, end):
-            block = self.app.book.blocks[k]
-            if block.kind in ("image", "break") and block.image:
-                ink = sep_ink if block.kind == "break" else None
-                key = picture_key(block.image, ink)
-                image = memo.get(key)  # el hilo de warm_pictures también escribe aquí
-                if image is None:
-                    image = qtk.scaled_jpeg(block.image, 1260, 3 * editor.THUMB) if ink is None else None
-                    try:
-                        # el adorno transparente, del color del texto: un símbolo más, no una foto con fondo blanco
-                        image = image or qtk.qimage(pymupdf.Pixmap(block.image), ink)
-                    except Exception:
-                        continue  # imagen que MuPDF no lee: queda su marca
-                    if image.height() > 3 * editor.THUMB or image.width() > 1260:  # 3 veces lo que se ve: nítida
-                        image = image.scaled(1260, 3 * editor.THUMB, Qt.AspectRatioMode.KeepAspectRatio,
-                                             Qt.TransformationMode.SmoothTransformation)
-                    if len(memo) > 300:
-                        memo.clear()
-                    memo[key] = image
-                found[k] = image
-            elif block.kind == "break":
-                found[k] = convert._plain(block).strip() or "❖"  # «<b>※ ・ ※</b>» de un EPUB: sin etiquetas
-            elif block.kind == "heading" and block.image:  # título dibujado: con el texto de ahora (traducido)
-                found[f"título {k}"] = QImage.fromData(convert.title_picture(block.image, convert._plain(block)))
-        return found

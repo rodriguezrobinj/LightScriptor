@@ -45,14 +45,14 @@ class TableMixin:
             QTextCursor(cur.block()).setBlockFormat(kept_after)
             QTextCursor(cur.block().previous()).setBlockFormat(kept_before)
             cur.setPosition(cur.block().position())
-            new_table = build_raw_table(cur, src, new_line, self.color)
+            new_table = build_raw_table(cur, src, new_line, self.color, pictures=self.pictures)
             QTextCursor(cur.block()).setBlockFormat(kept_after)
             rm = QTextCursor(doc.findBlock(join))
             rm.movePosition(QTextCursor.MoveOperation.EndOfBlock)
             rm.deleteChar()
         else:
             cur.setPosition(before.position() + before.length() - 1)
-            new_table = build_raw_table(cur, src, new_line, self.color)
+            new_table = build_raw_table(cur, src, new_line, self.color, pictures=self.pictures)
         if new_table is not None:
             r = max(0, min(focus[0], new_table.rows() - 1))
             c = max(0, min(focus[1], new_table.columns() - 1))

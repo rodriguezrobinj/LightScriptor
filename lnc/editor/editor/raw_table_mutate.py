@@ -6,20 +6,58 @@ from PySide6.QtGui import QColor
 
 from lnc.motor import convert
 
+from .formats import _with_style, paragraph_look
 from .raw_table import (
+    _ALIGN_TO_CODE,
     _CODE_TO_ALIGN,
     _CODE_TO_VALIGN,
     _OPT_TO_BSTYLE,
+    _VALIGN_TO_CODE,
+    Row,
     _border_parts,
     _cell_border_side,
     _grid_layout,
+    cell_parts,
+    dialog_text,
     parse_raw_table,
     serialize_raw_table,
 )
+from .raw_table_look import drop, shown, solid
 
-def _clone_cell_style(ref_cell):
-    st = dict(ref_cell["style"])
-    return st
+
+def _blank_cell(ref, tag="td"):
+    """Celda vacía con el aspecto de ref (su style y su clase), o el de siempre sin ella."""
+    if ref is None:
+        style = {"padding": "4px 6px", "border": "1px solid"}
+        return {"tag": tag, "colspan": 1, "rowspan": 1, "attrs": {}, "style": style, "look": style, "css": {}, "chain": (), "inner": ""}
+    style = dict(ref["style"])
+    return {**ref, "tag": tag, "colspan": 1, "rowspan": 1, "attrs": _class_of(ref["attrs"]), "style": style,
+            "look": style if ref["look"] is ref["style"] else ref["look"], "inner": ""}
+
+
+def _class_of(attrs):
+    return {k: v for k, v in attrs.items() if k == "class"}
+
+
+def _set_align(cell, side):
+    """Alineación («left», «center»…) de una celda, también de sus párrafos con otra propia; a la izquierda no se escribe,
+    salvo que el libro diga otra cosa."""
+    if side == "left":
+        drop(cell, "text-align", "left")
+    else:
+        cell["style"]["text-align"] = side
+    for a, b, *_ in reversed(cell_parts(cell["inner"])):
+        opening = cell["inner"][a:b]
+        if opening and paragraph_look(opening, chain=cell["chain"])[1].get("align") not in ("", None, side):
+            cell["inner"] = cell["inner"][:a] + _with_style(opening, "text-align", side) + cell["inner"][b:]
+
+
+def _set_back(cell, color):
+    """Fondo de una celda; "" lo quita."""
+    if solid(color):
+        cell["style"]["background-color"] = solid(color)
+    else:
+        drop(cell, "background-color", "transparent")
 
 
 def mutate_insert_row(line, at, ref_row):
@@ -37,15 +75,14 @@ def mutate_insert_row(line, at, ref_row):
                 covered_cols.add(c)
                 if orig[1] == c:
                     orig[2]["rowspan"] += 1
-    new_row = []
-    c = 0
+    new_row, c = Row((), _class_of(rows[ref_row].attrs), rows[ref_row].section), 0
     while c < num_cols:
         if c in covered_cols:
             c += 1
             continue
-        ref = occupied.get((ref_row, c))
-        st = _clone_cell_style(ref[2]) if ref else {"padding": "4px 6px", "border": "1px solid"}
-        new_row.append({"tag": "td", "colspan": 1, "rowspan": 1, "attrs": {}, "style": st, "inner": ""})
+        r0, _, ref = occupied.get((ref_row, c)) or (0, c, None)
+        # «<th>Nivel</th><td>5</td>»: la columna de nombres sigue; la fila de cabecera, no
+        new_row.append(_blank_cell(ref, ref["tag"] if ref and not (model["has_head"] and r0 == 0) else "td"))
         c += 1
     rows.insert(at, new_row)
     return serialize_raw_table(model)
@@ -74,7 +111,7 @@ def mutate_delete_row(line, row_idx):
     if carrying and row_idx + 1 < len(rows):
         next_placed = [(col, cell) for col, _, _, cell in placed[row_idx + 1]]
         merged = sorted(next_placed + carrying, key=lambda item: item[0])
-        rows[row_idx + 1] = [cell for _, cell in merged]
+        rows[row_idx + 1][:] = [cell for _, cell in merged]
     del rows[row_idx]
     if row_idx == 0:
         model["has_head"] = False
@@ -97,9 +134,7 @@ def mutate_insert_col(line, at, neighbour):
                 seen_span.add(id(crossing[2]))
             continue
         ref = occupied.get((r, neighbour))
-        st = _clone_cell_style(ref[2]) if ref else {"padding": "4px 6px", "border": "1px solid"}
-        tag = "th" if model["has_head"] and r == 0 else "td"
-        new_cell = {"tag": tag, "colspan": 1, "rowspan": 1, "attrs": {}, "style": st, "inner": ""}
+        new_cell = _blank_cell(ref and ref[2], "th" if model["has_head"] and r == 0 else "td")
         insert_pos = next((i for i, (col, _, _, _) in enumerate(prow) if col >= at), len(rows[r]))
         rows[r].insert(insert_pos, new_cell)
     if len(model["col_widths"]) == num_cols:
@@ -161,7 +196,8 @@ def mutate_merge(line, r0, height, c0, width):
                 to_remove.append((orig[0], cell))
     anchor["colspan"] = width
     anchor["rowspan"] = height
-    anchor["inner"] = ("<br/>" if height > 1 else " ").join(texts)
+    whole = any(a != b for text in texts for a, b, _, _ in cell_parts(text))  # párrafos: ya van en su línea
+    anchor["inner"] = ("" if whole else "<br/>" if height > 1 else " ").join(texts)
     for r, cell in to_remove:
         if cell in rows[r]:
             rows[r].remove(cell)
@@ -186,11 +222,9 @@ def mutate_split(line, r0, c0):
         for cc in range(c_start, c_start + cs):
             if rr == r_start and cc == c_start:
                 continue
-            blank = {"tag": cell["tag"], "colspan": 1, "rowspan": 1, "attrs": {},
-                     "style": _clone_cell_style(cell), "inner": ""}
-            row_items.append((cc, blank))
+            row_items.append((cc, _blank_cell(cell, cell["tag"])))
         row_items.sort(key=lambda item: item[0])
-        rows[rr] = [item for _, item in row_items]
+        rows[rr][:] = [item for _, item in row_items]
     return serialize_raw_table(model)
 
 
@@ -204,26 +238,20 @@ def mutate_cells_style(line, coords, *, align=None, valign=None, bg=...):
         if not orig or id(orig[2]) in touched:
             continue
         touched.add(id(orig[2]))
-        st = orig[2]["style"]
         if align is not None:
-            css_a = _CODE_TO_ALIGN.get(align, "left")
-            if css_a == "left":
-                st.pop("text-align", None)
-            else:
-                st["text-align"] = css_a
+            _set_align(orig[2], _CODE_TO_ALIGN.get(align, "left"))
         if valign is not None:
-            st["vertical-align"] = _CODE_TO_VALIGN.get(valign, "top")
+            orig[2]["style"]["vertical-align"] = _CODE_TO_VALIGN.get(valign, "top")
         if bg is not ...:
-            if bg and QColor(bg).isValid():
-                st["background-color"] = QColor(bg).name()
-            else:
-                st.pop("background-color", None)
+            _set_back(orig[2], bg)
     return serialize_raw_table(model)
 
 
 def mutate_toggle_head(line):
     model = parse_raw_table(line)
     model["has_head"] = not model["has_head"]
+    for cell in model["rows"][0]:
+        cell["tag"] = "th" if model["has_head"] else "td"
     return serialize_raw_table(model)
 
 
@@ -235,7 +263,7 @@ def _apply_border_changes(model, *, hidden=None, bstyle=None, bcolor=None):
     for r, prow in enumerate(placed):
         for col, cs, rs, cell in prow:
             st = cell["style"]
-            sides = {s: _cell_border_side(st, s) for s in ("top", "bottom", "left", "right")}
+            sides = {s: _cell_border_side(shown(cell), s) for s in ("top", "bottom", "left", "right")}
             st.pop("border", None)
             for s in ("top", "bottom", "left", "right"):
                 bw, bs, bc = sides[s]
@@ -297,22 +325,19 @@ def mutate_table_style(line, *, colors=None, width=None, pos=None, col_widths=No
         model["col_widths"] = [round(100 * w / total, 2) for w in col_widths] if total > 0 else []
     if colors is not None:
         if "fondo" in colors:
-            if colors["fondo"]:
-                t_style["background-color"] = QColor(colors["fondo"]).name()
-            else:
-                t_style.pop("background-color", None)
+            _set_back(model, colors["fondo"])
         if "texto" in colors:
             if colors["texto"]:
                 t_style["color"] = QColor(colors["texto"]).name()
             else:
-                t_style.pop("color", None)
+                drop(model, "color", "inherit")
         if "brillo" in colors:
             if colors["brillo"] == "none":
                 t_style["box-shadow"] = "none"
             elif colors["brillo"]:
                 t_style["box-shadow"] = f"0 0 10px 1px {QColor(colors['brillo']).name()}"
             else:
-                t_style.pop("box-shadow", None)
+                drop(model, "box-shadow", "none")
         if "borde" in colors:
             _apply_border_changes(model, bcolor=QColor(colors["borde"]).name() if colors["borde"] else "")
     if preset_style is not None:
@@ -359,7 +384,7 @@ def _apply_individual_cell_borders(model, options, cell_borders):
             if not cb:
                 continue
             st = cell["style"]
-            sides = {s: _cell_border_side(st, s) for s in convert.BORDER_SIDES}
+            sides = {s: _cell_border_side(shown(cell), s) for s in convert.BORDER_SIDES}
             st.pop("border", None)
             first_r, last_r = r == 0, r + rs >= len(rows)
             first_c, last_c = col == 0, col + cs >= num_cols
@@ -401,7 +426,7 @@ def mutate_cells_borders(line, coords, edge, spec=None):
             continue
         cell = cell_by_rc[rc]
         st = cell["style"]
-        sides = {s: _cell_border_side(st, s) for s in convert.BORDER_SIDES}
+        sides = {s: _cell_border_side(shown(cell), s) for s in convert.BORDER_SIDES}
         st.pop("border", None)
         for s in convert.BORDER_SIDES:
             if s in ov:
@@ -429,8 +454,8 @@ def mutate_from_dialog(line, rows_data, head, options, aligns, valigns, spans, h
     old_rows = old["rows"]
     _, _, old_occ = _grid_layout(old_rows)
     model = {
+        **old,
         "attrs": dict(old["attrs"]),
-        "style": dict(old["style"]),
         "col_widths": list(old["col_widths"]),
         "has_head": bool(head),
         "rows": [],
@@ -442,32 +467,32 @@ def mutate_from_dialog(line, rows_data, head, options, aligns, valigns, spans, h
         r_spans = spans[r] if spans and r < len(spans) else [1] * len(row_vals)
         r_heights = heights[r] if heights and r < len(heights) else [1] * len(row_vals)
         r_bgs = cell_bgs[r] if cell_bgs and r < len(cell_bgs) else [""] * len(row_vals)
-        out_row = []
-        col = 0
+        out_row, col = Row((), old_rows[r].attrs if r < len(old_rows) else None), 0
         for i, text in enumerate(row_vals):
             ref = old_occ.get((r, col))
-            st = dict(ref[2]["style"]) if ref else {"padding": "4px 6px", "border": f"1px solid {BORDER.name()}"}
-            css_a = _CODE_TO_ALIGN.get(codes[i] if i < len(codes) else "i", "left")
-            if css_a == "left":
-                st.pop("text-align", None)
+            tag = "th" if head and r == 0 else ref[2]["tag"] if ref and r and ref[0] else "td"
+            cell = _blank_cell(ref and ref[2], tag)
+            if ref:
+                cell["attrs"] = dict(ref[2]["attrs"])
             else:
-                st["text-align"] = css_a
-            st["vertical-align"] = _CODE_TO_VALIGN.get(vcodes[i] if i < len(vcodes) else "a", "top")
+                cell["style"]["border"] = f"1px solid {BORDER.name()}"
+            raw_txt = str(text).strip()
+            if ref and raw_txt == dialog_text(ref[2]["inner"]).strip():  # con sus párrafos
+                cell["inner"] = ref[2]["inner"]
+            else:
+                cell["inner"] = convert._inline_table(raw_txt) if "<" in raw_txt else convert._inline(raw_txt)
+            was = shown(cell)  # lo que no se tocó en el diálogo sigue siendo del libro
+            align, valign = codes[i] if i < len(codes) else "i", vcodes[i] if i < len(vcodes) else "a"
+            if align != _ALIGN_TO_CODE.get(was.get("text-align", "left").lower(), "i"):
+                _set_align(cell, _CODE_TO_ALIGN.get(align, "left"))
+            if valign != _VALIGN_TO_CODE.get(was.get("vertical-align", "top").lower(), "a"):
+                cell["style"]["vertical-align"] = _CODE_TO_VALIGN.get(valign, "top")
             bg = r_bgs[i] if i < len(r_bgs) else ""
-            if bg and QColor(bg).isValid():
-                st["background-color"] = QColor(bg).name()
-            else:
-                st.pop("background-color", None)
+            if solid(bg) != solid(was.get("background-color", "")):
+                _set_back(cell, bg)
             cs = r_spans[i] if i < len(r_spans) else 1
             rs = r_heights[i] if i < len(r_heights) else 1
-            raw_txt = str(text).strip()
-            inner = convert._inline_table(raw_txt) if "<" in raw_txt else convert._inline(raw_txt)
-            out_row.append({
-                "tag": "th" if head and r == 0 else "td",
-                "colspan": cs, "rowspan": rs,
-                "attrs": dict(ref[2]["attrs"]) if ref else {},
-                "style": st, "inner": inner,
-            })
+            out_row.append({**cell, "colspan": cs, "rowspan": rs})
             col += cs
         model["rows"].append(out_row)
 
@@ -485,17 +510,17 @@ def mutate_from_dialog(line, rows_data, head, options, aligns, valigns, spans, h
                                 else "0.8em 0 0.8em auto" if w_pct < 100 and pos == "pos-derecha"
                                 else "0.8em 0")
     tcolors = convert.table_colors(options)
-    for key, css_key in (("fondo", "background-color"), ("texto", "color")):
+    for key, css_key, neutral in (("fondo", "background-color", "transparent"), ("texto", "color", "inherit")):
         if key in tcolors:
             model["style"][css_key] = tcolors[key]
-        else:
-            model["style"].pop(css_key, None)
+        elif solid(shown(model).get(css_key, "")):  # tenía uno, y se quitó
+            drop(model, css_key, neutral)
     if tcolors.get("brillo") == "none":
         model["style"]["box-shadow"] = "none"
     elif "brillo" in tcolors:
         model["style"]["box-shadow"] = f"0 0 10px 1px {tcolors['brillo']}"
     else:
-        model["style"].pop("box-shadow", None)
+        drop(model, "box-shadow", "none")
 
     hidden = [o for o in options if o in convert.TABLE_BORDERS]
     bstyle_opt = convert.table_border_style(options)

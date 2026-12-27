@@ -9,7 +9,7 @@ from PySide6.QtCore import QLockFile, Qt
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 from PySide6.QtWidgets import QLabel, QListWidgetItem, QMenu, QPlainTextEdit, QSizePolicy, QVBoxLayout, QWidget
 from datetime import datetime
-from lnc.editor.texteditor.navigator import warm_pictures
+from lnc.editor.texteditor.picture_actions import warm_pictures
 from lnc.motor import convert
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import StatusLabel, filedialog, messagebox, row as _row

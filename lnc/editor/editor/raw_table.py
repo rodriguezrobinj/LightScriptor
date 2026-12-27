@@ -14,20 +14,33 @@ from PySide6.QtGui import (
     QTextFormat,
     QTextFrameFormat,
     QTextLength,
+    QTextTableCellFormat,
     QTextTableFormat,
 )
 
 from lnc.motor import convert
 
-from .document import _insert_marked, _plain_lines
-from .formats import CANON, HEAD_CELL, ORIGINAL, RAW_CELLS, RAW_TABLE, SOURCE, SPACE, TABLE_GLOW, TABLE_PAD, _style, css_color
+from . import formats
+from .document import _plain_lines, _qt_align, look_format, paragraph_look, visual
+from .formats import (
+    CANON,
+    CELL_INDENT,
+    CELL_LETTERS,
+    CELL_PART,
+    ORIGINAL,
+    RAW_CELLS,
+    RAW_TABLE,
+    SOURCE,
+    SPACE,
+    TABLE_GLOW,
+    TABLE_PAD,
+    TAG,
+    _style,
+    css_color,
+)
+from .objects import CELL_ROOM, _insert_marked
+from .raw_table_look import dress, shown, solid
 
-_ALIGN_MAP = {
-    "left": Qt.AlignmentFlag.AlignLeft, "start": Qt.AlignmentFlag.AlignLeft,
-    "center": Qt.AlignmentFlag.AlignHCenter,
-    "right": Qt.AlignmentFlag.AlignRight, "end": Qt.AlignmentFlag.AlignRight,
-    "justify": Qt.AlignmentFlag.AlignJustify,
-}
 _ALIGN_TO_CODE = {"left": "i", "start": "i", "center": "c", "right": "d", "end": "d", "justify": "j"}
 _CODE_TO_ALIGN = {"i": "left", "c": "center", "d": "right", "j": "justify"}
 _VALIGN_MAP = {
@@ -52,7 +65,6 @@ _BORDER_STYLE_MAP = {
 _BSTYLE_TO_OPT = {"double": "borde-doble", "dotted": "borde-punteado", "dashed": "borde-discontinuo"}
 _OPT_TO_BSTYLE = {v: k for k, v in _BSTYLE_TO_OPT.items()}
 _SIDES = (("top", "Top"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right"))
-_P_BLOCK = re.compile(r'<p\b([^>]*)>(.*?)</p>', re.I | re.S)
 _HEX_RE = re.compile(r"#[0-9a-fA-F]{6}\b")
 _DARK_INK = QColor(26, 26, 26)
 _LIGHT_INK = QColor(236, 236, 236)
@@ -61,6 +73,15 @@ _LIGHT_INK = QColor(236, 236, 236)
 def is_raw_table(table):
     """¿Es una tabla de Qt creada desde un bloque HTML/CSS preservado (<table …>)?"""
     return table is not None and bool(table.format().property(RAW_TABLE))
+
+
+class Row(list):
+    """Las celdas de una fila, con los atributos de su <tr> y su sección (("tbody", atributos) o None): el CSS de un EPUB
+    las distingue («tr.par td»)."""
+
+    def __init__(self, cells=(), attrs=None, section=None):
+        super().__init__(cells)
+        self.attrs, self.section = attrs or {}, section
 
 
 class _RawTableParser(HTMLParser):
@@ -76,6 +97,7 @@ class _RawTableParser(HTMLParser):
         self._cur_row = None
         self._cur_cell = None
         self._depth = 0
+        self._section = None
 
     def _offset(self):
         _, col = self.getpos()
@@ -87,8 +109,9 @@ class _RawTableParser(HTMLParser):
         if t == "table" and not self.table_attrs and self._cur_cell is None:
             self.table_attrs = ad
             return
-        if t == "thead" and self._cur_cell is None:
-            self.has_thead = True
+        if t in ("thead", "tbody", "tfoot") and self._cur_cell is None:
+            self.has_thead |= t == "thead"
+            self._section = (t, ad)
             return
         if t == "col" and self._cur_cell is None:
             st = _style(ad.get("style", ""))
@@ -97,7 +120,7 @@ class _RawTableParser(HTMLParser):
                 self.col_widths.append(float(m[1]))
             return
         if t == "tr" and self._cur_cell is None:
-            self._cur_row = []
+            self._cur_row = Row((), ad, self._section)
             self.rows.append(self._cur_row)
             return
         if t in ("td", "th") and self._cur_row is not None and self._cur_cell is None:
@@ -129,6 +152,8 @@ class _RawTableParser(HTMLParser):
                 self._cur_cell = None
         elif t == "tr" and self._cur_cell is None:
             self._cur_row = None
+        elif t in ("thead", "tbody", "tfoot") and self._cur_cell is None:
+            self._section = None
 
 
 def _parse_border_decl(val):
@@ -143,8 +168,8 @@ def _parse_border_decl(val):
         elif m := re.fullmatch(r"(\d+(?:\.\d+)?)(px|pt)?", part):
             num = float(m[1])
             width = 0 if num <= 0 else max(1, round(num * (1.33 if m[2] == "pt" else 1)))
-        elif QColor(part).isValid():
-            color = QColor(part)
+        elif css_color(part).isValid():
+            color = css_color(part)
     if style == QTextFrameFormat.BorderStyle.BorderStyle_None or width <= 0:
         return 0, QTextFrameFormat.BorderStyle.BorderStyle_None, None
     return width, style, color
@@ -162,49 +187,67 @@ def _border_parts(val):
         elif m := re.fullmatch(r"(\d+(?:\.\d+)?)(px|pt)?", part):
             num = float(m[1])
             width = 0 if num <= 0 else max(1, round(num * (1.33 if m[2] == "pt" else 1)))
-        elif QColor(part).isValid():
-            color = QColor(part).name()
+        elif css_color(part).isValid():
+            color = css_color(part).name()
     if style in ("none", "hidden") or width <= 0:
         return 0, "none", ""
     return width, style, color
 
 
-def _cell_paragraphs(inner):
-    """Divide el HTML de una celda en [(texto_html, align_o_'')] o [inner] si es texto directo."""
-    stripped = inner.strip()
-    if not stripped:
-        return [("", "")], False
-    matches = list(_P_BLOCK.finditer(stripped))
-    if matches and not _P_BLOCK.sub("", stripped).strip():
-        out = []
-        for m in matches:
-            st = _style(re.search(r'style="([^"]*)"', m[1])[1]) if 'style="' in m[1] else {}
-            out.append((m[2].strip(), st.get("text-align", "").lower()))
-        return out, True
-    return [(stripped, "")], False
+def cell_parts(inner):
+    """[(a, b, c, d)] de los trozos de texto del HTML de una celda: inner[b:c] es lo escrito en un párrafo que ocupa
+    inner[a:d] (<p class="x">…</p>) o, si va suelto, todo (a == b y c == d). Siempre hay uno."""
+    out, at, opened = [], 0, None
+
+    def loose(end):
+        piece = inner[at:end]
+        if piece.strip():
+            a = at + len(piece) - len(piece.lstrip())
+            out.append((a, a, at + len(piece.rstrip()), at + len(piece.rstrip())))
+
+    for m in TAG.finditer(inner):
+        if m[2].lower() not in ("p", "div"):
+            continue
+        if opened and m[1]:
+            out.append((opened.start(), at, m.start(), m.end()))
+        else:
+            loose(m.start())
+        opened, at = None if m[1] or m[4] else m, m.end()
+    loose(len(inner))
+    return out or [(0, 0, len(inner), len(inner))]
 
 
-def _dump_cell(cell, multi_p):
-    """Texto editado de una celda Qt -> HTML para parchear RAW_TABLE."""
+def _cell_texts(cell, count):
+    """[[(texto, alineación) de cada párrafo] de cada uno de los count trozos de la celda (cell_parts)]: un párrafo nuevo
+    es del trozo en que se escribió."""
     from .table_doc import cell_blocks
-    blocks = cell_blocks(cell)
-    items = []
-    for b in blocks:
-        txt = " ".join(_plain_lines(b, bare="celda")).strip()
+    out, n = [[] for _ in range(count)], 0
+    for b in cell_blocks(cell):
+        n = min(max(n, b.blockFormat().intProperty(CELL_PART)), count - 1)
         al = b.blockFormat().alignment()
-        css_a = ("center" if al & Qt.AlignmentFlag.AlignHCenter else
-                 "right" if al & Qt.AlignmentFlag.AlignRight else
-                 "justify" if al & Qt.AlignmentFlag.AlignJustify else "")
-        items.append((txt, css_a))
-    if multi_p or len(items) > 1:
-        non_empty = [(ln, a) for ln, a in items if ln]
-        if len(non_empty) <= 1 and not multi_p:
-            return non_empty[0][0] if non_empty else ""
-        return "".join(
-            f'<p style="margin: 0.15em 0; text-indent: 0' + (f'; text-align: {a}' if a else '') + f'">{ln}</p>'
-            for ln, a in non_empty
-        )
-    return items[0][0] if items else ""
+        out[n].append((" ".join(_plain_lines(b, bare="celda")).strip(),
+                       "center" if al & Qt.AlignmentFlag.AlignHCenter else "right" if al & Qt.AlignmentFlag.AlignRight
+                       else "justify" if al & Qt.AlignmentFlag.AlignJustify else ""))
+    return out
+
+
+def _cell_edits(cell, rec, raw):
+    """[(principio, fin, HTML nuevo)] de los trozos de una celda que ya no dicen lo de al cargar (rec, de RAW_CELLS). Lo
+    demás de la línea raw no se toca; un párrafo partido repite la etiqueta del suyo."""
+    edits = []
+    for (a, b, c, d), was, now in zip(rec["parts"], rec["init"], _cell_texts(cell, len(rec["parts"]))):
+        if [text for text, _ in now] == was:
+            continue
+        a, b, c, d = (rec["start"] + n for n in (a, b, c, d))
+        now = [(text, side) for text, side in now if text]
+        if a == b and len(now) > 1:
+            new = "".join('<p style="margin: 0.15em 0; text-indent: 0' + (f"; text-align: {side}" if side else "") + f'">{text}</p>'
+                          for text, side in now)
+        else:
+            again = re.sub(r'\sid="[^"]*"', "", raw[a:b])
+            new = "".join((again if n else raw[a:b]) + text + raw[c:d] for n, (text, _) in enumerate(now))
+        edits.append((a, d, new))
+    return edits
 
 
 def _luma(col):
@@ -230,16 +273,113 @@ def _grid_layout(rows):
     return num_cols, placed, occupied
 
 
-def build_raw_table(cursor, k, line, color=None, remember=False):
-    """Inserta en la hoja Qt una tabla visual que conserva intacta la línea HTML/CSS <table …>…."""
+def _frame_format(fmt, model):
+    """Ancho, sitio, brillo y columnas de la tabla en su formato de Qt."""
+    from .table_doc import encode_table_glow, parse_border_radius, parse_box_shadow
+    look, cols = model["look"], model["columns"]
+    w_pct = 100.0
+    if m := re.match(r"(\d+(?:\.\d+)?)\s*%", look.get("width", "")):
+        w_pct = max(10.0, min(100.0, float(m[1])))
+    fmt.setWidth(QTextLength(QTextLength.Type.PercentageLength, w_pct))
+    fmt.setAlignment({"pos-centro": Qt.AlignmentFlag.AlignHCenter, "pos-derecha": Qt.AlignmentFlag.AlignRight}.get(
+        _place(look) if w_pct < 100 else "", Qt.AlignmentFlag.AlignLeft))
+    shadows = parse_box_shadow(look.get("box-shadow", ""))
+    if shadows:
+        fmt.setProperty(TABLE_GLOW, encode_table_glow(shadows, parse_border_radius(look.get("border-radius", ""))))
+    else:
+        fmt.clearProperty(TABLE_GLOW)
+    widths = model["col_widths"]
+    fmt.setColumnWidthConstraints([QTextLength(QTextLength.Type.PercentageLength, w) for w in (
+        widths if len(widths) == cols and sum(widths) > 0 else [100 / cols] * cols)])
+    return fmt
+
+
+def _place(look):
+    """«pos-centro» o «pos-derecha» de una tabla estrecha según sus márgenes; "" a la izquierda."""
+    parts = look.get("margin", "").lower().split()
+    parts = parts + parts[1:2] if len(parts) == 3 else (parts * 4)[:4]
+    left, right = (look.get(f"margin-{side}", "").strip().lower() or (parts[n] if parts else "")
+                   for side, n in (("left", 3), ("right", 1)))
+    return ("pos-centro" if right == "auto" else "pos-derecha") if left == "auto" else ""
+
+
+def _cell_format(cell, model, info):
+    """Bordes, fondo, tinta y alineación vertical de una celda en su formato de Qt, que también es el de lo que se escriba
+    en ella si está vacía."""
     from .table_doc import BORDER
+    cf, old = QTextTableCellFormat(), cell.format().toTableCellFormat()
+    start, end = cell_parts(info["inner"])[0][:2]
+    letters = _paragraph_format(QTextBlockFormat(), info, info["inner"][start:end], 0).property(CELL_LETTERS) or {}
+    if letters:
+        cf.merge(look_format(visual((), letters)))
+    cf.setTableCellRowSpan(old.tableCellRowSpan())
+    cf.setTableCellColumnSpan(old.tableCellColumnSpan())
+    look, table = info["look"], model["look"]
+    base_border = _parse_border_decl(look.get("border", "")) if "border" in look else (
+        1, QTextFrameFormat.BorderStyle.BorderStyle_Solid, BORDER)
+    for css_side, qt_side in _SIDES:
+        bw, bstyle, bcol = (_parse_border_decl(look[f"border-{css_side}"]) if f"border-{css_side}" in look else base_border)
+        getattr(cf, f"set{qt_side}Border")(bw)
+        getattr(cf, f"set{qt_side}BorderStyle")(bstyle)
+        getattr(cf, f"set{qt_side}BorderBrush")(QBrush(bcol or BORDER))
+    # con el CSS de un EPUB, lo de la tabla y la fila ya está en look, y el color de las letras, en letters
+    back, ink = ([css_color(look.get(key, ""))] if formats.CSS else [css_color(look.get(key, "")), css_color(table.get(key, ""))]
+                 for key in ("background-color", "color"))
+    back, ink = (next((c for c in colors if c.isValid() and c.alpha()), None) for colors in (back, ink))
+    if back is not None:
+        cf.setBackground(QBrush(back))
+    if ink is not None:
+        cf.setForeground(QBrush(ink))
+    elif back is not None and back.alpha() > 127 and not letters.get("color"):
+        # Contraste legible tanto en tema claro como oscuro sobre celdas con color propio
+        cf.setForeground(QBrush(_DARK_INK if _luma(back) > 140 else _LIGHT_INK))
+    cf.setVerticalAlignment(_VALIGN_MAP.get(look.get("vertical-align", "top").lower(), _VALIGN_MAP["top"]))
+    return cf
+
+
+def _paragraph_format(f, info, opening, part):
+    """Formato f de un párrafo de una celda: el de la celda y, encima, el de su etiqueta (<p class="x">, o "")."""
+    side, letters = info["look"].get("text-align", "left").lower(), dict(info["letters"])
+    f.clearProperty(CELL_INDENT)
+    if opening:
+        own, shape = paragraph_look(opening, f"{side}|", info["chain"])
+        letters |= own | ({"size": letters.get("size", 1.0) * own["size"]} if "size" in own else {})
+        side = shape.get("align") or side
+        if formats.CSS and shape.get("indent"):
+            f.setProperty(CELL_INDENT, shape["indent"])
+    f.setAlignment(_qt_align({"align": {"end": "right"}.get(side, side)}))
+    f.setProperty(CELL_PART, part)
+    if letters:
+        f.setProperty(CELL_LETTERS, letters)
+    else:
+        f.clearProperty(CELL_LETTERS)
+    return f
+
+
+def restyled(table):
+    """(formato de la tabla, [(celda, su formato)], {n.º de párrafo: el suyo}) de una tabla preservada con el CSS de
+    ahora: cambió con el editor abierto."""
+    from .table_doc import cell_blocks
+    raw = table.format().property(RAW_TABLE)
+    model, cells, blocks = parse_raw_table(raw), [], {}
+    for r, spots in enumerate(model["placed"]):
+        for col, _, _, info in spots:
+            cell, parts = table.cellAt(r, col), cell_parts(info["inner"])
+            cells.append((cell, _cell_format(cell, model, info)))
+            for b in cell_blocks(cell):
+                part = min(b.blockFormat().intProperty(CELL_PART), len(parts) - 1)
+                blocks[b.blockNumber()] = _paragraph_format(b.blockFormat(), info, info["inner"][slice(*parts[part][:2])], part)
+    return _frame_format(table.format(), model), cells, blocks
+
+
+def build_raw_table(cursor, k, line, color=None, remember=False, pictures=None):
+    """Inserta en la hoja Qt una tabla visual que conserva intacta la línea HTML/CSS <table …>…. pictures: {src de un
+    <img>: QImage} de las de sus celdas."""
+    from .table_doc import BORDER, table_margins
     color = color or BORDER.name()
     clean_line = line.replace("\r", " ").replace("\n", " ")
-    parser = _RawTableParser(clean_line + "</table>")
-    parser.feed(clean_line + "</table>")
-    parser.close()
-    rows = [r for r in parser.rows if r]
-    if not rows:
+    model = parse_raw_table(clean_line)
+    if not model["rows"]:
         f = QTextBlockFormat()
         f.setBottomMargin(SPACE)
         if k is not None:
@@ -251,8 +391,6 @@ def build_raw_table(cursor, k, line, color=None, remember=False):
         cursor.insertText("[Tabla]", QTextCharFormat())
         return None
 
-    num_cols, placed, _ = _grid_layout(rows)
-    t_style = _style(parser.table_attrs.get("style", ""))
     fmt = QTextTableFormat()
     fmt.setProperty(RAW_TABLE, clean_line)
     fmt.setBorder(0)
@@ -262,100 +400,29 @@ def build_raw_table(cursor, k, line, color=None, remember=False):
     fmt.setMargin(0)
     fmt.setTopMargin(SPACE / 2)
     fmt.setBottomMargin(SPACE)
-
-    w_pct = 100.0
-    if m := re.match(r"(\d+(?:\.\d+)?)\s*%", t_style.get("width", "")):
-        w_pct = max(10.0, min(100.0, float(m[1])))
-    fmt.setWidth(QTextLength(QTextLength.Type.PercentageLength, w_pct))
-    margin = t_style.get("margin", "")
-    m_left = t_style.get("margin-left", "").strip().lower()
-    m_right = t_style.get("margin-right", "").strip().lower()
-    if w_pct < 100:
-        if m_left == "auto" and m_right == "auto":
-            fmt.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        elif m_left == "auto":
-            fmt.setAlignment(Qt.AlignmentFlag.AlignRight)
-        elif "auto" in margin:
-            parts = margin.split()
-            if len(parts) == 2 or (len(parts) == 4 and parts[1] == "auto" and parts[3] == "auto"):
-                fmt.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-            elif len(parts) == 4 and parts[3] == "auto":
-                fmt.setAlignment(Qt.AlignmentFlag.AlignRight)
-    from .table_doc import encode_table_glow, parse_border_radius, parse_box_shadow
-    shadows = parse_box_shadow(t_style.get("box-shadow", ""))
-    if shadows:
-        fmt.setProperty(TABLE_GLOW, encode_table_glow(shadows, parse_border_radius(t_style.get("border-radius", ""))))
-    if len(parser.col_widths) == num_cols and sum(parser.col_widths) > 0:
-        fmt.setColumnWidthConstraints([QTextLength(QTextLength.Type.PercentageLength, w) for w in parser.col_widths])
-    else:
-        fmt.setColumnWidthConstraints([QTextLength(QTextLength.Type.PercentageLength, 100 / num_cols)] * num_cols)
-
-    table_bg = QColor(t_style["background-color"]) if QColor(t_style.get("background-color", "")).isValid() else None
-    table_fg = QColor(t_style["color"]) if QColor(t_style.get("color", "")).isValid() else None
-    table = cursor.insertTable(len(rows), num_cols, fmt)
+    table = cursor.insertTable(len(model["rows"]), model["columns"], _frame_format(fmt, model))
 
     cell_records = []
-    for r, prow in enumerate(placed):
+    for r, prow in enumerate(model["placed"]):
         for col, cs, rs, info in prow:
             if cs > 1 or rs > 1:
                 table.mergeCells(r, col, rs, cs)
-            cell = table.cellAt(r, col)
-            cst = _style(info["attrs"].get("style", ""))
-            cf = cell.format().toTableCellFormat()
-            base_border = _parse_border_decl(cst.get("border", "")) if "border" in cst else (
-                1, QTextFrameFormat.BorderStyle.BorderStyle_Solid, BORDER)
-            for css_side, qt_side in _SIDES:
-                bw, bstyle, bcol = (_parse_border_decl(cst[f"border-{css_side}"])
-                                    if f"border-{css_side}" in cst else base_border)
-                getattr(cf, f"set{qt_side}Border")(bw)
-                getattr(cf, f"set{qt_side}BorderStyle")(bstyle)
-                if bcol is not None:
-                    getattr(cf, f"set{qt_side}BorderBrush")(QBrush(bcol))
-            bg_val = cst.get("background-color", "")
-            bg_col = QColor(bg_val) if bg_val and QColor(bg_val).isValid() else table_bg
-            if bg_col is not None:
-                cf.setBackground(QBrush(bg_col))
-            fg_val = cst.get("color", "")
-            if fg_val and QColor(fg_val).isValid():
-                cf.setForeground(QBrush(QColor(fg_val)))
-            elif table_fg is not None:
-                cf.setForeground(QBrush(table_fg))
-            elif bg_col is not None:
-                # Contraste legible tanto en tema claro como oscuro sobre celdas con color propio
-                cf.setForeground(QBrush(_DARK_INK if _luma(bg_col) > 140 else _LIGHT_INK))
-            va = _VALIGN_MAP.get(cst.get("vertical-align", "top").lower(), _VALIGN_MAP["top"])
-            cf.setVerticalAlignment(va)
-            cell.setFormat(cf)
+            cell, inner = table.cellAt(r, col), info["inner"]
+            cell.setFormat(_cell_format(cell, model, info))
+            parts, ccur = cell_parts(inner), cell.firstCursorPosition()
+            share = sum(w.rawValue() for w in fmt.columnWidthConstraints()[col:col + cs]) / 100
+            room = CELL_ROOM * share * fmt.width().rawValue() / 100
+            for part, (a, b, c, _) in enumerate(parts):
+                bf = _paragraph_format(QTextBlockFormat(), info, inner[a:b], part)
+                letters = bf.property(CELL_LETTERS) or {}
+                if part:
+                    ccur.insertBlock(bf, look_format(visual((), letters)))
+                else:
+                    ccur.setBlockFormat(bf)
+                _insert_marked(ccur, _editor_text(inner[b:c]), color, letters, pictures, room)
+            cell_records.append({"r": r, "c": col, "start": info["start"], "parts": parts,
+                                 "init": [[text for text, _ in part] for part in _cell_texts(cell, len(parts))]})
 
-            inner = clean_line[info["start"]:info["end"]]
-            paras, multi_p = _cell_paragraphs(inner)
-            cell_align_flag = _ALIGN_MAP.get(cst.get("text-align", "left").lower(), Qt.AlignmentFlag.AlignLeft)
-            ccur = cell.firstCursorPosition()
-            for pi, (p_html, p_align) in enumerate(paras):
-                if pi:
-                    ccur.insertBlock()
-                bf = QTextBlockFormat(ccur.blockFormat())
-                bf.setAlignment(_ALIGN_MAP.get(p_align, cell_align_flag) if p_align else cell_align_flag)
-                if info["tag"] == "th":
-                    bf.setProperty(HEAD_CELL, True)
-                ccur.setBlockFormat(bf)
-                text_line = convert.line_unescape(
-                    convert.NOTE.sub(r"[Nota: \1]", p_html)
-                    .replace(convert.SC_OPEN, "<sc>").replace(convert.SC_CLOSE, "</sc>")
-                )
-                _insert_marked(ccur, text_line, color)
-                if info["tag"] == "th":
-                    sel = cell.firstCursorPosition()
-                    sel.setPosition(cell.lastPosition(), sel.MoveMode.KeepAnchor)
-                    bold_fmt = QTextCharFormat()
-                    bold_fmt.setFontWeight(700)
-                    sel.mergeCharFormat(bold_fmt)
-            cell_records.append({
-                "r": r, "c": col, "start": info["start"], "end": info["end"],
-                "multi_p": multi_p, "init": _dump_cell(cell, multi_p),
-            })
-
-    from .table_doc import table_margins
     fmt = table.format()
     top_m, bottom_m = table_margins(table)
     fmt.setTopMargin(top_m)
@@ -389,10 +456,7 @@ def raw_table_line(table):
     for rec in records:
         if rec["r"] >= table.rows() or rec["c"] >= table.columns():
             continue
-        cell = table.cellAt(rec["r"], rec["c"])
-        now = _dump_cell(cell, rec["multi_p"])
-        if now != rec["init"]:
-            edits.append((rec["start"], rec["end"], now))
+        edits += _cell_edits(table.cellAt(rec["r"], rec["c"]), rec, raw)
     if not edits:
         return raw
     out = raw
@@ -407,8 +471,20 @@ def _format_style(decls):
     return "; ".join(f"{k}: {v}" for k, v in decls.items() if k and v)
 
 
+def _editor_text(piece):
+    """El HTML de un trozo de celda como lo escribe el editor en una línea."""
+    return convert.line_unescape(convert.NOTE.sub(r"[Nota: \1]", piece.strip())
+                                 .replace(convert.SC_OPEN, "<sc>").replace(convert.SC_CLOSE, "</sc>"))
+
+
+def dialog_text(inner):
+    """El contenido de una celda como lo enseña «Editar tabla…»: sus párrafos, en líneas."""
+    return _editor_text("<br/>".join(inner[b:c].strip() for _, b, c, _ in cell_parts(inner)))
+
+
 def parse_raw_table(line):
-    """Parsea una línea <table …>… en un modelo mutable conservando todos sus estilos CSS."""
+    """Parsea una línea <table …>… en un modelo mutable conservando todos sus estilos CSS. Con lo que se ve de cada celda
+    (raw_table_look.dress), su sitio en la línea (start) y el de la cuadrícula (placed, columns)."""
     clean_line = line.replace("\r", " ").replace("\n", " ")
     parser = _RawTableParser(clean_line + "</table>")
     parser.feed(clean_line + "</table>")
@@ -419,20 +495,23 @@ def parse_raw_table(line):
     for row in parser.rows:
         if not row:
             continue
-        out_row = []
+        out_row = Row((), row.attrs, row.section)
         for c in row:
             c_attrs = {k: v for k, v in c["attrs"].items() if k not in ("style", "colspan", "rowspan")}
             out_row.append({
                 "tag": c["tag"], "colspan": c["colspan"], "rowspan": c["rowspan"],
                 "attrs": c_attrs, "style": _style(c["attrs"].get("style", "")),
-                "inner": clean_line[c["start"]:c["end"]],
+                "inner": clean_line[c["start"]:c["end"]], "start": c["start"],
             })
         rows.append(out_row)
     has_head = parser.has_thead or (bool(rows) and all(c["tag"] == "th" for c in rows[0]))
-    return {
+    columns, placed, _ = _grid_layout(rows)
+    model = {
         "attrs": t_attrs, "style": t_style, "col_widths": list(parser.col_widths),
-        "has_head": has_head, "rows": rows,
+        "has_head": has_head, "rows": rows, "columns": columns, "placed": placed,
     }
+    dress(model, placed)
+    return model
 
 
 def serialize_raw_table(model):
@@ -454,10 +533,9 @@ def serialize_raw_table(model):
     can_thead = model["has_head"] and all(c["rowspan"] == 1 for c in rows[0])
 
     def render_row(row, as_head):
-        tag_default = "th" if as_head else "td"
         cells = []
         for c in row:
-            tag = tag_default
+            tag = "th" if as_head else c["tag"]
             a = "".join(f' {k}="{html.escape(v, quote=True)}"' for k, v in c["attrs"].items() if v)
             if c["colspan"] > 1:
                 a += f' colspan="{c["colspan"]}"'
@@ -466,7 +544,8 @@ def serialize_raw_table(model):
             if cs := _format_style(c["style"]):
                 a += f' style="{html.escape(cs, quote=True)}"'
             cells.append(f"<{tag}{a}>{c['inner']}</{tag}>")
-        return f"<tr>{''.join(cells)}</tr>"
+        own = "".join(f' {k}="{html.escape(v, quote=True)}"' for k, v in row.attrs.items() if v)
+        return f"<tr{own}>{''.join(cells)}</tr>"
 
     if can_thead:
         parts.append("<thead>" + render_row(rows[0], True) + "</thead>")
@@ -494,7 +573,7 @@ def raw_table_info(table):
     model = parse_raw_table(raw_table_line(table))
     rows = model["rows"]
     num_cols, placed, _ = _grid_layout(rows)
-    t_style = model["style"]
+    t_style = shown(model)
 
     options = []
     # Ancho y posición
@@ -503,30 +582,17 @@ def raw_table_info(table):
         w_pct = max(20, min(100, round(float(m[1]))))
     if w_pct < 100:
         options.append(f"ancho-{w_pct}")
-        margin = t_style.get("margin", "")
-        m_left = t_style.get("margin-left", "").strip().lower()
-        m_right = t_style.get("margin-right", "").strip().lower()
-        parts = margin.split()
-        if m_left == "auto" and m_right == "auto":
-            options.append("pos-centro")
-        elif m_left == "auto":
-            options.append("pos-derecha")
-        elif "auto" in parts:
-            if len(parts) == 2 or (len(parts) == 4 and parts[1] == "auto" and parts[3] == "auto"):
-                options.append("pos-centro")
-            elif len(parts) == 4 and parts[3] == "auto":
-                options.append("pos-derecha")
+        if place := _place(t_style):
+            options.append(place)
     if len(model["col_widths"]) == num_cols and sum(model["col_widths"]) > 0:
         from .table_doc import _whole_widths
         options.append(convert.widths_option(_whole_widths(model["col_widths"])))
 
     # Colores de tabla
-    if bg := t_style.get("background-color", ""):
-        if QColor(bg).isValid():
-            options.append("fondo-" + QColor(bg).name().lstrip("#"))
-    if fg := t_style.get("color", ""):
-        if QColor(fg).isValid():
-            options.append("texto-" + QColor(fg).name().lstrip("#"))
+    if bg := solid(t_style.get("background-color", "")):
+        options.append("fondo-" + bg.lstrip("#"))
+    if fg := solid(t_style.get("color", "")):
+        options.append("texto-" + fg.lstrip("#"))
     if bs := t_style.get("box-shadow", ""):
         if bs.strip().lower() == "none":
             options.append(convert.NO_GLOW)
@@ -547,7 +613,7 @@ def raw_table_info(table):
     has_v = num_cols > 1
     for r, prow in enumerate(placed):
         for col, cs, rs, cell in prow:
-            st = cell["style"]
+            st = shown(cell)
             for side in ("top", "bottom", "left", "right"):
                 bw, bstyle, bcol = _cell_border_side(st, side)
                 visible = bw > 0 and bstyle != "none"
@@ -583,19 +649,13 @@ def raw_table_info(table):
     for row in rows:
         r_text, r_a, r_v, r_s, r_h, r_bg = [], "", "", [], [], []
         for c in row:
-            paras, multi = _cell_paragraphs(c["inner"])
-            raw_text = "<br/>".join(p for p, _ in paras) if multi else c["inner"]
-            txt = convert.line_unescape(
-                convert.NOTE.sub(r"[Nota: \1]", raw_text)
-                .replace(convert.SC_OPEN, "<sc>").replace(convert.SC_CLOSE, "</sc>")
-            )
-            r_text.append(txt)
-            r_a += _ALIGN_TO_CODE.get(c["style"].get("text-align", "left").lower(), "i")
-            r_v += _VALIGN_TO_CODE.get(c["style"].get("vertical-align", "top").lower(), "a")
+            look = shown(c)
+            r_text.append(dialog_text(c["inner"]))
+            r_a += _ALIGN_TO_CODE.get(look.get("text-align", "left").lower(), "i")
+            r_v += _VALIGN_TO_CODE.get(look.get("vertical-align", "top").lower(), "a")
             r_s.append(c["colspan"])
             r_h.append(c["rowspan"])
-            bg = c["style"].get("background-color", "")
-            r_bg.append(QColor(bg).name() if bg and QColor(bg).isValid() else "")
+            r_bg.append(solid(look.get("background-color", "")))
         rows_text.append(r_text)
         aligns.append(r_a)
         valigns.append(r_v)
@@ -617,7 +677,7 @@ def raw_table_cell_borders(table):
     for r, prow in enumerate(placed):
         row_out = []
         for col, cs, rs, cell in prow:
-            st = cell["style"]
+            st = shown(cell)
             first_r, last_r = r == 0, r + rs >= len(rows)
             first_c, last_c = col == 0, col + cs >= num_cols
             overrides = {}
@@ -649,7 +709,6 @@ def raw_table_cell_borders(table):
 from .raw_table_mutate import (
     _apply_border_changes,
     _apply_individual_cell_borders,
-    _clone_cell_style,
     _collapse_cell_border_style,
     mutate_borders,
     mutate_cells_borders,

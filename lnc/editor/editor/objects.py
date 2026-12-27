@@ -1,17 +1,34 @@
 """Imágenes y otros objetos de la hoja."""
 
+import base64
+import binascii
 import html
 from pathlib import Path
 
 from PySide6.QtCore import QBuffer, Qt, QUrl
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QTextDocument, QTextImageFormat
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QTextCharFormat, QTextDocument, QTextImageFormat
 
 from lnc.motor import convert
 from lnc.util import sidefiles
 
-from .formats import ICON, OBJECT, THUMB
+from .formats import (
+    BREAK_TAG,
+    ICON,
+    LINE_BREAK,
+    OBJECT,
+    STACK,
+    STACK_SEP,
+    THUMB,
+    VOID,
+    VOID_CHAR,
+    _attr,
+    look_format,
+    parse_inline,
+    visual,
+)
 
 
+CELL_ROOM = 440  # px de una tabla a todo el ancho de la hoja para las imágenes de sus celdas
 IMAGES = None  # carpeta de las imágenes nuevas ([Imagen nombre]); TextEditor pone la del programa (app.IMAGES)
 PICTURE_FILES = (".jpg", ".jpeg", ".png", ".webp")  # archivos copiados en el Explorador que se pegan como imagen
 
@@ -134,3 +151,69 @@ class PictureMixin:
         except ValueError:
             pass
         return []
+
+
+def _insert_marked(cursor, text, color="#888888", para=None, pictures=None, room=CELL_ROOM):
+    """Texto de una línea del editor como se ve en el libro (visual): cursiva, negrita, enlaces, furigana… y las
+    etiquetas que no se ven guardadas en cada letra (STACK); los iconos (convert.ICON) como imagen de la altura de
+    la letra, del color del texto como los separadores. para: aspecto del párrafo (paragraph_look). pictures: {src de
+    un <img>: QImage} de los que se ven, que son los de las celdas de una tabla; room: el ancho de su celda."""
+    for kind, value, stack in parse_inline(text):
+        f = look_format(visual(stack, para))
+        if stack:
+            f.setProperty(STACK, STACK_SEP.join(stack))
+        if kind == "text":
+            cursor.insertText(value, f)
+            continue
+        if kind == "br":
+            f.setProperty(BREAK_TAG, value)
+            cursor.insertText(LINE_BREAK, f)
+            continue
+        own = (pictures or {}).get(_attr(value, "src")) if kind == "void" else None
+        if own is not None:
+            _insert_cell_picture(cursor, own, value, f, room)
+            continue
+        picture = _icon_image(value) if kind == "icon" else None
+        if kind == "void" or picture is None:
+            f.setProperty(VOID, value)
+            cursor.insertText(VOID_CHAR, f)
+            continue
+        m = convert.ICON.fullmatch(value)
+        marks = f
+        tinted = QPainter(picture)
+        tinted.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        tinted.fillRect(picture.rect(), QColor(color))
+        tinted.end()
+        name = f"icono:{hash(m[1])}"
+        cursor.document().addResource(QTextDocument.ResourceType.ImageResource, QUrl(name), picture)
+        f = QTextImageFormat()
+        f.merge(marks)
+        f.setName(name)
+        height = QFontMetrics(cursor.document().defaultFont()).height() * 0.8
+        f.setHeight(height)
+        f.setWidth(picture.width() * height / max(picture.height(), 1))
+        f.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignMiddle)
+        f.setProperty(ICON, value)
+        cursor.insertImage(f)
+
+
+def _insert_cell_picture(cursor, picture, tag, f, room):
+    """Una imagen de una celda, pequeña; vuelve como su etiqueta tag (ICON), igual que un icono."""
+    name, image = f"celda:{_attr(tag, 'src')}", QTextImageFormat()
+    cursor.document().addResource(QTextDocument.ResourceType.ImageResource, QUrl(name), picture)
+    scale = min(1.0, THUMB / max(picture.height(), 1), room / max(picture.width(), 1))
+    image.merge(f)
+    image.setName(name)
+    image.setWidth(picture.width() * scale)
+    image.setHeight(picture.height() * scale)
+    image.setProperty(ICON, tag)
+    cursor.insertImage(image)
+
+
+def _icon_image(tag):
+    """Un icono inválido del libro conserva su etiqueta, aunque la hoja no pueda dibujarlo."""
+    try:
+        picture = QImage.fromData(base64.b64decode(convert.ICON.fullmatch(tag)[1], validate=True))
+    except binascii.Error:
+        return None
+    return None if picture.isNull() else picture

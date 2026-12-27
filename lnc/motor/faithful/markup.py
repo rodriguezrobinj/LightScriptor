@@ -26,7 +26,8 @@ INLINE_TAGS = {"a", "abbr", "b", "bdi", "bdo", "br", "cite", "code", "data", "df
 TEXT_LEAVES = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "pre"}
 IMAGES = {"img", "svg"}
 TABLE_FRAME = {"thead", "tbody", "tfoot", "tr", "colgroup", "col"}
-LINE_TAGS = {"a", *convert.RAW_TAG_NAMES} - IMAGES  # las que una línea del editor conserva dentro de una celda
+CELL_TAGS = {"a", "p", "div", *convert.RAW_TAG_NAMES}  # las que una línea del editor conserva dentro de una celda
+CELL_PROSE = 30  # párrafos: una celda con más no es de una tabla de datos, sino de una página maquetada con ella
 HEADINGS = {f"h{n}" for n in range(1, 7)}
 EMPTY_MARK = re.compile(r"\s*<(span|a)\b[^>]*?(?:/>|>\s*</\1>)")  # <span epub:type="pagebreak" …></span>, <a id=…/>
 # Lo que no se ve: con el U+FFFC que Google Docs deja junto a cada imagen, una lámina parecía un párrafo con dibujo
@@ -120,14 +121,17 @@ def table_html(inner):
 
 
 def _whole_table(node):
-    """¿Es una tabla que cabe en una línea del editor (convert.is_raw_table)? Una celda con párrafos, láminas u otra
-    tabla no cabe, ni un <caption>, que la hoja no enseña. De una sola celda, no es una tabla: es un recuadro."""
+    """¿Es una tabla que cabe en una línea del editor (convert.is_raw_table)? No con un título, una lista u otra tabla en
+    una celda, ni con un <caption>, que la hoja no enseña. De una sola celda, no es una tabla: es un recuadro."""
     if node.tag != "table" or not convert.is_raw_table(_start_tag(f"<table{node.attrs or ''}>")):
         return False
-    parts = list(_descendants(node))
-    cells = [n for n in parts if n.tag in ("td", "th")]
-    return (sum(n.has_text() for n in cells) > 1 and not any(n.blocky() for n in cells)
-            and all(n in cells or n.tag in TABLE_FRAME and not n.text or n.tag in LINE_TAGS for n in parts))
+    cells = [n for n in _descendants(node) if n.tag in ("td", "th")]
+    inside = [list(_descendants(cell)) for cell in cells]
+    held = {id(n) for n in (*cells, *itertools.chain(*inside))}
+    return (sum(n.has_text() for n in cells) > 1
+            and all(n.tag in CELL_TAGS for part in inside for n in part)
+            and all(sum(n.tag in ("p", "div") for n in part) <= CELL_PROSE for part in inside)
+            and all(id(n) in held or n.tag in TABLE_FRAME and not n.text for n in _descendants(node)))
 
 
 def leaves(node, tables=True):
@@ -357,6 +361,16 @@ def with_pictures(book):
     return out
 
 
+def table_pictures(book, block):
+    """{src de un <img>: bytes} de las imágenes de las celdas de una tabla de un EPUB, que no son ilustraciones suyas."""
+    found = {_attr(m[0], "src") for m in PICTURE.finditer(block.html)} if block.src else ()
+    if not found or not Path(book.origin).is_file():
+        return {}
+    with zipfile.ZipFile(book.origin) as z:
+        names = set(z.namelist())
+        return {src: z.read(ref) for src in found if (ref := _resolve(block.src[0], src)) in names}
+
+
 def _anchored(book):
     """(enlace, anclas) de un libro de EPUB que se rehace: enlace(bloque, href) es el href nuevo de una llamada a nota o a
     otro sitio del libro («» si no lleva a ninguno) y anclas {posición del bloque: marcas que van delante de su texto}."""
@@ -428,7 +442,7 @@ def flattened(book, keep_ruby=False):
     return out
 
 
-TABLE_PARTS = {*TABLE_FRAME, "td", "th"}
+TABLE_PARTS = {*TABLE_FRAME, "td", "th", "p", "div"}
 FOREIGN = re.compile(r'\s+(?:id|[\w.-]+:[\w.-]+)\s*=\s*"[^"]*"')  # de una tabla rehecha: sus anclas van en marks
 FLAT_TAGS = {"i", "b", "em", "strong", "u", "s", "small", "sup", "sub"}
 RUBY_TAGS = {"ruby", "rb", "rt", "rp"}

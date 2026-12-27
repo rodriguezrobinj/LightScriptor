@@ -197,8 +197,8 @@ def title_look(style, block, letters=None):
     base = {k: v for k, v in (letters or {}).items() if k != "font-weight"}  # la negrita la pone ya <h1>
     if "css" in style and (attrs or base):  # detrás de todo, lo de sus clases y su style: ganan a las reglas de <h1>
         classes, own = formats._attr(attrs, "class").split(), {}
-        for _, _, rule_tag, rule_classes, decls in formats.CSS.rules if formats.CSS else ():
-            if rule_classes and rule_tag in ("", tag) and all(c in classes for c in rule_classes):
+        for _, _, ((rule_tag, rule_classes, _), *outer), decls in formats.CSS.rules if formats.CSS else ():
+            if not outer and rule_classes and rule_tag in ("", tag) and all(c in classes for c in rule_classes):
                 own.update(decls)
         own.update(formats._style(formats._attr(attrs, "style")))
         css = f"{tag} {{ {_declared(base)} }}\n{style['css']}{tag} {{ {_declared(own)} }}"

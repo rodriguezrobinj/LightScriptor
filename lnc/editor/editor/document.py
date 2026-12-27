@@ -1,26 +1,21 @@
 """Conversión entre el texto del libro y el documento Qt."""
 
-import base64
 import bisect
-import binascii
 import contextlib
 import difflib
+import functools
 import html
 import re
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
-    QFontMetrics,
-    QImage,
-    QPainter,
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
     QTextDocument,
     QTextFormat,
-    QTextImageFormat,
     QTextLength,
 )
 
@@ -31,6 +26,7 @@ from .formats import (
     BOOK_LOOK,
     BREAK_TAG,
     CANON,
+    CELL_INDENT,
     CENTERED,
     FONT_SIZE,
     FRAMED,
@@ -54,8 +50,6 @@ from .formats import (
     SCENE_TITLE,
     SOURCE,
     SPACE,
-    STACK,
-    STACK_SEP,
     SUB,
     UNSEEN,
     VOID,
@@ -76,7 +70,7 @@ from .formats import (
     parse_inline,
     visual,
 )
-from .objects import _insert_object, _insert_title
+from .objects import _icon_image, _insert_marked, _insert_object, _insert_title
 from .spelling import WORD
 
 
@@ -106,8 +100,14 @@ def _look_of(f):
     if not inherited:
         return _look_plain(f), {}
     bare = "<p>" if not f.property(HEADING) else "<h1>" if f.property(LEVEL) in (None, "Capítulo") else "<h2>"
+    return _look_plain(f), _bare_shape(bare, inherited, formats.CSS)
+
+
+@functools.lru_cache(maxsize=64)
+def _bare_shape(bare, inherited, _css):
+    """Lo de _look_of para una etiqueta sin clase: casi todos los párrafos de un EPUB, mirados a cada tecla."""
     shape = paragraph_look(bare, inherited)[1]
-    return _look_plain(f), {key: shape[key] for key in ("align", "indent")}
+    return {key: shape[key] for key in ("align", "indent")}
 
 
 def block_look(block):
@@ -127,54 +127,6 @@ def char_format(italic=False, bold=False, href="", sup=False, sc=False):
                            else QTextCharFormat.VerticalAlignment.AlignNormal)
     f.setFontCapitalization(QFont.Capitalization.SmallCaps if sc else QFont.Capitalization.MixedCase)
     return f
-
-
-def _insert_marked(cursor, text, color="#888888", para=None):
-    """Texto de una línea del editor como se ve en el libro (visual): cursiva, negrita, enlaces, furigana… y las
-    etiquetas que no se ven guardadas en cada letra (STACK); los iconos (convert.ICON) como imagen de la altura de
-    la letra, del color del texto como los separadores. para: aspecto del párrafo (paragraph_look)."""
-    for kind, value, stack in parse_inline(text):
-        f = look_format(visual(stack, para))
-        if stack:
-            f.setProperty(STACK, STACK_SEP.join(stack))
-        if kind == "text":
-            cursor.insertText(value, f)
-            continue
-        if kind == "br":
-            f.setProperty(BREAK_TAG, value)
-            cursor.insertText(LINE_BREAK, f)
-            continue
-        picture = _icon_image(value) if kind == "icon" else None
-        if kind == "void" or picture is None:
-            f.setProperty(VOID, value)
-            cursor.insertText(VOID_CHAR, f)
-            continue
-        m = convert.ICON.fullmatch(value)
-        marks = f
-        tinted = QPainter(picture)
-        tinted.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-        tinted.fillRect(picture.rect(), QColor(color))
-        tinted.end()
-        name = f"icono:{hash(m[1])}"
-        cursor.document().addResource(QTextDocument.ResourceType.ImageResource, QUrl(name), picture)
-        f = QTextImageFormat()
-        f.merge(marks)
-        f.setName(name)
-        height = QFontMetrics(cursor.document().defaultFont()).height() * 0.8
-        f.setHeight(height)
-        f.setWidth(picture.width() * height / max(picture.height(), 1))
-        f.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignMiddle)
-        f.setProperty(ICON, value)
-        cursor.insertImage(f)
-
-
-def _icon_image(tag):
-    """Un icono inválido del libro conserva su etiqueta, aunque la hoja no pueda dibujarlo."""
-    try:
-        picture = QImage.fromData(base64.b64decode(convert.ICON.fullmatch(tag)[1], validate=True))
-    except binascii.Error:
-        return None
-    return None if picture.isNull() else picture
 
 
 def validate_line(line):
@@ -305,7 +257,7 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
         if not raw and convert.is_raw_table(line):
             from . import raw_table, table_doc
             if table_doc.table_of(cursor.block()) is None:
-                last_table = raw_table.build_raw_table(cursor, k, line, color, remember)
+                last_table = raw_table.build_raw_table(cursor, k, line, color, remember, pictures)
                 before, fresh = None, True
                 continue
         if not raw and convert.split_prefix(line)[0].startswith("<tabla"):
@@ -478,8 +430,8 @@ def breaks_indent(block):
 
 def _own_indent(f, base):
     """(text-indent del propio párrafo, el de un párrafo normal en su sitio) con lo que hereda del EPUB."""
-    if not f.property(OPENING) and not inherited_of(f):
-        return "", base
+    if held := f.property(CELL_INDENT):
+        return held, base
     own = _look_of(f)[1].get("indent", "")
     return (own, base) if f.property(OPENING) or f.property(HEADING) else ("", own or base)
 
@@ -514,34 +466,35 @@ def flow_changes(document, base="0", flat_after=False, inherited=None, headings=
     como heredan del EPUB: la hoja los dibuja como saldrán en él, también la sangría que pone el estilo del libro.
     inherited: {bloque: INHERITED} al cargar; un párrafo nuevo toma lo del anterior, que es donde se escribirá.
     headings: también los títulos sin etiqueta propia (con aspecto de títulos los alinea Sheet.refresh_headings)."""
-    from .table_doc import table_of
-    changes, after_break, block, last = [], False, document.firstBlock(), None
+    changes, after_break, block, last, cell = [], False, document.firstBlock(), None, False
     # Sin sangría en el libro solo cuenta la que diga la etiqueta del párrafo. Se recorre la hoja en cada paso de
     # deshacer: mirar de cada párrafo si es título, separador o tabla tardaba 0,15 s en un capítulo de 800
     plain = indent_px(base) == 0
     while block.isValid():
         f, changed = block.blockFormat(), False
-        known = f.property(INHERITED)
-        if not known and (last or inherited) and table_of(block) is None:
+        # U+FDD0 abre cada celda y U+FDD1 cierra la tabla: Qt avisa de un cambio antes de que currentTable() vea la nueva
+        if (edge := document.characterAt(block.position() - 1)) in "\ufdd0\ufdd1":
+            cell = edge == "\ufdd0"
+        known = None if cell else f.property(INHERITED)
+        if not known and (last or inherited) and not cell:
             known = (inherited or {}).get(source_of(block), last)
             if known:
                 f.setProperty(INHERITED, known)
                 changed = True
         last = known or last
         indent, normal = _own_indent(f, base)
-        if not (indent or (plain if normal == base else indent_px(normal) == 0)):
+        if not (indent or cell or (plain if normal == base else indent_px(normal) == 0)):
             indent = first_line_indent(block, normal, flat_after, after_break, indent)
         px = indent_px(indent, (f.property(NAMED_PARA) or {}).get("size", 1.0))
         if f.textIndent() != px:
             f.setTextIndent(px)
             f.setLeftMargin(max(f.leftMargin(), -px))
             changed = True
-        if (known and inherited_of(f).partition("|")[0] and not objects_of(block)
+        if (known and known[0] != "|" and f.alignment() != (align := _qt_align(_look_of(f)[1]))
+                and inherited_of(f) and not objects_of(block)
                 and (headings or f.property(BOOK_LOOK) if f.property(HEADING) else _is_text(block))):
-            align = _qt_align(_look_of(f)[1])
-            if f.alignment() != align:
-                f.setAlignment(align)
-                changed = True
+            f.setAlignment(align)
+            changed = True
         if changed:
             changes.append((block, f))
         if flat_after and not plain and block.text().strip():
