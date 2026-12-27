@@ -48,7 +48,9 @@ CELL_BORDER = _USER + 26   # celda de tabla nativa: bordes propios por lado (con
 TABLE_GLOW = _USER + 27    # tabla (nativa o RAW_TABLE): JSON con sombras box-shadow y border-radius para la hoja
 SCENE = _USER + 28         # párrafo: marcado explícitamente como separador de escena (<separador>)
 SCENE_TITLE = _USER + 29   # separador de escena marcado manualmente como subtítulo en el índice
-HEAD_CELL = _USER + 31     # párrafo de una celda <th> de RAW_TABLE: su negrita es de la etiqueta, no del texto
+CELL_LETTERS = _USER + 31  # párrafo de una celda de RAW_TABLE: aspecto de sus letras (la negrita de <th>, el CSS), no del texto
+CELL_PART = _USER + 32     # ídem: a qué trozo del HTML de la celda pertenece (raw_table.cell_parts)
+CELL_INDENT = _USER + 33   # ídem: su text-indent en el CSS de un EPUB
 INHERITED = _USER + 30     # párrafo de un EPUB: «alineación|sangría» que hereda (faithful.BookStyle.inherited)
 HIDDEN_MARK = "⊘"  # título que no se ve como texto en el EPUB (oculto o dibujado): en el margen y en el navegador
 SUBTITLE_MARK = "§"  # marca de ese separador en el margen y en el navegador; ❖ ya es un separador posible
@@ -113,8 +115,8 @@ def own_look(f):
 
 def _look_plain(f):
     """Aspecto de las letras de un párrafo sin etiqueta propia: el de siempre; en un título, con su tamaño exacto; en
-    un <th>, en negrita."""
-    return {"named_size": True} if f.property(HEADING) else {"bold": True} if f.property(HEAD_CELL) else {}
+    una tabla preservada, el de su celda."""
+    return {"named_size": True} if f.property(HEADING) else f.property(CELL_LETTERS) or {}
 
 
 def system_families():
@@ -529,10 +531,11 @@ def _stack_of(f):
     return tuple(value.split(STACK_SEP)) if isinstance(value, str) and value else ()
 
 
-def paragraph_look(opening, inherited=""):
+def paragraph_look(opening, inherited="", chain=()):
     """(aspecto de sus letras, {"align", "indent", "quote"}) de un párrafo con esa etiqueta de apertura: el de su
     etiqueta (un título, más grande), el de sus clases en el CSS del libro y el de su style. inherited: lo que hereda
-    de lo que lo rodea (INHERITED), si nada suyo dice otra cosa."""
+    de lo que lo rodea (INHERITED), si nada suyo dice otra cosa; chain: en una tabla, los elementos que lo rodean
+    (BookStyle.nested)."""
     m = convert.OPENING.match(opening or "")
     if not m:
         return {}, {}
@@ -540,7 +543,7 @@ def paragraph_look(opening, inherited=""):
     decls = {"font-weight": "bold", "font-size": HEADING_SIZES.get(tag, "1em")} if tag in convert.HEADING_TAGS else {}
     if CSS:
         decls.update({k: v for k, v in CSS.props("body", []).items() if k == "font-family"})
-        decls.update(CSS.props(tag, _attr(attrs, "class").split()))
+        decls.update(CSS.nested((*chain, (tag, tuple(_attr(attrs, "class").split())))))
     style = NAMED_LOOK.get(named_style_id(attrs)) if "est-" in attrs else None
     if style:
         decls.update(style)

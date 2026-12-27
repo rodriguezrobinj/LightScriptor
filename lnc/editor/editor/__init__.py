@@ -220,7 +220,7 @@ from .heading_style import (
 )
 from .objects import PICTURE_FILES, _insert_object, _insert_title, _symbol, object_image
 from .paste_tables import html_paste_lines, tsv_paste_lines
-from .raw_table import build_raw_table, is_raw_table, parse_raw_table, raw_table_line
+from .raw_table import build_raw_table, cell_parts, is_raw_table, parse_raw_table, raw_table_line
 from .sheet import Sheet
 from .sheet_drawing import paint_glow
 from .sheet_look import Look, REPAINT_BATCH

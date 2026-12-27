@@ -27,10 +27,9 @@ EXCEPTIONS = {
 # Un archivo de lnc/ no pasa de MAX_LINES. Los que ya pasaban, con su tope: solo puede bajar, y al partirlos se quitan
 MAX_LINES = 900
 BIG_FILES = {
-    "editor/editor/document.py": 1066,
+    "editor/editor/document.py": 1019,
     "editor/editor/sheet_tables.py": 966,
-    "editor/texteditor/navigator.py": 923,
-    "editor/texteditor/reviews.py": 937,
+    "editor/texteditor/reviews.py": 936,
     "editor/texteditor/separators.py": 1025,
     "editor/texteditor/tables.py": 994,
     "editor/texteditor/window.py": 996,

@@ -473,15 +473,37 @@ def _over(look, decls):
                  zip(look, (decls.get(k, "").lower() for k in FLOW)))
 
 
+def _steps(selector):
+    """«table.tabla > tr td» como ((etiqueta, clases, ¿hijo directo del anterior?), …); () si lleva algo que la hoja no
+    entiende (:hover, [lang], +)."""
+    out, child = [], False
+    for word in selector.replace(">", " > ").split():
+        m = SIMPLE_SELECTOR.fullmatch(word)
+        if m:
+            out.append(((m[1] or "").lower(), tuple(c for c in m[2].split(".") if c), child))
+        elif word != ">":
+            return ()
+        child = word == ">"
+    return tuple(out)
+
+
+def _fits(steps, chain):
+    """¿Toca el selector de _steps al último elemento de chain ((etiqueta, clases), …), de fuera adentro?"""
+    (tag, classes, child), (name, own) = steps[-1], chain[-1]
+    if tag and tag != name or not all(c in own for c in classes):
+        return False
+    return len(steps) == 1 or any(_fits(steps[:-1], chain[:n]) for n in range(len(chain) - 1 if child else 1, len(chain)) if n)
+
+
 class BookStyle:
     """Lo que la hoja del editor sabe dibujar del CSS de un EPUB: reglas de etiqueta y de clase (h1, .lucida,
-    p.no-indent) y sus fuentes incrustadas. Los selectores compuestos y los @media se ignoran. edited: {archivo: CSS} de
-    sus hojas cambiadas en el editor."""
+    p.no-indent), las de dentro de una tabla (table.tabla td) y sus fuentes incrustadas. Los @media se ignoran. edited:
+    {archivo: CSS} de sus hojas cambiadas en el editor."""
 
     def __init__(self, path, edited=()):
         edited = dict(edited)
-        self.path, self.flows = path, {}  # flows: {archivo: {posición de un elemento: (lo que hereda, sus letras)}} (_flow)
-        self.rules, self.fonts = [], {}  # [(especificidad, orden, etiqueta, clases, declaraciones)]; {familia: bytes}
+        self.path, self.flows = path, {}  # flows: {archivo: {posición de un elemento: sus valores de FLOW}} (_flow)
+        self.rules, self.fonts = [], {}  # [(especificidad, orden, selector de _steps, declaraciones)]; {familia: bytes}
         try:
             with zipfile.ZipFile(path) as z:
                 _, _, items, _, _ = package(z)
@@ -492,7 +514,7 @@ class BookStyle:
         except (OSError, zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, AttributeError):
             pass  # sin su aspecto: la hoja se ve como la de un PDF
         self.rules.sort(key=lambda rule: rule[:2])
-        self.cache = {}  # (etiqueta, clases) -> props: se pide por cada trozo de texto de la hoja
+        self.cache = {}  # chain -> nested: se pide por cada trozo de texto de la hoja
 
     def _read(self, z, href, text, names):
         text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
@@ -508,32 +530,37 @@ class BookStyle:
                     self.fonts[family] = z.read(target)
                 continue
             for selector in selectors.split(","):
-                m = SIMPLE_SELECTOR.fullmatch(selector.strip())
-                if m and (m[1] or m[2]):
-                    classes = tuple(c for c in m[2].split(".") if c)
-                    self.rules.append((bool(m[1]) + 10 * len(classes), len(self.rules), (m[1] or "").lower(), classes,
-                                       decls))
+                if steps := _steps(selector):
+                    weight = sum(bool(tag) + 10 * len(classes) for tag, classes, _ in steps)
+                    self.rules.append((weight, len(self.rules), steps, decls))
 
     def props(self, tag, classes):
-        """Declaraciones que tocan a <tag class="classes">, de menos a más específicas."""
-        key = (tag, tuple(classes))
-        if key not in self.cache:
+        """Declaraciones que tocan a <tag class="classes">, esté donde esté, de menos a más específicas."""
+        return self.nested(((tag, tuple(classes)),))
+
+    def nested(self, chain):
+        """Declaraciones que tocan al último elemento de chain, ((etiqueta, clases), …) de fuera adentro: también las de
+        los selectores compuestos, como se escribe el CSS de las tablas."""
+        if chain not in self.cache:
             out = {}
-            for _, _, rule_tag, rule_classes, decls in self.rules:
-                if (not rule_tag or rule_tag == tag) and all(c in classes for c in rule_classes):
-                    out.update(decls)
-            self.cache[key] = out
-        return self.cache[key]
+            for _, _, steps, decls in self.rules:
+                if _fits(steps, chain):
+                    for key, value in decls.items():
+                        out.pop(key, None)  # «border» detrás de «border-color» lo borra: cuenta el orden
+                        out[key] = value
+            self.cache[chain] = out
+        return self.cache[chain]
 
     def inherited(self, name, start):
-        """«alineación|sangría» que el elemento que empieza en start del archivo name hereda de su <body> y sus <div>:
-        muchos EPUB de editorial las ponen ahí y no en cada párrafo. «|»: nada."""
-        return "|".join(self._flow(name, start)[0][:2])
+        """«alineación|sangría» con que se ve el elemento que empieza en start del archivo name sin contar la etiqueta que
+        lleva su línea en el editor: la de su <body> y sus <div> (muchos EPUB de editorial las ponen ahí y no en cada
+        párrafo) o, si no la lleva (<p> a secas, una celda, un pie), la suya. «|»: nada."""
+        return "|".join(self._flow(name, start)[:2])
 
     def letters(self, name, start):
         """{"font-weight", "font-style", "color"} con que se ven las letras de ese elemento sin contar la etiqueta que
         lleva su línea en el editor: lo que hereda y, si no la lleva (<p> a secas, una celda, un pie), lo suyo."""
-        return {k: value for k, value in zip(FLOW[2:], self._flow(name, start)[1][2:]) if value}
+        return {k: value for k, value in zip(FLOW[2:], self._flow(name, start)[2:]) if value}
 
     def _flow(self, name, start):
         if name not in self.flows:
@@ -549,8 +576,8 @@ class BookStyle:
                 look = _over(look, declared(node))
                 for child in node.children:
                     shown = child.tag != "table" and convert.OPENING.match(f"<{child.tag}>")  # su línea ya la dice
-                    flow[child.start] = look, _over(look, self.props("p", []) if child.tag == "p" else
-                                                    {} if shown else declared(child))
+                    flow[child.start] = _over(look, self.props("p", []) if child.tag == "p" else
+                                              {} if shown else declared(child))
                     if child.tag not in TEXT_LEAVES:
                         walk(child, look)
             try:
@@ -560,7 +587,7 @@ class BookStyle:
                 root = None  # sin el original: como si no heredara nada
             if root is not None:
                 walk(root, _over(("",) * len(FLOW), self.props("html", [])))
-        return self.flows[name].get(start, (("",) * len(FLOW),) * 2)
+        return self.flows[name].get(start, ("",) * len(FLOW))
 
 
 @functools.lru_cache(maxsize=4)

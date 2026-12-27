@@ -80,7 +80,7 @@ from .sheet_look import Look
 from .sheet_painter import PainterMixin
 from .sheet_paragraphs import ParagraphMixin
 from .sheet_tables import TableMixin
-from .raw_table import is_raw_table
+from .raw_table import is_raw_table, restyled
 from .table_doc import canonical_row, table_of
 
 
@@ -273,8 +273,10 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
             return
         self.outdated.discard(document)
         changes, block, last = [], document.firstBlock(), None
+        tables = [(table, *restyled(table)) for table in document.rootFrame().childFrames() if is_raw_table(table)]
+        cells = {n: f for *_, found in tables for n, f in found.items()}
         while block.isValid():
-            f, old = block.blockFormat(), block_look(block)[0]
+            f, old = cells.get(block.blockNumber()) or block.blockFormat(), block_look(block)[0]
             was = f.property(INHERITED) or None
             now = inherited.get(source_of(block), last) if (inherited or was) and table_of(block) is None else was
             last = now or last
@@ -297,11 +299,15 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
             if letters or f != block.blockFormat():
                 changes.append((block, f, letters))
             block = block.next()
-        if changes:
+        if changes or tables:
             fresh = not document.isUndoAvailable()
             self.heading_styling = True
             try:
                 with self.joined(document) as cursor:
+                    for table, look, formats_, _ in tables:
+                        table.setFormat(look)
+                        for cell, dressed in formats_:
+                            cell.setFormat(dressed)
                     set_flow(cursor, [(block, f) for block, f, _ in changes])
                     for at, size, g in (letter for _, _, letters in changes for letter in letters):
                         cursor.setPosition(at)

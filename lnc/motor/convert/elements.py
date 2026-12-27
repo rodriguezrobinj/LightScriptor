@@ -18,9 +18,9 @@ def line_element(opening):
 
 
 def cells_text(block):
-    """El texto de un bloque con un espacio entre las celdas de una tabla entera. _plain las junta («ObjetoEfecto») y así
-    debe seguir: las anclas de las revisiones guardadas llevan ese texto."""
-    return _unhtml(re.sub(r"</t[dh]>", " ", block.html)) if is_raw_table(block) else _plain(block)
+    """El texto de un bloque con un espacio entre las celdas de una tabla entera, y entre sus párrafos. _plain las junta
+    («ObjetoEfecto») y así debe seguir: las anclas de las revisiones guardadas llevan ese texto."""
+    return _unhtml(re.sub(r"</(?:t[dh]|p|div)>", " ", block.html)) if is_raw_table(block) else _plain(block)
 
 
 def current_lines(lines, blocks):
