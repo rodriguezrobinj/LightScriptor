@@ -172,8 +172,8 @@ class ReviewMixin:
             state["unused_removed"] = self.unused_removed
         if self.word_goal:
             state["word_goal"] = self.word_goal
-        if self.book.source_id:  # el del archivo que se leyó, no el de lo que haya ahora en el disco
-            state[SOURCE_ID] = self.book.source_id
+        if source_id := getattr(self.book, "source_id", None):
+            state[SOURCE_ID] = source_id  # el del archivo que se leyó, no el de lo que haya ahora en el disco
         return state
 
     def remember_unused(self, files, rules):
