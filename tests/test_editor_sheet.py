@@ -3485,9 +3485,20 @@ def test_side_panels_fit_their_tabs_and_keep_a_margin():
         arrows = [b for b in tabs.findChildren(QToolButton) if b.isVisible()]
         last = tabs.mapTo(ed.nav_box, tabs.tabRect(tabs.count() - 1).bottomRight()).x()
         room = ed.nav_box.width()
+        # Tampoco en las pestañas del panel lateral (ni al añadir «Texto original» y ponerlo en negrita)
+        if ed.side_tabs.count() < 4:
+            for extra_tab in ("EPUB", "Hoja web", "Texto original"):
+                if extra_tab not in [ed.side_tabs.tabText(i) for i in range(ed.side_tabs.count())]:
+                    ed.side_tabs.addTab(extra_tab)
+        ed.side_tabs.setCurrentIndex(ed.side_tabs.count() - 1)
+        root.update()
+        side_arrows = [b for b in (*ed.side_tabs.findChildren(QToolButton), *ed.view_tabs.findChildren(QToolButton))
+                       if b.isVisible()]
+        side_last = ed.side_tabs.tabRect(ed.side_tabs.count() - 1).right()
+        side_width = ed.side_tabs.width()
         gaps = [(tree.mapTo(box, tree.rect().topLeft()).x(), box.height() - tree.geometry().bottom() - 1)
                 for tree, box in ((ed.nav, ed.nav_box), (ed.files, ed.files_box))]
-        top = ed.files.y()
+        top = ed.files_add_btn.y()
         ed.toggle_files()
         closed = ed.files_box.isHidden() and ed.files.isHidden()
         ed.toggle_nav()
@@ -3495,6 +3506,7 @@ def test_side_panels_fit_their_tabs_and_keep_a_margin():
         ed.win.done(0)
         window.close()
     assert not arrows and last < room, (len(arrows), last, room)
+    assert not side_arrows and side_last <= side_width, (len(side_arrows), side_last, side_width)
     assert gaps == [(8, 8), (8, 8)] and top == 8, (gaps, top)
     assert closed
     assert max(needed.values()) <= 1366, needed

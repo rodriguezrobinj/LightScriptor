@@ -40,10 +40,12 @@ def _own_opf(own, name, patched):
     return mine if merged is None else "\n".join(merged)
 
 
-def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, cover, front, notes, book, lang):
+def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, cover, front, notes, book, lang,
+               extra_spine=(), item_props=None):
     """content.opf con el spine en el orden de la lista y sin los archivos quitados, lo añadido en el manifiesto
     (cover: portada de la app, la primera; front: páginas de la app, tras la portada; notes: al final) y los datos
     del libro si cambiaron."""
+    item_props = item_props or {}
     by_path = {path: ident for ident, (path, _, _) in items.items()}
     gone_ids = {by_path[p] for p in gone if p in by_path}
     # manifiesto
@@ -51,7 +53,8 @@ def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, c
     text = re.sub(r"\s*<(?:\w+:)?item\b[^>]*\bid=[\"']([^\"']+)[\"'][^>]*/>", lambda m: "" if m[1] in gone_ids else m[0], text)
     man_match = re.search(r"</((\w+:)?manifest)>", text)
     pfx = man_match.group(2) if man_match and man_match.group(2) else ""
-    lines = "".join(f'\n    <{pfx}item id="{ident}" href="{_rel(opf_path, path)}" media-type="{media}"/>'
+    lines = "".join(f'\n    <{pfx}item id="{ident}" href="{_rel(opf_path, path)}" media-type="{media}"'
+                    f'{item_props.get(path, "")}/>'
                     for ident, path, media in new_items)
     if man_match and lines:
         text = text.replace(man_match.group(0), lines + f"\n  {man_match.group(0)}", 1)
@@ -70,10 +73,15 @@ def _patch_opf(text, opf, opf_path, items, order, gone, file_order, new_items, c
         new_order.append(next(queue) if ident in moving_ids else ident)
     by_new = by_path | {path: ident for ident, path, _ in new_items}
     ref = lambda path: f'<{pfx}itemref idref="{by_new[path]}"/>'
-    body = [refs.get(i, f'<{pfx}itemref idref="{i}"/>') for i in new_order]
-    body = ([ref(cover)] if cover else []) + body
-    body = body[:1] + [ref(p) for p in front] + body[1:] + ([ref(notes)] if notes else [])
-    if new_order != order or cover or front or notes:
+    id_to_path = {ident: path for ident, (path, _, _) in items.items()}
+    body_pairs = [(id_to_path.get(i, ""), refs.get(i, f'<{pfx}itemref idref="{i}"/>')) for i in new_order]
+    body_pairs = ([(cover, ref(cover))] if cover else []) + body_pairs
+    body_pairs = body_pairs[:1] + [(p, ref(p)) for p in front] + body_pairs[1:] + ([(notes, ref(notes))] if notes else [])
+    has_spined = any(convert.valid_spine_placement(pl) != "none" for _, pl in extra_spine)
+    if extra_spine:
+        body_pairs = convert.place_extra_in_spine(body_pairs, [(p, ref(p), pl) for p, pl in extra_spine])
+    body = [r for _, r in body_pairs]
+    if new_order != order or cover or front or notes or has_spined:
         text = re.sub(r"(<(?:\w+:)?spine\b[^>]*>).*?(</(?:\w+:)?spine>)",
                       lambda m: m[1] + "\n    " + "\n    ".join(body) + "\n  " + m[2],
                       text, count=1, flags=re.S)

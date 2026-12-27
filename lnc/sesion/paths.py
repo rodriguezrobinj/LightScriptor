@@ -41,6 +41,12 @@ def _stored_image(path):
     return not _network_path(path) and os.path.normcase(os.path.normpath(str(path))).startswith(folder)
 
 
+def _stored_extra(path):
+    """La ruta es de la carpeta de archivos añadidos del programa (sidefiles.store_extra)."""
+    folder = os.path.normcase(str(sidefiles.extra_files())) + os.sep
+    return not _network_path(path) and os.path.normcase(os.path.normpath(str(path))).startswith(folder)
+
+
 def _thumb_path(path):
     """Miniatura de la portada de un tomo para la pantalla de inicio, junto a las preferencias."""
     return sidefiles.SETTINGS.parent / "miniaturas" / (hashlib.sha1(str(Path(path).resolve()).lower().encode()).hexdigest()[:16]

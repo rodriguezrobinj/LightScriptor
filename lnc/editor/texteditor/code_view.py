@@ -35,6 +35,8 @@ class CodeViewMixin:
                 pass  # sin el EPUB de entrada: solo las de la app
         # solo hojas de estilo: también guarda XHTML editados a mano y su «#base»
         css += "".join(v for k, v in (self.app.book.css_overrides or {}).items() if k.lower().endswith(".css"))
+        css += "".join(e.get("text", "") for k, e in (self.app.book.extra_files or {}).items()
+                       if k.lower().endswith(".css") and isinstance(e, dict))
         css += convert.named_styles_css(self.app.book.named_styles)
         selectors = re.sub(r"\{[^}]*\}", " ", re.sub(r"/\*.*?\*/", "", css, flags=re.S))  # sin valores: «.ttf»
         return sorted(set(re.findall(r"\.([A-Za-z_][\w-]*)", selectors)))

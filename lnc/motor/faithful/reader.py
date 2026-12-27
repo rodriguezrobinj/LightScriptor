@@ -508,9 +508,14 @@ class BookStyle:
             with zipfile.ZipFile(path) as z:
                 _, _, items, _, _ = package(z)
                 names = set(z.namelist())
+                seen_css = set()
                 for href, kind, _ in items.values():
                     if kind == "text/css" and href in names:
+                        seen_css.add(href)
                         self._read(z, href, edited.get(href) or z.read(href).decode("utf-8", "replace"), names)
+                for href, text in edited.items():
+                    if href not in seen_css and href.lower().endswith(".css"):
+                        self._read(z, href, text, names)
         except (OSError, zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, AttributeError):
             pass  # sin su aspecto: la hoja se ve como la de un PDF
         self.rules.sort(key=lambda rule: rule[:2])

@@ -160,6 +160,8 @@ class ReviewMixin:
                 "editor_history": self.editor_history,
                 "css_overrides": (self.text_editor.saved_css_overrides() if self.text_editor
                                   else dict(getattr(self.book, "css_overrides", None) or {})),
+                "extra_files": (self.text_editor.saved_extra_files() if self.text_editor
+                                else convert.copy_extra_files(getattr(self.book, "extra_files", None))),
                 "epub_looks": self.epub_looks,
                 "named_styles": convert.clean_named_styles(self.text_editor.opened_named_styles if self.text_editor
                                                           else getattr(self.book, "named_styles", None)),
@@ -253,6 +255,9 @@ class ReviewMixin:
         overrides = data.pop("css_overrides")
         if overrides is not None:
             self.book.css_overrides = overrides
+        extra = data.pop("extra_files")
+        if extra is not None:
+            self.book.extra_files = extra
         data["last_problems"] = data.pop("problems")
         for name, value in data.items():
             setattr(self, name, value)

@@ -56,7 +56,7 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "tr_notes": "Personajes y estilo de traducción", "tr_cards": "Fichas de términos y personajes",
                 "snippets": "Fragmentos",
                 "ignored": "Avisos ignorados", "comments": "Comentarios", "marks": "Marcadores",
-                "alts": "Descripciones de ilustraciones", "art_recipes": "Limpieza de ilustraciones", "css_overrides": "CSS personalizado", "word_goal": "Meta de palabras",
+                "alts": "Descripciones de ilustraciones", "art_recipes": "Limpieza de ilustraciones", "css_overrides": "CSS personalizado", "extra_files": "Archivos añadidos manualmente", "word_goal": "Meta de palabras",
                 "unused_removed": "Archivos y reglas sin uso retirados",
                 "named_styles": "Estilos con nombre",
                 "echoes": "Avisos de estilo", "quality_language": "Avisos de lengua",

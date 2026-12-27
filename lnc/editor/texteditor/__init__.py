@@ -51,7 +51,7 @@ from lnc.ventana.rows import OFF, ON, plan as _plan, title_text as _title_text
 from lnc.util.sidefiles import draft_path as _draft_path, file_size as _file_size, images as _images
 from lnc.qt.theme import MARK_COLORS
 
-from . import assistant, css_panel, design, epub_device, file_editor, frame_tools, frames, language_tools, reviews, separators, source_text, tables, window
+from . import assistant, css_panel, design, epub_device, file_editor, file_manager, frame_tools, frames, language_tools, reviews, separators, source_text, tables, window
 from .assistant import ASSISTANT_ACTIONS, AssistantMixin
 from .bookmarks import BookmarksMixin, BookmarksWindow
 from .dictionary import DictionaryMixin, DictionaryWindow
@@ -59,6 +59,7 @@ from .css_panel import CSS_PREVIEW_MS, CssPanelMixin
 from .design import DesignMixin
 from .epub_device import EPUB_DEVICES, EPUB_FLOWS, EPUB_FREE, EPUB_PAGED, EpubDeviceMixin, _EpubStage
 from .file_editor import FileEditorMixin
+from .file_manager import FileManagerMixin
 from .frame_tools import FrameToolsMixin
 from .history import (
     HISTORY_KEPT,

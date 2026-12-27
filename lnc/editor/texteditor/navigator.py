@@ -15,7 +15,7 @@ from pathlib import Path
 import pymupdf
 import shiboken6
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QPixmap, QTextCursor
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QImage, QKeySequence, QPixmap, QShortcut, QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -562,6 +562,8 @@ class NavigatorMixin:
         files_column = QVBoxLayout(self.files_box)
         files_column.setContentsMargins(*PANEL_MARGINS)
         files_column.setSpacing(theme.SPACE["tight"])
+        self.files_add_btn = self._build_files_add_button()
+        files_column.addLayout(_row(self.files_add_btn, 1))
         files_column.addWidget(self.files, 1)
         self.files_fonts_note = _label("", "muted")
         self.files_fonts_note.setTextFormat(Qt.TextFormat.PlainText)
@@ -569,6 +571,10 @@ class NavigatorMixin:
         self.files_fonts_note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.files_fonts_note.hide()
         files_column.addWidget(self.files_fonts_note)
+        self.files.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.files.customContextMenuRequested.connect(self.files_context_menu)
+        QShortcut(QKeySequence("F2"), self.files, self.rename_selected_extra_file,
+                  context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.files.itemClicked.connect(lambda item: self.files_go(item, False))
         self.files.itemActivated.connect(lambda item: self.files_go(item))  # doble clic o Intro (sin la columna)
         self.files_path = os.path.join(tempfile.gettempdir(), f"lnepub-vista-archivos-{os.getpid()}.epub")
@@ -630,6 +636,8 @@ class NavigatorMixin:
                 groups = faithful.file_groups(z)
                 sizes = {info.filename: info.file_size for info in z.infolist()}
                 groups = self.separator_group(z, groups, sizes)
+                if origin:
+                    groups = self._merge_extra_files_in_groups(z, groups, sizes)
                 sys_fonts = convert.embedded_system_fonts(z)
                 orig_css = ("\n".join(z.read(n).decode("utf-8", "ignore")
                                       for n in z.namelist() if n.lower().endswith(".css")) if origin else "")
@@ -647,7 +655,10 @@ class NavigatorMixin:
                 item = QTreeWidgetItem(group, [item_path.rsplit("/", 1)[-1], _file_size(sizes.get(item_path, 0))])
                 item.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 item.setForeground(1, QColor(self.colors["muted"]))  # gris: el nombre es lo primero
-                if item_path in self.separator_images:
+                extra_entry = (book.extra_files or {}).get(item_path)
+                if extra_entry is not None:
+                    tip = self.extra_file_tooltip(item_path, extra_entry)
+                elif item_path in self.separator_images:
                     tip = "Adorno del original, dibujado dentro del texto (Separador: «Icono del original»)"
                 elif sys_fam := self.file_system_fonts.get(item_path):
                     tip = f"{item_path}\nFuente del equipo incrustada: {sys_fam}"
@@ -798,10 +809,16 @@ class NavigatorMixin:
                 return
             if not old.close():  # con cambios sin guardar, «Cancelar»: sigue esa
                 return
+        extra = self.app.book.extra_files or {}
+        is_extra = path in extra
         k = self.image_block(path)
         try:
             if path in self.separator_images:
                 data = self.separator_images[path]
+            elif is_extra:
+                data = convert.extra_file_bytes(extra[path])
+                if data is None:
+                    raise OSError("Archivo no encontrado")
             else:
                 with zipfile.ZipFile(self.app.epub_files() or self.files_path) as z:
                     data = z.read(path)
@@ -815,15 +832,13 @@ class NavigatorMixin:
         picture = QPixmap()
         # Por la extensión: una imagen que no se deja leer no es texto que editar
         is_picture = low.endswith(faithful.FILE_GROUPS[2][1]) and not low.endswith(".svg")
-        if not is_picture and not low.endswith(faithful.FILE_GROUPS[3][1]):  # texto: editable, con su vista previa
+        is_font = low.endswith(faithful.FILE_GROUPS[3][1])
+        is_binary_misc = not is_picture and not is_font and not convert.is_extra_text(path, data)
+        if not is_picture and not is_font and not is_binary_misc:  # texto: editable, con su vista previa
             section = self.file_section(path)
             if section is not None and section[1:3] != self.current:
                 self.open_section(*section[1:3])  # sus líneas, las de la hoja: lo editado vuelve a ella
-            try:
-                zip_data = Path(self.app.epub_files() or self.files_path).read_bytes()
-            except OSError:
-                sidefiles.log_error(traceback.format_exc())
-                zip_data = b""
+            zip_data = self.files_zip_bytes()
             self.file_view = self.open_file_editor(path, data, zip_data)
             return
         win = Dialog(self.win)
@@ -845,7 +860,7 @@ class NavigatorMixin:
             if k is not None:
                 self.image_actions(win, column, path, k, data)
                 has_actions = True
-        else:
+        elif is_font:
             font_id = QFontDatabase.addApplicationFontFromData(data)
             families = QFontDatabase.applicationFontFamilies(font_id) if font_id >= 0 else []
             if font_id >= 0:  # solo mientras se ve: no se queda en las letras de la app
@@ -862,6 +877,12 @@ class NavigatorMixin:
             else:
                 column.addWidget(_label(f"{families[0] if families else 'Letra que no se puede mostrar'} · {size}",
                                         "muted"))
+        else:
+            column.addWidget(_label(f"Archivo binario ({convert.extra_media_type(path)}) · {size}", "muted"))
+            column.addWidget(_label(path, "muted"))
+        if is_extra:
+            self.extra_preview_actions(win, column, path)
+            has_actions = True
         column.addLayout(_row(1, _button("Cerrar", win.close, None if has_actions else "primary")))
         win.show()
         self.file_view = win
