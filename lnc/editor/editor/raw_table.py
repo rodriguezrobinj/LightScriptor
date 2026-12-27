@@ -20,7 +20,7 @@ from PySide6.QtGui import (
 from lnc.motor import convert
 
 from .document import _insert_marked, _plain_lines
-from .formats import CANON, ORIGINAL, RAW_CELLS, RAW_TABLE, SOURCE, SPACE, TABLE_GLOW, TABLE_PAD, _style, css_color
+from .formats import CANON, HEAD_CELL, ORIGINAL, RAW_CELLS, RAW_TABLE, SOURCE, SPACE, TABLE_GLOW, TABLE_PAD, _style, css_color
 
 _ALIGN_MAP = {
     "left": Qt.AlignmentFlag.AlignLeft, "start": Qt.AlignmentFlag.AlignLeft,
@@ -190,7 +190,7 @@ def _dump_cell(cell, multi_p):
     blocks = cell_blocks(cell)
     items = []
     for b in blocks:
-        txt = " ".join(_plain_lines(b, bare=True)).strip()
+        txt = " ".join(_plain_lines(b, bare="celda")).strip()
         al = b.blockFormat().alignment()
         css_a = ("center" if al & Qt.AlignmentFlag.AlignHCenter else
                  "right" if al & Qt.AlignmentFlag.AlignRight else
@@ -336,6 +336,8 @@ def build_raw_table(cursor, k, line, color=None, remember=False):
                     ccur.insertBlock()
                 bf = QTextBlockFormat(ccur.blockFormat())
                 bf.setAlignment(_ALIGN_MAP.get(p_align, cell_align_flag) if p_align else cell_align_flag)
+                if info["tag"] == "th":
+                    bf.setProperty(HEAD_CELL, True)
                 ccur.setBlockFormat(bf)
                 text_line = convert.line_unescape(
                     convert.NOTE.sub(r"[Nota: \1]", p_html)

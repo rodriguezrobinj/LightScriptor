@@ -443,9 +443,9 @@ class TextEditor(
         editor.objects.IMAGES = _images()
         editor.formats.LINK_COLOR = self.colors["acc"]  # el azul fijo apenas se leía sobre la hoja oscura (3:1)
         # Las fuentes incrustadas del EPUB también aparecen en el selector de letra de la cinta.
-        origin = "" if self.app.epub_rebuilt() else self.app.book.origin  # rehecho, el libro no lleva su CSS
-        stamp = self._file_stamp(origin)
-        editor.use_css(stamp and faithful.book_style(origin, stamp, self.app.original_css()), self.app.epub_rebuilt())
+        rebuilt = self.app.epub_rebuilt()
+        stamp = self._file_stamp(origin := "" if rebuilt else self.app.book.origin)  # rehecho, el libro no lleva su CSS
+        editor.use_css(stamp and faithful.book_style(origin, stamp, self.app.original_css()), rebuilt, not self.closed)
         editor.use_named_styles(self.app.book.named_styles)
 
     def begin(self, item, start, end):

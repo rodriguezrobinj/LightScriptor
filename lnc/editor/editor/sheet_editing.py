@@ -332,6 +332,8 @@ class EditingMixin:
                     set_row_sources(table, row_keys)
         finally:
             cursor.endEditBlock()
+        if doc.rootFrame().childFrames():  # dentro del cambio, las celdas aún no se veían en su tabla y sangraban
+            self.refresh_indents(doc)
         return True
 
     @staticmethod

@@ -171,6 +171,7 @@ class ChapterSessionMixin:
         blocks = self.app.book.blocks
         doc, look = self.sheet.set_content(lines, self.pictures(start, end), self.colors["muted"], levels,
                                            toc_sheet=(start < 0), inherited=self.inherited_looks(start, end),
+                                           letters=self.inherited_letters(start, end),
                                            unseen=faithful.hidden_titles(self.app.book, self.app.original_css())
                                            if start >= 0 else (),
                                            plain_h1=[k for k in range(max(start, 0), end) if blocks[k].src
@@ -198,6 +199,18 @@ class ChapterSessionMixin:
             if last:
                 out[k] = last
         return out if any(look != "|" for look in out.values()) else {}
+
+    def inherited_letters(self, start, end):
+        """{bloque: BookStyle.letters} de un EPUB de entrada ({} si ninguno): negrita, cursiva y color que sus párrafos no
+        llevan en su etiqueta; un bloque nuevo, sin sitio en el original, los del anterior."""
+        style, out, last = editor.formats.CSS, {}, {}
+        if start < 0 or not self.app.book.origin or style is None:
+            return out
+        for k in range(start, end):
+            if src := self.app.book.blocks[k].src:
+                last = style.letters(src[0], src[3])
+            out[k] = last
+        return out if any(out.values()) else {}
 
     @staticmethod
     def heading_texts(doc):

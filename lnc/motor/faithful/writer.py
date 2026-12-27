@@ -13,7 +13,7 @@ from lnc.util import registro
 
 from .markup import (
     HEADINGS, OPENING_TAG, TOKEN, _add_class, _anchor_ids, _attr, _descendants, _fragment, _rel, _resolve, _set_attr,
-    _start_tag, _tree, _with_css, _without_attr, _without_ids, parse, shell_span,
+    _start_tag, _with_css, _without_attr, _without_ids, parse, read_tree, shell_span,
 )
 from .opf import _own_opf, _patch_opf
 from .reader import (
@@ -211,10 +211,13 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             return originals[name]
 
         # Archivos con bloques en el original: los que read_epub convirtió en secciones
-        spans = {}
+        spans, trees, starts = {}, {}, {}
+        for b in book.blocks:
+            if b.src:
+                starts.setdefault(b.src[0], set()).add(b.src[3])
         for name in spine:
             if "html" in kinds.get(name, "") and name in names and name != nav_path:
-                _, found = _tree(source(name))
+                _, found = trees[name] = read_tree(source(name), starts.get(name, ()))
                 # Los SVG que el lector no puede representar quedan entre los bloques editables.
                 editable = [node for node in found if node.tag != "svg" or _image_ref(name, node) in names]
                 if editable:
@@ -384,6 +387,16 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 prefix = text[o0 + len(start):i0]
                 if duplicate:
                     opening, prefix, closing = map(_without_ids, (opening, prefix, closing))
+                if not convert.OPENING.match(_start_tag(start)):  # <td>, <figcaption>, <a>…: su etiqueta no se cambia
+                    if retag or shaped:  # lo puesto en la cinta va dentro
+                        first = b.opening if retag else "<p>"
+                        first, last, before, after = shape(b, first, f"</{OPENING_TAG.match(first)[1]}>")
+                        new = before + first + new + last + after
+                    if convert.line_element(_start_tag(start))[0] and (retag or not b.opening):  # va en el texto editado
+                        alone = parse(f"<body>{new}</body>")
+                        new = new if len(alone.children) == 1 and not alone.text else f"<p>{new}</p>"  # sin su <a>
+                        return prefix + new + re.sub(r"</[\w:.-]+>\s*$", "", closing)
+                    return (_without_ids(start) if duplicate else start) + prefix + new + closing
                 if retag:  # otra etiqueta (p -> h3): también el cierre
                     closing = re.sub(r"</[\w:.-]+>\s*$", f"</{OPENING_TAG.match(b.opening)[1]}>", closing)
                 if b.kind == "heading" and k in titles and titles[k] != b.title and re.search(r"\stitle=", opening):
@@ -490,11 +503,15 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
                 out += [text[:at], "\n".join(inserts[None])]
                 cursor = at
             for n in found:
-                out += [text[cursor:n.start], placed.get(n.start, ""), "".join("\n" + p for p in inserts.get(n.start, []))]
+                piece, more = placed.get(n.start, ""), "".join("\n" + p for p in inserts.get(n.start, []))
+                if more and piece and n.tag in ("td", "th", "caption"):  # Intro en una celda: en <tr> no cabe un párrafo
+                    cut = piece.rindex("</")
+                    piece, more = piece[:cut] + more + piece[cut:], ""
+                out += [text[cursor:n.start], piece, more]
                 cursor = n.end
             out.append(text[cursor:])
             if name in shells:  # cabecera editada en «Código HTML»: en lugar de lo de antes y después de los bloques
-                a, b = shell_span(text)
+                a, b = shell_span(text, *trees[name])
                 pre, post = text[:a], text[b:]
                 body = "".join(out)
                 out = [shells[name][1], body[len(pre):len(body) - len(post)], shells[name][2]]

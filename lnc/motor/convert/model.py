@@ -95,7 +95,8 @@ class Book:
     skipped: list = field(default_factory=list)  # [(página, letras, motivo)] de texto que no entró
     toc: list = field(default_factory=list)  # [(título, página o None)] del índice impreso del PDF
     # [(índice de la ilustración, [bloques que sustituye], [cuáles de ellos eran capítulo])] de
-    # _credit_pages_as_images: con ellos una revisión hecha antes sobre esos bloques se traslada (uncredited)
+    # _credit_pages_as_images: con ellos una revisión hecha antes sobre esos bloques se traslada (uncredited). También
+    # las tablas de un EPUB (read_epub), que antes eran un bloque por celda
     credit_pages: list = field(default_factory=list)
     # [(índice en el análisis de antes, título)] de los títulos de solo ilustraciones que ya no se ponen (Witch 1:
     # «Insert»): con ellos una revisión hecha antes se traslada (app._migrate_dropped)

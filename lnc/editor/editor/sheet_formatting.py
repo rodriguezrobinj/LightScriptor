@@ -200,7 +200,7 @@ class FormattingMixin:
         f = self.currentCharFormat()
         block = self.textCursor().block()
         own = (_style(f.property(USER_STYLE) or "").get("color")
-               or visual(_stack_of(f), block_look(block)[0]).get("color"))
+               or visual(_stack_of(f), block_look(block)[0], f).get("color"))
         if own and QColor(own).isValid():
             return QColor(own).name()
         return None
@@ -241,7 +241,7 @@ class FormattingMixin:
         """Resaltado (color de fondo) de lo elegido, o sin él (None): sale como background-color en un <span style>;
         «Sin resaltado» también quita el <mark> del libro. Sin color propio, ajusta la tinta para que se lea bien."""
         def change(f, _block):
-            own = _style(f.property(USER_STYLE) or "").get("color") or visual(_stack_of(f)).get("color")
+            own = _style(f.property(USER_STYLE) or "").get("color") or visual(_stack_of(f), f=f).get("color")
             if color is None:
                 f.clearBackground()
                 f.clearProperty(MARKED)
@@ -280,7 +280,7 @@ class FormattingMixin:
         if f.property(MONO):
             return "Consolas"
         block = self.textCursor().block()
-        css_fam = clean_fam(visual(_stack_of(f), block_look(block)[0]).get("family", ""))
+        css_fam = clean_fam(visual(_stack_of(f), block_look(block)[0], f).get("family", ""))
         if css_fam:
             return css_fam
         families = f.fontFamilies()

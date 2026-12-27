@@ -4,7 +4,10 @@ import os
 import re
 
 from lnc.motor.convert.language import CJK, _block_names, _honorific_forms, _honorific_key
-from lnc.motor.convert.markup import ICON, _letters, _line, _plain, _unhtml, _words_around, line_text, shown_text
+from lnc.motor.convert.elements import cells_text
+from lnc.motor.convert.markup import (
+    ICON, _letters, _line, _plain, _unhtml, _words_around, is_raw_table, line_text, shown_text,
+)
 from lnc.util import registro
 
 from .coherence import (
@@ -163,7 +166,8 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
                 ctx.prev_text = None if b.kind in ("heading", "break") else ctx.prev_text
                 ctx.prev_crutch = None
                 continue
-            text = _plain(b).strip()
+            text = cells_text(b).strip()
+            prose = not is_raw_table(b)  # de una tabla, solo las palabras: sus celdas no son frases
             if core or language:
                 number, link, broken, english, capital, letter_end = _facts(text)
                 english = english and not ctx.in_english
@@ -173,7 +177,7 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
             else:
                 number = link = broken = english = capital = letter_end = japanese = False
             nxt = _plain(blocks[k + 1]).strip() if core and k + 1 < len(blocks) and blocks[k + 1].kind == "p" else ""
-            if core:
+            if core and prose:
                 report.extend(check_twice(ctx, k, b, text))
                 report.extend(check_lower(ctx, k, b, text))
                 report.extend(check_long(ctx, k, b, text))
@@ -185,9 +189,9 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
                 report.extend(check_broken(ctx, k, b, text, broken))
             if language:
                 report.extend(check_english(ctx, k, b, text, english))
-            if core:
+            if core and prose:
                 report.extend(check_unpaired(ctx, k, b, text, nxt, link))
-            if style:
+            if style and prose:
                 report.extend(check_echo(ctx, k, b, text))
                 report.extend(check_crutch(ctx, k, b, text))
                 report.extend(check_mente(ctx, k, b, text))
@@ -204,7 +208,7 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
                 bare = ICON.sub("\ufffc", line)  # honoríficos y nombres, no en las letras del PNG de un icono
                 report.extend(check_honorific(ctx, k, b, line, bare, text))
                 report.extend(check_glossary(ctx, k, b, line, bare, text))
-            if core:
+            if core and prose:
                 report.extend(check_capital(ctx, k, b, text, capital, link))
                 report.extend(check_end(ctx, k, b, text, nxt, letter_end, link))
                 report.extend(check_ocr(ctx, k, b, text, line=line, link=link, broken=broken,

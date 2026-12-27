@@ -13,7 +13,7 @@ from lnc.util import registro
 
 from .markup import (
     EMPTY_MARK, HEADINGS, TEXT_LEAVES, TRAILING_MARKS, _attr, _descendants, _fragment, _normal, _plain, _resolve, _start_tag,
-    leaves, parse,
+    leaves, parse, table_html,
 )
 
 MAX_ZIP_ENTRY_BYTES = convert.MAX_ZIP_ENTRY_BYTES
@@ -286,6 +286,7 @@ def read_epub(path, progress=None):
         ornaments, generic = _repeated(z, items, order, names)
         starts = _first_pages(path, len(order))
         blocks, candidates = [], []
+        tables = {}  # tabla -> sus celdas como un bloque cada una, que es como las cuentan las revisiones de antes
         for n, ident in enumerate(order):
             name, kind, props = items[ident]
             if "html" not in kind or name not in names or "nav" in props.split():
@@ -304,7 +305,8 @@ def read_epub(path, progress=None):
                 """Nombre en el índice del separador node, si el índice lleva a su id: es un subtítulo."""
                 ident = _attr(node.attrs, "id")
                 return labels.get(f"{name}#{ident}", "") if ident else ""
-            for what, node in leaves(root):
+
+            def read(what, node, found):
                 i0, i1 = node.inner, node.inner_end
                 if what == "text":  # marcas vacías al borde (página, ancla): con la etiqueta, no en el texto editable
                     while m := EMPTY_MARK.match(text, i0, i1):
@@ -325,12 +327,13 @@ def read_epub(path, progress=None):
                     found.append(convert.Block("break", page, "", tag=node.tag, src=spot, orig="",
                                                title="" if node.tag == "hr" else named(node)))
                 else:
-                    html_ = _normal(inner)
+                    table = node.tag == "table"
+                    html_ = table_html(inner) if table else _normal(inner)
                     plain = _plain(inner)
                     heading = node.tag in HEADINGS
                     # «※ ・ ※ ・ ※», «* * *»: solo símbolos de separador, aunque vaya en un <h2> (ocho «capítulos»
                     # «※» en un libro real); «—…» o «— ¡…!» son diálogo
-                    if plain and convert.SCENE_BREAK.fullmatch(plain.replace("・", "")):
+                    if plain and not table and convert.SCENE_BREAK.fullmatch(plain.replace("・", "")):
                         found.append(convert.Block("break", page, html_, tag=node.tag, src=spot, orig=html_,
                                                    title=named(node)))
                     else:
@@ -340,6 +343,12 @@ def read_epub(path, progress=None):
                         opening = "" if opening in ("<p>", "<h1>") else opening
                         found.append(convert.Block("heading" if heading else "p", page, html_, tag=node.tag, src=spot,
                                                    orig=html_, title=plain if heading else "", opening=opening))
+            for what, node in leaves(root):
+                read(what, node, found)
+                if what == "text" and node.tag == "table":
+                    cells = tables[id(found[-1])] = []
+                    for leaf in leaves(node):
+                        read(*leaf, cells)
             if not found:
                 continue
             label = labels.get(name) or (found[0].title if found[0].kind == "heading" else "")
@@ -366,7 +375,8 @@ def read_epub(path, progress=None):
                 progress(n + 1, len(order))
         if not any(b.kind in ("p", "heading") for b in blocks):
             raise convert.BookError("El EPUB no tiene texto.")
-        book = convert.Book("", "", b"", blocks, candidates, origin=str(path))
+        book = convert.Book("", "", b"", blocks, candidates, origin=str(path),
+                            credit_pages=[(k, tables[id(b)], []) for k, b in enumerate(blocks) if id(b) in tables])
         # En vertical: el spine de derecha a izquierda o alguna hoja de estilo con writing-mode vertical
         book.vertical = 'page-progression-direction="rtl"' in decode_xml(z.read(opf_path)) or any(
             VERTICAL.search(z.read(n).decode("utf-8", "replace")) for n in names if n.lower().endswith(".css"))
@@ -454,6 +464,13 @@ def _first_pages(path, count):
 CSS_STATEMENT = re.compile(r"""@(?:charset|import|namespace)\b(?:[^;"'{}]|"[^"]*"|'[^']*')*;""", re.I)
 CSS_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 SIMPLE_SELECTOR = re.compile(r"([a-z][\w-]*)?((?:\.[\w-]+)*)", re.I)
+FLOW = ("text-align", "text-indent", "font-weight", "font-style", "color")  # lo que un párrafo recibe de lo que lo rodea
+
+
+def _over(look, decls):
+    """look (valores de FLOW) con las declaraciones decls encima."""
+    return tuple(before if value in ("", "inherit", "unset") else value for before, value in
+                 zip(look, (decls.get(k, "").lower() for k in FLOW)))
 
 
 class BookStyle:
@@ -463,7 +480,7 @@ class BookStyle:
 
     def __init__(self, path, edited=()):
         edited = dict(edited)
-        self.path, self.flows = path, {}  # flows: {archivo: {posición de un elemento: lo que hereda}} (inherited)
+        self.path, self.flows = path, {}  # flows: {archivo: {posición de un elemento: (lo que hereda, sus letras)}} (_flow)
         self.rules, self.fonts = [], {}  # [(especificidad, orden, etiqueta, clases, declaraciones)]; {familia: bytes}
         try:
             with zipfile.ZipFile(path) as z:
@@ -511,17 +528,29 @@ class BookStyle:
     def inherited(self, name, start):
         """«alineación|sangría» que el elemento que empieza en start del archivo name hereda de su <body> y sus <div>:
         muchos EPUB de editorial las ponen ahí y no en cada párrafo. «|»: nada."""
+        return "|".join(self._flow(name, start)[0][:2])
+
+    def letters(self, name, start):
+        """{"font-weight", "font-style", "color"} con que se ven las letras de ese elemento sin contar la etiqueta que
+        lleva su línea en el editor: lo que hereda y, si no la lleva (<p> a secas, una celda, un pie), lo suyo."""
+        return {k: value for k, value in zip(FLOW[2:], self._flow(name, start)[1][2:]) if value}
+
+    def _flow(self, name, start):
         if name not in self.flows:
             self.flows[name] = flow = {}
 
-            def walk(node, look):
+            def declared(node):
                 own = dict(self.props(node.tag, _attr(node.attrs, "class").split()))
                 own.update((k.strip().lower(), v.strip()) for k, _, v in
                            (d.partition(":") for d in _attr(node.attrs, "style").split(";")))
-                look = tuple(before if value in ("", "inherit", "unset") else value for before, value in
-                             zip(look, (own.get(k, "").lower() for k in ("text-align", "text-indent"))))
+                return own
+
+            def walk(node, look):
+                look = _over(look, declared(node))
                 for child in node.children:
-                    flow[child.start] = "|".join(look)
+                    shown = child.tag != "table" and convert.OPENING.match(f"<{child.tag}>")  # su línea ya la dice
+                    flow[child.start] = look, _over(look, self.props("p", []) if child.tag == "p" else
+                                                    {} if shown else declared(child))
                     if child.tag not in TEXT_LEAVES:
                         walk(child, look)
             try:
@@ -530,9 +559,8 @@ class BookStyle:
             except (KeyError, *ZIP_ERRORS):
                 root = None  # sin el original: como si no heredara nada
             if root is not None:
-                html_ = self.props("html", [])
-                walk(root, tuple(html_.get(k, "").lower() for k in ("text-align", "text-indent")))
-        return self.flows[name].get(start, "|")
+                walk(root, _over(("",) * len(FLOW), self.props("html", [])))
+        return self.flows[name].get(start, (("",) * len(FLOW),) * 2)
 
 
 @functools.lru_cache(maxsize=4)

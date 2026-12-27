@@ -189,7 +189,8 @@ def raw_table(opening, source, inline):
     attrs = attributes(OPENING.match(opening)[2])
     css = declarations(attrs.get("style", ""))
     edges = _borders(css)
-    ruled = default_border("") if attrs.get("border", "0") not in ("", "0") else NO_BORDER
+    ruled = (default_border("") if attrs.get("border", "0") not in ("", "0")
+             or "tabla" in attrs.get("class", "").split() else NO_BORDER)  # table.tabla: la app le dibuja la rejilla
     widths = parser.columns if len(parser.columns) == columns and all(parser.columns) else [100 / columns] * columns
     margin = _split_css_values(css.get("margin", ""))
     left = css.get("margin-left") or (margin[3] if len(margin) == 4 else margin[1] if len(margin) > 1 else "")

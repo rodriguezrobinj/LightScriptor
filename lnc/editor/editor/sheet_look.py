@@ -20,8 +20,11 @@ from .document import (
     objects_of,
     plain_line,
     removed_text,
+    source_of,
 )
 from .formats import (
+    _css,
+    _stack_of,
     own_look,
     look_format,
     visual,
@@ -91,6 +94,7 @@ class Look(QSyntaxHighlighter):
         self.box_style = "Sencillo"  # aspecto del recuadro por defecto (convert.BOX_STYLES)
         self.separator_color = ""  # color #rrggbb de los separadores de escena ("" = el del tema)
         self.heading_style = None  # aspecto EPUB de los títulos (heading_style.book_heading_style)
+        self.letters = {}  # {bloque: BookStyle.letters} de un EPUB de entrada (_draw_inherited)
         self.toc_sheet = False  # True en la hoja «Contenido» (lista de títulos, no cabeceras de capítulo)
         self.changes = None  # color con que se subraya lo puesto en cada párrafo cambiado; None: no se marca
         self.removed = None  # color de lo quitado, tachado en su sitio (theme.mark_colors)
@@ -258,6 +262,42 @@ class Look(QSyntaxHighlighter):
                 piece.setForeground(resolve_heading_color(spec["color"], ink, self.dark))
             self.setFormat(a, b - a, piece)
 
+    def _letters_of(self, block):
+        """Lo de letters de un párrafo; uno nuevo, lo del anterior, que es donde se escribirá."""
+        while self.letters and source_of(block) is None and block.previous().isValid():
+            block = block.previous()
+        return self.letters.get(source_of(block)) or {}
+
+    def _draw_inherited(self, block):
+        """Negrita, cursiva y color que un párrafo de un EPUB recibe de su <body>, de un <div> o de «p { … }», donde ni
+        sus etiquetas ni la cinta dicen otra cosa. Solo pintados, como los títulos: escritos en cada letra, pasarían al
+        texto al unir o copiar párrafos."""
+        from .raw_table import is_raw_table
+        table, fill, look = table_of(block), False, {}
+        if table is not None:
+            if not is_raw_table(table):  # hecha en el editor: con sus colores
+                return
+            fill = table.cellAt(block.position()).format().foreground().style() != Qt.BrushStyle.NoBrush
+        _css(look, self._letters_of(block if table is None else table.firstCursorPosition().block()))
+        if not look:
+            return
+        para, ink = block_look(block)[0], QColor(theme.colors(self.dark)["ink"])
+        it = block.begin()
+        while not it.atEnd():
+            frag = it.fragment()
+            it += 1
+            cf, piece = frag.charFormat(), QTextCharFormat()
+            own = visual(_stack_of(cf), para, cf)
+            if look.get("bold") and "bold" not in own:
+                piece.setFontWeight(QFont.Weight.Bold)
+            if look.get("italic") and "italic" not in own:
+                piece.setFontItalic(True)
+            if (look.get("color") and "color" not in own and not fill and not cf.isAnchor()
+                    and cf.foreground().style() == Qt.BrushStyle.NoBrush):
+                piece.setForeground(resolve_heading_color(look["color"], ink, self.dark))
+            if not piece.isEmpty() and not cf.isImageFormat():
+                self.setFormat(frag.position() - block.position(), frag.length(), piece)
+
     def highlightBlock(self, text):
         block = self.currentBlock()
         # setFormat cuenta en UTF-16 y text en caracteres: tras un emoji (dos posiciones) se subrayaba otra cosa
@@ -265,7 +305,7 @@ class Look(QSyntaxHighlighter):
 
         def at(i):
             return u16(text, i) if wide else i
-        styled = None if self.toc_sheet else title_look(self.heading_style, block)
+        styled = None if self.toc_sheet else title_look(self.heading_style, block, self._letters_of(block))
         if styled:
             self._highlight_styled_heading(block, text, at, styled)
         elif (hidden_title(block) or ("",))[0] == "oculto":  # tenue y del tamaño del texto: en la página no se ve
@@ -342,6 +382,8 @@ class Look(QSyntaxHighlighter):
                         piece.clearProperty(QTextFormat.Property.FontFamilies)
                     if not piece.isEmpty():
                         self.setFormat(frag.position() - block.position(), frag.length(), piece)
+        elif self.letters and not block.blockFormat().property(HEADING):
+            self._draw_inherited(block)
         named = block.blockFormat().property(NAMED_PARA)
         if named and named.get("named_size") or not styled and own_look(block.blockFormat()):
             size = self.document().defaultFont().pointSizeF()
@@ -355,7 +397,7 @@ class Look(QSyntaxHighlighter):
                     f.setFontPointSize(size * relative)
                     self.setFormat(a, frag.length(), f)
         for m in NOTE.finditer(text):
-            f = QTextCharFormat(self.format(at(m.start()))) if named else QTextCharFormat()
+            f = QTextCharFormat(self.format(at(m.start()))) if named or self.letters else QTextCharFormat()
             f.setForeground(self.color("mark"))
             self.setFormat(at(m.start()), at(m.end()) - at(m.start()), f)
         broken = self.color("broken")  # fuera del bucle: se pinta letra a letra

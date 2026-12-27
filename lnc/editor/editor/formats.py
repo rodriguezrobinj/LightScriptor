@@ -48,6 +48,7 @@ CELL_BORDER = _USER + 26   # celda de tabla nativa: bordes propios por lado (con
 TABLE_GLOW = _USER + 27    # tabla (nativa o RAW_TABLE): JSON con sombras box-shadow y border-radius para la hoja
 SCENE = _USER + 28         # párrafo: marcado explícitamente como separador de escena (<separador>)
 SCENE_TITLE = _USER + 29   # separador de escena marcado manualmente como subtítulo en el índice
+HEAD_CELL = _USER + 31     # párrafo de una celda <th> de RAW_TABLE: su negrita es de la etiqueta, no del texto
 INHERITED = _USER + 30     # párrafo de un EPUB: «alineación|sangría» que hereda (faithful.BookStyle.inherited)
 HIDDEN_MARK = "⊘"  # título que no se ve como texto en el EPUB (oculto o dibujado): en el margen y en el navegador
 SUBTITLE_MARK = "§"  # marca de ese separador en el margen y en el navegador; ❖ ya es un separador posible
@@ -94,6 +95,10 @@ UNSEEN = QTextFormat.Property.UserProperty + 122  # título que solo está en el
 LETTERS = QTextFormat.Property.UserProperty + 123
 HEADING_SIZES = {"h1": "1.5em", "h2": "1.3em", "h3": "1.15em", "h4": "1.05em"}
 CSS = None  # hoja del EPUB de entrada (faithful.BookStyle): sus clases y fuentes se ven en la hoja; None con un PDF
+# Las que ha tenido el libro con el editor abierto, la primera al abrirlo. Cada letra dice con cuál se puso (SHEET): si
+# dump leyera siempre CSS, lo que una clase (<span class="x">) pone o quita ahora pasaría al texto
+SHEETS = [None]
+SHEET = QTextFormat.Property.UserProperty + 124  # letra: el número de su hoja en SHEETS; sin él, la primera
 REBUILT = False  # EPUB de entrada rehecho por la app («Estilo de la aplicación»): sus títulos salen con el estilo de ella
 FAMILIES = {}  # familia del CSS del libro abierto -> familia registrada en Qt (sus fuentes incrustadas)
 _REGISTERED = {}  # sha1 de la fuente -> (id en QFontDatabase, familia en Qt) de las del libro abierto
@@ -107,8 +112,9 @@ def own_look(f):
 
 
 def _look_plain(f):
-    """Aspecto de las letras de un párrafo sin etiqueta propia: el de siempre; en un título, con su tamaño exacto."""
-    return {"named_size": True} if f.property(HEADING) else {}
+    """Aspecto de las letras de un párrafo sin etiqueta propia: el de siempre; en un título, con su tamaño exacto; en
+    un <th>, en negrita."""
+    return {"named_size": True} if f.property(HEADING) else {"bold": True} if f.property(HEAD_CELL) else {}
 
 
 def system_families():
@@ -126,11 +132,12 @@ def system_families():
     return list(_SYSTEM_FAMILIES)
 
 
-def use_css(style, rebuilt=False):
+def use_css(style, rebuilt=False, live=False):
     """La hoja se ve con el CSS de un EPUB de entrada (faithful.BookStyle), con sus fuentes incrustadas; None: la de
     siempre. FAMILIES es solo del libro de ahora: con un mapa para siempre, otro EPUB con el mismo nombre de familia
     («body-font») y otra fuente se veía con la del primero. Las fuentes del libro anterior se quitan de Qt: dos con
-    el mismo nombre interno y distinto dibujo hacían que Qt eligiera la que quisiera. rebuilt: ver REBUILT."""
+    el mismo nombre interno y distinto dibujo hacían que Qt eligiera la que quisiera. rebuilt: ver REBUILT. live: cambia
+    con las hojas ya cargadas (SHEETS)."""
     from PySide6.QtCore import QByteArray
     from PySide6.QtGui import QFontDatabase
     from PySide6.QtWidgets import QApplication
@@ -138,6 +145,12 @@ def use_css(style, rebuilt=False):
     if _SYSTEM_FAMILIES is None and QApplication.instance() is not None:
         system_families()  # instantánea antes de registrar las fuentes incrustadas del libro
     CSS, REBUILT = style, rebuilt
+    if not live:
+        SHEETS[:] = [style]
+    elif not any(style is sheet for sheet in SHEETS):
+        if style and SHEETS[-1] and style.fonts == SHEETS[-1].fonts:
+            style.fonts = SHEETS[-1].fonts  # cada vista previa del CSS traía otra copia de las fuentes (varios MB)
+        SHEETS.append(style)
     FAMILIES.clear()  # se vacía y no se reasigna: editor.FAMILIES es el mismo dict
     fonts = {hashlib.sha1(data).digest(): (family, data) for family, data in (style.fonts.items() if style else ())}
     for key in [key for key in _REGISTERED if key not in fonts]:
@@ -232,9 +245,14 @@ def _css(v, decls):
                 v["family"] = "Consolas"
 
 
-def visual(stack, para=None):
-    """Aspecto de una letra con estas etiquetas encima en un párrafo con el aspecto para."""
+def visual(stack, para=None, f=None):
+    """Aspecto de una letra con estas etiquetas encima en un párrafo con el aspecto para: con el CSS de ahora o, si ya
+    está puesta con el formato f, con el suyo (SHEETS)."""
     v = dict(para or {})
+    sheet = next((n for n, style in enumerate(SHEETS) if style is CSS), 0) if f is None else f.property(SHEET) or 0
+    css = SHEETS[min(sheet, len(SHEETS) - 1)]
+    if stack and sheet:
+        v["sheet"] = sheet
     v.setdefault("size", 1.0)
     for raw in stack:
         name = _name(raw)
@@ -266,8 +284,8 @@ def visual(stack, para=None):
             v["background"], v["marked"] = MARK_COLOR, True
         elif name == "a" and _attr(raw, "href"):
             v.update(href=_attr(raw, "href"), underline=True)
-        if CSS:
-            _css(v, CSS.props(name, _attr(raw, "class").split()))
+        if css:
+            _css(v, css.props(name, _attr(raw, "class").split()))
         _css(v, _style(_attr(raw, "style")))
     return v
 
@@ -309,6 +327,8 @@ def look_format(v):
         f.setProperty(QTextFormat.Property.FontSizeAdjustment, step)
     if v.get("family"):
         f.setFontFamilies([v["family"]])
+    if v.get("sheet"):
+        f.setProperty(SHEET, v["sheet"])
     if v.get("mono"):
         f.setProperty(MONO, True)
     if v.get("marked"):
@@ -325,6 +345,17 @@ def look_format(v):
     elif background is not None and background.isValid() and background.alpha() and not v.get("href"):
         f.setForeground(QColor(highlight_ink(background)))  # contraste legible sobre el resaltado (claro u oscuro)
     return f
+
+
+def relaid(f, tags, para):
+    """Formato de una letra puesta otra vez, con las etiquetas tags y el CSS de ahora, en un párrafo con el aspecto para."""
+    g = look_format(visual(tags, para))
+    if tags:
+        g.setProperty(STACK, STACK_SEP.join(tags))
+    for prop in (VOID, BREAK_TAG):
+        if f.property(prop):
+            g.setProperty(prop, f.property(prop))
+    return g
 
 
 def _drawn(kind, value):
@@ -433,7 +464,7 @@ def _still(raw, f):
 
 def _wanted(f, stack, para):
     """Etiquetas de una letra al volcar: las suyas que siguen y las que pide lo puesto con la cinta."""
-    original = visual(stack, para)
+    original = visual(stack, para, f)
     kept, original_format = [], None
     for tag in stack:
         if _still(tag, f):
@@ -446,7 +477,7 @@ def _wanted(f, stack, para):
                 original_format = look_format(original)
             if not _still(tag, original_format):
                 kept.append(tag)
-    v = original if tuple(kept) == stack else visual(kept, para)
+    v = original if tuple(kept) == stack else visual(kept, para, f)
     va = f.verticalAlignment()
     add = []
     if f.isAnchor() and f.anchorHref() and f.anchorHref() != v.get("href"):
