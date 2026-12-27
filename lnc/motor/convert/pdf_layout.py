@@ -455,9 +455,9 @@ def _attach_notes(blocks, notes):
 
 
 def _stroke_groups(pieces):
-    # Dos tiras no vacías en una celda de 3 pt ya se tocan con la tolerancia del marco.
-    # Basta con unir una por celda, incluso si hay cientos de trazos superpuestos.
-    cells = collections.defaultdict(list)
+    """Las tiras que se tocan con 3 pt de tolerancia, por grupos. Barre la página en una dirección y compara cada tira solo
+    con las que siguen a su altura: antes cada una volvía a mirar al mismo vecino cada 3 pt, y 2.000 trazos cruzados
+    tardaban 7 s."""
     parents = list(range(len(pieces)))
 
     def root(i):
@@ -466,28 +466,21 @@ def _stroke_groups(pieces):
             i = parents[i]
         return i
 
-    # Acota el número de celdas aun si un trazo continúa muy lejos del CropBox.
-    step = max(3, max((max(p.width, p.height) for p in pieces), default=0) / 512)
-
-    def tiles(r, pad=0):
-        ys = range(int((r.y0 - pad) // step), int((r.y1 + pad) // step) + 1)
-        for x in range(int((r.x0 - pad) // step), int((r.x1 + pad) // step) + 1):
-            for y in ys:
-                yield x, y
-
-    for i, p in enumerate(pieces):
-        near = None
-        for cell in tiles(p, 3):
-            for j in cells.get(cell, ()):
-                if near is None:
-                    near = p + (-3, -3, 3, 3)
-                if near.intersects(pieces[j]):
-                    parents[root(j)] = i
-                    if step == 3:
-                        break
-        if not p.is_empty:  # Rect.intersects no acepta como vecino un segmento de área cero.
-            for cell in tiles(p):
-                cells[cell].append(i)
+    spans = [(p.x0, p.x1, p.y0, p.y1) for p in pieces]
+    if sum(x1 - x0 - y1 + y0 for x0, x1, y0, y1 in spans) > 0:  # casi todas tumbadas: de arriba abajo coinciden menos
+        spans = [(y0, y1, x0, x1) for x0, x1, y0, y1 in spans]
+    full = [not p.is_empty for p in pieces]
+    near = []
+    for i in sorted(range(len(pieces)), key=spans.__getitem__):
+        a0, a1, b0, b1 = spans[i]
+        a0, b0, b1 = a0 - 3, b0 - 3, b1 + 3
+        near = [q for q in near if q[0] > a0]
+        # Un segmento sin área solo se une a una tira anterior que sí la tiene
+        touching = {parents[j] for _, q0, q1, j in near if q0 < b1 and q1 > b0 and full[j if j < i else i]}
+        tops = {i, *map(root, touching)}
+        for top in tops:
+            parents[top] = max(tops)
+        near.append((a1, b0 + 3, b1 - 3, i))
     groups = collections.defaultdict(list)
     for i, p in enumerate(pieces):
         groups[root(i)].append(p)

@@ -1,6 +1,7 @@
 """Casos límite de títulos, portadillas y geometría del motor de PDF."""
 
-from time import perf_counter
+from time import perf_counter, process_time
+from timeit import repeat
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -205,6 +206,13 @@ def test_pdf_frames_many_separate_strokes_are_fast():
         start = perf_counter()
         assert pdf_layout._frames(page, drawings) == []
         elapsed = perf_counter() - start
+        assert elapsed < 0.3, elapsed
+        # Una trama de 600 rayas cruzadas es un solo recuadro; cada raya larga miraba mil veces a la misma vecina
+        drawings = [{"items": [], "rect": pymupdf.Rect(*((100, 100 + k, 700, 100.6 + k) if k % 2 else
+                                                         (100 + k, 100, 100.6 + k, 700)))} for k in range(600)]
+        assert pdf_layout._frames(page, drawings) == [pymupdf.Rect(100, 100, 700, 700)]
+        # Tiempo de procesador: el de reloj, con la suite en cuatro procesos, medía también a los demás
+        elapsed = min(repeat(lambda: pdf_layout._frames(page, drawings), number=1, repeat=3, timer=process_time))
         assert elapsed < 0.3, elapsed
 
 

@@ -1,24 +1,55 @@
 """Búsqueda de metadatos en línea y traducción rápida de la sinopsis."""
 
+import calendar
+import contextlib
+import hashlib
 import html
 import http.client
 import json
+import os
 import re
+import time
 import urllib.parse
 import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from lnc.motor import convert, translate
 from lnc.motor.series import volume_number
+from lnc.util import sidefiles
 
 RANOBEDB_API = "https://ranobedb.org/api/v0"
 _VOLUME = re.compile(r"\b(?:vol(?:ume[n]?)?\.?|tomo)\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)", re.I)
+KEEP = 24 * 3600  # segundos que se recuerda una respuesta: repetir la búsqueda no gasta la cuota del catálogo
 
 
 def _get_json(url, timeout=15):
+    """La respuesta de un catálogo, recordada un día en la carpeta de datos. Un fallo o algo que no es una ficha no se
+    recuerda, y la clave del usuario no entra ni en el nombre del archivo."""
+    folder = sidefiles.data_dir() / "catálogos"
+    public = re.sub(r"(?<=[?&])key=[^&]*", "", url)
+    kept = folder / f"{hashlib.sha256(public.encode('utf-8')).hexdigest()[:32]}.json"
+    with contextlib.suppress(OSError, ValueError):
+        if 0 <= time.time() - kept.stat().st_mtime < KEEP:
+            return json.loads(kept.read_text(encoding="utf-8"))
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "LightScriptor"})
     with urllib.request.urlopen(req, timeout=timeout) as reply:
-        return json.load(reply)
+        data = json.load(reply)
+    if not (isinstance(data, dict) and {"book", "books", "docs", "items", "totalItems"} & set(data)
+            and all(isinstance(data.get(name, []), list) for name in ("books", "docs", "items"))):
+        raise ValueError("no es una ficha")
+    key, text = re.search(r"[?&]key=([^&]+)", url), json.dumps(data, ensure_ascii=False)
+    if key and key[1] in text:  # el catálogo la repite en su respuesta: no se deja escrita en el disco
+        return data
+    with contextlib.suppress(OSError):  # sin sitio en el disco, solo se vuelve a preguntar
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.iterdir():
+            if re.fullmatch(r"[0-9a-f]{32}\.(json|tmp)", old.name) and not 0 <= time.time() - old.stat().st_mtime < KEEP:
+                old.unlink(missing_ok=True)
+        part = folder / f"{uuid.uuid4().hex}.tmp"
+        part.write_text(text, encoding="utf-8")
+        os.replace(part, kept)
+    return data
 
 
 def _clean_desc(text):
@@ -28,12 +59,17 @@ def _clean_desc(text):
 
 
 def _format_date(raw):
-    """Normaliza fechas de RanobeDB (AAAAMMDD entero o ISO) a AAAA-MM-DD."""
-    s = str(raw or "").strip()
-    if len(s) == 8 and s.isdigit():
-        return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
-    m = re.match(r"(\d{4}-\d{2}-\d{2}|\d{4})", s)
-    return m.group(1) if m else ""
+    """La fecha con la precisión que trae la ficha: AAAA, AAAA-MM o AAAA-MM-DD ("" si no es una fecha). Lo que no existe se
+    quita y queda lo de delante: RanobeDB escribe 20240999 cuando no sabe el día y 99999999 cuando no sabe nada."""
+    text = str(raw or "").strip()
+    found = (re.match(r"(\d{4})(\d\d)(\d\d)(?!\d)", text)
+             or re.match(r"(\d{4})(?!\d)(?:-(\d\d?)(?!\d)(?:-(\d\d?)(?!\d))?)?", text))
+    if not found or not 1000 <= int(found[1]) < 9999:
+        return ""
+    year, month, day = int(found[1]), int(found[2] or 0), int(found[3] or 0)
+    if not 1 <= month <= 12:
+        return f"{year}"
+    return f"{year}-{month:02}" + (f"-{day:02}" if 1 <= day <= calendar.monthrange(year, month)[1] else "")
 
 
 def _title_volume(title):
@@ -71,9 +107,10 @@ def _parse_ranobedb_books(data, volume=""):
                 illustrator = name
         date = _format_date(b.get("c_release_date") or (editions[0].get("release_date") if editions else ""))
         # El ISBN está en cada edición publicada (releases[].isbn13); la impresa en el idioma del libro, primero
-        releases = [r for r in b.get("releases") or () if isinstance(r, dict) and r.get("isbn13")]
-        releases.sort(key=lambda r: (r.get("lang") != b.get("lang"), r.get("format") != "print"))
-        isbn = str(b.get("isbn") or (releases[0]["isbn13"] if releases else "") or "").strip()
+        releases = [((r.get("lang") != b.get("lang"), r.get("format") != "print"), r["isbn13"])
+                    for r in b.get("releases") or () if isinstance(r, dict) and r.get("isbn13")]
+        best = min((rank for rank, _ in releases), default=None)  # dos igual de buenas: no se sabe cuál es la del libro
+        isbn = _valid_isbn(b.get("isbn")) or _isbn(number for rank, number in releases if rank == best)
         desc = _clean_desc(b.get("description") or (b.get("series") or {}).get("description") or "")
         year = date[:4] if date else ""
         label = (title or romaji or orig) + (f" ({year})" if year else "")
@@ -110,7 +147,7 @@ def _detail(book_id):
     """El libro completo de /book/{id}, o None si no llega: sin detalle vale el resultado de la lista."""
     try:
         detail = _get_json(f"{RANOBEDB_API}/book/{int(book_id)}", timeout=DETAIL_TIMEOUT).get("book")
-    except (OSError, ValueError, TypeError, AttributeError):
+    except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
         return None
     return detail if isinstance(detail, dict) else None
 
@@ -121,8 +158,8 @@ def lookup_ranobedb(series, volume=""):
     url = f"{RANOBEDB_API}/books?{urllib.parse.urlencode({'q': query, 'limit': 12})}"
     try:
         data = _get_json(url, timeout=15)
-    except (OSError, ValueError) as e:
-        raise convert.BookError(f"No se pudo consultar RanobeDB: {e}") from e
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        raise convert.BookError("No se pudo consultar " + _failure("RanobeDB", e)) from e
     books = data.get("books") if isinstance(data, dict) else None
     if isinstance(books, list):
         # /book/{id} trae ediciones con su equipo, publicaciones con ISBN y la sinopsis
@@ -135,11 +172,25 @@ def lookup_ranobedb(series, volume=""):
     return _parse_ranobedb_books(data, volume=volume)
 
 
+def _valid_isbn(value):
+    """El ISBN de 10 o 13 cifras sin guiones, o "" si no lo es: su última cifra (o X) comprueba las demás."""
+    number = re.sub(r"[\s\u2010-\u2015-]", "", str(value or "")).upper()
+    if re.fullmatch(r"97[89][0-9]{10}", number):
+        rest = sum(int(c) * (3 if n % 2 else 1) for n, c in enumerate(number)) % 10
+    elif re.fullmatch(r"[0-9]{9}[0-9X]", number):
+        rest = sum((10 - n) * (10 if c == "X" else int(c)) for n, c in enumerate(number)) % 11
+    else:
+        return ""
+    return "" if rest else number
+
+
 def _isbn(values):
-    """Prefiere el ISBN-13 cuando hay varias ediciones."""
-    numbers = [str(value).replace("-", "").strip() for value in values if value]
-    return next((number for number in numbers if len(number) == 13 and number.isdigit()),
-                numbers[0] if numbers else "")
+    """El ISBN de una ficha si todos los suyos son del mismo libro, el de 13 cifras antes que el de 10. Con los de varias
+    ediciones (Open Library junta todas las de la obra) no se sabe cuál es: ""."""
+    books = {}
+    for number in sorted(filter(None, map(_valid_isbn, values)), key=len):
+        books[number[:12] if len(number) == 13 else "978" + number[:9]] = number  # el de 13 pisa al de 10
+    return next(iter(books.values())) if len(books) == 1 else ""
 
 
 def _book_item(title, author, subjects, date, isbn, description, source):
@@ -150,13 +201,6 @@ def _book_item(title, author, subjects, date, isbn, description, source):
         "subjects": subjects, "date": date, "isbn": isbn, "description": description,
         "characters": [], "source": source,
     }
-
-
-def _work_isbn(values):
-    """Open Library junta todas las ediciones de la obra: solo hay ISBN fiable si es una sola."""
-    numbers = {str(value).replace("-", "").strip() for value in values if value}
-    isbn13 = {number for number in numbers if len(number) == 13 and number.isdigit()}
-    return isbn13.pop() if len(isbn13) == 1 else ""
 
 
 def _parse_openlibrary(data):
@@ -172,7 +216,7 @@ def _parse_openlibrary(data):
         subjects = book.get("subject") or []
         out.append(_book_item(str(book["title"]).strip(), ", ".join(authors[:3]),
                               ", ".join(subjects[:10]), _format_date(book.get("first_publish_year")),
-                              _work_isbn(book.get("isbn") or []), "", "Open Library"))
+                              _isbn(book.get("isbn") or []), "", "Open Library"))
     return out
 
 
@@ -187,8 +231,8 @@ def _parse_googlebooks(data):
         if not isinstance(info, dict) or not info.get("title"):
             continue
         identifiers = [entry for entry in info.get("industryIdentifiers") or [] if isinstance(entry, dict)]
-        isbn13 = [entry.get("identifier") for entry in identifiers if entry.get("type") == "ISBN_13"]
-        isbn = _isbn(isbn13 or [entry.get("identifier") for entry in identifiers])
+        # Los demás tipos (OTHER, ISSN) son números de un catálogo: uno salía como ISBN del libro
+        isbn = _isbn(entry.get("identifier") for entry in identifiers if entry.get("type") in ("ISBN_10", "ISBN_13"))
         out.append(_book_item(str(info["title"]).strip(), ", ".join(info.get("authors") or []),
                               ", ".join(info.get("categories") or []),
                               _format_date(info.get("publishedDate")), isbn,
@@ -205,6 +249,8 @@ def _failure(source, error, key=""):
                else "demasiadas peticiones; prueba más tarde")
     elif code in (400, 403) and source == "Google Books" and key:
         why = "rechazó la clave de API de Opciones → Internet"
+    elif isinstance(error, (ValueError, http.client.HTTPException)):
+        why = "contestó algo que no se entiende; prueba más tarde"
     else:
         why = str(getattr(error, "reason", "") or error)
     return f"{source}: {why}."

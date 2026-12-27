@@ -41,5 +41,7 @@ def write_pdf(book, chapters, out_path, size="A5", progress=None, **options):
                 for family in document.missing]
     warnings += [f"La fuente «{family}» no permite ir dentro de un PDF: lleva otra en su lugar."
                  for family in sorted(set(document.locked.values()), key=str.casefold)]
+    warnings += [f"Falta la hoja de estilos «{sheet}», que pide «{file}»: el PDF sale sin ella."
+                 for sheet, file in document.absent.items()]
     note, _ = embedded_fonts_summary(document.fonts)
     return warnings + ([note.replace("EPUB", "PDF")] if note else [])

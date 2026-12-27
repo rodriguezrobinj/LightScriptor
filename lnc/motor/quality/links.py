@@ -3,14 +3,15 @@
 import bisect
 import collections
 import html
-import posixpath
 import re
 import zipfile
 from urllib.parse import unquote
 
+from lnc.motor.convert.epub_paths import zip_path
 from lnc.motor.convert.markup import WORD_BOOKMARK, _plain
 
 from .model import Issue, _cut
+from .structure import active_chapters
 
 
 # Con comillas dobles o simples, e id o xml:id (válidos en XHTML): con solo «id="…"» salían enlaces rotos falsos
@@ -37,17 +38,17 @@ def _origin_ids(origin):
         return {}
 
 
-def broken_links(book, titles=None):
+def broken_links(book, titles=None, chapters=None):
     """Enlaces internos que no llegan: «lnc:cap:Título» de un capítulo que ya no se llama así (renombrado o unido)
-    y «#id» que no está en su archivo del EPUB. En el EPUB salían a «#» o a ninguna parte."""
+    y «#id» que no está en su archivo del EPUB. En el EPUB salían a «#» o a ninguna parte. chapters: los que salen en el
+    libro (active_chapters)."""
     blocks = book.blocks
     hrefs = [(k, h) for k, b in enumerate(blocks) if "href" in b.html for h in _values(_HREF, b.html)]
     if not hrefs:
         return []
-    names = set(titles) if titles is not None else {_plain(blocks[k]).strip() for k in book.candidates
-                                                     if k < len(blocks)}
+    heads = active_chapters(book, chapters)
+    names = set(titles) if titles is not None else {_plain(blocks[k]).strip() for k in heads}
     # El archivo del EPUB de cada bloque: el suyo en un EPUB de entrada; con un PDF, uno por capítulo
-    heads = sorted(book.candidates)
     file_of = ((lambda k: blocks[k].src[0] if blocks[k].src else "") if book.origin
                else (lambda k: bisect.bisect_right(heads, k)))
     ids = collections.defaultdict(set)
@@ -72,7 +73,7 @@ def broken_links(book, titles=None):
             if path:  # otro archivo: solo se sabe en un EPUB de entrada (con un PDF, los nombres los pone write_epub)
                 if not book.origin or not blocks[k].src:
                     continue
-                where = posixpath.normpath(posixpath.join(posixpath.dirname(blocks[k].src[0]), unquote(path)))
+                where = zip_path(blocks[k].src[0], path)
                 if where not in files:
                     continue  # imagen, archivo sin leer…: lo mira check_epub
             elif anchor.startswith(WORD_BOOKMARK) and not book.origin:

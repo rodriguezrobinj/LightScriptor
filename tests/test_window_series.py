@@ -1,6 +1,8 @@
+import io
 import json
 import os
 import re
+import time
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
@@ -776,8 +778,8 @@ def test_ranobedb_parse_and_translate_synopsis():
     detail = {"id": 7, "lang": "en", "title": "Serie Vol. 3", "c_release_date": 20240101, "description": "Third.",
               "editions": [{"staff": [{"role_type": "author", "romaji": "Autor A"}]}],
               "releases": [{"lang": "ja", "format": "print", "isbn13": "9784000000000"},
-                           {"lang": "en", "format": "digital", "isbn13": "9781000000001"},
-                           {"lang": "en", "format": "print", "isbn13": "9781000000002"}]}
+                           {"lang": "en", "format": "digital", "isbn13": "9781000000016"},
+                           {"lang": "en", "format": "print", "isbn13": "9781000000009"}]}
     saved_get = online_metadata._get_json
     online_metadata._get_json = lambda url, timeout=15: (
         {"books": [{"id": 7, "title": "Serie Vol. 3"}]} if "/books?" in url else {"book": detail})
@@ -785,8 +787,10 @@ def test_ranobedb_parse_and_translate_synopsis():
         found = online_metadata.lookup_ranobedb("Serie", "3")
     finally:
         online_metadata._get_json = saved_get
-    assert found[0]["isbn"] == "9781000000002" and found[0]["author"] == "Autor A", found
+    assert found[0]["isbn"] == "9781000000009" and found[0]["author"] == "Autor A", found
     assert found[0]["description"] == "Third." and found[0]["date"] == "2024-01-01", found
+    detail["releases"].append({"lang": "en", "format": "print", "isbn13": "9780306406157"})  # dos impresas en inglés
+    assert online_metadata._parse_ranobedb_books({"books": [detail]})[0]["isbn"] == ""
 
     saved_tr = translate.translate
     translate.translate = lambda name, texts, src, dst, **kw: [f"[{dst}] {t}" for t in texts]
@@ -807,32 +811,45 @@ def test_book_catalogs_parse_merge_and_partial_failure():
     from lnc.motor import convert
 
     open_data = {"docs": [{"title": "El libro", "author_name": ["Ana"],
-                           "first_publish_year": 2020, "isbn": ["1234567890", "9781234567890"],
+                           "first_publish_year": 2020, "isbn": ["123456789X", "9781234567897"],
                            "subject": ["Fantasía", "Aventura"]}]}
     google_data = {"items": [{"volumeInfo": {"title": "El libro", "authors": ["Ana"],
                     "publishedDate": "2021-02-03", "industryIdentifiers": [
-                        {"type": "ISBN_10", "identifier": "1234567890"},
-                        {"type": "ISBN_13", "identifier": "9781234567890"}],
+                        {"type": "ISBN_10", "identifier": "123456789X"},
+                        {"type": "ISBN_13", "identifier": "9781234567897"}],
                     "categories": ["Fantasía"], "description": "Hola<br>mundo &amp; amigos."}}]}
     expected_keys = set(online_metadata._parse_ranobedb_books({"books": [{"title": "x"}]})[0])
     opened = online_metadata._parse_openlibrary(open_data)[0]
     googled = online_metadata._parse_googlebooks(google_data)[0]
     assert set(opened) == set(googled) == expected_keys
-    assert opened["isbn"] == "9781234567890" and opened["date"] == "2020"
+    assert opened["isbn"] == "9781234567897" and opened["date"] == "2020"
     # una obra con varias ediciones no da ISBN: sería el de una edición cualquiera
-    several = {"docs": [{**open_data["docs"][0], "isbn": ["9781234567890", "9780000000002"]}]}
+    several = {"docs": [{**open_data["docs"][0], "isbn": ["9781234567897", "9780000000002"]}]}
     assert online_metadata._parse_openlibrary(several)[0]["isbn"] == ""
+    # solo vale un ISBN de verdad: ni el número de otro catálogo ni uno con la cifra de control mal; la X final se queda
+    for entries, isbn in [([("OTHER", "catalog-42")], ""), ([("OTHER", "9781234567897")], ""),
+                          ([("ISBN_13", "9781234567890")], ""), ([("ISBN_10", "1234567890")], ""),
+                          ([("ISBN_10", "1-2345-6789-x")], "123456789X"),
+                          ([("ISBN_13", "9781234567897"), ("ISBN_13", "9780000000002")], "")]:
+        info = {"title": "x", "industryIdentifiers": [{"type": t, "identifier": n} for t, n in entries]}
+        assert online_metadata._parse_googlebooks({"items": [{"volumeInfo": info}]})[0]["isbn"] == isbn, entries
+    # la fecha conserva su precisión, y lo que no existe se quita sin inventar nada
+    for raw, date in [("2024-09", "2024-09"), ("2024-13", "2024"), ("2024-9", "2024-09"), (20240912, "2024-09-12"),
+                      ("2024-09-12T00:00:00Z", "2024-09-12"), ("2024-02-29", "2024-02-29"), ("2023-02-29", "2023-02"),
+                      ("2024-02-30", "2024-02"), (20240999, "2024-09"), (99999999, ""), ("sin fecha", ""), (None, "")]:
+        info = {"title": "x", "publishedDate": raw}
+        assert online_metadata._parse_googlebooks({"items": [{"volumeInfo": info}]})[0]["date"] == date, raw
     # dos ediciones con ISBN distinto no se juntan; sin ISBN, el mismo título y autor sí
     other = {"items": google_data["items"] + [{"volumeInfo": {**google_data["items"][0]["volumeInfo"],
-             "industryIdentifiers": [{"type": "ISBN_13", "identifier": "9780000000009"}]}}]}
+             "industryIdentifiers": [{"type": "ISBN_13", "identifier": "9780000000002"}]}}]}
     saved = online_metadata._get_json
     online_metadata._get_json = lambda url, timeout=15: open_data if "openlibrary" in url else other
     try:
-        assert [b["isbn"] for b in online_metadata.lookup_books("x")[0]] == ["9781234567890", "9780000000009"]
+        assert [b["isbn"] for b in online_metadata.lookup_books("x")[0]] == ["9781234567897", "9780000000002"]
     finally:
         online_metadata._get_json = saved
     assert opened["subjects"] == "Fantasía, Aventura" and opened["source"] == "Open Library"
-    assert googled["isbn"] == "9781234567890" and googled["date"] == "2021-02-03"
+    assert googled["isbn"] == "9781234567897" and googled["date"] == "2021-02-03"
     assert googled["description"] == "Hola\nmundo & amigos." and googled["source"] == "Google Books"
 
     saved_get = online_metadata._get_json
@@ -878,6 +895,41 @@ def test_book_catalogs_parse_merge_and_partial_failure():
             assert False, "Ambas fuentes fallaron"
     finally:
         online_metadata._get_json = saved_get
+
+
+def test_catalog_answers_are_remembered_for_a_day_without_the_key():
+    """Repetir una búsqueda no vuelve a preguntar al catálogo; un fallo y una respuesta rara sí, y la clave no se guarda."""
+    import urllib.request
+    from lnc.motor import online_metadata
+    from lnc.util import sidefiles
+
+    asked, answers = [], [b"<html>mantenimiento</html>", b'{"items": "no"}', b'{"error": "cerrado"}',
+                          b'{"items": [1]}', b'{"items": [2]}', b'{"items": ["SECRETA-1"]}']
+    folder = sidefiles.data_dir() / "catálogos"
+    folder.mkdir(parents=True, exist_ok=True)
+    mine = folder / "notas.txt"  # la limpieza solo quita lo suyo
+    mine.write_text("del usuario", encoding="utf-8")
+    os.utime(mine, (0, 0))
+
+    def urlopen(req, timeout=0):
+        asked.append(req.full_url)
+        return io.BytesIO(answers.pop(0))
+    url = "https://www.googleapis.com/books/v1/volumes?q=El+libro&key="
+    with patch.object(urllib.request, "urlopen", urlopen):
+        for _ in range(3):
+            try:
+                online_metadata._get_json(url + "SECRETA-1")
+            except ValueError:
+                continue
+            assert False, "Una respuesta que no es una ficha es un fallo"
+        assert online_metadata._get_json(url + "SECRETA-1") == {"items": [1]}
+        assert online_metadata._get_json(url + "SECRETA-2") == {"items": [1]} and len(asked) == 4, asked
+        kept = [p for p in folder.iterdir() if p.read_bytes() == b'{"items": [1]}']
+        assert len(kept) == 1 and "SECRETA" not in kept[0].name
+        os.utime(kept[0], (0, time.time() - online_metadata.KEEP - 60))
+        assert online_metadata._get_json(url + "SECRETA-1") == {"items": [2]} and len(asked) == 5, asked
+        online_metadata._get_json(url.replace("El", "Un") + "SECRETA-1")
+    assert mine.is_file() and not any("SECRETA" in p.name + p.read_text(encoding="utf-8") for p in folder.iterdir())
 
 
 def test_book_catalog_button_searches_title_and_author():

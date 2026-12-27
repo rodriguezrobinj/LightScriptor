@@ -234,8 +234,11 @@ def write_html(book, chapters, out_path, removed=(), typography=False, replaceme
     css = sheet_css(style, title_style, indent_all=indent_all, box_style=box_style, template=template)
     css += WEB_CSS + THEME_CSS * theme_toggle + named_styles_css(book.named_styles)
     css = own_css(css, (book.css_overrides or {}).get("OEBPS/style.css", ""))
-    page = _Page(doc, None if embed_images else ImageFolder(out_path))
-    text = page.write(css, include_cover, theme_toggle, progress)
-    with atomic(out_path) as part:
-        part.write_text(text, encoding="utf-8")
+    if embed_images:
+        text = _Page(doc, None).write(css, include_cover, theme_toggle, progress)
+        with atomic(out_path) as part:
+            part.write_text(text, encoding="utf-8")
+    else:
+        with ImageFolder(out_path) as images:
+            images.publish(_Page(doc, images).write(css, include_cover, theme_toggle, progress))
     return str(out_path)

@@ -1,0 +1,95 @@
+diff --git a/lnc/ventana/app/review.py b/lnc/ventana/app/review.py
+index 32ea6da..9b5682e 100644
+--- a/lnc/ventana/app/review.py
++++ b/lnc/ventana/app/review.py
+@@ -9,6 +9,7 @@ from datetime import datetime
+ import shiboken6
+ 
+ from lnc.motor import convert, series
++from lnc.motor.series.files import SOURCE_ID
+ from lnc.qt import qtk
+ from lnc.qt.qtk import messagebox
+ from lnc.util import sidefiles
+@@ -170,6 +171,8 @@ class ReviewMixin:
+             state["unused_removed"] = self.unused_removed
+         if self.word_goal:
+             state["word_goal"] = self.word_goal
++        if self.book.source_id:  # el del archivo que se leyó, no el de lo que haya ahora en el disco
++            state[SOURCE_ID] = self.book.source_id
+         return state
+ 
+     def remember_unused(self, files, rules):
+@@ -181,13 +184,18 @@ class ReviewMixin:
+                 self.unused_removed.append(entry)
+         self.save_review()
+ 
++    def source_print(self):
++        """La huella rápida del archivo que se leyó: si luego cambia en el disco, la revisión sigue siendo de aquel."""
++        now = _fingerprint(self.pdf)  # OSError si ya no está
++        return self.book.source_print or now
++
+     def save_review(self):
+         """Guarda la revisión del libro abierto. False si no se pudo (el motivo queda en la línea de estado)."""
+         if not (self.book and self.pdf):
+             return True
+         state = self.review_state()
+         try:
+-            state["pdf"] = _fingerprint(self.pdf)
++            state["pdf"] = self.source_print()
+             sidefiles.write_json(_review_path(self.pdf), state)
+             _remember_series(state)
+             series.register_volume(self.pdf, state)
+@@ -257,7 +265,7 @@ class ReviewMixin:
+         if not (self.book and self.pdf):
+             return False
+         try:
+-            state = json.loads(json.dumps(self.review_state() | {"pdf": _fingerprint(self.pdf)}))
++            state = json.loads(json.dumps(self.review_state() | {"pdf": self.source_print()}))
+             saved, backup = versions.load(self.pdf)
+             if backup:
+                 self.status.setText(f"El archivo de versiones estaba dañado: copia en {backup.name}")
+@@ -276,6 +284,7 @@ class ReviewMixin:
+         """El recuento puede coincidir aunque el análisis haya desplazado una corrección."""
+         try:
+             if (state.get("blocks") == self.analyzed and isinstance(state.get("rows"), dict)
++                    and len({state.get(SOURCE_ID), self.book.source_id} - {None, ""}) < 2  # de otra edición igual de larga
+                     and _same_pdf(state["pdf"], self.pdf)):
+                 book = dataclasses.replace(self.book, blocks=list(self.pristine[0]), candidates=list(self.pristine[1]))
+                 return _match_review(state, book)
+diff --git a/tests/test_window_series.py b/tests/test_window_series.py
+index ac05854..c60b401 100644
+--- a/tests/test_window_series.py
++++ b/tests/test_window_series.py
+@@ -897,6 +897,32 @@ def test_book_catalogs_parse_merge_and_partial_failure():
+         online_metadata._get_json = saved_get
+ 
+ 
++def test_window_versions_belong_to_the_whole_original():
++    """La revisión y las versiones guardan el resumen del archivo leído: la de otra edición igual de larga y con el mismo
++    final no se puede restaurar encima de esta."""
++    root, window = visible_window()
++    window.pdf = make_novel()
++    book = convert.analyze(window.pdf)
++    book.source_id, book.source_print = series.files.identity(window.pdf), series.files.fingerprint(window.pdf)
++    window.show_book(book)
++    try:
++        assert window.save_review() and window.add_version("mía")
++        saved = json.loads(series.review_path(window.pdf).read_text(encoding="utf-8"))
++        assert saved["source_id"] == book.source_id
++        state = window.review_state() | {"pdf": series.files.fingerprint(window.pdf)}
++        assert window.restorable(state) and not window.restorable(state | {"source_id": "sha256:otra"})
++        del state["source_id"]  # las de antes no lo traen y siguen valiendo
++        assert window.restorable(state)
++        # otra edición ocupa su sitio con el libro abierto: lo guardado sigue valiendo cuando vuelve la buena
++        original = window.pdf.read_bytes()
++        window.pdf.write_bytes(original + b"\n% otra")
++        assert window.save_review()
++        window.pdf.write_bytes(original)
++        assert series.read_review(window.pdf)
++    finally:
++        window.close()
++
++
+ def test_catalog_answers_are_remembered_for_a_day_without_the_key():
+     """Repetir una búsqueda no vuelve a preguntar al catálogo; un fallo y una respuesta rara sí, y la clave no se guarda."""
+     import urllib.request

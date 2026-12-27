@@ -11,6 +11,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QButtonGroup, QCheckBox, QComboBox, QLabel, QRadioButton, QSplitter, QVBoxLayout, QWidget
 
 from lnc.motor import convert, series
+from lnc.motor.series import changes
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion import series as jobs
@@ -39,11 +40,18 @@ def lock_revision(path):
     """Impide abrir el tomo mientras el trabajo guarda su revisión."""
     lock = new_book_lock(book_lock_key(path))
     if not lock.tryLock(0):
-        raise OSError(f"No se pudo obtener el candado de «{Path(path).name}».")
+        raise OSError("está abierto en otra ventana")
     try:
         yield
     finally:
         lock.unlock()
+
+
+def changes_text(plan):
+    """La vista previa de «Sincronizar», tomo a tomo (jobs.preview)."""
+    lines = [f"• {Path(path).name}: {', '.join(what) if what else 'ya está igual'}." for path, _, what in plan]
+    more = len(lines) - 15
+    return "Cambiaría:\n\n" + "\n".join(lines[:15] + ([f"… y {convert.counted(more, 'tomo')} más."] if more > 0 else []))
 
 
 def _wrapped(text="", name=None):
@@ -53,10 +61,15 @@ def _wrapped(text="", name=None):
     return label
 
 
-def failed_text(paths):
-    """Los tomos cuya revisión no se pudo cambiar (también para «Igualar diseño», en Inicio)."""
-    return ("No se pudo cambiar la revisión de: " + ", ".join(Path(p).name for p in paths)
-            + ". Siguen como estaban: ábrelos una vez en la app y repite.")
+def failed_text(paths, reasons=None):
+    """Los tomos cuya revisión no se pudo cambiar (también para «Igualar diseño», en Inicio). reasons: por qué, por
+    ruta."""
+    if not reasons:
+        return ("No se pudo cambiar la revisión de: " + ", ".join(Path(p).name for p in paths)
+                + ". Siguen como estaban: ábrelos una vez en la app y repite.")
+    return ("Siguen como estaban, sin cambiar:\n"
+            + "\n".join(f"• {Path(p).name}: {reasons.get(str(p), 'no se pudo cambiar')}." for p in paths)
+            + "\nCuando lo arregles, repite: los que ya están no se vuelven a tocar.")
 
 
 class SeriesCheck(QWidget):
@@ -109,8 +122,11 @@ class SeriesCheck(QWidget):
         self.apply_btn = qtk.button("Aplicar al glosario de la serie", self.apply)
         self.apply_btn.setToolTip("Escribe el nombre de la serie en los tomos de los avisos elegidos: un reemplazo y su "
                                   "glosario. Elige varios con Ctrl, o un grupo entero.")
+        self.undo_btn = qtk.button("Deshacer el último cambio…", self.undo)
+        self.undo_btn.setToolTip("Deja las revisiones de los tomos como estaban antes del último cambio hecho desde aquí. "
+                                 "No toca las que hayas cambiado después.")
         self.export_btn = qtk.button("Exportar informe de serie…", self.export)
-        column.addLayout(qtk.row(self.sync_btn, self.apply_btn, 1, self.export_btn, qtk.button("Cerrar", win.close)))
+        column.addLayout(qtk.row(self.sync_btn, self.apply_btn, self.undo_btn, 1, self.export_btn, qtk.button("Cerrar", win.close)))
         self.enable()
 
     def enable(self):
@@ -118,6 +134,7 @@ class SeriesCheck(QWidget):
         self.check_btn.setEnabled(not self.busy)
         self.deep_btn.setEnabled(not self.busy)
         self.sync_btn.setEnabled(not self.busy and len(volumes) > 1)
+        self.undo_btn.setEnabled(not self.busy and self.record is not None and changes.last(self.record.name) is not None)
         self.export_btn.setEnabled(self.record is not None)
         self.apply_btn.setEnabled(not self.busy and any(i.replace for i in self.chosen()))
 
@@ -217,13 +234,13 @@ class SeriesCheck(QWidget):
     def _is_open(self, path):
         return bool(self.owner.book and self.owner.pdf) and series.path_key(path) == series.path_key(self.owner.pdf)
 
-    def _told(self, result, what, skipped=()):
+    def _told(self, result, what, skipped=(), reasons=None):
         """Qué se cambió y qué no, tras un trabajo."""
         lines = [f"{convert.counted(len(result.changed), 'tomo')} con {what}. Sus EPUB quedan desfasados: «Regenerar "
                  "desfasados», en la biblioteca de Inicio, los vuelve a escribir." if result.changed
                  else "Ningún otro tomo necesitaba cambios."]
         if result.failed:
-            lines.append(failed_text(result.failed))
+            lines.append(failed_text(result.failed, reasons))
         if skipped:
             lines.append("No se tocaron los tomos abiertos: " + ", ".join(Path(p).name for p in skipped)
                          + ". Ciérralos y repite.")
@@ -253,7 +270,7 @@ class SeriesCheck(QWidget):
 
         def done(got):
             self.fill(*got[1])
-            messagebox.showinfo("Aplicar al glosario", self._told(got[0], "el nombre de la serie", skipped),
+            messagebox.showinfo("Aplicar al glosario", self._told(got[0], "el nombre de la serie", skipped, got[2]),
                                 parent=self.win)
 
         if rest or skipped:
@@ -289,21 +306,50 @@ class SeriesCheck(QWidget):
             path = source.currentData()
             others = [v.path for v in volumes if v.path != path]
             skipped = [p for p in others if self._is_open(p) or self.owner.open_elsewhere(p)]
+            rest, options = [p for p in others if p not in skipped], (vocab.isChecked(), replace.isChecked())
             win.close()
 
             def done(got):
                 self.fill(*got[1])
                 if self.owner.book is None:
                     self.owner.fill_recent()  # la biblioteca de detrás dice qué tomos tienen otro diseño
-                messagebox.showinfo("Sincronizar diseño", self._told(got[0], "ese diseño", skipped), parent=self.win)
+                messagebox.showinfo("Sincronizar diseño", self._told(got[0], "ese diseño", skipped, got[2]), parent=self.win)
 
-            self._run(jobs.sync, (*self._where(), path, [p for p in others if p not in skipped], vocab.isChecked(),
-                                  replace.isChecked(), lock_revision), done, "Sincronizando el diseño…")
+            def confirm(plan):
+                self.note.setText(note)
+                if any(what for *_, what in plan) and not messagebox.askyesno(
+                        "Sincronizar diseño", changes_text(plan[1:]) + "\n\n¿Seguir?", parent=self.win):
+                    return
+                self._run(jobs.sync, (*self._where(), path, rest, *options, lock_revision, {p: s for p, s, _ in plan}),
+                          done, "Sincronizando el diseño…")
+
+            note = self.note.text()
+            self._run(jobs.preview, (path, rest, *options), confirm, "Mirando qué cambiaría…")
 
         column.addLayout(qtk.row(1, qtk.button("Sincronizar", start_sync, "primary"), qtk.button("Cancelar", win.close)))
         win.parts = {"source": source, "replace": replace, "vocab": vocab, "start": start_sync}
         win.show()
         self.sync_window = win
+
+    def undo(self):
+        if not messagebox.askyesno("Deshacer el último cambio", "Las revisiones que cambió vuelven a estar como antes. Las "
+                                   "que hayas cambiado después se quedan como están, y el libro abierto también. "
+                                   "¿Seguir?", parent=self.win):
+            return
+
+        def done(got):
+            self.fill(*got[1])
+            if self.owner.book is None:
+                self.owner.fill_recent()
+            restored, kept = got[0] or ((), {})
+            lines = [f"{convert.counted(len(restored), 'tomo')} como antes del cambio."] if restored else []
+            if kept:
+                lines.append("No se tocaron:\n" + "\n".join(f"• {Path(p).name}: {why}." for p, why in kept.items()))
+            messagebox.showinfo("Deshacer el último cambio", "\n\n".join(lines) or (
+                "No había nada que deshacer." if got[0] is None else "La serie vuelve a tener el diseño de antes."),
+                                parent=self.win)
+
+        self._run(jobs.undo, (*self._where(), lock_revision), done, "Deshaciendo el cambio…")
 
     def export(self):
         chosen = filedialog.asksaveasfilename(defaultextension=".md", filetypes=[("Markdown", "*.md"), ("Texto", "*.txt")],

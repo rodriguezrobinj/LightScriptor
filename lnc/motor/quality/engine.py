@@ -23,6 +23,7 @@ from .lexicon import words
 from .ocr import _foreign, _ocr_spanish_scan, _ocr_unicode_scan, check_ocr
 from .spelling import _spell_tokens, check_spelling
 from .structure import (
+    active_chapters,
     build_context,
     check_book_confidence,
     check_broken,
@@ -147,7 +148,8 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
     las palabras repetidas cerca (muchos avisos de estilo); glossary, los nombres de la serie como deben ir.
     lang: idioma del libro; las erratas, calcos y ecos son del español, y «sin traducir» busca inglés.
     titles: los títulos de capítulo de la lista de la ventana, a los que llegan los enlaces «lnc:cap:».
-    chapters: índices activos de capítulo en la lista de la ventana (por defecto book.candidates).
+    chapters: índices activos de capítulo en la lista de la ventana: lo que saldrá en el libro. None, sin lista: todos los
+    títulos que encontró el análisis (book.candidates). Una lista vacía es un libro sin capítulos, no lo mismo que None.
     layers: capas activas ("core", "language", "style"); None aplica core+language y style solo con echoes.
     known: palabras adicionales que la ortografía del informe da por buenas (diccionarios de serie y personal)."""
     _fresh_memos()
@@ -215,17 +217,16 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
 
     if core:
         report = filter_unpaired_style(ctx, report)
-        whole_issues, whole = check_book_confidence(ctx)
+        limits = active_chapters(book, chapters)
+        whole_issues, whole = check_book_confidence(ctx, limits)
         report.extend(whole_issues)
-        heads = ctx.heads
-        for k, _ in zip(heads, heads[1:]):
-            title = _plain(blocks[k]).strip()
-            report.extend(check_title_case(ctx, k, title))
-            if k not in book.candidates:
-                continue
-            nxt = next((j for j in heads if j > k and j in book.candidates), len(blocks))
-            report.extend(check_short_chapter(ctx, k, nxt, title))
-            report.extend(check_chapter_confidence(ctx, k, nxt, title, whole))
+        for k in ctx.heads[:-1]:
+            report.extend(check_title_case(ctx, k, _plain(blocks[k]).strip()))
+        for k, nxt in zip(limits, [*limits[1:], len(blocks)]):  # hasta el siguiente que sale, no el siguiente título
+            if blocks[k].kind == "heading":
+                title = _plain(blocks[k]).strip()
+                report.extend(check_short_chapter(ctx, k, nxt, title))
+                report.extend(check_chapter_confidence(ctx, k, nxt, title, whole))
         report.extend(check_chapter_gaps(ctx, titles, chapters))
         report.extend(check_duplicate_far(ctx, chapters))
         report.extend(check_orphan_notes(ctx, chapters))
@@ -235,7 +236,7 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
     if style:
         report.extend(check_style_book(ctx))
     if core:
-        report += broken_links(book, titles)
+        report += broken_links(book, titles, chapters)
     for issue in report:
         issue.layer = KIND_LAYER[issue.kind]  # la capa sale de KINDS: un detector nuevo no puede olvidarla
         if issue.block is not None:

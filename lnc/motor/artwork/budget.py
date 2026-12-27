@@ -1,9 +1,9 @@
 """Reparto del peso del libro entre sus imágenes: que el EPUB quepa en un límite (el correo de Kindle) perdiendo lo
 menos posible, y donde menos se nota."""
-import functools
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass, field
 
 from . import raster
@@ -16,6 +16,7 @@ LOG = logging.getLogger("artwork")
 MB = 1_000_000  # decimales, como da Amazon sus límites
 KINDLE_MAIL_MB = 48  # «Enviar a Kindle» por correo admite 50 MB: margen para el propio correo
 COVER = "cover"  # clave de la portada en el resultado
+PIXELS_AT_ONCE = 100_000_000  # de las láminas abiertas a la vez, entre todos los hilos
 STEPS = 16  # finura de la búsqueda: 4 pruebas por imagen como mucho
 COVER_KIND, COLOR_KIND, GRAY_KIND = "portada", "color", "b/n"
 
@@ -23,7 +24,7 @@ COVER_KIND, COLOR_KIND, GRAY_KIND = "portada", "color", "b/n"
 @dataclass(frozen=True)
 class ImageStats:
     name: str
-    kind: str            # COVER_KIND, COLOR_KIND o GRAY_KIND
+    kind: str            # COVER_KIND, COLOR_KIND o GRAY_KIND; "" si está dañada: va tal cual
     before_bytes: int
     after_bytes: int
     width: int
@@ -48,11 +49,27 @@ class BudgetReport:
     def fits(self):
         return self.total_bytes <= self.target_bytes
 
+    @property
+    def unreadable(self):
+        """Las imágenes dañadas: cuentan con su peso, así que el libro puede caber y no estar bien."""
+        return [s.name for s in self.per_image_stats if not s.kind]
+
 
 def text_overhead(characters, fonts=0):
     """Peso aproximado de lo que no son imágenes: el texto comprimido (unos 0,45 bytes por letra), las fuentes ya
     reducidas a sus letras y las páginas fijas."""
     return round(characters * 0.45) + fonts * 60_000 + 60_000
+
+
+def _pool(images):
+    """Los hilos que comprimen (Pillow suelta el GIL: varios dividen la espera). Con láminas enormes, menos a la vez:
+    abierta, cada una ocupa hasta 4 bytes por píxel."""
+    largest = 1
+    for data in images:
+        with suppress(ArtworkError):
+            width, height = raster.open_image(data).size
+            largest = max(largest, width * height)
+    return ThreadPoolExecutor(max_workers=max(1, min(4, os.cpu_count() or 1, PIXELS_AT_ONCE // largest)))
 
 
 def _lossless(data):
@@ -115,13 +132,12 @@ def fit_size_budget(cover, images, *, target_mb=45.0, min_quality=68, max_qualit
 
     for name, data in sources.items():
         try:
-            kinds[name] = (COVER_KIND if name == COVER else GRAY_KIND if inspect_image(data).is_grayscale
-                           else COLOR_KIND)
+            gray = inspect_image(data).is_grayscale  # también la portada: una dañada tumbaba la exportación al final
+            kinds[name] = COVER_KIND if name == COVER else GRAY_KIND if gray else COLOR_KIND
         except ArtworkError:  # ilegible: pasa tal cual y cuenta con su peso
             kinds[name] = None
 
-    # Pillow suelta el GIL al comprimir: varios hilos dividen la espera
-    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+    with _pool(sources.values()) as pool:
         def each(work):
             result = {}
             for name, value in zip(sources, pool.map(work, sources)):
@@ -131,29 +147,28 @@ def fit_size_budget(cover, images, *, target_mb=45.0, min_quality=68, max_qualit
 
         clean = each(lambda name: sources[name] if kinds[name] is None else _lossless(sources[name]))
 
-        @functools.lru_cache(maxsize=None)
-        def encoded(name, side, quality):
-            try:
-                return _encode(sources[name], side, quality, kinds[name] == GRAY_KIND)
-            except (ArtworkError, OSError, ValueError):
-                LOG.warning("Imagen %s: no se pudo volver a comprimir", name, exc_info=True)
-                return sources[name]
-
         def attempt(step):
-            """{clave: (imagen, calidad o None)} con la presión step / STEPS."""
+            """{clave: (imagen, calidad o None, (lado, calidad) pedidos)} con la presión step / STEPS. Solo se guardan la
+            mejor prueba y la que se está haciendo: guardarlas todas retenía 540 MB con 300 láminas de 1 MB."""
             def one(name):
                 if kinds[name] is None:
-                    return sources[name], None
+                    return chosen[name]
                 p = _pressure(kinds[name], step / STEPS, color_priority)
-                side, quality = round(max_dim - p * (max_dim - min_dim)), round(max_quality - p * (max_quality - min_quality))
-                data = encoded(name, side, quality)
-                return (data, quality) if len(data) < len(clean[name]) else (clean[name], None)
+                asked = round(max_dim - p * (max_dim - min_dim)), round(max_quality - p * (max_quality - min_quality))
+                if chosen[name][2] == asked:
+                    return chosen[name]
+                try:
+                    data = _encode(sources[name], *asked, kinds[name] == GRAY_KIND)
+                except (ArtworkError, OSError, ValueError):
+                    LOG.warning("Imagen %s: no se pudo volver a comprimir", name, exc_info=True)
+                    data = sources[name]
+                return (data, asked[1], asked) if len(data) < len(clean[name]) else (clean[name], None, asked)
             return each(one)
 
         def weight(result):
-            return overhead_bytes + sum(len(data) for data, _ in result.values())
+            return overhead_bytes + sum(len(data) for data, _, _ in result.values())
 
-        chosen = {name: (data, None) for name, data in clean.items()}
+        chosen = {name: (data, None, None) for name, data in clean.items()}
         if weight(chosen) > target:
             low, high = 0, STEPS  # la menor presión que cabe; al tope aunque no quepa
             chosen = attempt(high)
@@ -165,8 +180,9 @@ def fit_size_budget(cover, images, *, target_mb=45.0, min_quality=68, max_qualit
                         chosen, high = result, middle
                     else:
                         low = middle + 1
+                    result = None  # la que no cupo, fuera antes de hacer la siguiente
     stats = []
-    for name, (data, quality) in chosen.items():
+    for name, (data, quality, _) in chosen.items():
         width, height = raster.open_image(data).size if kinds[name] else (0, 0)
         stats.append(ImageStats(name, kinds[name] or "", len(sources[name]), len(data), width, height, quality))
     report = BudgetReport(sum(map(len, sources.values())), sum(s.after_bytes for s in stats), overhead_bytes, target,
@@ -175,7 +191,15 @@ def fit_size_budget(cover, images, *, target_mb=45.0, min_quality=68, max_qualit
              report.before_bytes / MB, report.after_bytes / MB, overhead_bytes / MB, "" if report.fits else " · no cabe")
     if progress:
         progress(total_ticks, total_ticks)
-    return {name: data for name, (data, _) in chosen.items()}, report
+    return {name: data for name, (data, _, _) in chosen.items()}, report
+
+
+def _or_same(change, data):
+    """La imagen cambiada, o la de antes si está dañada: el libro sale igual y check_epub dice cuál es."""
+    try:
+        return change()
+    except (ArtworkError, OSError, ValueError):
+        return data
 
 
 def limit_book(cover, images, target_mb, overhead_bytes=0, limit=0, progress=None):
@@ -185,13 +209,10 @@ def limit_book(cover, images, target_mb, overhead_bytes=0, limit=0, progress=Non
     sources = usual = ({COVER: cover} if cover else {}) | dict(images)
 
     def reduced(data):
-        try:
-            return raster.in_format(shrink(data, limit), data)
-        except (ArtworkError, OSError, ValueError):
-            return data
+        return _or_same(lambda: raster.in_format(shrink(data, limit), data), data)
 
     if limit:
-        with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        with _pool(sources.values()) as pool:
             usual = dict(zip(sources, pool.map(reduced, sources.values())))
     weight = sum(map(len, usual.values())) + overhead_bytes
     if weight > target_mb * MB:
@@ -215,6 +236,6 @@ def zip_overhead(infos, names):
 def preview_budget(cover, images, target_mb, overhead_bytes=0, limit=0, gray=False, progress=None):
     """«Optimizar peso del libro…» en el proceso de trabajo: (BudgetReport, peso del EPUB sin el límite)."""
     if gray:
-        images = {name: optimize_for_eink(data) for name, data in images.items()}
+        images = {name: _or_same(lambda data=data: optimize_for_eink(data), data) for name, data in images.items()}
     (_, report), current = limit_book(cover, images, target_mb, overhead_bytes, limit, progress)
     return report, current

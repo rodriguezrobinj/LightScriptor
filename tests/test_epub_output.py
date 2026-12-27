@@ -938,6 +938,39 @@ def test_check_epub_finds_wrong_image_type_local_anchor_and_mimetype():
     assert any(p.startswith("El archivo mimetype no va el primero") for p in problems), problems
 
 
+def test_epub_links_mean_the_same_to_every_part_of_the_app():
+    """La consulta («?v=1») no es parte del nombre del archivo, «//sitio» no está en el libro y cada parte se decodifica
+    una vez: la revisión daba por roto «#caf%C3%A9», y el PDF perdía los estilos de «style.css?v=1»."""
+    from lnc.motor import faithful
+    from lnc.motor.convert.epub_checks import _zip_path
+    from lnc.motor.typeset.composer import resolve
+
+    page = "OPS/pag.xhtml"
+    table = {"#café": (page, "café"), "#caf%C3%A9": (page, "café"), "#nota%2520a": (page, "nota%20a"), "#": (page, ""),
+             "?v=1": (page, ""), "style.css?v=1": ("OPS/style.css", ""), "otra.xhtml?v=1#x": ("OPS/otra.xhtml", "x"),
+             "../img/a%20b.png": ("img/a b.png", ""), "a%23b%3Fc.png": ("OPS/a#b?c.png", ""),
+             "x.xhtml#a?b": ("OPS/x.xhtml", "a?b"), "/OPS/x.css": ("OPS/x.css", ""), "//example.org/a": None,
+             "https://example.org/a": None, "data:image/png;base64,AA#x": None}
+    assert {href: resolve(page, href) for href in table} == table
+    for href, target in table.items():
+        found = {_zip_path(page, href), faithful._resolve(page, href)}
+        assert found == {target[0] if target else href}, (href, found)
+
+    out, linked = TMP / "enlaces.epub", TMP / "enlaces-raros.epub"
+    convert.write_epub(sectioned_book(), [(0, "Cap 1"), (6, "Cap 2")], out)
+    good = ("#café", "#caf%C3%A9", "#c100%25", "?v=1#café", "sec002.xhtml?v=1", "sec002.xhtml?v=1#titulo", "//example.org/a")
+    bad = ("#cafe", "#caf%25C3%25A9", "sec009.xhtml?v=1", "sec002.xhtml?v=1#nada")
+    with zipfile.ZipFile(out) as src, zipfile.ZipFile(linked, "w") as dst:
+        for info in src.infolist():
+            data = src.read(info)
+            if info.filename == "OEBPS/sec001.xhtml":
+                more = '<p id="café">A</p><p id="c100%">B</p>' + "".join(f'<p><a href="{h}">C</a></p>' for h in good + bad)
+                data = data.replace(b"</body>", more.encode() + b"</body>")
+            dst.writestr(info, data)
+    problems = convert.check_epub(linked)
+    assert problems == [f"sec001.xhtml: enlace roto a {href}" for href in bad], problems
+
+
 def accessibility_epub(path, version, body, lang="", metadata=""):
     """EPUB mínimo de un solo XHTML para las pruebas de check_accessibility."""
     lang_attr = f' lang="{lang}" xml:lang="{lang}"' if lang else ""

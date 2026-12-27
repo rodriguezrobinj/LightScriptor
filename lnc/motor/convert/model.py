@@ -91,7 +91,7 @@ class Book:
     editor: str = ""       # edición (de las ilustraciones, maquetación…)
     original_title: str = ""
     subjects: str = ""     # géneros, separados por comas
-    date: str = ""         # fecha de publicación (AAAA o AAAA-MM-DD)
+    date: str = ""         # fecha de publicación (AAAA, AAAA-MM o AAAA-MM-DD)
     skipped: list = field(default_factory=list)  # [(página, letras, motivo)] de texto que no entró
     toc: list = field(default_factory=list)  # [(título, página o None)] del índice impreso del PDF
     # [(índice de la ilustración, [bloques que sustituye], [cuáles de ellos eran capítulo])] de
@@ -122,6 +122,8 @@ class Book:
     vertical: bool = False       # EPUB japonés escrito en vertical (de derecha a izquierda)
     css_overrides: dict = field(default_factory=dict)  # {ruta_epub: texto_css} editado por el usuario en el editor
     language: str = ""   # idioma declarado por el libro de entrada
+    source_id: str = ""  # resumen de todo el archivo que se analizó (series.files.identity)
+    source_print: list = field(default_factory=list)  # y su huella rápida (series.files.fingerprint)
     named_styles: list = field(default_factory=list)
 
 

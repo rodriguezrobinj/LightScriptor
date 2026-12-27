@@ -1,6 +1,7 @@
 """PDF maquetado (lnc/motor/typeset): márgenes espejo, cabeceras, apertura en impar, notas al pie, índice y fuentes."""
 import re
 import sys
+import zipfile
 
 import pymupdf
 
@@ -346,6 +347,34 @@ def test_text_fills_its_page_before_an_illustration():
     for picture, after in ((10, 1), (20, 6), (30, 6)):
         seen = [n for item in order[:order.index(picture)] if isinstance(item, list) for n in item]
         assert after in seen, (picture, order)
+
+
+def test_pdf_keeps_the_styles_of_a_sheet_linked_with_a_query():
+    """«style.css?v=1» es style.css: el PDF salía sin sus estilos y sin decirlo. Si la hoja falta de verdad, se avisa."""
+    whole, seen = TMP / "hoja.epub", {}
+    blocks, chapters = _two_chapters(2)
+    convert.write_epub(convert.Book("Mi novela", "", b"", blocks, list(chapters)), [(0, ONE), (chapters[1], TWO)], whole)
+    with zipfile.ZipFile(whole) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    for href in ("style.css", "style.css?v=1", "falta.css"):
+        epub, out = TMP / "hoja-enlazada.epub", TMP / "hoja.pdf"
+        with zipfile.ZipFile(epub, "w") as z:
+            for name, data in files.items():
+                if name.endswith("style.css"):
+                    data += b"\np { font-size: 30px; }"
+                    z.writestr("OEBPS/stylesheet.css", "p { font-size: 5px; }")
+                z.writestr(name, data.replace(b'href="style.css"', f'href="{href}"'.encode()).replace(
+                    b"</head>", b'<link rel="preload" as="style" href="stylesheet.css"/></head>'))
+        book = convert.analyze(epub)
+        warnings = convert.write_pdf(book, [(k, convert.TAGS.sub("", book.blocks[k].html)) for k in book.candidates], out)
+        with pymupdf.open(out) as pdf:
+            seen[href] = ([[(s["text"], round(s["size"], 1), [round(v) for v in s["bbox"]]) for b in page.get_text("dict")["blocks"]
+                            for line in b.get("lines", []) for s in line["spans"]] for page in pdf],
+                          [[(link["kind"], link.get("page")) for link in page.get_links()] for page in pdf], pdf.get_toc(), warnings)
+    assert seen["style.css"] == seen["style.css?v=1"], seen
+    assert seen["falta.css"][0] != seen["style.css"][0], "la hoja no cambiaba nada: la prueba no vale"
+    told = [[w for w in seen[href][3] if "Falta la hoja" in w] for href in ("style.css", "falta.css")]
+    assert told[0] == [] and len(told[1]) == 1 and "OEBPS/falta.css" in told[1][0], told
 
 
 def test_epub_input_numbers_its_own_contents_and_frames_keep_their_border():

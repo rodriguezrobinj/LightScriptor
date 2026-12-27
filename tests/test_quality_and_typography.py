@@ -275,6 +275,39 @@ def test_quality_report():
     assert short() == [], short()
 
 
+def test_quality_report_looks_at_the_chapters_that_go_in_the_book():
+    """Los títulos que se quitaron de la lista daban cada uno su aviso de capítulo corto, y el capítulo de verdad se medía
+    solo hasta el primero de ellos. Sin lista (None) se miran todos los del análisis; con una vacía, ninguno."""
+    class Watched(list):
+        """Cuenta las posiciones que recorre cada «in»: con 2 000 títulos el informe tardaba medio segundo de más."""
+        seen = 0
+
+        def __contains__(self, item):
+            for k in self:
+                Watched.seen += 1
+                if k == item:
+                    return True
+            return False
+
+    B, steps = convert.Block, []
+    for n in (100, 400):
+        blocks = [b for k in range(n) for b in (B("heading", 1, f"Capítulo {k + 1}"), B("p", 1, "Hola."))]
+        book = convert.Book("Libro", "", b"", blocks, Watched(range(0, 2 * n, 2)))
+        short = lambda chapters: [i.block for i in convert.quality_report(book, chapters=chapters) if i.kind == "short"]
+        assert short(None) == list(range(0, 2 * n, 2)) and short(()) == [], n
+        assert short((0,)) == [] and short((0, 2 * n - 2)) == [2 * n - 2], short((0, 2 * n - 2))
+        Watched.seen = 0
+        short(None), short((0,))
+        steps.append(Watched.seen)
+    assert steps[1] <= 5 * steps[0], f"crece más que los títulos: {steps}"
+    # los enlaces a un ancla: cada capítulo que sale es un archivo del EPUB
+    blocks = [B("heading", 1, "Capítulo 1"), B("p", 1, '<a href="#w">Ver</a>'), B("heading", 2, "Aparte"),
+              B("p", 2, '<span id="w"></span>Aquí.')]
+    book = convert.Book("Libro", "", b"", blocks, [0, 2])
+    broken = lambda **options: [i.block for i in convert.quality_report(book, **options) if i.kind == "broken-link"]
+    assert broken() == [1] and broken(chapters=(0,)) == [], (broken(), broken(chapters=(0,)))
+
+
 def test_quality_report_explains_previews_and_fixes():
     """Cada aviso trae problema, solución y vista previa; los que se pueden arreglar solos traen el
     cambio para edit_section, y aplicarlo deja el libro como dice la vista previa."""

@@ -1,6 +1,7 @@
 """Análisis del documento y ensamblado de sus páginas en un libro editable."""
 
 import collections
+import hashlib
 import html
 import os
 import re
@@ -11,6 +12,7 @@ from pathlib import Path
 import pymupdf
 
 from lnc.util import registro
+from lnc.util.unitstore import UnitStore
 
 from .document_io import open_pdf
 from .fb2_input import FB2_EXTS, read_fb2
@@ -48,7 +50,7 @@ from .pdf_layout import (
     _note_rule,
     _rows,
 )
-from .pdf_ocr import is_comic, ocr_document
+from .pdf_ocr import OCR_DIR, OCR_FAILED, SCAN_DPI, SCAN_TEXT, is_comic, ocr_document
 from .pdf_paragraphs import PARAGRAPH_SCORE, _sentence_end, decide, resplit
 from .pdf_pictures import (
     _ReadingSpace,
@@ -107,6 +109,17 @@ def _picture_book(doc, pdf_path, progress):
     blocks.insert(0, Block("heading", 1, html.escape(title, quote=False)))
     return Book(title, (doc.metadata.get("author") or "").strip(), blocks[1].image, blocks, [0], series=series,
                 volume=volume)
+
+
+def _ocr_store(pdf_path):
+    """Las páginas ya leídas de este escaneado, con este motor: otro archivo u otra versión empiezan de cero."""
+    try:
+        with open(pdf_path, "rb") as f:
+            source = hashlib.file_digest(f, "sha256").hexdigest()
+        model = (Path(OCR_DIR) / "spa.traineddata").stat().st_size
+    except OSError:
+        return None
+    return UnitStore("ocr", 1, source, model, pymupdf.__version__, SCAN_DPI, SCAN_TEXT)
 
 
 def _read_book(pdf_path, progress, threshold, scanned=False):
@@ -169,14 +182,16 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
 
             if not scanned and is_comic(doc):
                 return _picture_book(doc, pdf_path, stage(5, 5))
-            text = None if scanned else ocr_document(doc, stage(5, 4))
-            if text is None:
+            read = None if scanned else ocr_document(doc, stage(5, 4), _ocr_store(pdf_path))
+            if read is None:
                 raise BookError(f"El {kind} no tiene texto (parece escaneado) y el OCR no pudo leerlo.")
             with tempfile.TemporaryDirectory(prefix="lnepub-ocr-") as folder:
                 copy = Path(folder) / Path(pdf_path).name  # el mismo nombre: serie y volumen salen de él
-                copy.write_bytes(text)
+                copy.write_bytes(read[0])
                 try:
-                    return _read_book(copy, stage(9, 1), threshold, scanned=True)
+                    book = _read_book(copy, stage(9, 1), threshold, scanned=True)
+                    book.skipped += [(page, 0, OCR_FAILED) for page in read[1]]
+                    return book
                 except BookError:  # el OCR leyó manchas o cuatro palabras: el aviso debe decir que fue el OCR
                     raise BookError(f"El {kind} parece escaneado y el OCR no sacó texto de novela.") from None
 

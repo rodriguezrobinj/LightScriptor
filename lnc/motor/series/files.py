@@ -3,6 +3,7 @@ usan con su nombre de siempre."""
 
 import hashlib
 import json
+import logging
 import os
 import re
 import zipfile
@@ -13,8 +14,11 @@ from lnc.util import sidefiles
 
 from .model import volume_number
 
+LOG = logging.getLogger("series")
 DONE, STALE, IN_PROGRESS, FRESH = ("EPUB generado", "EPUB anterior a la revisión", "En curso, sin EPUB",
                                    "Sin empezar")  # estado de un tomo (volume_status)
+SOURCE_ID = "source_id"  # en la revisión: el resumen de todo el original con el que se hizo (identity)
+SAME, UNPROVED, OTHER = "comprobado", "sin comprobar", "otro"  # de qué original es una revisión (source_match)
 SAVED_AFTER = 5  # segundos: la revisión se guarda justo después de escribir el EPUB, y no lo deja desfasado
 
 
@@ -30,7 +34,8 @@ def review_path(pdf):
 
 def fingerprint(pdf):
     """Tamaño, fecha y resumen del final del archivo (o de los capítulos si es carpeta): si cambian el tamaño o el
-    resumen, la revisión guardada es de otro libro y no se usa. La fecha no cuenta: OneDrive la cambia."""
+    resumen, la revisión guardada es de otro libro y no se usa. La fecha no cuenta: OneDrive la cambia. Es el filtro
+    rápido del catálogo y lo que leen las versiones de antes; antes de aplicar una revisión decide source_match."""
     p = Path(pdf)
     if p.is_dir():
         digest, total = hashlib.sha1(), 0
@@ -45,6 +50,46 @@ def fingerprint(pdf):
         return [size, os.fstat(f.fileno()).st_mtime_ns, hashlib.sha1(f.read()).hexdigest()]
 
 
+_IDENTITIES = {}  # (archivos con su tamaño, fecha y número) -> su resumen: abrir un libro lo pide varias veces
+
+
+def identity(path):
+    """Resumen de todo el contenido del original; de una carpeta, el nombre y el contenido de cada capítulo (el nombre
+    da el orden). Las imágenes que cita un texto no cuentan: cambiarlas no mueve ninguna corrección. Lanza OSError si
+    no se puede leer o si cambia mientras se lee."""
+    p = Path(path)
+
+    def stamps():
+        files = [p] if not p.is_dir() else sorted(
+            f for f in p.iterdir() if f.is_file() and f.suffix.lower() in convert.TEXT_EXTS)
+        return tuple((str(f), i.st_size, i.st_mtime_ns, i.st_ino) for f in files for i in (f.stat(),))
+
+    key = stamps()
+    if key not in _IDENTITIES:
+        digest = hashlib.sha256()
+        for name, *_ in key:
+            with open(name, "rb") as f:
+                part = hashlib.file_digest(f, "sha256").hexdigest()
+            digest.update((f"{Path(name).name}\0{part}\0" if p.is_dir() else part).encode("utf-8"))
+        if stamps() != key:
+            raise OSError(f"«{p.name}» está cambiando: espera a que acabe de copiarse")
+        if len(_IDENTITIES) > 200:
+            _IDENTITIES.clear()
+        _IDENTITIES[key] = f"sha256:{digest.hexdigest()}"
+    return _IDENTITIES[key]
+
+
+def source_match(state, pdf):
+    """De qué original es la revisión state: SAME (su contenido entero es el de pdf), UNPROVED (de una versión de antes,
+    que solo guardaba el tamaño y el final: encaja, pero otra edición igual de larga también encajaría) u OTHER."""
+    if not same_pdf(state["pdf"], pdf):
+        return OTHER
+    saved = state.get(SOURCE_ID)
+    if not isinstance(saved, str) or not saved.startswith("sha256:"):
+        return UNPROVED
+    return SAME if saved == identity(pdf) else OTHER
+
+
 def same_pdf(saved, pdf):
     """saved (el "pdf" de una revisión) es de este PDF. Las revisiones de antes no traen resumen: basta el tamaño."""
     now = fingerprint(pdf)
@@ -52,7 +97,8 @@ def same_pdf(saved, pdf):
 
 
 def review_matches(state, pdf, blocks=None):
-    """La revisión se puede aplicar al archivo y al recuento de bloques, si se conoce."""
+    """Filtro rápido: la revisión parece del archivo y encaja con el recuento de bloques, si se conoce. Lo usa el
+    catálogo, que mira muchos tomos; para aplicarla, read_review."""
     try:
         return (isinstance(state["rows"], dict) and blocks in (None, state["blocks"])
                 and same_pdf(state["pdf"], pdf))
@@ -60,15 +106,26 @@ def review_matches(state, pdf, blocks=None):
         return False
 
 
-def read_review(pdf, blocks=None):
-    """Revisión guardada de este PDF, o None si no hay o si el PDF cambió desde entonces. Sin blocks
-    (el panel de serie, que no analiza) solo se compara el PDF (same_pdf: sin la fecha, que OneDrive cambia y
-    apartaba la revisión aunque el PDF fuera el mismo)."""
+def _saved_review(pdf):
     try:
-        state = json.loads(review_path(pdf).read_text(encoding="utf-8"))
+        return json.loads(review_path(pdf).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return state if review_matches(state, pdf, blocks) else None
+
+
+def read_review(pdf, blocks=None):
+    """Revisión guardada de este PDF, o None si no hay o si el PDF cambió desde entonces: se compara su contenido entero
+    (source_match). Sin blocks (el panel de serie, que no analiza) no se mira el recuento."""
+    state = _saved_review(pdf)
+    if not review_matches(state, pdf, blocks):
+        return None
+    try:
+        match = source_match(state, pdf)
+    except OSError:
+        return None
+    if match == UNPROVED:
+        LOG.info("La revisión de «%s» es de una versión de antes: encaja, sin comprobar todo el original", Path(pdf).name)
+    return None if match == OTHER else state
 
 
 def epub_name(path, kepub):
@@ -135,7 +192,7 @@ def volume_status(pdf):
     «Revisado» queda para el ✓ de cada capítulo: una revisión guardada no dice cuántos se han revisado."""
     pdf = Path(pdf)
     # Un PDF solo en la nube (OneDrive «disponible en línea»): leer su huella lo descargaba entero al abrir la app
-    return epub_state(pdf, review_path(pdf).exists() if in_cloud(pdf) else bool(read_review(pdf)))
+    return epub_state(pdf, review_path(pdf).exists() if in_cloud(pdf) else review_matches(_saved_review(pdf), pdf))
 
 
 def outdate_epub(pdf):

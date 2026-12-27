@@ -2,10 +2,13 @@
 falta) y cambiar varias revisiones a la vez. Y lo que de ella sirve para traducir un tomo (terms)."""
 
 import dataclasses
+import json
 import logging
 from pathlib import Path
 
 from lnc.motor import convert, series, translate
+from lnc.motor.series import changes, sync as sync_engine
+from lnc.motor.series.files import in_cloud
 
 from .conversion import _cached_analysis
 from .profiles import _threshold
@@ -72,18 +75,95 @@ def terms(path, name, volume, text, dst):
     return translate.from_series(record, path, volume, text, dst)
 
 
-def sync(name, recent, folder, source, targets, vocab=False, replace_styles=False, lock=None):
-    """Copia el diseño de source a targets y lo fija como el de la serie. (SyncResult, audit)."""
-    result = series.sync_design(source, targets, include_vocab=vocab, replace_styles=replace_styles, lock=lock)
-    series.pin_design(source)
-    return result, audit(name, recent, folder)
+def _master(name):
+    record = series.load_series(name)
+    return record.design_master if record else {}
 
 
-def replace_terms(name, recent, folder, changes, lock=None):
-    """changes: [(ruta, forma mala, forma buena)]. (SyncResult, audit)."""
+def _source(path):
+    """La revisión del tomo del que se copia, comprobada. BookError si no se puede usar: copiaría el diseño de otro
+    libro a toda la serie."""
+    if in_cloud(path):
+        raise convert.BookError(f"«{Path(path).name}» está solo en la nube: ábrelo una vez para descargarlo y repite.")
+    state = _read_review(path)
+    if state is None:
+        raise convert.BookError(f"La revisión de «{Path(path).name}» es de otro archivo o está dañada: abre ese tomo, "
+                                "comprueba su diseño y repite.")
+    return state
+
+
+def apply_design(source, targets, vocab=False, replace_styles=False, lock=None, seen=None):
+    """Copia el diseño de source a targets y lo fija como el de la serie. Un tomo que ya lo tiene no se toca, así que
+    repetirlo solo cambia los que faltaron. (SyncResult, {ruta: por qué no})."""
+    name, now = str(_source(source).get("series") or ""), changes.digest(series.review_path(source))
+    if (seen or {}).get(str(source), now) != now:
+        raise convert.BookError(f"La revisión de «{Path(source).name}» cambió después de la vista previa: repite para ver "
+                                "qué se copiaría ahora.")
+    with changes.Change(name, lock, seen) as change:
+        before = _master(name)
+        result = series.sync_design(source, targets, include_vocab=vocab, replace_styles=replace_styles, lock=change.volume)
+        if changes.digest(series.review_path(source)) == now:
+            series.pin_design(source)
+        else:  # guardado desde otra ventana entretanto: se fijaría un diseño que no es el copiado
+            change.failed[str(source)] = "su diseño cambió mientras se copiaba: repite para fijarlo como el de la serie"
+            result = series.SyncResult(result.changed, [*result.failed, source])
+        change.pin = [before, _master(name)]
+    return result, change.failed
+
+
+VOCAB_NAMES = {"words": ("palabra", "palabras"), "glossary": ("nombre del glosario", "nombres del glosario"),
+               "tr_glossary": ("término de traducción", "términos de traducción"),
+               "tr_notes": ("nota de personaje", "notas de personajes"), "snippets": ("fragmento", "fragmentos")}
+
+
+def preview(source, targets, vocab=False, replace_styles=False):
+    """Qué cambiaría apply_design en cada tomo, sin escribir nada: [(ruta, resumen de su revisión, [cambio…])], el de
+    origen el primero. El resumen vuelve a apply_design (seen): si la revisión cambia entretanto, ese tomo se queda como
+    está, y si es la del origen no se copia nada."""
+    out = [(str(source), changes.digest(series.review_path(source)), [])]
+    base = _source(source)
+
+    def items(value):
+        return value.splitlines() if isinstance(value, str) else value or []
+
+    for pdf in map(Path, targets):
+        try:
+            review = series.review_path(pdf)
+            stamp, state = changes.digest(review), json.loads(review.read_text(encoding="utf-8"))
+            names = [name for key, name in series.DESIGN.items()
+                     if key != "named_styles" and state.get(key, None) != base.get(key, None)]
+            if "named_styles" in base:
+                styles = series.merge_styles(base["named_styles"], state.get("named_styles"),
+                                             sync_engine._used_styles(state, pdf) if replace_styles else None)
+                if styles != convert.clean_named_styles(state.get("named_styles")):
+                    names.append(series.DESIGN["named_styles"])
+            merged = sync_engine._merge_vocab(base, state) if vocab else {}
+            more = [(len([x for x in items(merged[key]) if x not in items(state.get(key))]), key)
+                    for key in VOCAB_NAMES if key in merged]
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue  # al aplicarlo se dice por qué no se puede
+        out.append((str(pdf), stamp, [*dict.fromkeys(names), *(convert.counted(n, *VOCAB_NAMES[key]) for n, key in more if n)]))
+    return out
+
+
+def sync(name, recent, folder, source, targets, vocab=False, replace_styles=False, lock=None, seen=None):
+    """apply_design y la serie comprobada de nuevo: (SyncResult, audit, {ruta: por qué no})."""
+    result, reasons = apply_design(source, targets, vocab, replace_styles, lock, seen)
+    return result, audit(name, recent, folder), reasons
+
+
+def replace_terms(name, recent, folder, fixes, lock=None):
+    """fixes: [(ruta, forma mala, forma buena)]. (SyncResult, audit, {ruta: por qué no})."""
     changed, failed = [], []
-    for path, wrong, right in changes:
-        result = series.apply_canon_replacement([path], wrong, right, lock=lock)
-        changed += result.changed
-        failed += result.failed
-    return series.SyncResult(list(dict.fromkeys(changed)), list(dict.fromkeys(failed))), audit(name, recent, folder)
+    with changes.Change(name, lock) as change:
+        for path, wrong, right in fixes:
+            result = series.apply_canon_replacement([path], wrong, right, lock=change.volume)
+            changed += result.changed
+            failed += result.failed
+    result = series.SyncResult(list(dict.fromkeys(changed)), list(dict.fromkeys(failed)))
+    return result, audit(name, recent, folder), change.failed
+
+
+def undo(name, recent, folder, lock=None):
+    """Deshace el último cambio de sync o replace_terms en la serie. (([ruta], {ruta: por qué no}), audit)."""
+    return changes.undo(name, lock), audit(name, recent, folder)

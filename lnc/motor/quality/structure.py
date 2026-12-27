@@ -12,6 +12,7 @@ from lnc.motor.convert.markup import (
     ICON, NOTE, _inline, _letters, _line, _plain, _unhtml, cut_before, line_text, split_html, split_prefix,
 )
 from lnc.motor.convert.pdf_headings import TOC_TITLE
+from lnc.motor.convert.pdf_ocr import OCR_FAILED
 from lnc.motor.convert.pdf_paragraphs import PARAGRAPH_SCORE
 from lnc.motor.convert.sections import CARD_TITLE, CREDIT, END_PUNCT, PART_TITLE, TOC_SKIPPED
 from lnc.motor.convert.structure import ART_SECTION, ART_SHEET, number_gaps
@@ -171,7 +172,12 @@ def _drop(k):
 
 def check_skipped(ctx):
     """Avisos de páginas con texto del PDF que no entró en el libro."""
-    return [Issue("skipped", None, page, "Grave", f"Texto no incluido ({letters} letras)",
+    unread = [Issue("skipped", None, page, "Grave", "Página sin leer",
+                    f"En la página {page}, {why}. En el libro está como ilustración.",
+                    "Cierra el libro y vuelve a abrirlo: solo se intenta otra vez con las páginas que faltan. Si sigue igual, "
+                    "escribe su texto con «Editar texto…» (tecla E).")
+              for page, _, why in ctx.book.skipped if why == OCR_FAILED]
+    return unread + [Issue("skipped", None, page, "Grave", f"Texto no incluido ({letters} letras)",
                   f"La página {page} tiene texto que no entró en el libro: {why}.",
                   "Mira la página en la vista previa del PDF. Si era texto de la novela, cópialo en su "
                   "capítulo con «Editar texto…» (tecla E). Si era un índice o créditos, ignora el aviso.")
@@ -486,14 +492,19 @@ def filter_unpaired_style(ctx, report):
     return [i for i in report if not (i.kind == "unpaired" and ctx.unpaired_signs[i.block] in many)]
 
 
-def check_book_confidence(ctx):
-    """Aviso único si todo el libro tiene demasiados cortes de párrafo dudosos."""
+def active_chapters(book, chapters=None):
+    """Los bloques donde empieza cada capítulo que sale en el libro, en orden (chapters; None: los del análisis)."""
+    return sorted({k for k in (book.candidates if chapters is None else chapters) if 0 <= k < len(book.blocks)})
+
+
+def check_book_confidence(ctx, chapters):
+    """Aviso único si todo el libro tiene demasiados cortes de párrafo dudosos. chapters: active_chapters."""
     # Todo el libro dudoso (Farming Life: sin sangría ni aire, cada corte por una sola pista): un aviso, no uno por capítulo
     doubtful, total = _doubts(ctx.blocks)
     whole = doubtful >= max(DOUBT_MIN, DOUBT_BOOK * total) and ctx.book.candidates
     if not whole:
         return [], False
-    k = min(ctx.book.candidates)
+    k = min(chapters or ctx.book.candidates)
     issue = Issue("confidence", k, ctx.blocks[k].page, "Revisar",
                   f"Libro con cortes de párrafo dudosos ({doubtful} de {total})", DOUBT_PROBLEM.format("el libro"),
                   DOUBT_SOLUTION, _cut(_plain(ctx.blocks[k]).strip()), text=_plain(ctx.blocks[k]).strip())
@@ -521,7 +532,7 @@ def check_title_case(ctx, k, title):
 
 
 def check_short_chapter(ctx, k, nxt, title):
-    """Aviso si un capítulo candidato tiene menos de 300 letras (salvo portadillas o partes)."""
+    """Aviso si un capítulo tiene menos de 300 letras (salvo portadillas o partes)."""
     blocks = ctx.blocks
     letters = sum(_letters(_plain(b)) for b in blocks[k + 1:nxt] if b.kind == "p")
     if letters >= 300 or PART_TITLE.match(title):
@@ -555,11 +566,9 @@ def check_chapter_confidence(ctx, k, nxt, title, whole):
 def check_chapter_gaps(ctx, titles, chapters):
     """Avisos por saltos en la numeración de los capítulos activos."""
     blocks = ctx.blocks
-    active_chapters = list(ctx.book.candidates if chapters is None else chapters)
-    names = (dict(zip(active_chapters, titles))
-             if isinstance(titles, (tuple, list)) and len(titles) == len(active_chapters) else {})
-    cand_titles = {k: names[k] if k in names else _plain(blocks[k]).strip()
-                   for k in sorted(set(active_chapters)) if 0 <= k < len(blocks)}
+    given = list(ctx.book.candidates if chapters is None else chapters)  # en el orden de titles
+    names = dict(zip(given, titles)) if isinstance(titles, (tuple, list)) and len(titles) == len(given) else {}
+    cand_titles = {k: names[k] if k in names else _plain(blocks[k]).strip() for k in active_chapters(ctx.book, chapters)}
     found = []
     for gap in number_gaps(cand_titles.items()):
         prev_title, next_title = cand_titles[gap.after], cand_titles[gap.before]

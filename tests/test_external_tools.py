@@ -164,7 +164,7 @@ def test_grammar_review_saves_each_batch_and_resumes():
         done = grammar.review(path, base, texts, "es", limit=40)
         again = grammar.review(path, base, texts, "es", limit=40)
     assert list(kept) == [grammar.key(texts[0])], kept
-    assert done == (2, 2, 0) and again == (0, 0, 0), (done, again)
+    assert done == (2, 2, 0, 2, 0) and again == (0, 0, 0, 0, 0), (done, again)
     assert [text[0] for text in posts] == ["a", "b", "b", "c"], posts
     assert len(grammar.load(path, "es")) == 3 and grammar.load(path, "en") == {}
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -192,9 +192,122 @@ def test_grammar_review_counts_oversize_paragraphs():
     too_long = "a" * 41
     with patch.object(grammar, "_post", return_value={"matches": []}) as post:
         result = grammar.review(path, "fake", ["Primero.", too_long, "😀" * 21, "Último."], "es", limit=40)
-    assert result == (2, 0, 2), result
+    assert result == (2, 0, 2, 0, 0), result
     assert [call.args[1]["text"] for call in post.call_args_list] == ["Primero.\n\nÚltimo."]
     assert grammar.load(path, "es") == {grammar.key(text): [] for text in ("Primero.", "Último.")}
+
+
+def test_grammar_incomplete_answers_are_not_a_clean_review():
+    """Una respuesta sin resultados válidos se guardaba como «revisado y limpio»: el párrafo no se volvía a consultar
+    nunca. Ahora el lote queda pendiente, con lo ya revisado intacto."""
+    import http.client
+    from unittest.mock import patch
+    from lnc.motor import grammar
+
+    path = TMP / "incompleta.gramatica.json"
+    text = "a😀b fue"
+    match = _lt_match(text, "fue", "fueron")
+    with patch.object(grammar, "_post", return_value={"matches": []}) as post:
+        assert grammar.review(path, "fake", ["Limpio."], "es")[:3] == (1, 0, 0)
+        assert grammar.review(path, "fake", ["Limpio."], "es")[:3] == (0, 0, 0) and post.call_count == 1
+    bad = [{}, {"matches": None}, [], "error", {"matches": ["x"]}, {"matches": {}}]
+    bad += [{"matches": [match | change]} for change in (
+        {"offset": -1}, {"offset": 999}, {"length": 999}, {"offset": "0"}, {"length": True}, {"offset": 2, "length": 1},
+        {"message": None}, {"replacements": "MAL"}, {"replacements": [{"value": 3}]}, {"rule": "MAL"})]
+    for reply in bad:
+        with patch.object(grammar, "_post", return_value=reply):
+            try:
+                grammar.review(path, "fake", [text], "es")
+                raise AssertionError(f"aceptada: {reply}")
+            except grammar.GrammarError as e:
+                assert "incompleta" in str(e), e
+        assert grammar.load(path, "es") == {grammar.key("Limpio."): []}, reply
+    cut = http.client.IncompleteRead(b'{"matches": [')
+    with patch.object(grammar.urllib.request, "urlopen", side_effect=cut):
+        try:
+            grammar.review(path, "https://example.invalid", [text], "es")
+            raise AssertionError("respuesta cortada aceptada")
+        except grammar.GrammarError:
+            pass
+    with patch.object(grammar, "_post", return_value={"matches": [match]}):
+        assert grammar.review(path, "fake", [text], "es")[:3] == (1, 1, 0)
+    assert grammar.load(path, "es")[grammar.key(text)][0][:2] == [4, 3]
+
+
+def test_grammar_answer_that_ran_out_of_time_is_split_and_the_rest_stays_pending():
+    """LanguageTool avisa con incompleteResults de que cortó la revisión por tiempo: se repite por mitades, y solo el
+    párrafo que ni solo acaba queda pendiente."""
+    from unittest.mock import patch
+    from lnc.motor import grammar
+
+    path = TMP / "a medias.gramatica.json"
+    texts = ["Uno.", "Dos eterno.", "Tres."]
+
+    def answer(base, fields):
+        return {"matches": [], "warnings": {"incompleteResults": "eterno" in fields["text"]}}
+
+    with patch.object(grammar, "_post", side_effect=answer):
+        done = grammar.review(path, "fake", texts, "es")
+    assert (done.checked, done.pending, done.skipped) == (2, 1, 0), done
+    assert set(grammar.load(path, "es")) == {grammar.key("Uno."), grammar.key("Tres.")}
+
+
+def test_grammar_cache_belongs_to_a_server():
+    """Lo revisado con un servidor no vale para otro con otras reglas; el local cambia de puerto y sigue siendo el
+    mismo. De una caché de antes solo se conservan los avisos: un «limpio» pudo salir de una respuesta incompleta."""
+    from unittest.mock import patch
+    from lnc.motor import grammar
+
+    path = TMP / "perfil.gramatica.json"
+    local, mine = grammar.profile("local", "http://127.0.0.1:5001"), grammar.profile("custom", "http://yo:clave@lt.example/")
+    assert local == grammar.profile("local", "http://127.0.0.1:6002") != mine
+    assert mine == grammar.profile("custom", "http://yo:clave@LT.example") != grammar.profile("custom", "http://otro.example")
+    with patch.object(grammar, "_post", return_value={"matches": []}) as post:
+        grammar.review(path, "fake", ["Hola."], "es", profile=local)
+        grammar.review(path, "fake", ["Hola."], "es", profile=local)
+        assert post.call_count == 1 and grammar.load(path, "es", mine) == {}
+        grammar.review(path, "fake", ["Hola."], "es", profile=mine)
+        assert post.call_count == 2
+    saved = path.read_text(encoding="utf-8")
+    assert "clave" not in saved and "lt.example" not in saved.lower(), saved
+    warning = [0, 4, "Mal.", ["Adiós"], "X", "GRAMMAR"]
+    path.write_text(json.dumps({"rules": grammar.RULES_ID, "lang": "es", "found": {
+        "con aviso": [warning], "limpio": [], "roto": [[1, 2]], "raro": 7}}), encoding="utf-8")
+    assert grammar.load(path, "es", local) == {"con aviso": [warning]}
+
+
+def test_grammar_long_paragraph_is_reviewed_in_pieces():
+    """Un párrafo más largo que una petición se quedaba sin revisar. Va por trozos que se solapan: cada aviso sale una
+    vez, en su sitio del párrafo aunque haya emojis; si un trozo falla, el párrafo queda pendiente y solo se repite lo
+    que falta."""
+    from unittest.mock import patch
+    from lnc.motor import grammar
+
+    text = " ".join(f"Frase {n} 😀 con herror{n:02d} dentro." for n in range(40))
+    path, limit, sent, fail = TMP / "larga.gramatica.json", 300, [], [True]
+
+    def answer(base, fields):
+        piece = fields["text"]
+        sent.append(piece)
+        if fail[0] and len(sent) == 3:
+            raise grammar.GrammarError("sin red")
+        return {"matches": [_lt_match(piece, word, word[1:]) for word in re.findall(r"herror\d\d", piece)]}
+
+    with patch.object(grammar, "_post", side_effect=answer):
+        try:
+            grammar.review(path, "fake", [text, "Corto."], "es", limit=limit)
+            raise AssertionError("no falló")
+        except grammar.GrammarError:
+            pass
+        assert grammar.key(text) not in grammar.load(path, "es")
+        first, fail[0] = sent[:], False
+        sent.clear()
+        done = grammar.review(path, "fake", [text, "Corto."], "es", limit=limit)
+    assert not set(sent) & set(first[:2]) and max(len(p.encode("utf-16-le")) // 2 for p in first + sent) <= limit
+    found = grammar.load(path, "es")[grammar.key(text)]
+    assert [text[a:a + n] for a, n, *_ in found] == [f"herror{n:02d}" for n in range(40)], found
+    assert (done.checked, done.matches, done.skipped) == (2, 40, 0), done
+    assert grammar.pieces("a" * 41, 40) == [] == grammar.pieces("Hola. " + "a" * 41, 40)  # sin por dónde cortar
 
 
 def test_grammar_server_start_problems_stop_waiting():
@@ -348,7 +461,7 @@ def test_window_grammar_check_fills_the_report():
         told.clear()
         window.undo()
         window.check_grammar()  # lo de antes de arreglar ya estaba revisado
-        window.book.blocks.append(convert.Block("p", 1, "Este párrafo supera el límite reducido de la revisión."))
+        window.book.blocks.append(convert.Block("p", 1, "a" * 41))  # ni partido cabe
         with patch.dict(grammar.LIMITS, custom=40):
             window.check_grammar()
         skipped = window.status.text()
@@ -359,7 +472,7 @@ def test_window_grammar_check_fills_the_report():
     assert [(i.title, i.edit) for i in found] == [("Gramática: «fue»", (1, 2, "Ellos fueron a la casa."))], found
     assert after == [] and sent == 1 and "Ya está revisado" in told[0], (after, sent, told)
     assert "never" not in posts[0]["text"], posts  # sin traducir: revisarlo como español no sirve
-    assert reviewed.startswith("Gramática: 2 párrafos revisados, 1 aviso"), reviewed
+    assert reviewed.startswith("Gramática: 2 párrafos revisados (1 sin avisos), 1 aviso"), reviewed
     assert "0 párrafos revisados" in skipped and "1 sin revisar por tamaño" in skipped, skipped
     assert ("grammar", "Gramática", "Revisar") in window.quality_kinds()
 
@@ -393,12 +506,12 @@ def test_upscale_reaches_the_target_and_keeps_gray():
     saved = upscale.subprocess.run
     upscale.subprocess.run = _fake_esrgan(calls)
     try:
-        done = upscale.upscale_many(TMP, [(3, _picture(300, 400)), (5, _picture(300, 400, gray=True)),
-                                          (7, _picture(1200, 800))], 1000)
+        done, failed = upscale.upscale_many(TMP, [(3, _picture(300, 400)), (5, _picture(300, 400, gray=True)),
+                                                  (7, _picture(1200, 800))], 1000)
     finally:
         upscale.subprocess.run = saved
     sizes = [(k, pymupdf.Pixmap(d).width, pymupdf.Pixmap(d).height, pymupdf.Pixmap(d).n) for k, d in done]
-    assert sizes == [(3, 750, 1000, 3), (5, 750, 1000, 1)], sizes
+    assert sizes == [(3, 750, 1000, 3), (5, 750, 1000, 1)] and failed == [], (sizes, failed)
     assert [c[c.index("-s") + 1] for c in calls] == ["3", "3"] and upscale.MODEL in calls[0], calls
     assert (upscale.scale_for(882, 1237, 1400), upscale.scale_for(400, 600, 2000), upscale.scale_for(1500, 9, 1400)) \
         == (2, 4, 0)
@@ -411,6 +524,59 @@ def test_upscale_reaches_the_target_and_keeps_gray():
     finally:
         upscale.subprocess.run = saved
     assert "Vulkan" in message, message
+
+
+def test_upscale_keeps_the_good_ones_when_one_fails():
+    """Una salida dañada, del tamaño que no es o sin su transparencia no llega al libro ni tumba a las demás, y al
+    repetir solo se vuelve a hacer la que falló. Si lo que falla es la tarjeta gráfica, se para y queda lo ya hecho."""
+    import subprocess
+    from unittest.mock import patch
+
+    from lnc.motor import upscale
+
+    good, clear = _fake_esrgan([]), pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 90, 80), True)
+    clear.clear_with()  # transparente: con un valor, MuPDF la deja opaca
+    items = [(k, _picture(100 + k, 90)) for k in range(5)] + [(5, clear.tobytes("png")), (6, b"no es una imagen")]
+    items.append((7, _picture(107, 90)))
+    broken, runs = {101: "bytes", 102: "size", 103: "missing", 90: "opaque"}, []
+    folders, workdir = [], upscale.tempfile.TemporaryDirectory
+
+    def run(args, **options):
+        width = pymupdf.Pixmap(args[args.index("-i") + 1]).width
+        runs.append(width)
+        done, out, how = good(args, **options), Path(args[args.index("-o") + 1]), broken.get(width)
+        if how == "bytes":
+            out.write_bytes(b"\x89PNG a medias")
+        elif how == "size":
+            out.write_bytes(_picture(width, 90))
+        elif how == "missing":
+            out.unlink()
+        elif how == "opaque":  # con su canal, pero sin nada transparente
+            out.write_bytes(pymupdf.Pixmap(pymupdf.Pixmap(_picture(width * 4, 320)), 1).tobytes("png"))
+        return done
+
+    def busy_disk(**options):
+        folders.append(1)
+        if len(folders) == 7:
+            raise PermissionError(13, "ocupado")
+        return workdir(**options)
+
+    def no_gpu(args, **options):
+        if pymupdf.Pixmap(args[args.index("-i") + 1]).width != 200:
+            return subprocess.CompletedProcess(args, 1, b"", b"vkCreateInstance failed -9")
+        return good(args, **options)
+
+    with patch.object(upscale.subprocess, "run", run), patch.object(upscale.tempfile, "TemporaryDirectory", busy_disk):
+        done, failed = upscale.upscale_many(TMP, items, 1200)
+        first, broken = list(runs), {}
+        again = upscale.upscale_many(TMP, items, 1200)
+    with patch.object(upscale.subprocess, "run", no_gpu):
+        kept, stopped = upscale.upscale_many(TMP, [(k, _picture(200 + k, 90)) for k in range(3)], 1200)
+    assert [k for k, _ in done] == [0, 4] and [k for k, _ in failed] == [1, 2, 3, 5, 6, 7], ([k for k, _ in done], failed)
+    assert "transparencia" in failed[3][1] and "leer" in failed[4][1] and all(why for _, why in failed), failed
+    assert max(pymupdf.Pixmap(done[0][1]).irect[2:]) == 400, "a x4 no llega a 1200: se queda en 400"
+    assert [k for k, _ in again[0]] == [0, 1, 2, 3, 4, 5, 7] and runs[len(first):] == [101, 102, 103, 90, 107], runs
+    assert [k for k, _ in kept] == [0] and [k for k, _ in stopped] == [1, 2] and "Vulkan" in stopped[1][1], stopped
 
 
 def test_upscale_download_keeps_only_what_is_used():
@@ -451,6 +617,8 @@ def test_window_improve_small_illustrations():
     """«Mejorar las pequeñas…» en «Ilustraciones…»: sin Real-ESRGAN pregunta antes de descargar; con él, mejora solo
     las que no llegan al tamaño del perfil, enseña el antes y el después y lo aceptado se deshace con un Ctrl+Z. La
     nueva queda guardada en la carpeta de ilustraciones (la revisión apunta ahí)."""
+    from unittest.mock import patch
+
     from lnc.ventana import app
     from lnc.util import sidefiles
     from lnc.ventana import illustrations
@@ -490,12 +658,28 @@ def test_window_improve_small_illustrations():
         stored = [e for e in window.edits if e[0] == "image"]
         window.undo()
         undone = window.book.blocks[1].image
+        other = _picture(310, 400)  # una falla: se dice cuál y por qué, y se repite solo esa
+        window.show_book(convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Capítulo 1"),
+                                                         convert.Block("image", 2, image=other),
+                                                         convert.Block("image", 3, image=_picture(320, 400))], [0]))
+        window.shrink_var.set(True)
+        window.shrink_size_var.set(1400)
+        first, made = list(shown), len(calls)
+        asked.clear()
+        shown.clear()
+        real = upscale.upscale
+        with patch.object(upscale, "upscale", lambda base, data, target: real(base, data, target) if data != other
+                          or asked else (_ for _ in ()).throw(upscale.UpscaleError("No salió."))):
+            app.messagebox.askyesno = lambda title, message, **_: asked.append(message) or True
+            window.improve_images([1, 2])
     finally:
         app.messagebox.askyesno, window.run, upscale.subprocess.run, window.confirm_image = saved
         window.close()
+    assert len(asked) == 1 and "Ilustración 1 (página 2): No salió." in asked[0], asked
+    assert shown == [(2, False), (1, False)], shown
     assert "45 MB" in no_download[0][0] and no_download[1] == [], no_download
-    assert "Ya tiene buen tamaño" in big_note and len(calls) == 1, (big_note, calls)
-    assert shown == [(1, False)] and max(illustrations.image_size(improved)) == 1400, (shown, illustrations.image_size(improved))
+    assert "Ya tiene buen tamaño" in big_note and made == 1, (big_note, calls)
+    assert first == [(1, False)] and max(illustrations.image_size(improved)) == 1400, (first, illustrations.image_size(improved))
     assert "1 ilustración mejorada" in note, note
     assert stored and Path(stored[-1][2]).read_bytes() == improved and undone == small, stored
 
@@ -750,7 +934,7 @@ def test_window_update_never_loses_text_and_can_be_cancelled():
 
 def test_upscale_cmyk_picture_does_not_break_the_batch():
     """Una ilustración CMYK de un EPUB: el PNG de entrada de Real-ESRGAN no la admite y «Mejorar» caía con un
-    ValueError de MuPDF que se llevaba las ya mejoradas. Se pasa a RGB; una que MuPDF no abre se deja."""
+    ValueError de MuPDF que se llevaba las ya mejoradas. Se pasa a RGB."""
     import io
     from PIL import Image
     from lnc.motor import upscale
@@ -761,7 +945,6 @@ def test_upscale_cmyk_picture_does_not_break_the_batch():
         raise AssertionError("sin Real-ESRGAN debía avisar")
     except upscale.UpscaleError as e:  # llega a ejecutar el programa: la conversión no falló antes
         assert "Real-ESRGAN" in str(e)
-    assert upscale.upscale(str(TMP / "sin-realesrgan"), b"no es una imagen", 2000) is None
 
 
 def test_updater_trusts_only_release_download_hosts():

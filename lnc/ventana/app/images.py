@@ -224,13 +224,29 @@ class ImageMixin:
             return
         images = {k: self.book.blocks[k].image for k in ks}
 
-        def done(results):
+        def done(answer):
+            results, failed = answer
             changes = self.offer_images(results, images, parent, ("ilustración mejorada", "ilustraciones mejoradas"))
             if then:
                 then(len(changes))
+            failed = [(k, why) for k, why in failed if self.same_image(k, images[k])]
+            if failed and messagebox.askyesno(
+                    "Mejorar ilustraciones", self.not_improved(failed, len(ks)), parent=_alive_or_none(parent)):
+                self.improve_images([k for k, _ in failed], parent, then)
 
         self.run(upscale.upscale_many, (str(home), list(images.items()), self.upscale_target()), done, report=True,
                  busy="Mejorando ilustraciones…")
+
+    def not_improved(self, failed, total):
+        """El aviso de «Mejorar» con las ilustraciones [(bloque, porqué)] que se quedaron como estaban."""
+        order, reasons = self.image_blocks(), {}
+        for k, why in failed:
+            reasons.setdefault(why, []).append(f"{order.index(k) + 1} (página {self.book.blocks[k].page})")
+        lines = [f"Ilustraci{'ón' if len(names) == 1 else 'ones'} {', '.join(names[:8])}{'…' if len(names) > 8 else ''}: {why}"
+                 for why, names in reasons.items()]
+        return (f"{len(failed)} de {convert.counted(total, 'ilustración', 'ilustraciones')} sin mejorar"
+                + (". Las demás no se pierden" if len(failed) < total else "") + ".\n\n" + "\n".join(lines)
+                + "\n\n¿Volver a intentarlo solo con lo que falta?")
 
     def offer_images(self, results, images, parent, names):
         """Cada resultado [(bloque, imagen)] de un trabajo con su antes y después; lo aceptado, de una vez (un

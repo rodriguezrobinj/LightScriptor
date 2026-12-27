@@ -1,6 +1,7 @@
 """Ilustraciones más grandes y limpias con Real-ESRGAN (realesrgan-ncnn-vulkan, BSD-3): se descarga una vez y
 corre en la tarjeta gráfica por Vulkan. Sin interfaz: la ventana llama a upscale_many en el proceso de trabajo."""
 import hashlib
+import logging
 import os
 import shutil
 import subprocess
@@ -13,7 +14,9 @@ from pathlib import Path
 import pymupdf
 
 from lnc.motor import convert
+from lnc.util.unitstore import UnitStore
 
+LOG = logging.getLogger("ilustraciones")
 ESR_VERSION = "20220424"
 ESR_URL = ("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/"
            f"realesrgan-ncnn-vulkan-{ESR_VERSION}-windows.zip")
@@ -28,7 +31,16 @@ DEFAULT_TARGET = 2000  # sin «Reducir»: lo de una tablet
 
 
 class UpscaleError(convert.BookError):
-    """Real-ESRGAN no pudo y el porqué, en español: no es un fallo de la app."""
+    """Real-ESRGAN no pudo y el porqué, en español: no es un fallo de la app. for_all: con las demás ilustraciones
+    pasaría lo mismo (sin Vulkan, sin el programa)."""
+
+    def __init__(self, text, for_all=False):
+        super().__init__(text)
+        self.for_all = for_all
+
+
+class UpscaleTimeout(UpscaleError):
+    """Una ilustración pasó de los 10 minutos."""
 
 
 def folder(base):
@@ -89,13 +101,18 @@ def scale_for(width, height, target):
     return next((s for s in (2, 3) if side * s >= target), 4)
 
 
+def _see_through(pix):
+    """¿Tiene algún píxel que no sea opaco?"""
+    return bool(pix.alpha) and min(pix.samples[pix.n - 1::pix.n]) < 255
+
+
 def upscale(base, data, target):
     """La imagen agrandada con Real-ESRGAN y reducida a target de lado mayor (JPEG 92, o PNG con transparencia; la
-    gris sigue gris), o None si ya tiene buen tamaño."""
+    gris sigue gris), o None si ya tiene buen tamaño. Lanza UpscaleError si no se puede."""
     try:
         pix = pymupdf.Pixmap(data)
-    except Exception:  # una que MuPDF no abre (FzErrorFormat…) se deja como está, sin tumbar las demás
-        return None
+    except Exception as e:  # FzErrorFormat…
+        raise UpscaleError("La ilustración está dañada: no se puede leer.") from e
     scale = scale_for(pix.width, pix.height, target)
     if not scale:
         return None
@@ -111,18 +128,27 @@ def upscale(base, data, target):
                                  cwd=folder(base), capture_output=True, timeout=600,
                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except subprocess.TimeoutExpired as e:
-            raise UpscaleError("Real-ESRGAN tardó más de 10 minutos con una ilustración: se deja como estaba.") from e
+            raise UpscaleTimeout("Real-ESRGAN tardó más de 10 minutos con una ilustración: se deja como estaba.") from e
         except OSError as e:
-            raise UpscaleError("No se pudo ejecutar Real-ESRGAN: vuelve a descargarlo borrando su carpeta.") from e
+            raise UpscaleError("No se pudo ejecutar Real-ESRGAN: vuelve a descargarlo borrando su carpeta.",
+                               for_all=True) from e
         if run.returncode or not dst.is_file():
             said = run.stderr.decode("utf-8", "replace")
             if "vkCreateInstance" in said or "invalid gpu" in said or "vkCreateDevice" in said:
                 raise UpscaleError("Real-ESRGAN necesita una tarjeta gráfica con Vulkan, y en este equipo no hay o su "
                                    "controlador no lo admite. Actualizar el controlador de la tarjeta gráfica suele "
-                                   "bastar.")
+                                   "bastar.", for_all=True)
             last = [line for line in said.splitlines() if line.strip() and not line.rstrip().endswith("%")]
             raise UpscaleError("Real-ESRGAN no pudo mejorar la ilustración." + (f"\n{last[-1]}" if last else ""))
-        big = pymupdf.Pixmap(str(dst))
+        try:
+            big = pymupdf.Pixmap(str(dst))
+        except Exception as e:  # terminó sin error y dejó el archivo a medias
+            raise UpscaleError("Real-ESRGAN dejó una imagen dañada: se queda la que había.") from e
+    if (big.width, big.height) != (pix.width * scale, pix.height * scale):
+        raise UpscaleError(f"Real-ESRGAN dejó una imagen de {big.width}×{big.height} píxeles y tenía que ser de "
+                           f"{pix.width * scale}×{pix.height * scale}: se queda la que había.")
+    if _see_through(pix) and not _see_through(big):
+        raise UpscaleError("Real-ESRGAN dejó la imagen sin su transparencia: se queda la que había.")
     if gray and big.n - big.alpha != 1:
         big = pymupdf.Pixmap(pymupdf.csGRAY, big)
     ratio = target / max(big.width, big.height)
@@ -132,13 +158,31 @@ def upscale(base, data, target):
 
 
 def upscale_many(base, items, target, progress=None):
-    """[(bloque, imagen nueva)] de las ilustraciones [(bloque, imagen)] que no llegaban a target. Proceso de
+    """([(bloque, imagen nueva)], [(bloque, porqué)]) de las ilustraciones [(bloque, imagen)] que no llegaban a target: las
+    mejoradas y las que no se pudo. Lo hecho se guarda una a una: al repetir solo se hace lo que falta. Proceso de
     trabajo; progress(hechas, total)."""
-    out = []
+    store, done, failed = UnitStore("esrgan", ESR_VERSION, MODEL, target), [], []
+    stop, slow = "", 0  # stop: el porqué, si ya no merece la pena seguir. slow: tiempos agotados seguidos
     for n, (k, data) in enumerate(items):
-        new = upscale(base, data, target)
+        unit = hashlib.sha256(data).hexdigest()
+        new = store.get(unit)
+        if new is None and not stop:
+            try:
+                new = upscale(base, data, target)
+                slow = 0
+                if new:
+                    store.put(unit, new)
+            except Exception as e:  # también el disco lleno o un antivirus con sus archivos: las demás siguen
+                LOG.warning("Ilustración %s de %s sin mejorar", n + 1, len(items), exc_info=True)
+                why = str(e) if isinstance(e, UpscaleError) else ("No se pudieron escribir los archivos de trabajo: "
+                                                                  "comprueba que queda sitio en el disco.")
+                failed.append((k, why))
+                slow = slow + 1 if isinstance(e, UpscaleTimeout) else 0
+                stop = why if getattr(e, "for_all", False) or slow == 2 else ""
+        elif new is None:
+            failed.append((k, stop))
         if new:
-            out.append((k, new))
+            done.append((k, new))
         if progress:
             progress(n + 1, len(items))
-    return out
+    return done, failed

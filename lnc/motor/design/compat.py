@@ -8,7 +8,7 @@ import zipfile
 from lnc.motor.convert.fonts import _GENERIC_FAMILIES
 from lnc.motor.convert.named_styles import named_styles_css
 
-from .cssrules import _split_top_level, analyze_rule_colors, luminance, parse
+from .cssrules import _split_top_level, analyze_rule_colors, floats, is_drop_cap, luminance, parse, replace_rgba
 
 SEVERITY_ORDER = {"Grave": 0, "Revisar": 1, "Menor": 2}
 READERS = {
@@ -26,7 +26,6 @@ _MAX_XHTML_BYTES = 300 * 1024
 _MAX_IMAGE_BYTES = 5 * 1024 * 1024
 _MAX_FONTS_BYTES = 4 * 1024 * 1024
 
-_FIRST_LETTER_RE = re.compile(r"::?first-letter\b", re.I)
 _WEIGHT_RANGE_RE = re.compile(r"^\s*\d+\s+\d+\s*$")
 _ZERO_RADIUS_RE = re.compile(r"^(?:0(?:px|pt|em|rem|%)?\s*)+$", re.I)
 _BORDER_RADIUS_PROPS = frozenset({
@@ -132,7 +131,7 @@ def _audit_sheet(css, filename, reader, add_sel):
                 if low not in ("none", "inherit", "initial", "unset", ""):
                     for s in label_sels:
                         add_sel("sombra", "Menor", filename, s)
-            if check_rgba and "rgba(" in low:
+            if check_rgba and replace_rgba(val) != val:  # el mismo criterio con que se adapta (degrade)
                 for s in label_sels:
                     add_sel("rgba", "Revisar", filename, s)
             if check_varfont and prop == "font-variation-settings":
@@ -149,12 +148,9 @@ def _audit_sheet(css, filename, reader, add_sel):
                     for s in label_sels:
                         add_sel("fuente-sin-respaldo", "Menor", filename, s)
 
-        if check_dropcap and any(_FIRST_LETTER_RE.search(s) for s in label_sels):
-            if any(p == "float" and v.strip().lower() not in ("none", "inherit", "initial", "unset", "")
-                   for p, v, _ in rule.decls):
-                for s in label_sels:
-                    if _FIRST_LETTER_RE.search(s):
-                        add_sel("capitular", "Revisar", filename, s)
+        if check_dropcap and floats(rule.decls):
+            for s in filter(is_drop_cap, label_sels):
+                add_sel("capitular", "Revisar", filename, s)
 
 
 def _check_repeated_classes(sheets, orig_sheets, overrides, named_styles, add_sel):

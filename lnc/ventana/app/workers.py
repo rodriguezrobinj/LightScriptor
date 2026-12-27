@@ -145,7 +145,8 @@ class WorkerMixin:
             _kill_tree(self.proc.pid)
             self.proc.terminate()
             self.proc.join(5)
-        for path in self.partial or ():
+        ours = [f"{path}".removesuffix(".tmp") + f".{self.proc.pid}.tmp" for path in self.partial or () if self.proc]
+        for path in (*(self.partial or ()), *ours):  # HTML y Markdown llevan el proceso en el nombre (export.files)
             # El antivirus aún lo tiene abierto: sin suppress, Cancelar fallaba antes de finish y la ventana se quedaba
             # ocupada para siempre; el .tmp lo barre la próxima escritura
             with contextlib.suppress(OSError):

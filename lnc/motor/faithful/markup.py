@@ -16,6 +16,7 @@ from PIL import Image
 
 from lnc.motor import artwork, convert
 from lnc.motor.artwork.raster import MAX_IMAGE_PIXELS, fitted, has_alpha, lighter_jpeg, load, png
+from lnc.motor.convert.epub_paths import zip_path as _resolve
 
 # Etiqueta, comentario, CDATA o instrucción: el resto es texto
 TOKEN = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<[?!][^>]*>|<(/?)([A-Za-z][\w:.-]*)((?:\s+[^\s=>/<]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'))?)*)\s*(/?)>",
@@ -153,19 +154,13 @@ def _attr(attrs, name):
 
 
 def _fragment(href):
-    """Ancla de un enlace con sus atributos XML ya decodificados."""
+    """Ancla de un enlace con sus atributos XML ya decodificados. Su archivo: _resolve."""
     return urllib.parse.unquote(href.partition("#")[2])
 
 
 def _rel(base, target):
     """href de target (ruta del zip) desde el archivo base."""
     return urllib.parse.quote(posixpath.relpath(target, posixpath.dirname(base) or "."))
-
-
-def _resolve(base, href):
-    """Ruta dentro del zip de href, relativa al archivo base."""
-    href = urllib.parse.unquote(href.split("#")[0])
-    return posixpath.normpath(posixpath.join(posixpath.dirname(base), href)) if href else base
 
 
 def _normal(inner):
