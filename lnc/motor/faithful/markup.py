@@ -25,6 +25,8 @@ INLINE_TAGS = {"a", "abbr", "b", "bdi", "bdo", "br", "cite", "code", "data", "df
                "var", "wbr", "img", "del", "ins", "font", "big", "tt"}
 TEXT_LEAVES = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "pre"}
 IMAGES = {"img", "svg"}
+TABLE_FRAME = {"thead", "tbody", "tfoot", "tr", "colgroup", "col"}
+LINE_TAGS = {"a", *convert.RAW_TAG_NAMES} - IMAGES  # las que una línea del editor conserva dentro de una celda
 HEADINGS = {f"h{n}" for n in range(1, 7)}
 EMPTY_MARK = re.compile(r"\s*<(span|a)\b[^>]*?(?:/>|>\s*</\1>)")  # <span epub:type="pagebreak" …></span>, <a id=…/>
 # Lo que no se ve: con el U+FFFC que Google Docs deja junto a cada imagen, una lámina parecía un párrafo con dibujo
@@ -98,14 +100,39 @@ def parse(text, container="body"):
 
 
 @functools.lru_cache(maxsize=512)  # la vista previa de cada fila volvía a analizar todos los archivos del libro
-def _tree(text):
+def _tree(text, tables=True):
     """(árbol, nodos de sus bloques) de un XHTML; el árbol no cambia después de parse."""
     root = parse(text)
-    return root, [n for _, n in leaves(root)] if root else []
+    return root, [n for _, n in leaves(root, tables)] if root else []
 
 
-def leaves(node):
-    """(kind, nodo) de los bloques del árbol en orden: "text" (párrafo o título), "image" o "break" (hr)."""
+def read_tree(text, starts):
+    """_tree con las tablas como las leyó el libro, cuyos bloques de este archivo empiezan en starts: con una revisión
+    de antes que cambió celdas, cada una sigue siendo un bloque (review._fit_review)."""
+    tree = _tree(text)
+    return _tree(text, False) if set(starts) - {-1} - {n.start for n in tree[1]} else tree
+
+
+def table_html(inner):
+    """html de una tabla entera: sin comentarios, que la línea del editor enseñaría, y sin celdas vacías de una sola
+    etiqueta (<td/>): lo escrito en una quedaba fuera de ella."""
+    return re.sub(r"<(t[dh])\b([^<>]*?)\s*/>", r"<\1\2></\1>", _normal(re.sub(r"<!--.*?-->", "", inner, flags=re.S)))
+
+
+def _whole_table(node):
+    """¿Es una tabla que cabe en una línea del editor (convert.is_raw_table)? Una celda con párrafos, láminas u otra
+    tabla no cabe, ni un <caption>, que la hoja no enseña. De una sola celda, no es una tabla: es un recuadro."""
+    if node.tag != "table" or not convert.is_raw_table(_start_tag(f"<table{node.attrs or ''}>")):
+        return False
+    parts = list(_descendants(node))
+    cells = [n for n in parts if n.tag in ("td", "th")]
+    return (sum(n.has_text() for n in cells) > 1 and not any(n.blocky() for n in cells)
+            and all(n in cells or n.tag in TABLE_FRAME and not n.text or n.tag in LINE_TAGS for n in parts))
+
+
+def leaves(node, tables=True):
+    """(kind, nodo) de los bloques del árbol en orden: "text" (párrafo, título o tabla entera), "image" o "break" (hr).
+    tables: False, cada celda con texto es un bloque."""
     out = []
     for child in node.children:
         if child.tag == "hr":
@@ -117,13 +144,13 @@ def leaves(node):
             # y al guardar el EPUB otra vez se quitaba (el separador salía vacío)
             out.append(("break", child))
         elif child.tag in TEXT_LEAVES or (child.tag not in INLINE_TAGS and not child.blocky()) or (
-                child.tag in INLINE_TAGS and child.has_text()):
+                child.tag in INLINE_TAGS and child.has_text()) or tables and _whole_table(child):
             if child.has_text():
                 out.append(("text", child))
             else:
                 out += [("image", n) for n in child.images()]
         else:
-            out += leaves(child)
+            out += leaves(child, tables)
     return out
 
 
@@ -200,9 +227,9 @@ def shell_span(text, root=None, found=None):
     return holds(first).start, holds(last).end
 
 
-def file_shell(text):
-    """(antes, después) del texto de un XHTML del EPUB: su cabecera y su pie (shell_span)."""
-    span = shell_span(text)
+def file_shell(text, starts=()):
+    """(antes, después) del texto de un XHTML del EPUB: su cabecera y su pie (shell_span). starts: ver read_tree."""
+    span = shell_span(text, *read_tree(text, starts))
     return (text[:span[0]], text[span[1]:]) if span else (text, "")
 
 
@@ -372,8 +399,12 @@ def flattened(book, keep_ruby=False):
     openings = _openings(book) if keep_ruby else {}
     blocks, out.blocks = out.blocks, []
     for k, block in enumerate(blocks):
-        if keep_ruby and convert.is_raw_table(block):
-            pass  # la puso el editor: un EPUB de entrada trae cada celda como un párrafo
+        if convert.is_raw_table(block):
+            if block.src:  # la del original; una puesta en el editor va tal cual
+                flat = _flat(block.html, "<br/>", functools.partial(link, block), keep_ruby, block.orig, table=True)
+                if k in marks:  # dentro de una celda: en <table> no cabe un <span>
+                    flat = re.sub(r"<t[dh]\b[^>]*>", lambda m, k=k: m[0] + marks[k], flat, count=1)
+                block = replace(block, html=flat, opening=_add_class(FOREIGN.sub("", block.opening), "tabla"))
         elif block.kind in ("p", "heading"):
             classes = " ".join(key for key in convert.named_style_ids(block.opening) if key in styles)
             opening = f'<p class="{classes}">' if classes and block.kind == "p" else ""
@@ -397,6 +428,8 @@ def flattened(book, keep_ruby=False):
     return out
 
 
+TABLE_PARTS = {*TABLE_FRAME, "td", "th"}
+FOREIGN = re.compile(r'\s+(?:id|[\w.-]+:[\w.-]+)\s*=\s*"[^"]*"')  # de una tabla rehecha: sus anclas van en marks
 FLAT_TAGS = {"i", "b", "em", "strong", "u", "s", "small", "sup", "sub"}
 RUBY_TAGS = {"ruby", "rb", "rt", "rp"}
 APP_CLASSES = {("small", "sc"), ("span", "nota")}  # versalitas y nota al pie, como las escribe el editor (convert.NOTE)
@@ -487,11 +520,12 @@ def cover_page(book):
         return len(page) if pictures[0].image == z.read(book.cover_src) else 0
 
 
-def _flat(inner, br=" ", link=lambda href: "", keep_ruby=False, orig=""):
+def _flat(inner, br=" ", link=lambda href: "", keep_ruby=False, orig="", table=False):
     """inner con solo FLAT_TAGS, sin sus atributos, los iconos, los enlaces a la web y al propio libro (link(href)) y br en
     cada salto de línea. Cada cierre va con su apertura: quitar «<i class="x">» y dejar su «</i>» daba un capítulo que
     ningún lector abre. keep_ruby: también RUBY_TAGS, APP_CLASSES y el style: de uno del original (orig, el html leído),
-    solo _kept_look; de uno puesto en el editor, todo. Sin él, el furigana va entre paréntesis."""
+    solo _kept_look; de uno puesto en el editor, todo. Sin él, el furigana va entre paréntesis. table: inner es el de
+    una tabla entera, con sus filas y sus celdas."""
     if not keep_ruby:
         inner = re.sub(r"<rt\b[^>]*>(.*?)</rt>", r" (\1)", inner, flags=re.S)
         inner = re.sub(r"<rp\b.*?</rp>", " ", inner, flags=re.S)
@@ -503,6 +537,8 @@ def _flat(inner, br=" ", link=lambda href: "", keep_ruby=False, orig=""):
             return br
         if convert.ICON.fullmatch(m[0]):
             return m[0]
+        if table and name in TABLE_PARTS:
+            return FOREIGN.sub("", m[0])
         if not name or m[4]:  # comentario o etiqueta vacía
             return ""
         if not m[1]:

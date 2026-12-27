@@ -240,7 +240,8 @@ class CodeViewMixin:
             name = websheet_text_file(book.blocks[start:end])
             try:
                 with zipfile.ZipFile(book.origin) as z:
-                    return (name, *faithful.file_shell(z.read(name).decode("utf-8", "replace")))
+                    return (name, *faithful.file_shell(z.read(name).decode("utf-8", "replace"),
+                                                       {b.src[3] for b in book.blocks if b.src and b.src[0] == name}))
             except (KeyError, OSError, zipfile.BadZipFile, TypeError):
                 return None
         heads = self.app.section_heads()

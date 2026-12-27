@@ -6,7 +6,8 @@ import re
 import unicodedata
 
 from lnc.motor.convert.language import CJK, HONORIFICS, _fold, proper_names
-from lnc.motor.convert.markup import _line, _plain, line_text
+from lnc.motor.convert.elements import cells_text
+from lnc.motor.convert.markup import _line, line_text
 from lnc.motor.convert.memo import _memo
 
 from .lexicon import LOANWORDS, _accents, _has_accent, _morph_only, known, words
@@ -181,7 +182,7 @@ def prepare_spelling(book, glossary=(), extra_known=()):
     for b in book.blocks:
         if b.kind != "p":
             continue
-        text = _plain(b).strip()
+        text = cells_text(b).strip()
         if not text or (not text.isascii() and CJK.search(text)):
             continue
         all_words, cand, caps = _spell_tokens(text)

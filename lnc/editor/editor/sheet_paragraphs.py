@@ -26,7 +26,6 @@ from .table_doc import table_of
 from . import formats as _formats
 from .formats import (
     BOOK_LOOK,
-    BREAK_TAG,
     CENTERED,
     FRAMED,
     HEADING,
@@ -38,9 +37,6 @@ from .formats import (
     OPENING,
     RIGHTED,
     SPACE,
-    STACK,
-    STACK_SEP,
-    VOID,
     _attr,
     _name,
     _retag,
@@ -48,9 +44,9 @@ from .formats import (
     _style,
     _wanted,
     _with_style,
-    look_format,
     named_style_id,
     paragraph_look,
+    relaid,
     visual,
     with_named_style,
 )
@@ -208,7 +204,7 @@ class ParagraphMixin:
             fragment = it.fragment()
             fmt = fragment.charFormat()
             if fragment.text().strip() and not fmt.isImageFormat():
-                looks.append(visual(_wanted(fmt, _stack_of(fmt), para), para))
+                looks.append(visual(_wanted(fmt, _stack_of(fmt), para), para, fmt))
             it += 1
         body_family = ""
         if _formats.CSS:
@@ -295,15 +291,9 @@ class ParagraphMixin:
             tags = _wanted(f, _stack_of(f), old_para)
             if capture:
                 tags = _without_captured_format(tags, capture)
-            g = look_format(visual(tags, new_para[0]))
-            if tags:
-                g.setProperty(STACK, STACK_SEP.join(tags))
-            for prop in (VOID, BREAK_TAG):
-                if f.property(prop):
-                    g.setProperty(prop, f.property(prop))
             cursor.setPosition(position)
             cursor.setPosition(position + length, QTextCursor.MoveMode.KeepAnchor)
-            cursor.setCharFormat(g)
+            cursor.setCharFormat(relaid(f, tags, new_para[0]))
         f = block.blockFormat()
         f.setProperty(OPENING, new)
         f.setProperty(BOOK_LOOK, True)

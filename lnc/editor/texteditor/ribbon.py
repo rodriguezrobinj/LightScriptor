@@ -232,11 +232,15 @@ class RibbonMixin(RibbonTabsMixin):
             return
         self.sheet.heading_style = style
         seen = set()
-        for page in self.pages.values():
+        for (start, end), page in self.pages.items():
             doc, look = page["doc"], page["look"]
             seen.add(id(look))
             look.heading_style = style
-            self.sheet.refresh_headings(doc, restore=force)
+            if force:  # otro CSS, u otro diseño, con sus párrafos ya puestos
+                self.sheet.refresh_styles(doc, self.inherited_looks(start, end))
+                look.letters = self.inherited_letters(start, end)
+            else:
+                self.sheet.refresh_headings(doc)
             look.rehighlight()
         if self.sheet.look is not None and id(self.sheet.look) not in seen:
             self.sheet.look.heading_style = style

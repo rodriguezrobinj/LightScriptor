@@ -29,6 +29,8 @@ from .document import (
     shape_format,
     DocumentMixin,
     _canonical,
+    _is_text,
+    _look_of,
     _qt_align,
     dump,
     flow_changes,
@@ -43,18 +45,27 @@ from . import formats
 from .formats import (
     BOOK_LOOK,
     CANON,
+    CENTERED,
     FONT_SIZE,
+    FRAMED,
     HEADING,
     INHERITED,
+    LETTERS,
     LEVEL,
     MIME,
+    NAMED_PARA,
     OPENING,
     ORIGINAL,
+    RIGHTED,
     SPACE,
     VOID,
     VOID_CHAR,
     WHOLE,
     _name,
+    _stack_of,
+    _wanted,
+    relaid,
+    visual,
 )
 from .objects import PictureMixin, _insert_object, _symbol
 from .heading_style import title_geometry, title_look
@@ -71,6 +82,14 @@ from .sheet_paragraphs import ParagraphMixin
 from .sheet_tables import TableMixin
 from .raw_table import is_raw_table
 from .table_doc import canonical_row, table_of
+
+
+def _own_shape(block):
+    """¿Párrafo de texto cuya alineación y márgenes salen de su etiqueta (<p class="x">)? No en un recuadro, una lista o
+    centrado con la cinta."""
+    f = block.blockFormat()
+    return bool(f.property(OPENING)) and _is_text(block) and f.objectIndex() == -1 and not any(
+        f.property(p) for p in (FRAMED, CENTERED, RIGHTED))
 
 
 class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, ParagraphMixin, FrameMixin, ListMixin,
@@ -100,6 +119,9 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         self.known = {}  # documento -> {párrafo: (revisión, ¿cambiado?)} de changed_blocks, hasta que cambie
         self.lines_known = {}  # documento -> {párrafo: (revisión, [líneas])} de all_lines, hasta que cambie
         self.halfway = {}  # documento -> {paso de deshacer donde no se para: dónde acaba lo unido} (joined)
+        # documento -> lo que heredan sus párrafos (flow_changes) con el CSS cambiado con el editor abierto, y los que
+        # han deshecho desde entonces: ahí vuelven las letras de antes (refresh_styles)
+        self.restyled, self.outdated = {}, set()
         self.trails, self.last_edit = {}, {}  # documento -> {párrafo: [cómo quedó en cada vuelta]} y el último tocado
         self.trail_hold = False  # lo de la hoja web: sus vueltas las apunta TextEditor.web_trail
         self.paints = collections.deque(maxlen=60)  # últimos repintados (zona, desplazamiento), para diagnose
@@ -119,9 +141,9 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
                 if self.dark is None else bool(self.dark))
 
     def set_content(self, lines, pictures, color="#888888", levels=None, toc_sheet=False, inherited=None, unseen=(),
-                    plain_h1=()):
+                    plain_h1=(), letters=None):
         """Hoja nueva con lines; la de antes sigue viva (con su deshacer) para volver con use(). levels: {k:
-        tipo de fila} de los títulos; inherited: {k: INHERITED} de un EPUB; unseen: los
+        tipo de fila} de los títulos; inherited: {k: INHERITED} de un EPUB; letters: Look.letters; unseen: los
         que solo están en su índice (UNSEEN); plain_h1: los que él escribe como <h1> a secas, sea cual sea el tipo de su
         fila (title_tag). Devuelve (documento, aspecto)."""
         quiet, self.quiet = self.quiet, False  # vale para esta carga: tras un error no se queda puesto
@@ -165,6 +187,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         look.separator_color = self.separator_color
         look.heading_style = self.heading_style
         look.toc_sheet = bool(toc_sheet)
+        look.letters = letters or {}
         look.set_unknown(self.unknown)
         # Maqueta la hoja entera ya: Qt lo hace a trozos y pintaba con ella a medias. Sin mostrar todavía (el editor
         # que se abre), no: al mostrarse toma su ancho y resizeEvent la maqueta entera otra vez (dos veces, 0,1 s)
@@ -208,6 +231,8 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         now = document.availableUndoSteps()
         # sin lo unido que ya no está debajo de este paso (deshecho, o puesto al abrir la hoja)
         self.halfway[document] = {n: end for n, end in self.halfway.get(document, {}).items() if end < now}
+        if document in self.outdated & self.restyled.keys():
+            self.refresh_styles(document, self.restyled[document])
         self.refresh_indents(document)
         self.refresh_headings(document)
 
@@ -236,10 +261,63 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         if fresh:  # recién cargada: ponerla no es algo que deshacer
             document.clearUndoRedoStacks()
 
+    def refresh_styles(self, document, inherited):
+        """Las letras, la alineación, los márgenes y la sangría de cada párrafo con el CSS de ahora (formats.CSS), como
+        recién cargados: cambia, o cambia el diseño, con el editor abierto. inherited: el de flow_changes. dump da el
+        mismo texto: lo puesto con la cinta sigue."""
+        if document.property("toc_sheet"):
+            return
+        self.restyled[document] = inherited
+        if self.adjusting() or document.isRedoAvailable():  # Qt borraría lo que queda por rehacer: con la próxima edición
+            self.outdated.add(document)
+            return
+        self.outdated.discard(document)
+        changes, block, last = [], document.firstBlock(), None
+        while block.isValid():
+            f, old = block.blockFormat(), block_look(block)[0]
+            was = f.property(INHERITED) or None
+            now = inherited.get(source_of(block), last) if (inherited or was) and table_of(block) is None else was
+            last = now or last
+            if now != was:
+                f.setProperty(INHERITED, now) if now else f.clearProperty(INHERITED)
+                if _is_text(block) and f.objectIndex() == -1 and not any(f.property(p) for p in (FRAMED, CENTERED, RIGHTED)):
+                    f.setAlignment(_qt_align(_look_of(f)[1]))
+            new, letters, it = _look_of(f)[0], [], block.begin()
+            while not it.atEnd():
+                piece = it.fragment()
+                g, stack = piece.charFormat(), _stack_of(piece.charFormat())
+                it += 1
+                if (stack or new != old) and not g.isImageFormat() and (
+                        {**visual(stack, new), "sheet": 0} != {**visual(stack, old, g), "sheet": 0}):
+                    letters.append((piece.position(), piece.length(), relaid(g, _wanted(g, stack, old), new)))
+            if f.property(OPENING) and new != old:
+                f.setProperty(LETTERS, new)
+                if f.property(NAMED_PARA):
+                    f.setProperty(NAMED_PARA, new)
+            if letters or f != block.blockFormat():
+                changes.append((block, f, letters))
+            block = block.next()
+        if changes:
+            fresh = not document.isUndoAvailable()
+            self.heading_styling = True
+            try:
+                with self.joined(document) as cursor:
+                    set_flow(cursor, [(block, f) for block, f, _ in changes])
+                    for at, size, g in (letter for _, _, letters in changes for letter in letters):
+                        cursor.setPosition(at)
+                        cursor.setPosition(at + size, QTextCursor.MoveMode.KeepAnchor)
+                        cursor.setCharFormat(g)
+            finally:
+                self.heading_styling = False
+            if fresh:
+                document.clearUndoRedoStacks()
+        self.refresh_indents(document)
+        self.refresh_headings(document, restore=True)
+
     def refresh_headings(self, document=None, restore=False):
         """Alineación y márgenes/rellenos visuales de los títulos de la hoja según el estilo EPUB del libro
-        (sin alterar lo que devuelve dump ni añadir pasos de deshacer). restore: también los que ya no lo llevan, como
-        recién cargados (al volver de «Estilo de la aplicación»)."""
+        (sin alterar lo que devuelve dump ni añadir pasos de deshacer). restore: también los que ya no lo llevan y los
+        párrafos con su etiqueta, como recién cargados (otro CSS, u otro diseño, con el editor abierto)."""
         document = document or self.document()
         # shortcut: con algo por rehacer no se pone, como la sangría (refresh_indents)
         if (not (self.heading_style or restore) or self.adjusting() or document.isRedoAvailable()
@@ -260,9 +338,11 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
                 top, bottom, left, right, tall = title_geometry(self.heading_style, look, block.text(), base_pt)
                 indent = 0 if formats.REBUILT or not bf.property(BOOK_LOOK) and not side else cur[5]
                 want = (align, top, bottom, left, right, indent, tall)
-            elif bf.property(HEADING) and restore and not objects_of(block):
-                was = QTextBlockFormat(bf)
-                shape_format(was, block_look(block)[1])
+            elif restore and (bf.property(HEADING) and not objects_of(block) or _own_shape(block)):
+                was = shape_format(QTextBlockFormat(bf), block_look(block)[1])
+                if not bf.property(HEADING):  # la sangría de un párrafo es cosa de refresh_indents
+                    was.setTextIndent(bf.textIndent())
+                    was.setLeftMargin(max(was.leftMargin(), -bf.textIndent()))
                 want = (was.alignment(), round(was.topMargin()), round(was.bottomMargin()), round(was.leftMargin()),
                         round(was.rightMargin()), round(was.textIndent()), 100)
             if cur != want:
@@ -281,7 +361,8 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
                     f.setBottomMargin(bot_m)
                     f.setLeftMargin(left_m)
                     f.setRightMargin(right_m)
-                    f.setTextIndent(indent)
+                    if indent != round(f.textIndent()):  # sin redondear la que puso refresh_indents
+                        f.setTextIndent(indent)
                     kinds = QTextBlockFormat.LineHeightTypes
                     f.setLineHeight(0 if tall == 100 else tall,
                                     (kinds.SingleHeight if tall == 100 else kinds.ProportionalHeight).value)

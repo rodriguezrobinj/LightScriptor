@@ -33,9 +33,10 @@ def _grammar_path(pdf):
 
 
 def _migrate_review(state, book):
-    """Revisión hecha con el análisis de antes de convert._credit_pages_as_images (la página del grupo como texto),
-    trasladada a los bloques de ahora: sus cambios se repiten sobre el libro de antes y cada índice se cuenta con
-    la página ya en una ilustración. None si no es de ese análisis o si algún cambio tocaba la página del grupo."""
+    """Revisión hecha con el análisis de antes de convert._credit_pages_as_images (la página del grupo como texto) o,
+    en un EPUB, de leer entera cada tabla (era un bloque por celda), trasladada a los bloques de ahora: sus cambios se
+    repiten sobre el libro de antes y cada índice se cuenta con la página ya en una ilustración o la tabla en un bloque.
+    None si no es de ese análisis o si algún cambio tocaba la página del grupo o la tabla."""
     raw, candidates, spans_before = convert.uncredited(book)
     raw = [dataclasses.replace(b) for b in raw]  # copias: repetir los cambios no toca el libro
     regions = [raw[s:s + n] for s, n in spans_before]
@@ -145,8 +146,8 @@ def _match_review(old, book):
 
 
 def _fit_review(pdf, book):
-    """Si la revisión de antes tocaba la página del grupo (Eminence 7 editó la suya) y no se puede trasladar, el
-    libro vuelve a llevar esas páginas como texto: así la revisión coincide entera y no se pierde nada."""
+    """Si la revisión de antes tocaba la página del grupo (Eminence 7 editó la suya) o las celdas de una tabla y no se
+    puede trasladar, el libro vuelve a llevarlas como texto: así la revisión coincide entera y no se pierde nada."""
     if not book.credit_pages or _review_for(pdf, book):
         return
     old = _read_review(pdf)

@@ -185,21 +185,24 @@ def title_tag(block):
     return "h1" if chapter else tag if tag > "h1" else "h2", True
 
 
-def title_look(style, block):
+def title_look(style, block, letters=None):
     """(caja, ::after o None, ¿número y nombre en dos líneas?) de un título de la hoja tal como sale en el EPUB, según
-    style (book_heading_style); None si no es un título que se vea como texto."""
+    style (book_heading_style); None si no es un título que se vea como texto. letters: lo que hereda (BookStyle.letters)."""
     f = block.blockFormat()
     if not style or not f.property(formats.HEADING) or objects_of(block) or hidden_title(block):
         return None
     m = convert.OPENING.match(f.property(formats.OPENING) or "")
     tag, _ = title_tag(block)
-    if own_look(f) and m and "css" in style:  # detrás de todo, lo de sus clases y su style: ganan a las reglas de <h1>
-        classes, own = formats._attr(m[2] or "", "class").split(), {}
+    attrs = m[2] or "" if m and own_look(f) else ""
+    base = {k: v for k, v in (letters or {}).items() if k != "font-weight"}  # la negrita la pone ya <h1>
+    if "css" in style and (attrs or base):  # detrás de todo, lo de sus clases y su style: ganan a las reglas de <h1>
+        classes, own = formats._attr(attrs, "class").split(), {}
         for _, _, rule_tag, rule_classes, decls in formats.CSS.rules if formats.CSS else ():
             if rule_classes and rule_tag in ("", tag) and all(c in classes for c in rule_classes):
                 own.update(decls)
-        own.update(formats._style(formats._attr(m[2] or "", "style")))
-        box = _own_spec(f"{style['css']}{tag} {{ {_declared(own)} }}", tuple(style["fonts"].items()), tag)
+        own.update(formats._style(formats._attr(attrs, "style")))
+        css = f"{tag} {{ {_declared(base)} }}\n{style['css']}{tag} {{ {_declared(own)} }}"
+        box = _own_spec(css, tuple(style["fonts"].items()), tag)
     else:
         box = style[tag]
     return box, style["after"] if tag == "h1" and style["after"]["kind"] else None, tag == "h1" and "css" not in style

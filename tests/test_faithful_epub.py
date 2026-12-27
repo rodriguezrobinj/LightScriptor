@@ -2112,26 +2112,217 @@ def test_window_sheet_draws_each_title_with_the_tag_of_the_epub():
     assert before[2] == "#0000cc" and again == before and not dirty, (before, again, dirty)
 
 
-def test_window_sheet_draws_titles_with_the_edited_css():
-    """El CSS del EPUB cambiado en la ventana CSS: «Hoja» y la lista de capítulos seguían con el del archivo."""
+def css_in_the_editor(ed, text):
+    """Escribe text en el CSS del EPUB desde el editor y lo aplica sin guardar («Vista previa»)."""
+    ed.show_file("e.css")
+    ed.css_panel.parts["code"].setPlainText(text)
+    assert ed.css_panel.parts["preview"]()
+
+
+def letters_shown(block):
+    """[(texto, grosor, cursiva, color, tamaño)] de un párrafo de «Hoja», con lo que solo está pintado."""
+    from lnc.editor.editor.formats import size_of
+
+    out, it = [], block.begin()
+    while not it.atEnd():
+        piece, f = it.fragment(), it.fragment().charFormat()
+        size, at = size_of(f), piece.position() - block.position()
+        for drawn in block.layout().formats():
+            if drawn.start <= at < drawn.start + drawn.length:
+                f.merge(drawn.format)
+        out.append((piece.text(), f.fontWeight(), f.fontItalic(), f.foreground().color().name(), size))
+        it += 1
+    return out
+
+
+CLASSED = ('<h1 class="t">Chapter 1: A Topic</h1><p class="c">Uno <span class="c">dos</span>.</p>'
+           '<p>Tres <span class="c">cuatro</span>.</p><div><p>Cinco <b class="c">seis</b>.</p></div>')
+
+
+def test_window_sheet_follows_the_edited_css():
+    """El CSS del EPUB cambiado en la ventana CSS, con el editor abierto: los títulos, los párrafos, sus letras y lo que
+    reciben de «p», <body> o un <div> se ven en «Hoja» como al volver a abrirlo, y Cancelar lo deshace. El texto no cambia: la negrita
+    que una clase deja de tener no la quitó nadie. Al guardar, la lista marca el título que ya no se ve."""
     from lnc.ventana import app
 
-    src = classed_title_epub(TMP / "css-cambiado.epub")
+    css = (".t { color: #cc0000; text-align: center } .c { text-align: center; text-indent: 2em; font-weight: bold }"
+           " p { text-indent: 1em } div { text-align: center }")
+    edited = (".t { color: #0000cc; text-align: right; font-style: italic } .c { text-align: right; margin-left: 2em;"
+              " font-style: normal; color: #00aa00 } p { text-indent: 3em; font-weight: bold }"
+              " div { text-align: right; color: #7700aa } body { font-style: italic; color: #aa0000 }")
+    src = classed_title_epub(TMP / "css-cambiado.epub", CLASSED, css)
+    root, window = visible_window()
+    texts, dirty = set(), []
+
+    def shown(ed):
+        texts.add(ed.sheet.content())
+        dirty.append(ed.dirty())
+        ink = [(f.foreground().color().name(), f.fontItalic()) for r in ed.sheet.document().firstBlock().layout().formats()
+               for f in (r.format,)][0]
+        return *ink, [(f.alignment(), round(f.textIndent()), round(f.leftMargin()), letters_shown(b))
+                      for b in ed.blocks() for f in (b.blockFormat(),)]
+
+    def opened():
+        return app.TextEditor(window, "0", 0, len(window.book.blocks))
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        ed = opened()
+        first = shown(ed)
+        css_in_the_editor(ed, edited)
+        live = shown(ed)
+        ed.css_panel.parts["cancel"].click()
+        cancelled = shown(ed)
+        css_in_the_editor(ed, edited)
+        ed.css_panel.parts["save"].click()
+        saved = shown(ed)
+        ed.win.done(0)
+        ed = opened()
+        again = shown(ed)
+        css_in_the_editor(ed, ".t { display: none }")  # ya no se hereda nada
+        plain = shown(ed)[2][1:]
+        ed.css_panel.parts["save"].click()
+        hidden = "hidden" in window.tree.item("0")["tags"]
+        ed.win.done(0)
+        ed = opened()
+        reopened = shown(ed)[2][1:]
+        ed.win.done(0)
+    finally:
+        window.close()
+    assert first[0] == "#cc0000" and again[0] == "#0000cc" and first[2] != again[2], (first, again)
+    assert live == saved == again and cancelled == first, (first, live, cancelled, saved, again)
+    seen = [[letter[1:4] for letter in letters[:2]] for *_, letters in again[2][1:]]
+    red, purple, green = (700, True, "#aa0000"), (700, True, "#7700aa"), (700, False, "#00aa00")
+    assert seen == [[green, green], [red, green], [purple, green]], seen
+    assert plain == reopened, (plain, reopened)
+    assert len(texts) == 1 and not any(dirty) and hidden, (texts, dirty, hidden)
+
+
+def test_window_sheet_css_change_keeps_edits_and_undo():
+    """Con cambios hechos, otro CSS con el editor abierto no toca lo puesto con la cinta ni ningún paso de Ctrl+Z y
+    Ctrl+Y: cada letra se lee con el CSS con que se puso. Tras deshacer, la siguiente edición pone el CSS de ahora."""
+    from lnc.ventana import app
+
+    src = classed_title_epub(TMP / "css-deshacer.epub", CLASSED, ".c { font-weight: bold }")
     root, window = visible_window()
     try:
         window.pdf = src
         window.show_book(convert.analyze(src))
-        window.book.css_overrides = {"e.css": ".t { color: #cc0000 }"}
         ed = app.TextEditor(window, "0", 0, len(window.book.blocks))
-        title = ed.sheet.document().firstBlock()
-        ink = [r.format.foreground().color().name() for r in title.layout().formats()][0]
+        sheet = ed.sheet
+
+        def at(word):
+            cursor = sheet.textCursor()
+            cursor.setPosition(sheet.toPlainText().index(word))
+            cursor.movePosition(cursor.MoveOperation.EndOfWord, cursor.MoveMode.KeepAnchor)
+            sheet.setTextCursor(cursor)
+
+        steps = [sheet.content()]
+        at("cuatro")
+        sheet.toggle_bold()  # quita la negrita de la clase: <span style="font-weight: normal">
+        steps.append(sheet.content())
+        at("Tres")
+        sheet.toggle_italic()
+        steps.append(sheet.content())
+        css_in_the_editor(ed, ".c { color: #00aa00; font-style: italic }")
+        seen = [sheet.content()]
+        colors = [letters_shown(b)[-2][3] for b in list(ed.blocks())[1:]]
+        for step in (sheet.undo, sheet.undo, sheet.redo, sheet.redo, sheet.undo, sheet.undo):
+            step()
+            seen.append(sheet.content())
+        at("Uno")
+        sheet.insertPlainText("Un")
+        colors += [letters_shown(b)[-2][3] for b in list(ed.blocks())[1:]]
+        last = sheet.content()
         ed.win.done(0)
-        window.book.css_overrides = {"e.css": ".t { display: none }"}
-        window.mark_hidden()
-        hidden = "hidden" in window.tree.item("0")["tags"]
     finally:
         window.close()
-    assert ink == "#cc0000" and hidden, (ink, hidden)
+    zero, one, two = steps
+    assert len(set(steps)) == 3 and seen == [two, one, zero, one, two, one, zero], (steps, seen)
+    assert colors == ["#00aa00"] * 6 and last == zero.replace("Uno", "Un"), (colors, last)
+
+
+TABLED = ('<h1>Cap</h1><p>Uno</p><p><a href="#x">Ver</a></p><a class="k" href="c.xhtml">Enlace</a><table class="tabla">'
+          '<!-- rejilla --><thead><tr><th>Objeto</th><th>Efecto</th></tr></thead><tbody><tr><td id="x">Poción</td><td/></tr>'
+          '</tbody></table><table><tr><td><p>Mixta</p></td><td>Celda</td></tr></table>'
+          '<figure><figcaption class="k">Pie</figcaption></figure><p>Fin</p>')
+
+
+def test_window_sheet_draws_and_edits_the_tables_of_an_epub():
+    """«Hoja» enseñaba cada celda de un EPUB como un párrafo con su etiqueta («<td>Poción»), y al cambiarla el libro
+    llevaba «&lt;td&gt;» escrito. Ahora la tabla es una tabla; una celda suelta o un pie de foto, solo su texto; y lo
+    cambiado se escribe en su elemento, también el enlace que no va en un párrafo (se anidaba). Al reabrir el editor, las
+    celdas siguen sin sangría. Rehecho («Estilo de la aplicación», EPUB 2), la tabla sigue y sus enlaces también."""
+    from lnc.ventana import app
+
+    src = classed_title_epub(TMP / "tabla-hoja.epub", TABLED, ".k { color: #cc0000 } p { text-indent: 2em }")
+    root, window = visible_window()
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        ed = app.TextEditor(window, "0", 0, len(window.book.blocks))
+        sheet = ed.sheet
+        shown, clean = sheet.toPlainText(), not ed.dirty()
+        for word in ("Enlace", "Celda", "Pie", "Objeto", "Poción"):  # la tabla, lo último
+            cursor = sheet.textCursor()
+            cursor.setPosition(sheet.toPlainText().index(word) + len(word))
+            sheet.setTextCursor(cursor)
+            sheet.insertPlainText("s")
+        ed.save()
+        book = window.book
+        ed = app.TextEditor(window, "0", 0, len(book.blocks))
+        indents = {b.text(): b.blockFormat().textIndent() > 0 for b in ed.blocks()}
+        ed.win.done(0)
+    finally:
+        window.close()
+    assert clean and "<" not in shown, shown
+    assert indents["Uno"] and not indents["Objetos"] and not indents["Pocións"], indents
+    out = TMP / "tabla-hoja-editada.epub"
+    convert.write_epub(book, faithful_chapters(book), out, style=convert.ORIGINAL, contents=False)
+    wanted = TABLED.replace("<!-- rejilla -->", "").replace("<td/>", "<td></td>")
+    for word in ("Enlace<", "Objeto<", "Poción<", "Celda<", "Pie<"):
+        wanted = wanted.replace(word, word[:-1] + "s<")
+    page = epub_file(out, "c.xhtml")
+    assert wanted in page and not convert.check_epub(out), (page, convert.check_epub(out))
+    for options in ({"rebuild_epub": True}, {"epub2": True}):
+        convert.write_epub(book, faithful_chapters(book), out, contents=False, **options)
+        with zipfile.ZipFile(out) as z:
+            page = next(z.read(n).decode() for n in z.namelist() if n.endswith(".xhtml") and "Pocións" in z.read(n).decode())
+        target = re.search(r'<a href="#([^"]+)">Ver</a>', page)
+        assert re.search(r'<table class="tabla">.*Objetos</th><th>Efecto</th>.*<td>Pocións</td><td></td></tr>', page), page
+        assert target and f'id="{target[1]}"' in page and not convert.check_epub(out), (page, convert.check_epub(out))
+
+
+def test_review_from_before_whole_tables_is_carried_over():
+    """Una revisión de cuando cada celda de un EPUB era un bloque: lo cambiado fuera de las tablas pasa a los bloques de
+    ahora; si cambió una celda, el libro conserva sus celdas sueltas, y la celda, que llevaba su etiqueta escrita, se
+    cura."""
+    from lnc.sesion import migrate, review
+    from lnc.sesion.conversion import _prepare
+    from lnc.util import sidefiles
+
+    cells = ('Nuevo\n\n<a href="#x">Ver</a>\n\n<a class="k" href="c.xhtml">Enlace\n\n<th>Objeto\n\n<th>Efecto\n\n'
+             '<td id="x">Poción\n\nMixta\n\n<td>Celda\n\n<figcaption class="k">Pie')
+    pages = {}
+    for name, edits in (("fuera", [[10, 11, "Final", "exacto"], [1, 2, "Primero", "exacto"]]),
+                        ("celda", [[10, 11, "Final", "exacto"], [6, 7, '<td id="x">Pócima', "exacto"]]),
+                        ("abarca", [[2, 10, cells, "exacto"]])):
+        src = classed_title_epub(TMP / f"tabla-revision-{name}.epub", TABLED, "")
+        old, rows = convert.analyze(src), {"0": ["Capítulo", "Cap", ""]}
+        loose = old.blocks = convert.uncredited(old)[0]
+        for start, end, text, _ in edits:
+            convert.edit_section(old, start, end, text, exact=True)
+        sidefiles.write_json(review._review_path(src), {
+            "pdf": review._fingerprint(src), "faithful": True, "blocks": 11, "edits": edits, "rows": rows,
+            "anchors": migrate.build_anchors(old, loose, rows, edits, None)})
+        book, chapters, _, state = _prepare(src, {})
+        assert not state.get("_stale") and len(chapters) == 1, (name, state)
+        out = TMP / f"tabla-revision-{name}-out.epub"
+        convert.write_epub(book, chapters, out, style=convert.ORIGINAL, contents=False)
+        pages[name] = epub_file(out, "c.xhtml")
+    assert TABLED.replace("Uno", "Primero").replace("Fin<", "Final<") in pages["fuera"], pages["fuera"]
+    assert TABLED.replace("Poción", "Pócima").replace("Fin<", "Final<") in pages["celda"], pages["celda"]
+    assert TABLED[TABLED.index("<p><a"):] in pages["abarca"] and "<p>Nuevo</p>" in pages["abarca"], pages["abarca"]
 
 
 def test_websheet_draws_titles_as_the_epub():

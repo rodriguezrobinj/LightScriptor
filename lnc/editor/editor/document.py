@@ -593,7 +593,7 @@ def _lines(block):
 
 def _plain_lines(block, bare=False):
     """Como _lines, para un párrafo que no está en una tabla. bare: solo el texto con sus etiquetas, sin prefijo
-    (el de una celda)."""
+    (el de una celda); "celda": además sin la negrita que pone un <th>."""
     f = block.blockFormat()
     heading = bool(f.property(HEADING))
     scene = False if bare else bool(f.property(SCENE))
@@ -607,7 +607,7 @@ def _plain_lines(block, bare=False):
     prefix = ("" if bare else convert.break_prefix(scene_title) if scene_title and not opening and not heading
               else convert.BREAK if scene else opening if opening else "# " if heading
               else convert.align_prefix(align))
-    para = block_look(block)[0] if opening else {}
+    para = block_look(block)[0] if opening or bare == "celda" else {}
     out, seq = [], []
 
     def flush():
@@ -988,6 +988,7 @@ class DocumentMixin:
         """run (el undo o el redo de document) sin pararse a medias de un paso (joined). Cada párrafo vuelve ya con
         su bloque y su sangría: rehacerlos sería un paso nuevo (relink)."""
         self.relinking = True
+        self.outdated.add(document)
         try:
             at = None
             while at is None or at != document.availableUndoSteps() in self.halfway.get(document, ()):

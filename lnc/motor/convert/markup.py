@@ -384,9 +384,10 @@ def section_text(book, start, end):
 
 def _line(b, k):
     """Línea de section_text del bloque b, que es el número k del libro."""
-    if b.kind in ("p", "heading") and b.opening:
+    before, after = line_element(b.opening) if b.kind in ("p", "heading") else ("", "")
+    if before:
         text = NOTE.sub(r"[Nota: \1]", b.html).replace(SC_OPEN, "<sc>").replace(SC_CLOSE, "</sc>")
-        return b.opening + line_unescape(text)
+        return before + line_unescape(text) + after
     if b.kind == "p":
         prefix = align_prefix(b.align)
         text = line_unescape(NOTE.sub(r"[Nota: \1]", b.html).replace(SC_OPEN, "<sc>").replace(SC_CLOSE, "</sc>"))
@@ -751,7 +752,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             line = _strip_section_line(_line(old[k], k))
             for key in dict.fromkeys((line, line if exact else line.removeprefix(CENTER))):  # vieja: sin <center>
                 same.setdefault(key, []).append(old[k])
-    lines = [line for raw in text.splitlines() if (line := _strip_section_line(raw))]
+    lines = current_lines([line for raw in text.splitlines() if (line := _strip_section_line(raw))], old[start:end])
     # Mismo texto con otro aspecto (centrado, sangría, estilo) en un cambio de varios párrafos que no cuadra uno a
     # uno: sigue siendo el del PDF, con su página y su recuadro (si no, el panel «Original» recuadraba el anterior)
     plains = {}
@@ -859,8 +860,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             new[-1].span = was.span
             now = new[-1]
             if was.src and was.kind in ("p", "heading"):  # EPUB de entrada: se escribe en el mismo elemento
-                now.src, now.orig, now.title = was.src, was.orig, was.title
-                now.tag = now.tag or was.tag
+                keep_element(now, was)
             if was.kind == now.kind == "heading":
                 now.image = was.image  # el título dibujado (Witch 1) sigue con su nombre corregido o traducido
                 renamed_heads[old_k] = start + len(new) - 1  # un título editado sigue siendo capítulo si lo era
@@ -885,7 +885,7 @@ def edit_section(book, start, end, text, folder=None, exact=False):
             now.at = was.at
             now.rect, now.lines, now.why, now.joins, now.span = was.rect, was.lines, was.why, was.joins, was.span
             if was.src:  # EPUB de entrada: el mismo elemento, como el cambiado en su sitio
-                now.src, now.orig, now.title, now.tag = was.src, was.orig, was.title, now.tag or was.tag
+                keep_element(now, was)
     # Partido o unido a mano: cada trozo con las líneas del PDF que le tocan (el panel «Original» las recuadra)
     # También el emparejado por posición con otro texto: «mitad de uno + el siguiente» tomaba las del siguiente
     sources = [b for b in old[start:end] if b.kind == "p" and b.lines]
@@ -1009,7 +1009,7 @@ def shown_text(b, k):
     return shown.removeprefix("# ") if b.kind == "heading" else shown
 
 
-
+from .elements import current_lines, keep_element, line_element
 from .markup_tables import (
     TableCell,
     _cell_style,
