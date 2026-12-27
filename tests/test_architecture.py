@@ -24,6 +24,20 @@ ALLOWED = {
 EXCEPTIONS = {
     ("lnc.qt.qtk.application", "lnc.editor.webview"): "Chromium se prepara antes de crear la QApplication",
 }
+# Un archivo de lnc/ no pasa de MAX_LINES. Los que ya pasaban, con su tope: solo puede bajar, y al partirlos se quitan
+MAX_LINES = 900
+BIG_FILES = {
+    "editor/editor/document.py": 1066,
+    "editor/editor/sheet_tables.py": 966,
+    "editor/texteditor/navigator.py": 923,
+    "editor/texteditor/reviews.py": 937,
+    "editor/texteditor/separators.py": 1025,
+    "editor/texteditor/tables.py": 994,
+    "editor/texteditor/window.py": 996,
+    "motor/convert/markup.py": 1054,
+    "ventana/app/quality.py": 979,
+    "ventana/options.py": 989,
+}
 
 
 def _modules():
@@ -71,6 +85,16 @@ def test_each_area_imports_only_the_areas_below_it():
                 wrong.append(f"{name} importa {target}")
             if target.startswith("lnc.ventana.app") and not name.startswith("lnc.ventana.app"):
                 wrong.append(f"{name} importa {target}: solo la ventana principal importa app")
+    assert not wrong, "\n".join(wrong)
+
+
+def test_files_do_not_grow_past_their_limit():
+    """Los módulos enormes de antes de lnc/ volvían a formarse línea a línea, sin que ningún cambio pareciera culpable."""
+    sizes = {path.relative_to(PACKAGE).as_posix(): path.read_bytes().count(b"\n") for path in PACKAGE.rglob("*.py")}
+    wrong = [f"{name}: {lines} líneas, máximo {BIG_FILES.get(name, MAX_LINES)}. Lleva lo nuevo a otro submódulo"
+             for name, lines in sorted(sizes.items()) if lines > BIG_FILES.get(name, MAX_LINES)]
+    wrong += [f"{name} ya no pasa de {MAX_LINES}: quítalo de BIG_FILES"
+              for name in BIG_FILES if sizes.get(name, 0) <= MAX_LINES]
     assert not wrong, "\n".join(wrong)
 
 
