@@ -102,10 +102,18 @@ SHEET_JS = DIFF_JS + r"""
   // borrar entre los dos dejaba en el texto un <span style="font-size: …">: antes de una edición así, se sacan de
   // sus bloques; después, si el título sigue igual (Intro al final), vuelven a ellos
   var opened = null;
+  function inside([n, i]) {  // un extremo sobre un elemento, en su texto: al deshacer los bloques se perdía el sitio
+    while (n !== sheet && n.childNodes.length) {
+      var last = i >= n.childNodes.length;
+      n = n.childNodes[last ? n.childNodes.length - 1 : i];
+      i = last ? (n.childNodes.length || (n.nodeType === 3 ? n.length : 0)) : 0;
+    }
+    return [n, i];
+  }
   function openTitle(kind) {
     var s = window.getSelection();
     if (!s.rangeCount || !/^(insert|delete|forwardDelete)/i.test(kind)) return;
-    var r = s.getRangeAt(0), a = [r.startContainer, r.startOffset], z = [r.endContainer, r.endOffset];
+    var r = s.getRangeAt(0), a = inside([r.startContainer, r.startOffset]), z = inside([r.endContainer, r.endOffset]);
     function part(node) { return (node.nodeType === 1 ? node : node.parentElement).closest('[data-lnc-part]'); }
     var one = part(a[0]), b = [block(a[0]), block(z[0])];
     if (one && one === part(z[0]) && !/paragraph/i.test(kind)) {
@@ -124,8 +132,8 @@ SHEET_JS = DIFF_JS + r"""
         return [e, kids];
       });
       opened = {title: t, parts: kept, nodes: Array.prototype.slice.call(t.childNodes), text: t.textContent};
+      s.setBaseAndExtent(a[0], a[1], z[0], z[1]);
     });
-    s.setBaseAndExtent(a[0], a[1], z[0], z[1]);
   }
   function closeTitle() {
     var o = opened, now = o && o.title.childNodes;

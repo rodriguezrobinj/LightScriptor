@@ -31,6 +31,7 @@ from .formats import (
     FRAMED,
     HEADING,
     IMG_ALIGN,
+    LETTERS,
     LEVEL,
     NAMED_PARA,
     OBJECT,
@@ -306,6 +307,7 @@ class ParagraphMixin:
         f = block.blockFormat()
         f.setProperty(OPENING, new)
         f.setProperty(BOOK_LOOK, True)
+        f.setProperty(LETTERS, new_para[0])
         if named_style_id(new):
             f.setProperty(NAMED_PARA, new_para[0])
         else:

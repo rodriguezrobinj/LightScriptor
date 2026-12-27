@@ -203,7 +203,7 @@ class SidePanelMixin:
 
     def sync_side_controls(self, index):
         """Actualiza los controles de la pestaña sin escribir preferencias ni dibujar el capítulo."""
-        original = self.original_shown()
+        original = bool(self.original_epub) and self.side_web is not None and index == 0
         web = original or index == 1 and self.side_web is not None
         sheet_web = index == WEB_TAB and self.web is not None
         text_src = self.text_tab is not None and index == self.text_tab
@@ -533,6 +533,9 @@ class SidePanelMixin:
         """Clic en un párrafo de la pestaña EPUB: la hoja va al párrafo con ese texto (el más cercano al cursor, si
         se repite), y con ella el original, la hoja web y el código. La limpieza tipográfica cambia comillas y rayas:
         se compara sin ellas."""
+        if self.original_shown():  # los del libro van sellados (epub_line): este no está en él
+            return
+
         def bare(s):
             return re.sub(r"[\W_]+", " ", s).strip().lower()
         def symbols(b):  # un separador escrito, por sus símbolos: «※ ・ ※» no tiene letras

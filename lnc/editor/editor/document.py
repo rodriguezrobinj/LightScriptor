@@ -44,6 +44,7 @@ from .formats import (
     INHERITED,
     LEVEL,
     LINE_BREAK,
+    LETTERS,
     LISTS,
     OBJECT,
     OPENING,
@@ -110,10 +111,10 @@ def _look_of(f):
 
 
 def block_look(block):
-    """paragraph_look del párrafo de la hoja (su etiqueta de apertura, si la tiene)."""
+    """paragraph_look del párrafo de la hoja (su etiqueta de apertura, si la tiene); sus letras, como se pusieron."""
     f = block.blockFormat()
     para, shape = _look_of(f)
-    painted = f.property(NAMED_PARA)
+    painted = f.property(LETTERS) if f.property(OPENING) else None
     return (painted if isinstance(painted, dict) else para), shape
 
 
@@ -377,6 +378,7 @@ def insert_lines(cursor, lines, pictures, remember=False, raw=False, color="#888
             if opened:
                 f.setProperty(OPENING, opened[0])
                 f.setProperty(BOOK_LOOK, True)
+                f.setProperty(LETTERS, para)
                 shape_format(f, shape)
             cursor.setBlockFormat(f)
             if framed:

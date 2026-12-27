@@ -39,6 +39,7 @@ from .formats import (
     FRAME_BORDER,
     FRAME_KIND,
     HEADING,
+    LETTERS,
     LEVEL,
     LISTS,
     OPENING,
@@ -320,8 +321,11 @@ class EditingMixin:
                         continue
                     k = group[0][0]
                     f = block.blockFormat()
-                    if f.property(SOURCE) != k:
+                    level = levels.get(k) if f.property(HEADING) else None  # el de un título nuevo en una versión de antes
+                    if f.property(SOURCE) != k or level and f.property(LEVEL) != level:
                         f.clearProperty(SOURCE) if k is None else f.setProperty(SOURCE, k)
+                        if level:
+                            f.setProperty(LEVEL, level)
                         cursor.setPosition(block.position())
                         cursor.setBlockFormat(f)
                 for table, row_keys in outside_tables.items():
@@ -681,7 +685,9 @@ class EditingMixin:
         if opened:  # su etiqueta de entonces (estilo, alineación y sangría del libro)
             f.setProperty(OPENING, opened[0])
             f.setProperty(BOOK_LOOK, True)
-            shape_format(f, paragraph_look(opened[0])[1])
+            para, shape = paragraph_look(opened[0])
+            f.setProperty(LETTERS, para)
+            shape_format(f, shape)
         else:
             f.clearProperty(OPENING)
             f.clearProperty(BOOK_LOOK)

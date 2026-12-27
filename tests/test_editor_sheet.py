@@ -3323,6 +3323,26 @@ def test_hoja_titles_match_epub_style_font_color_alignment_and_decorations():
         window.close()
 
 
+def test_sheet_title_without_a_space_after_its_colon_keeps_it():
+    """«Capítulo 1:Nombre»: la hoja solo puede bajar el nombre a otra línea en un espacio. Sin él, escondía los dos
+    puntos («Capítulo 1Nombre») y dejaba el alto de dos líneas."""
+    hidden, lines, heights = [], [], []
+    for title in ("Capítulo 1:Nombre", "Capítulo 1: Nombre"):
+        root, window, ed = editor_on([convert.Block("heading", 1, title), convert.Block("p", 1, "Texto.")], [0])
+        try:
+            window.style_var.set("Novela ligera")
+            ed.apply_heading_style(force=True)
+            block = ed.sheet.document().firstBlock()
+            hidden.append("".join(title[r.start:r.start + r.length] for r in block.layout().formats()
+                                  if r.format.fontPointSize() == 1))
+            lines.append(block.layout().lineCount())
+            heights.append(block.blockFormat().lineHeight())
+        finally:
+            ed.win.done(0)
+            window.close()
+    assert hidden == ["", ": "] and lines == [1, 2] and heights[0] < heights[1], (hidden, lines, heights)
+
+
 def test_hoja_title_borders_dashed_and_dotted_leave_gaps():
     """Un borde o adorno de título «dashed» o «dotted» se dibuja a trozos en la hoja, no como una línea llena."""
     from PySide6.QtCore import QRect

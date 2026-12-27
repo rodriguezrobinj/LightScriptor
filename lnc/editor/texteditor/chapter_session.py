@@ -168,9 +168,13 @@ class ChapterSessionMixin:
 
     def load_page(self, start, end, lines, levels):
         """El capítulo start..end en una hoja nueva, con su deshacer de otras veces."""
+        blocks = self.app.book.blocks
         doc, look = self.sheet.set_content(lines, self.pictures(start, end), self.colors["muted"], levels,
                                            toc_sheet=(start < 0), inherited=self.inherited_looks(start, end),
-                                           unseen=faithful.hidden_titles(self.app.book) if start >= 0 else ())
+                                           unseen=faithful.hidden_titles(self.app.book, self.app.original_css())
+                                           if start >= 0 else (),
+                                           plain_h1=[k for k in range(max(start, 0), end) if blocks[k].src
+                                                     and blocks[k].tag == "h1" and not blocks[k].opening])
         page = self.pages[(start, end)] = {"doc": doc, "look": look, "lines": lines, "levels": levels}
         if start >= 0:
             self.replay_history(doc, lines, look, levels)

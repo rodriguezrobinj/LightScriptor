@@ -1967,12 +1967,13 @@ def test_faithful_separator_subtitle_round_trip_without_duplicates():
         assert convert.check_epub(out) == [], convert.check_epub(out)
 
 
-def classed_title_epub(path):
+def classed_title_epub(path, body='<h1 class="t">Chapter 1: A Topic</h1><p>Uno.</p><p>Dos.</p>',
+                       css=".t { text-align: left; text-indent: 0; font-weight: bold; font-size: 1.2em }"):
     """EPUB de un capítulo con el título con su propia clase: a la izquierda, sangrado y en negrita."""
-    minimal_faithful_epub(path, '<h1 class="t">Chapter 1: A Topic</h1><p>Uno.</p><p>Dos.</p>')
+    minimal_faithful_epub(path, body)
     with zipfile.ZipFile(path) as z:
         files = {n: z.read(n) for n in z.namelist()}
-    files["e.css"] = b".t { text-align: left; text-indent: 0; font-weight: bold; font-size: 1.2em }"
+    files["e.css"] = css.encode()
     files["book.opf"] = files["book.opf"].replace(
         b"</manifest>", b'<item id="e" href="e.css" media-type="text/css"/></manifest>')
     with zipfile.ZipFile(path, "w") as z:
@@ -2022,6 +2023,117 @@ def test_window_sheet_draws_titles_as_the_rebuilt_epub():
     assert rebuilt[1] == {"Times New Roman"} and same, rebuilt
 
 
+def test_window_sheet_changes_design_as_if_opened_with_it():
+    """Cambiar de diseño con el editor abierto: el título se quedaba con la letra, el color, la cursiva y el tamaño del
+    otro diseño, y la cursiva de su clase pasaba al texto como si alguien la hubiera puesto (<i>). Ahora se ve igual que
+    al abrirlo ya con ese diseño, y el texto no cambia."""
+    from lnc.ventana import app
+
+    css = (".t { font-weight: 400; font-style: italic; color: #cc0000; font-size: 1.2em; font-family: Georgia }"
+           ".c { font-style: italic }")
+    src = classed_title_epub(TMP / "titulo-cambia-de-diseño.epub",
+                             '<h1 class="t">Chapter 1: A Topic</h1><p class="c">Uno.</p>', css)
+    designs = app.EPUB_STYLE_ORIGINAL, app.EPUB_STYLE_APP
+    live, fresh, texts, changed = {}, {}, set(), []
+    root, window = visible_window()
+
+    def shown(sheet):
+        texts.add(sheet.content())
+        changed.extend(b.text() for b in sheet.changed_blocks())
+        return [(r.start, r.length, round(f.fontPointSize(), 2), f.fontItalic(), f.fontWeight(), f.fontFamilies(),
+                 f.foreground().color().name()) for r in sheet.document().firstBlock().layout().formats()
+                for f in (r.format,)]
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        for first, second in (designs, designs[::-1]):
+            window.epub_style_var.set(first)
+            window.style_var.set("Novela ligera")
+            ed = window.text_editor = app.TextEditor(window, "0", 0, len(window.book.blocks))
+            fresh[first] = shown(ed.sheet)
+            window.epub_style_var.set(second)
+            window.style_var.set("Novela ligera")
+            ed.apply_heading_style()
+            live[second] = shown(ed.sheet)
+            ed.win.done(0)
+    finally:
+        window.epub_style_var.set(app.EPUB_STYLE_ORIGINAL)  # la serie recordaría el otro para las demás pruebas
+        window.close()
+    assert live == fresh and fresh[designs[0]] != fresh[designs[1]], (live, fresh)
+    assert len(texts) == 1 and not changed, (texts, changed)
+
+
+def test_window_sheet_draws_each_title_with_the_tag_of_the_epub():
+    """En un EPUB con su diseño, un <h5> y un subtítulo nuevo se dibujaban como el título del capítulo. La hoja (y la
+    hoja web, que usa lo mismo) toma la etiqueta con la que sale en el EPUB, también tras guardar y volver a abrir."""
+    from lnc.editor import editor
+    from lnc.ventana import app
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtTest import QTest
+
+    src = classed_title_epub(TMP / "etiquetas-de-titulos.epub",
+                             "<h1>Uno</h1><p>Texto.</p><h5>Cinco</h5><p>Más.</p><h1>Dos</h1><p>Final.</p>",
+                             "h1 { color: #cc0000 } h5 { color: #0000cc }")
+    root, window = visible_window()
+
+    def tags(ed):
+        """({título: etiqueta en la hoja}, {título: etiqueta en el EPUB}, color con que se dibuja el <h5>)."""
+        sheet, ink = {}, None
+        for block in ed.blocks():
+            if block.blockFormat().property(editor.HEADING):
+                sheet[block.text()] = editor.title_tag(block)[0]
+                if block.text() == "Cinco":
+                    ink = [r.format.foreground().color().name() for r in block.layout().formats()][0]
+        data, path, _ = ed.chapter_epub(ed.sheet.content(), TMP / "etiquetas-vista.epub", stamp=False)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return sheet, {m[2]: m[1] for m in re.finditer(r"<(h\d)[^>]*>([^<]*)</h\d>", z.read(path).decode())}, ink
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        ed = app.TextEditor(window, "0", 0, len(window.book.blocks))
+        for after, text in (("Dos", "Parte"), ("Final.", "Otra")):  # detrás de un <h1> y de un párrafo
+            block = next(b for b in ed.blocks() if b.text() == after)
+            cursor = QTextCursor(block)
+            cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock)
+            ed.sheet.setTextCursor(cursor)
+            QTest.keyClick(ed.sheet, Qt.Key.Key_Return)
+            QTest.keyClicks(ed.sheet, text)
+            ed.sheet.set_heading("Subtítulo")
+        before = tags(ed)
+        ed.save()
+        root.update()
+        ed = app.TextEditor(window, "0", 0, len(window.book.blocks))
+        again, dirty = tags(ed), ed.dirty()  # el tipo de «Parte» se perdía: abría con cambios y Aceptar la hacía capítulo
+        ed.win.done(0)
+    finally:
+        window.close()
+    assert before[0] == before[1] == {"Uno": "h1", "Cinco": "h5", "Dos": "h1", "Parte": "h2", "Otra": "h2"}, before
+    assert before[2] == "#0000cc" and again == before and not dirty, (before, again, dirty)
+
+
+def test_window_sheet_draws_titles_with_the_edited_css():
+    """El CSS del EPUB cambiado en la ventana CSS: «Hoja» y la lista de capítulos seguían con el del archivo."""
+    from lnc.ventana import app
+
+    src = classed_title_epub(TMP / "css-cambiado.epub")
+    root, window = visible_window()
+    try:
+        window.pdf = src
+        window.show_book(convert.analyze(src))
+        window.book.css_overrides = {"e.css": ".t { color: #cc0000 }"}
+        ed = app.TextEditor(window, "0", 0, len(window.book.blocks))
+        title = ed.sheet.document().firstBlock()
+        ink = [r.format.foreground().color().name() for r in title.layout().formats()][0]
+        ed.win.done(0)
+        window.book.css_overrides = {"e.css": ".t { display: none }"}
+        window.mark_hidden()
+        hidden = "hidden" in window.tree.item("0")["tags"]
+    finally:
+        window.close()
+    assert ink == "#cc0000" and hidden, (ink, hidden)
+
+
 def test_websheet_draws_titles_as_the_epub():
     """«Hoja web» llevaba siempre el estilo «Clásico», con el título en una línea: ahora, el estilo, la letra y las dos
     líneas del EPUB que sale. Escribir en el título, partirlo con Intro o borrar entre el número y el nombre cambia solo
@@ -2050,6 +2162,14 @@ def test_websheet_draws_titles_as_the_epub():
                        "lnc.select(0, 11, 11);document.execCommand('delete');return 1;})()")
             wait_for(lambda: "1:New" in ed.sheet.dumped(), 3)
             split = ed.sheet.dumped()
+            # Intro con el cursor puesto sobre el bloque del nombre y no en su texto, como lo deja Chromium a veces
+            js(ed.web, "(function(){var t=document.querySelector('#lnc-sheet h1');t.innerHTML='<span class=\"num\" "
+                       "data-lnc-part=\"true\">Chapter 1</span><span class=\"lnc-gap\" data-lnc-part=\"true\">: </span>"
+                       "<span class=\"name\" data-lnc-part=\"true\">Before</span>';var n=t.querySelector('.name');"
+                       "getSelection().setBaseAndExtent(n,1,n,1);document.execCommand('insertText',false,' after');"
+                       "getSelection().setBaseAndExtent(n,0,n,0);document.execCommand('insertParagraph');return 1;})()")
+            wait_for(lambda: "Before after" in ed.sheet.dumped(), 3)
+            on_span = ed.sheet.dumped()
             ed.win.done(0)
         finally:
             window.epub_style_var.set(app.EPUB_STYLE_ORIGINAL)  # la serie recordaría el otro para las demás pruebas
@@ -2058,6 +2178,7 @@ def test_websheet_draws_titles_as_the_epub():
     assert shown == "Chapter 1\nA Topic|small-caps|Titulos, serif|true|true", shown
     assert typed == text.replace("A Topic", "New A Topic"), typed
     assert split.split("\n\n")[:2] == ['<h1 class="t">Chapter 1:New', '<h1 class="t">A Topic'], split
+    assert on_span.split("\n\n")[:2] == ['<h1 class="t">Chapter 1:', '<h1 class="t">Before after'], on_span
 
 
 def test_window_code_view_of_a_new_chapter_in_an_epub():

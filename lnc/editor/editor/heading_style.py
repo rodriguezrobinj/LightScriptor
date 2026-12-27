@@ -9,12 +9,12 @@ from PySide6.QtWidgets import QApplication
 
 from lnc.motor import convert
 from lnc.motor.design.compile_css import faithful_css
-from lnc.motor.design.qt_model import heading_spec_from_css, qt_heading_spec
+from lnc.motor.design.qt_model import UA_SIZES, heading_spec_from_css, qt_heading_spec
 from lnc.motor.design.tokens import theme_from_options
 from lnc.qt import theme
 
 from . import formats
-from .document import hidden_title, objects_of
+from .document import hidden_title, objects_of, source_of
 from .formats import css_color, own_look, system_families
 
 PX_PER_PT = 96 / 72
@@ -96,7 +96,7 @@ def _to_qt_spec(spec, font_map):
 
 
 def parse_heading_css(css, font_map=None):
-    """Interpreta el CSS efectivo del EPUB y devuelve las propiedades visuales de h1, .num, .name, ::after y h2..h4."""
+    """Interpreta el CSS efectivo del EPUB y devuelve las propiedades visuales de h1, .num, .name, ::after y h2..h6."""
     return _to_qt_spec(heading_spec_from_css(css), font_map)
 
 
@@ -131,7 +131,7 @@ def book_heading_style(style="Clásico", title_style="Según el estilo", font="D
             heading_font_css = 'h1, h1 span, h2 { font-family: "Titulos", serif; font-weight: normal; }\n'
 
     if origin:
-        rules = [(tag, formats.CSS.props(tag, [])) for tag in ("body", "h1", "h2", "h3", "h4")] if formats.CSS else []
+        rules = [(tag, formats.CSS.props(tag, [])) for tag in ("body", *UA_SIZES)] if formats.CSS else []
         css = "".join(f"{tag} {{ {_declared(props)} }}\n" for tag, props in rules if props)
         css += faithful_css(style, title_style, font if font in convert.FONTS else font_file,
                             heading_font if bundled_h else str(h_path or ""), "", template)[0]
@@ -176,10 +176,13 @@ def title_tag(block):
     siempre <h1>, y lo demás, <h2> o la de su nivel."""
     f = block.blockFormat()
     m = convert.OPENING.match(f.property(formats.OPENING) or "")
-    tag = m[1].lower() if m and m[1].lower() in ("h1", "h2", "h3", "h4") else ""
-    if own_look(f) or formats.CSS is not None:  # el original, con su etiqueta
-        return tag or "h1", False
-    return "h1" if f.property(formats.LEVEL) in (None, "Capítulo") else tag if tag > "h1" else "h2", True
+    tag = m[1].lower() if m and m[1].lower() in UA_SIZES else ""
+    chapter = f.property(formats.LEVEL) in (None, "Capítulo")
+    if own_look(f) or formats.CSS is not None:  # el original, con su etiqueta; uno nuevo, según su tipo
+        k = source_of(block)  # el párrafo partido de otro lleva su mismo bloque: el elemento es del primero
+        plain = chapter or k in (block.document().property("plain_h1") or ()) and source_of(block.previous()) != k
+        return tag or ("h1" if plain else "h2"), False
+    return "h1" if chapter else tag if tag > "h1" else "h2", True
 
 
 def title_look(style, block):
@@ -217,6 +220,12 @@ def title_parts(style, text):
                                                   "effective_em": h1["size_em"] * size})]
 
 
+def two_lines(parts, text):
+    """¿La hoja pone el nombre (title_parts) bajo su número, como el EPUB? shortcut: solo si los separa un espacio, que
+    es donde Qt sabe partir la línea; «Capítulo 1:Nombre» va en una, con sus dos puntos."""
+    return not parts[0][2]["hidden"] and text[parts[1][0] - 1].isspace()
+
+
 def title_geometry(style, look, text, base_pt):
     """(márgenes arriba y abajo, relleno a los lados, alto de línea en %) de un título en la hoja: Qt no tiene relleno
     ni margen entre dos líneas de un párrafo, y pone encima de cada línea lo que le sobra."""
@@ -232,7 +241,8 @@ def title_geometry(style, look, text, base_pt):
         font.setWeight(spec["weight"])
         return QFontMetricsF(font).height()
     line = (box["line_height"] or 1.15) * last["effective_em"] * em
-    gap = style["name"]["margin_top_em"] * em if parts and not parts[0][2]["hidden"] else 0
+    broken = bool(parts) and two_lines(parts, text)
+    gap = style["name"]["margin_top_em"] * em if broken else 0
     percent = max(100, round((line + gap) / tall(last) * 100))
     first = parts[0][2] if gap else last
     # lo que ese alto pone de más sobre la primera línea

@@ -433,16 +433,17 @@ def _kept_look(style):
     return "; ".join(f"{name}: {value}" for name, value in out.items())
 
 
-def hidden_titles(book):
+def hidden_titles(book, edited=()):
     """Bloques de los títulos que salen en el índice pero no se ven en la página: el oculto que escribe la app y, de un
-    EPUB de entrada, el que solo está en su índice y el que oculta su hoja de estilo (también si se rehace)."""
+    EPUB de entrada, el que solo está en su índice y el que oculta su hoja de estilo (también si se rehace). edited: sus
+    hojas cambiadas en el editor (book_style)."""
     from .reader import book_style  # reader importa este módulo
 
     props = None
     if book.origin:
         try:
             stat = Path(book.origin).stat()
-            props = book_style(book.origin, (stat.st_mtime_ns, stat.st_size)).props
+            props = book_style(book.origin, (stat.st_mtime_ns, stat.st_size), edited).props
         except (OSError, zipfile.BadZipFile):  # el EPUB ya no está: sin su hoja de estilo
             pass
     out = set()
