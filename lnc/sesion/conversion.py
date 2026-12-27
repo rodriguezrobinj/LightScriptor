@@ -10,10 +10,11 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import replace
-from lnc.motor import convert, design
+from lnc.motor import artwork, convert, design
 from lnc.util import sidefiles
 from pathlib import Path
-from lnc.motor.series.files import volume_epub
+from lnc.motor.convert.pdf_ocr import OCR_FAILED
+from lnc.motor.series.files import fingerprint, identity, volume_epub
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
 from .fields import (BOOK_FIELDS, EPUB_DEFAULTS, EPUB_STYLE_APP, EPUB_STYLE_ORIGINAL, FIELD_DEFAULTS, HEADING_OWN, LANG,
                      TOC_TITLES, epub_look, switch_epub_style)
@@ -54,13 +55,13 @@ def _engine_stamp():
 
 def _cached_analysis(pdf, progress, threshold, keep=True):
     """convert.analyze de un PDF, guardado en disco: reabrir el libro en que se trabaja lo analizaba de cero cada vez
-    (registro.log: 11 s de media, 89 s el peor). Clave: ruta, tamaño y fecha del PDF, umbral y versión del motor. keep=False: usa
+    (registro.log: 11 s de media, 89 s el peor). Clave: ruta, tamaño, fecha y contenido del PDF, umbral y versión del motor. keep=False: usa
     el guardado, pero uno nuevo no se guarda."""
     path = Path(pdf)
     if path.suffix.lower() != ".pdf" or not path.is_file():
         return convert.analyze(pdf, progress, threshold=threshold)
-    info = path.stat()
-    key = repr((str(path.resolve()).lower(), info.st_size, info.st_mtime_ns, threshold, _engine_stamp()))
+    info, source = path.stat(), _identity(path)
+    key = repr((str(path.resolve()).lower(), info.st_size, info.st_mtime_ns, source, threshold, _engine_stamp()))
     folder = sidefiles.data_dir() / "analisis"
     saved = folder / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".pickle")
     try:
@@ -74,7 +75,8 @@ def _cached_analysis(pdf, progress, threshold, keep=True):
     except Exception:  # a medio escribir o de otra versión de Python: se analiza otra vez
         LOG.warning("Análisis guardado ilegible de «%s»: se analiza de nuevo", path.name, exc_info=True)
     book = convert.analyze(pdf, progress, threshold=threshold)
-    if not keep:
+    # Con páginas sin leer, se reintentan al reabrir; si el archivo cambió mientras se leía, no es el análisis de esa clave
+    if not keep or any(why == OCR_FAILED for *_, why in book.skipped) or _identity(path) != source:
         return book
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -89,13 +91,28 @@ def _cached_analysis(pdf, progress, threshold, keep=True):
     return book
 
 
+CHANGED = "El archivo cambió mientras se leía. Espera a que acabe de copiarse y vuelve a abrirlo."
+
+
+def _identity(pdf):
+    try:
+        return identity(pdf)
+    except OSError:  # quien lo abre da el motivo
+        return ""
+
+
 def _analyze(pdf, style=False, progress=None):
     """convert.analyze, las ilustraciones repetidas, el informe de calidad y la página del índice impreso, en el
     proceso de trabajo: en la ventana congelaban al abrir (Kage 5: 2,4 s las repetidas; Nageki 1: 0,9 s el informe;
     Strange Grief 1: 0,8 s leer sus 30 primeras páginas buscando el índice). Con style (avisos de estilo
     encendidos) también calcula los ecos y el estilo para que la ventana los reciba ya hechos: en frío, ~1,3 s
     parada en un libro largo."""
+    source = _identity(pdf)
     book = _cached_analysis(pdf, progress, _threshold(pdf, _read_review(pdf)))
+    if _identity(pdf) != source:
+        raise convert.BookError(CHANGED)
+    if source:  # la revisión que se guarde es de lo que se leyó, no de lo que haya luego en el disco
+        book.source_id, book.source_print = source, fingerprint(pdf)
     # Word / texto: su vista previa es un EPUB escrito aquí; en la ventana congelaba al abrir. Antes de la revisión: el original
     needs_epub_preview = (Path(pdf).is_dir()
                           or str(pdf).lower().endswith((".docx", ".txt", ".md", ".markdown", ".html", ".htm")))
@@ -301,6 +318,11 @@ def _write_book_epub(book, chapters, out, removed, options, unused_removed, prog
             _clean_unused(out, unused_removed)
         except report_errors:
             problems.append("No se pudo reaplicar la limpieza de archivos sin uso.")
+    budget = options.get("size_budget_mb") or 0
+    size = Path(out).stat().st_size if budget else 0
+    if budget and size > budget * artwork.MB:  # lo que pesa el archivo ya cerrado, no lo calculado
+        weight, limit = (n.replace(".", ",") for n in (f"{size / artwork.MB:.2f}", f"{budget:g}"))
+        problems.insert(0, f"Pesa {weight} MB: ni con las imágenes al mínimo baja de {limit} MB.")
     problems.extend(convert.check_epub(out))
     total = 0
     if unused_removed is not None:
@@ -358,9 +380,12 @@ def _prepare(pdf, options, epub_style=""):
     para los PDF sin revisión). Devuelve (book, chapters, removed, state); state["_stale"]: tiene una revisión, pero
     ya no encaja con el libro (es de otra versión del archivo) y no se ha aplicado. epub_style: el diseño de un EPUB, por
     encima del de su revisión o su serie."""
+    source = _identity(pdf)
     book = convert.analyze(pdf, threshold=_threshold(pdf, _read_review(pdf)))
     _fit_review(pdf, book)
     state, original = _review_for(pdf, book), list(book.blocks)
+    if _identity(pdf) != source:  # la revisión sería de un archivo y los párrafos, de otro
+        raise convert.BookError(CHANGED)
     stale = not state and _review_path(pdf).exists()
     if state:
         _replay(book, state)
@@ -422,6 +447,13 @@ def stale_notes(state, out, source=None):
     return [label + STALE, *lost]
 
 
+def unread_notes(book, source=None):
+    """El aviso de un escaneado con páginas que el OCR no pudo leer: el libro sale, pero le falta ese texto."""
+    pages = [str(page) for page, _, why in book.skipped if why == OCR_FAILED]
+    return [(f"{Path(source).name}: " if source else "") + f"El OCR no pudo leer {convert.counted(len(pages), 'página')} "
+            f"({', '.join(pages)}): están como ilustración. Repite para volver a intentarlo."] if pages else []
+
+
 def _batch_out(pdf, kepub, saved=()):
     """El EPUB que escribe _batch: junto al libro o, si está en saved («Regenerar desfasados»), encima del que el tomo ya
     tiene en otra carpeta: es el que mira la biblioteca, y seguía desfasado."""
@@ -477,7 +509,7 @@ def _batch(pdfs, options, saved=(), progress=None):
             book, chapters, removed, state = _prepare(pdf, options)
             written = _write_options(state, state["_breaks"])
             out = _batch_out(pdf, written["kepub"], saved)
-            notes = stale_notes(state, out)
+            notes = stale_notes(state, out) + unread_notes(book)
             # lo quitado con «Archivos sin uso» se vuelve a quitar, como al generar desde la ventana
             problems, _ = _write_book_epub(book, chapters, out, removed, written,
                                            unused_entries(state.get("unused_removed")) or None)
@@ -519,7 +551,7 @@ def join(pdfs, options, title="", progress=None, *, out=None):
         states.append(state)
         if n:
             state["_cover_lost"] = False  # el recopilatorio lleva la portada del primer tomo
-        notes += stale_notes(state, out, pdf)
+        notes += stale_notes(state, out, pdf) + unread_notes(book, pdf)
         if progress:
             progress(n + 1, len(pdfs) + 1)
     first, last = parts[0][0], parts[-1][0]

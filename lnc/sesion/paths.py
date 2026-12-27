@@ -55,7 +55,7 @@ def _disk_error(e):
     salía tal cual y se apuntaba como fallo de la aplicación."""
     import errno
     # Sin «.tmp»: el usuario conoce el archivo que eligió, no el temporal con el que se escribe
-    where = f" «{Path(str(e.filename)).name.removesuffix('.tmp')}»" if getattr(e, "filename", None) else ""
+    where = f" «{re.sub(r'(\.\d+)?\.tmp$', '', Path(str(e.filename)).name)}»" if getattr(e, "filename", None) else ""
     if isinstance(e, PermissionError):
         return (f"No se pudo escribir{where}: la carpeta es de solo lectura o el archivo está abierto en otro "
                 "programa. Elige otra carpeta o cierra ese programa.")

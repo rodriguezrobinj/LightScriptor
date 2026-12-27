@@ -5,6 +5,7 @@ los demás. Lo hace lnc.motor.series; aquí, lo que la ventana (files.py, home.p
 from lnc.motor import series
 from lnc.motor.series import DESIGN, STALE  # noqa: F401
 from lnc.motor.series.files import epub_name, out_base, output_path, path_key as _key
+from lnc.sesion import series as jobs
 from lnc.sesion.conversion import _batch_out
 
 
@@ -67,8 +68,6 @@ def align(source, targets, *, lock=None):
     como el de la serie. Devuelve (tomos cambiados, los que no se pudo); uno sin revisión se salta (al abrirlo ya hereda
     de la serie)."""
     try:
-        result = series.sync_design(source, targets, lock=lock)
+        return jobs.apply_design(source, targets, lock=lock)[0]
     except (OSError, ValueError):
         return [], targets
-    series.pin_design(source)
-    return result

@@ -231,17 +231,19 @@ def test_faithful_body_unlinks_deleted_anchor():
 
 
 def test_faithful_index_keeps_percent_encoded_anchor():
-    src = minimal_faithful_epub(TMP / "indice-codificado.epub",
-                                '<h1>Capítulo</h1><p id="niño">* * *</p><p>Texto.</p>',
-                                nav='<li><a href="c.xhtml">Capítulo</a><ol>'
-                                    '<li><a href="c.xhtml#ni%C3%B1o">Subtítulo</a></li></ol></li>')
-    book = convert.analyze(src)
-    subtitle = next(b for b in book.blocks if b.kind == "break").title
-    book.blocks[-1].html = "Texto editado."
-    out = write_minimal_faithful(book, TMP / "indice-conservado.epub")
-    page = ET.fromstring(epub_file(out, "nav.xhtml"))
-    links = [(a.get("href"), a.text) for a in page.findall(".//{http://www.w3.org/1999/xhtml}a")]
-    assert (subtitle, links) == ("Subtítulo", [("c.xhtml", "Capítulo"), ("c.xhtml#ni%C3%B1o", "Subtítulo")])
+    """También con una consulta en el enlace: con «c.xhtml?v=1» el archivo se quedaba sin su nombre en el índice."""
+    for query in ("", "?v=1"):
+        src = minimal_faithful_epub(TMP / "indice-codificado.epub",
+                                    '<h1>Capítulo</h1><p id="niño">* * *</p><p>Texto.</p>',
+                                    nav=f'<li><a href="c.xhtml{query}">Capítulo</a><ol>'
+                                        f'<li><a href="c.xhtml{query}#ni%C3%B1o">Subtítulo</a></li></ol></li>')
+        book = convert.analyze(src)
+        subtitle = next(b for b in book.blocks if b.kind == "break").title
+        book.blocks[-1].html = "Texto editado."
+        out = write_minimal_faithful(book, TMP / "indice-conservado.epub")
+        page = ET.fromstring(epub_file(out, "nav.xhtml"))
+        links = [(a.get("href"), a.text) for a in page.findall(".//{http://www.w3.org/1999/xhtml}a")]
+        assert (subtitle, links) == ("Subtítulo", [(f"c.xhtml{query}", "Capítulo"), (f"c.xhtml{query}#ni%C3%B1o", "Subtítulo")])
 
 
 def test_faithful_rename_keeps_epub2_metadata():

@@ -197,8 +197,11 @@ def write_text(book, chapters, out_path, markdown=False, removed=(), typography=
     """Exporta el libro a texto plano (.txt) o a Markdown (.md). export_images (solo Markdown): las ilustraciones,
     en la carpeta «<nombre>_imagenes» junto al archivo; alts: su texto alternativo, {image_key: descripción}."""
     doc = build_document(book, chapters, removed, breaks, replacements, typography, alts)
-    writer = _Markdown(doc, ImageFolder(out_path) if export_images else None) if markdown else _Text(doc)
-    text = "\n\n".join(writer.write(progress)) + "\n"
-    with atomic(out_path) as part:
-        part.write_text(text, encoding="utf-8")
+    if markdown and export_images:
+        with ImageFolder(out_path) as images:
+            images.publish("\n\n".join(_Markdown(doc, images).write(progress)) + "\n")
+    else:
+        text = "\n\n".join((_Markdown(doc, None) if markdown else _Text(doc)).write(progress)) + "\n"
+        with atomic(out_path) as part:
+            part.write_text(text, encoding="utf-8")
     return str(out_path)

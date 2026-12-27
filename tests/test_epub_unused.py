@@ -4,12 +4,15 @@ import json
 import zipfile
 from unittest.mock import patch
 
+import pymupdf
+
 from lnc.motor import convert
 from tests.helpers import editor_book, visible_window
 
 
 TMP = None
 BASE = "Libro/"
+PNG = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 4, 4), False).tobytes("png")
 STYLE = BASE + "estilos/libro.css"
 ORPHAN_IMAGE = BASE + "huérfana.png"
 ORPHAN_FONT = BASE + "otra.woff2"
@@ -81,7 +84,7 @@ def _epub(path, active=False, reference=None):
             z.writestr(BASE + file, f'<html xmlns="http://www.w3.org/1999/xhtml" lang="es">{content}</html>')
         for file in ("cubierta.png", "cubierta3.png", "usada.png", "mapa.png", "imagen enlace.png",
                      "en linea.png", "importada.png", "guia.png", "respaldo.png", "huérfana.png"):
-            z.writestr(BASE + file, b"\x89PNG")
+            z.writestr(BASE + file, PNG)
         z.writestr(BASE + "libro.woff2", b"fuente")
         z.writestr(ORPHAN_FONT, b"otra fuente")
         css = CSS

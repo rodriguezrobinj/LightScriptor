@@ -245,6 +245,11 @@ def show_weight(owner, parent=None):
                     f"{size_text(before - report.total_bytes)}. "
                     + (f"{convert.counted(held, 'imagen baja', 'imágenes bajan')} de calidad." if held
                        else "Ninguna imagen pierde calidad."))
+        if damaged := report.unreadable:
+            rest = len(damaged) - (artwork.COVER in damaged)
+            text += " Van tal cual por estar dañadas: " + " y ".join(
+                ["la portada"] * (artwork.COVER in damaged)
+                + ([convert.counted(rest, "ilustración", "ilustraciones")] if rest else [])) + "."
         result.setText(text)
         apply_btn.setEnabled(True)
 

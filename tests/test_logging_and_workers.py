@@ -503,12 +503,16 @@ def test_window_cancels_work_and_cleans_up():
     partial = TMP / "a medias.epub.tmp"
     partial.write_bytes(b"PK")
     window.run(time.sleep, (30,), lambda _: None, partial=[partial])
+    named = [TMP / f"a medias.epub.{pid}.tmp" for pid in (window.proc.pid, 999999)]  # el suyo y el de otra ventana
+    for path in named:
+        path.write_bytes(b"PK")
     root.update()
     visible = window.cancel_btn.isVisible()
     proc, args_file = window.proc, window.args_file
     window.cancel_btn.click()
     root.update()
     window.poll()
+    assert [path.exists() for path in named] == [False, True]
     cancelled = (proc.is_alive(), partial.exists(), Path(args_file).exists(), window.done, window.cancel_btn.isVisible(),
                  window.status.text(), window.open_btn.isEnabled())
     window.run(time.sleep, (30,), lambda _: None)

@@ -7,13 +7,14 @@ import posixpath
 import re
 import shutil
 import tempfile
-import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from lnc.motor import artwork
 from lnc.util import registro
 
+from .epub_paths import resolve, zip_path as _zip_path
 from .sections import PART_TITLE
 from .storage import decode_xml
 
@@ -44,17 +45,10 @@ _OPF_TAG = re.compile(
 )
 
 
-def _zip_path(base, href):
-    """Ruta dentro del zip de href (relativo, con %20…) escrito en el archivo base."""
-    href = urllib.parse.unquote(href.split("#")[0])
-    return posixpath.normpath(posixpath.join(posixpath.dirname(base), href)) if href else base
-
-
 def _local_path(base, href):
-    href = href.strip()
-    if href and not re.match(r"^(?:[a-z][\w+.-]*:|//)", href, re.I):
-        return _zip_path(base, href.split("?", 1)[0]).lstrip("/")
-    return ""
+    """El archivo del libro al que lleva href, o "" si está vacío o sale del libro."""
+    target = resolve(base, href) if href.strip() else None
+    return target[0] if target else ""
 
 
 def _tag(element):
@@ -410,9 +404,14 @@ def check_epub(path):
                         manifest[href] = kind
                         if href not in names:
                             problems.append(f"Falta {item.get('href')}, declarado en content.opf")
-                        elif kind in IMAGE_MAGIC and not (head := z.open(href).read(4)).startswith(IMAGE_MAGIC[kind]):
+                        elif kind in IMAGE_MAGIC and not (data := z.read(href)).startswith(IMAGE_MAGIC[kind]):
                             problems.append(f"{item.get('href')} no es una imagen {kind[6:].upper()}, aunque así se declara"
-                                            if head else f"{item.get('href')} está vacío: la imagen no se verá")
+                                            if data else f"{item.get('href')} está vacío: la imagen no se verá")
+                        elif kind in IMAGE_MAGIC:
+                            try:
+                                artwork.raster.load(data, (64, 64))  # entera, pero un JPEG ya reducido: unos 10 ms
+                            except artwork.ArtworkError as e:
+                                problems.append(f"{item.get('href')}: {e}")
             except ET.ParseError as e:
                 problems.append(f"{opf_path}: XML no válido ({e})")
 
@@ -441,10 +440,8 @@ def check_epub(path):
             if not img.get("src", "").startswith("data:") and _zip_path(name, img.get("src", "")) not in names:
                 problems.append(f"{shown}: falta la imagen {img.get('src')}")
         for a in tree.iter(XHTML + "a"):
-            target, _, anchor = a.get("href", "").partition("#")
-            file = _zip_path(name, target) if target else name  # «#nota3»: ancla del mismo archivo
-            if ((target or anchor) and not re.match(r"[a-z][\w+.-]*:", target)  # https:, mailto:
-                    and (file not in names or (anchor and anchor not in ids.get(file, ())))):
+            target = resolve(name, a.get("href", ""))  # None: https:, mailto:…
+            if target and (target[0] not in names or (target[1] and target[1] not in ids.get(target[0], ()))):
                 problems.append(f"{shown}: enlace roto a {a.get('href')}")
         h1 = next(tree.iter(XHTML + "h1"), None)
         if (re.fullmatch(r"OEBPS/sec\d+\.xhtml", name) and h1 is not None

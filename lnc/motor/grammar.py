@@ -4,8 +4,10 @@ issues para el informe de calidad."""
 import bisect
 import contextlib
 import hashlib
+import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -15,7 +17,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from itertools import accumulate
 from pathlib import Path
+from typing import NamedTuple
 
 from lnc.motor import convert
 from lnc.motor.convert.markup import LINE_MARK, LITERAL_LT, line_text, mark_text
@@ -40,6 +44,9 @@ LIMITS = {"local": 50_000, "custom": 50_000, "public": 18_000, "premium": 50_000
 ENGINES = {"local": "En este equipo (descarga LanguageTool, necesita Java)",
            "public": "languagetool.org, gratis (el texto sale del equipo)",
            "custom": "Servidor propio", "premium": "LanguageTool Premium"}
+INCOMPLETE = ("LanguageTool dio una respuesta incompleta: ese texto sigue sin revisar y lo anterior ya está guardado. "
+              "Vuelve a pulsar «Revisar gramática»; si se repite, comprueba el servidor en Opciones → Ortografía.")
+SENTENCE_END = re.compile(r"[.!?…][»”\"')\]]*\s+")
 
 
 class GrammarError(convert.BookError):
@@ -51,14 +58,64 @@ def key(text):
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
 
 
+class Reviewed(NamedTuple):
+    """Lo que hizo review, en párrafos: revisados, sus fallos, los que no caben en una petición ni partidos, los
+    revisados con algún fallo y los que LanguageTool no acabó (se piden otra vez en la próxima revisión)."""
+    checked: int = 0
+    matches: int = 0
+    skipped: int = 0
+    flagged: int = 0
+    pending: int = 0
+
+
+def profile(engine, base=""):
+    """De qué servidor son los avisos: otro puede tener otras reglas. El local cambia de puerto en cada sesión y es el
+    mismo; del propio se guarda solo un resumen, porque su dirección puede llevar una clave."""
+    return engine if engine != "custom" else f"custom:{key(base.strip().rstrip('/').lower())}"
+
+
 def _units(text):
     """Largo en unidades UTF-16: las posiciones de LanguageTool (Java) cuentan así, y un emoji ocupa dos."""
     return len(text.encode("utf-16-le")) // 2
 
 
-def _index(text, units):
-    """Índice de Python que corresponde a units unidades UTF-16 de text."""
-    return len(text.encode("utf-16-le")[:units * 2].decode("utf-16-le", "ignore"))
+def _positions(text):
+    """{unidad UTF-16: índice de Python} de cada letra de text y de su final; la mitad de un emoji no está."""
+    return {at: n for n, at in enumerate(accumulate((1 + (c > "\uffff") for c in text), initial=0))}
+
+
+def pieces(text, limit):
+    """Cómo partir un párrafo que no cabe en una petición: [(desde, inicio, fin, hasta)]. Se manda text[desde:hasta] y
+    valen los fallos que empiezan en [inicio, fin): lo de alrededor es contexto, para que un fallo junto al corte se vea
+    entero y salga una sola vez. Corta tras una frase o, si no cabe, entre palabras; [] si no hay por dónde."""
+    if _units(text) <= limit:
+        return [(0, 0, len(text), len(text))]
+    at = list(accumulate((1 + (c > "\uffff") for c in text), initial=0))
+    sentences, words = ([m.end() for m in cut.finditer(text)] for cut in (SENTENCE_END, re.compile(r"\s+")))
+
+    def last(cuts, low, high):  # el último corte en (low, high]
+        n = bisect.bisect_right(cuts, high)
+        return cuts[n - 1] if n and cuts[n - 1] > low else None
+
+    def first(cuts, low, high):
+        n = bisect.bisect_left(cuts, low)
+        return cuts[n] if n < len(cuts) and cuts[n] < high else None
+
+    out, begin, margin = [], 0, limit // 8
+    while begin < len(text):
+        low = bisect.bisect_left(at, at[begin] - margin)
+        since = next((c for c in (first(sentences, low, begin), first(words, low, begin)) if c is not None), begin)
+        top = bisect.bisect_right(at, at[since] + limit) - 1
+        if top >= len(text):
+            out.append((since, begin, len(text), len(text)))
+            break
+        room = bisect.bisect_right(at, at[since] + limit - margin) - 1
+        end = last(sentences, begin, room) or last(words, begin, room)
+        if end is None:
+            return []
+        out.append((since, begin, end, last(sentences, end, top) or last(words, end, top) or end))
+        begin = end
+    return out
 
 
 def batches(texts, limit):
@@ -83,10 +140,12 @@ def _post(base, fields, tries=3):
             with urllib.request.urlopen(request, timeout=300) as reply:
                 return json.load(reply)
         except urllib.error.HTTPError as e:
-            if e.code == 429 and attempt < tries:  # languagetool.org: 20 peticiones por minuto
-                wait = e.headers.get("Retry-After") or ""
-                time.sleep(min(float(wait), 120) if wait.replace(".", "", 1).isdigit() else 60)
-                continue
+            if e.code in (429, 502, 503, 504) and attempt < tries:  # languagetool.org: 20 peticiones por minuto
+                asked = e.headers.get("Retry-After") or ""
+                wait = float(asked) if re.fullmatch(r"[0-9]+(\.[0-9]+)?", asked) else 60 if e.code == 429 else 5
+                if wait <= 120:  # si pide más, volver antes solo gasta otra negativa: se dice y lo revisado queda
+                    time.sleep(wait)
+                    continue
             if e.code in (401, 403):
                 raise GrammarError("LanguageTool no aceptó el usuario o la clave: revísalos en Opciones → "
                                    "Ortografía.") from None
@@ -96,16 +155,44 @@ def _post(base, fields, tries=3):
             detail = e.read()[:300].decode("utf-8", "replace").strip()
             raise GrammarError(f"LanguageTool respondió con un error ({e.code})." + (f"\n{detail}" if detail else "")) \
                 from None
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:  # la última: la respuesta llegó cortada
             raise GrammarError("No se pudo hablar con LanguageTool: comprueba la conexión a internet o la dirección "
                                "del servidor.") from e
 
 
+def _matches(reply, units):
+    """Los fallos de una respuesta a un texto de units unidades: [(inicio, largo, mensaje, sugerencias, regla,
+    categoría)], en unidades UTF-16. Una respuesta a la que le falta algo no es «sin fallos»: GrammarError."""
+    found = reply.get("matches") if isinstance(reply, dict) else None
+    if not isinstance(found, list):
+        raise GrammarError(INCOMPLETE)
+    out = []
+    for m in found:
+        try:
+            options, category = [r["value"] for r in m["replacements"]], m["rule"].get("category") or {}
+            row = [m["offset"], m["length"], m["message"], options[:3], m["rule"]["id"], category.get("id", "")]
+        except (KeyError, TypeError, AttributeError):
+            raise GrammarError(INCOMPLETE) from None
+        if not _sound(row) or row[0] + row[1] > units:
+            raise GrammarError(INCOMPLETE)
+        out.append(row)
+    return out
+
+
+def _sound(row):
+    """row es un fallo entero: [inicio, largo, mensaje, sugerencias, regla, categoría]."""
+    return (isinstance(row, list) and [type(value) for value in row] == [int, int, str, list, str, str]
+            and min(row[:2]) >= 0 and all(isinstance(option, str) for option in row[3]))
+
+
 def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, done=None):
-    """Los fallos de cada texto: [[inicio, largo, mensaje, sugerencias, regla, categoría]…], con índices de Python.
-    done(primero, fin, fallos) recibe cada lote al acabarlo (para guardarlo ya); progress(hechos, total)."""
+    """Los fallos de cada texto: [[inicio, largo, mensaje, sugerencias, regla, categoría]…], con índices de Python, o
+    None si LanguageTool no acabó de revisarlo. done(primero, fin, fallos) recibe cada lote al acabarlo (para guardarlo
+    ya); progress(hechos, total)."""
     found = [[] for _ in texts]
-    for first, end in batches(texts, limit):
+    todo = batches(texts, limit)[::-1]
+    while todo:
+        first, end = todo.pop()
         chunk = texts[first:end]
         if len(chunk) == 1 and _units(chunk[0]) > limit:
             continue
@@ -116,17 +203,28 @@ def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, d
         for text in chunk:
             starts.append(at)
             at += _units(text) + 2
-        for m in _post(base, fields).get("matches", []):
-            offset, length = int(m.get("offset", 0)), int(m.get("length", 0))
-            n = bisect.bisect_right(starts, offset) - 1
-            text, local = chunk[n], offset - starts[n]
-            if local + length > _units(text):  # cruza al párrafo siguiente: no hay dónde ponerlo
+        reply = _post(base, fields)
+        matches = _matches(reply, at - 2)
+        warnings = reply.get("warnings")
+        if isinstance(warnings, dict) and warnings.get("incompleteResults"):  # se le acabó el tiempo: con menos, acaba
+            if len(chunk) > 1:
+                half = (first + end) // 2
+                todo += [(half, end), (first, half)]
                 continue
-            a, b = _index(text, local), _index(text, local + length)
-            rule = m.get("rule") or {}
-            found[first + n].append([a, b - a, m.get("message", ""),
-                                     [r.get("value", "") for r in (m.get("replacements") or [])[:3]],
-                                     rule.get("id", ""), (rule.get("category") or {}).get("id", "")])
+            found[first] = None
+        else:
+            maps = {}
+            for offset, length, *rest in matches:
+                n = bisect.bisect_right(starts, offset) - 1
+                local = offset - starts[n]
+                if local + length > _units(chunk[n]):  # cruza al párrafo siguiente: no hay dónde ponerlo
+                    continue
+                if n not in maps:
+                    maps[n] = _positions(chunk[n])
+                a, b = maps[n].get(local), maps[n].get(local + length)
+                if a is None or b is None:  # la mitad de un emoji: sus posiciones no son de este texto
+                    raise GrammarError(INCOMPLETE)
+                found[first + n].append([a, b - a, *rest])
         if done:
             done(first, end, found[first:end])
         if progress:
@@ -188,52 +286,72 @@ def issues(blocks, found):
     return out
 
 
-def load(path, lang):
-    """{key: fallos} de la caché de path, vacía si es de otras reglas u otro idioma (sus avisos ya no valen)."""
+def load(path, lang, profile=""):
+    """{key: fallos} de la caché de path, vacía si es de otras reglas, otro idioma u otro servidor (sus avisos ya no
+    valen). De una de antes, que no dice de qué servidor es, solo lo que tiene avisos: lo que daba por limpio pudo
+    salir de una respuesta incompleta, y se vuelve a revisar."""
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict) or data.get("rules") != RULES_ID or data.get("lang") != lang:
         return {}
-    found = data.get("found")
-    return found if isinstance(found, dict) else {}
+    found, old = data.get("found"), "profile" not in data
+    if not isinstance(found, dict) or not (old or data["profile"] == profile):
+        return {}
+    return {k: rows for k, rows in found.items()
+            if isinstance(rows, list) and (rows or not old) and all(map(_sound, rows))}
 
 
-def _save(path, lang, found):
+def _save(path, lang, profile, found):
     """Escribe la caché de una vez: un corte a mitad no deja un JSON roto."""
-    tmp = Path(str(path) + ".tmp")
+    tmp = Path(f"{path}.{os.getpid()}.tmp")
     try:
-        tmp.write_text(json.dumps({"rules": RULES_ID, "lang": lang, "found": found}, ensure_ascii=False),
-                       encoding="utf-8")
+        tmp.write_text(json.dumps({"rules": RULES_ID, "lang": lang, "profile": profile, "found": found},
+                                  ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
     except OSError as e:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
         raise GrammarError(f"No se pudo guardar la revisión de gramática junto al libro ({Path(path).name}): "
-                           "comprueba que la carpeta no es de solo lectura.") from e
+                           "comprueba que la carpeta no es de solo lectura y que queda sitio.") from e
 
 
-def review(path, base, texts, lang, user="", api_key="", limit=50_000, wait=0, log="", progress=None):
+def review(path, base, texts, lang, user="", api_key="", limit=50_000, wait=0, log="", profile="", progress=None):
     """Revisa los textos que la caché de path aún no tiene y la guarda lote a lote: si se corta (sin red, el límite
-    de languagetool.org), lo ya revisado queda. wait: segundos para que el servidor local arranque. Proceso de
-    trabajo. Devuelve (párrafos revisados, fallos encontrados, párrafos omitidos por tamaño)."""
-    found = load(path, lang)
-    pending = dict.fromkeys(t for t in texts if t.strip() and key(t) not in found)
-    todo = [text for text in pending if _units(text) <= limit]
-    skipped = len(pending) - len(todo)
-    if not todo:
-        return 0, 0, skipped
-    if wait:
-        ready(base, wait, log)
-    count = [0]
+    de languagetool.org), lo ya revisado queda. Los que no caben en una petición van por trozos (pieces), que se guardan
+    igual; el párrafo cuenta como revisado cuando están todos. wait: segundos para que el servidor local arranque.
+    Proceso de trabajo. Devuelve un Reviewed."""
+    found = load(path, lang, profile)
+    cuts = {t: pieces(t, limit) for t in dict.fromkeys(texts) if t.strip() and key(t) not in found}
+    split = {text: cut for text, cut in cuts.items() if len(cut) > 1}
+    todo = dict.fromkeys(text[a:d] for text, cut in cuts.items() for a, _, _, d in cut)
+    todo = [text for text in todo if key(text) not in found]
+    made = {}  # párrafo -> cuántos fallos
 
     def keep(first, end, results):
         for text, matches in zip(todo[first:end], results):
-            found[key(text)] = matches
-            count[0] += len(matches)
-        _save(path, lang, found)
+            if matches is not None:
+                found[key(text)] = matches
+                if text in cuts:
+                    made[text] = len(matches)
+        for text, cut in split.items():
+            parts = [found.get(key(text[a:d])) for a, _, _, d in cut]
+            if text not in made and None not in parts:
+                found[key(text)] = [[a + m[0], *m[1:]] for (a, start, stop, _), rows in zip(cut, parts) for m in rows
+                                    if start <= a + m[0] < stop]
+                made[text] = len(found[key(text)])
+        _save(path, lang, profile, found)
 
-    check(todo, base, lang, user, api_key, limit, progress, keep)
-    return len(todo), count[0], skipped
+    if todo:
+        if wait:
+            ready(base, wait, log)
+        check(todo, base, lang, user, api_key, limit, progress, keep)
+    elif split:  # se cerró tras el último trozo, antes de juntarlos
+        keep(0, 0, [])
+    skipped = sum(not cut for cut in cuts.values())
+    return Reviewed(len(made), sum(made.values()), skipped, sum(map(bool, made.values())),
+                    len(cuts) - skipped - len(made))
 
 
 # --- servidor local

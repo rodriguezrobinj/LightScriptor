@@ -109,6 +109,9 @@ def test_artwork_refuses_decompression_bombs_and_broken_images():
     # en el lote no tumba a las demás: sale tal cual
     images, report = artwork.fit_size_budget(b"", {"mala": b"no es una imagen", "bomba": bomb}, target_mb=1)
     assert images == {"mala": b"no es una imagen", "bomba": bomb} and report.fits, report
+    whole = _bytes(_painting(400, 600))
+    images, report = artwork.fit_size_budget(whole[:2000], {"mala": b"no es una imagen", "buena": whole}, target_mb=0.001)
+    assert report.unreadable == ["cover", "mala"] and images["cover"] == whole[:2000], report
     assert artwork.auto_color_to_gray(bomb) == bomb
 
 
@@ -414,6 +417,50 @@ def test_artwork_budget_keeps_formats_and_reaches_both_epub_writers():
     assert modes == ["RGB", "L", "RGBA", "L", "RGB"], modes
     assert all(kind == ("PNG" if n.endswith("png") else "JPEG") for n, kind in types.items()), types
     assert not convert.check_epub(shrunk), convert.check_epub(shrunk)
+
+
+def test_artwork_budget_does_not_hold_every_attempt():
+    """Guardaba todas las pruebas de cada lámina: con un libro de 300 se quedaba sin memoria."""
+    import tracemalloc
+    from unittest.mock import patch
+
+    from lnc.motor.artwork import budget
+
+    def encode(data, side, quality, gray=False):
+        return picture + bytes(round(1_000_000 * (side / 1800) ** 2 * quality / 100))
+
+    picture = _bytes(_drawing(60, 80), "PNG")
+    images = {str(n): picture + bytes([n]) + bytes(1_000_000) for n in range(12)}
+    with patch.object(budget, "_encode", encode), patch.object(budget, "_lossless", lambda data: data):
+        tracemalloc.start()
+        try:
+            _, report = artwork.fit_size_budget(b"", images, target_mb=9.7)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    assert report.fits and peak < 3 * report.after_bytes, (peak, report.after_bytes)
+
+
+def test_artwork_damaged_pictures_are_told_and_do_not_stop_the_book():
+    """Con un límite de peso, una portada dañada dejaba sin EPUB; y una lámina cortada salía sin que nadie lo dijera.
+    El aviso de que no cabe habla del archivo ya escrito, también en la ventana."""
+    from lnc.sesion.conversion import _write_book_epub
+
+    whole = _bytes(_painting(400, 600))
+    book = convert.Book("Libro", "", b"\xff\xd8\xff y nada m\xc3\xa1s", [
+        convert.Block("heading", 1, "Cap 1"), convert.Block("p", 1, "Texto."), convert.Block("image", 2, image=whole),
+        convert.Block("image", 3, image=whole[:3000])], [0])
+    out = TMP / "danada.epub"
+    problems, _ = _write_book_epub(book, [(0, "Cap 1")], out, (), {"size_budget_mb": 0.001}, None)
+    weight = f"{out.stat().st_size / 1e6:.2f}".replace(".", ",")
+    assert problems[0].startswith(f"Pesa {weight} MB"), problems
+    damaged = sorted(p.split(":")[0] for p in problems[1:] if "No se pudo leer la imagen" in p)
+    assert len(damaged) == 2 and damaged[0] == "cover.jpg" and len(problems) == 3, problems
+    book.cover = b"\x89PNG\r\n\x1a\n y nada"  # pasarla a JPEG paraba el libro
+    problems, _ = _write_book_epub(book, [(0, "Cap 1")], out, (), {}, None)
+    assert len(problems) == 2 and problems[0].startswith("cover.jpg"), problems
+    report, _ = artwork.preview_budget(b"", {"a": whole, "b": book.cover}, 0.001, gray=True)
+    assert report.unreadable == ["b"], report.unreadable
 
 
 def test_artwork_covers_keep_text_inside_its_boxes():

@@ -336,15 +336,16 @@ class GrammarMixin:
         if not self.book or not self.pdf:
             return []
         path, lang = _grammar_path(self.pdf), self.lang_var.get().strip() or "es"
+        profile = grammar.profile(*self.grammar_engine()[:2])
         try:
             stamp = path.stat().st_mtime_ns
         except OSError:
             return []
         memo, issues = self.grammar_memo
-        if memo and memo[:3] == (str(path), stamp, lang) and memo[3] is self.book.blocks:
+        if memo and memo[:4] == (str(path), stamp, lang, profile) and memo[4] is self.book.blocks:
             return issues
-        issues = grammar.issues(self.book.blocks, grammar.load(path, lang))
-        self.grammar_memo = ((str(path), stamp, lang, self.book.blocks), issues)
+        issues = grammar.issues(self.book.blocks, grammar.load(path, lang, profile))
+        self.grammar_memo = ((str(path), stamp, lang, profile, self.book.blocks), issues)
         return issues
 
     def grammar_engine(self):
@@ -365,12 +366,13 @@ class GrammarMixin:
             return
         engine, base, user, key = self.grammar_engine()
         path, lang = _grammar_path(self.pdf), self.lang_var.get().strip() or "es"
+        profile = grammar.profile(engine, base)
         # Lo que sigue en inglés (ya es «Texto sin traducir») revisado como español solo da avisos sin sentido
         english = not lang.lower().startswith("en")
         start, end = bounds or (0, len(self.book.blocks))
         texts = [t for t in (convert._plain(b).strip() for b in self.book.blocks[max(0, start):end] if b.kind == "p")
                  if not (english and convert._facts(t)[3])]
-        found = grammar.load(path, lang)
+        found = grammar.load(path, lang, profile)
         if not any(t and grammar.key(t) not in found for t in texts):
             if bounds and then:
                 then()
@@ -412,12 +414,15 @@ class GrammarMixin:
             wait = 90  # al arrancar tarda unos segundos; si ya responde, no espera
 
         def done(result):
-            count, matches, skipped = result
             self.update_quality()
-            omitted = f", {skipped} sin revisar por tamaño" if skipped else ""
-            self.status.setText(f"Gramática: {count} párrafos revisados, {matches} avisos{omitted}")
+            clean = f" ({result.checked - result.flagged} sin avisos)" if result.checked else ""
+            omitted = f", {result.skipped} sin revisar por tamaño" if result.skipped else ""
+            pending = f", {result.pending} pendientes: LanguageTool no acabó de revisarlos" if result.pending else ""
+            self.status.setText(f"Gramática: {result.checked} párrafos revisados{clean}, {result.matches} avisos"
+                                f"{omitted}{pending}")
             if then:
                 then()
 
-        self.run(grammar.review, (str(path), base, texts, lang, user, key, grammar.LIMITS[engine], wait, log), done,
+        self.run(grammar.review, (str(path), base, texts, lang, user, key, grammar.LIMITS[engine], wait, log,
+                                  profile), done,
                  report=True, busy="Revisando gramática…")

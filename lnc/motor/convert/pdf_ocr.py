@@ -5,6 +5,7 @@ import contextlib
 import difflib
 import functools
 import io
+import logging
 import os
 from pathlib import Path
 import re
@@ -20,11 +21,13 @@ from lnc import ROOT
 from .fonts import FONT_DIR
 from .images import _rgb
 from .language import _EN_COMPOUND_TOKEN
+from .model import BookError
 from .pdf_headings import CHAPTER_LABEL, KEYWORDS
 from .pdf_pictures import _ReadingSpace
 from .typography import LABEL_START, _label_accent
 
 
+LOG = logging.getLogger("convert")
 OCR_DIR = ROOT / "tessdata"  # modelo de español de Tesseract (tessdata_fast); en el .exe, junto a los módulos
 OCR_SATURATION = 60  # de 255: por encima, letra de color; el gris de la sombra y el blanco del fondo quedan debajo
 OCR_BORDER = 20  # píxeles de blanco alrededor: pegado al borde, Tesseract leía «El Btague» por «El Ataque»
@@ -477,30 +480,71 @@ def is_comic(doc):
     return True
 
 
-def ocr_document(doc, progress=None):
-    """Un PDF escaneado (solo imágenes), con el texto leído por el Tesseract de MuPDF en cada página, del mismo
-    tamaño que el original: así el análisis y el panel «Original» casan. En las páginas de texto se quita la
-    imagen y queda el texto; las de poca letra (portada, ilustraciones) conservan la imagen. Los bytes del PDF,
-    o None si no se pudo leer nada."""
+OCR_FAILED = "la página es una imagen y el OCR falló al leerla"  # motivo en Book.skipped
+
+
+def _ocr_page(page):
+    """El PDF de una página escaneada con su texto. En una de texto se quita la imagen; una de poca letra (portada,
+    ilustración) la conserva."""
+    with ocr_scan(page.get_pixmap(dpi=SCAN_DPI, alpha=False)) as scan:
+        new = scan[0]
+        if sum(c.isalpha() for c in new.get_text()) >= SCAN_TEXT:
+            new.add_redact_annot(new.rect)
+            new.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, text=pymupdf.PDF_REDACT_TEXT_NONE,
+                                 graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+        return scan.tobytes(garbage=3, deflate=True)
+
+
+def _ocr_works():
+    """¿El OCR lee una palabra de prueba? Distingue una página que no puede leer de un OCR que no funciona."""
+    try:
+        with pymupdf.open() as sample:
+            page = sample.new_page(width=200, height=60)
+            page.insert_text((20, 40), "Capítulo", fontsize=24)
+            with ocr_scan(page.get_pixmap(dpi=150, alpha=False)) as scan:
+                return any(c.isalpha() for c in scan[0].get_text())
+    except Exception:  # justo lo que se pregunta
+        return False
+
+
+def ocr_document(doc, progress=None, store=None):
+    """Un PDF escaneado (solo imágenes), con el texto leído por el Tesseract de MuPDF en cada página, del mismo tamaño
+    que el original: así el análisis y el panel «Original» casan. Devuelve (los bytes del PDF, [páginas que no se
+    pudieron leer]): esas quedan como estaban, en su sitio. None si no se pudo leer nada.
+
+    store (UnitStore): cada página leída se guarda ahí al momento, y las que ya estén no se vuelven a leer (~1 s cada
+    una). Si el OCR deja de funcionar a mitad, BookError; lo leído queda."""
     if not has_ocr_data():
         return None
-    out, letters = pymupdf.open(), 0
+    out, letters, failed = pymupdf.open(), 0, []
     try:
         for i, page in enumerate(doc):
-            pix = page.get_pixmap(dpi=SCAN_DPI, alpha=False)
-            with ocr_scan(pix) as scan:
-                out.insert_pdf(scan)
-            new = out[-1]
-            count = sum(c.isalpha() for c in new.get_text())
-            letters += count
-            if count >= SCAN_TEXT:
-                new.add_redact_annot(new.rect)
-                new.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, text=pymupdf.PDF_REDACT_TEXT_NONE,
-                                     graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+            data = store and store.get(i)
+            try:
+                if not data:
+                    data = _ocr_page(page)
+                    if store:
+                        store.put(i, data)
+                with pymupdf.open("pdf", data) as scan:
+                    letters += sum(c.isalpha() for c in scan[0].get_text())
+                    out.insert_pdf(scan)
+            except Exception as e:
+                if not _ocr_works():
+                    if len(failed) == i:  # ni una página: sin modelo o sin OCR en este MuPDF
+                        return None
+                    raise BookError(f"El OCR dejó de funcionar en la página {i + 1} de {doc.page_count}. " + (
+                        "Lo leído hasta ahí está guardado: cierra otros programas y vuelve a abrir el libro para seguir."
+                        if store and not store.failed else "Cierra otros programas y vuelve a abrir el libro.")) from e
+                LOG.warning("El OCR no pudo leer la página %d", i + 1, exc_info=True)
+                failed.append(i + 1)
+                while out.page_count > i:  # se añadió a medias
+                    out.delete_page(-1)
+                try:
+                    out.insert_pdf(doc, from_page=i, to_page=i)
+                except Exception:  # tan dañada que tampoco se copia: su hueco, para no correr las demás
+                    out.new_page(width=page.rect.width, height=page.rect.height)
             if progress:
                 progress(i + 1, doc.page_count)
-        return out.tobytes(garbage=3, deflate=True) if letters else None
-    except Exception:  # sin modelo o sin OCR en este MuPDF: como antes, el aviso de que hace falta OCR
-        return None
+        return (out.tobytes(garbage=3, deflate=True), failed) if letters else None
     finally:
         out.close()

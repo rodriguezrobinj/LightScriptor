@@ -134,7 +134,7 @@ class SettingsMixin:
         self.settings.update(device=values["device"], dark=values["dark"], echoes=values["echoes"])
         self.settings.update({key: values[key] for key in EDITOR_DEFAULTS})  # el editor abierto los lee al usarlos
         look = (self.settings.get("accent"), self.settings.get("ui_font"))
-        report = (self.settings.get("quality_off"), self.settings.get("quality_levels"))
+        report = [self.settings.get(key) for key in ("quality_off", "quality_levels", "spell_dict")]
         # Solo lo cambiado: lo que otro escribió en el archivo mientras tanto (otra ventana, webview.not_drawn) se queda
         self.settings.update({key: values[key] for key, factory in APP_DEFAULTS.items()
                               if values[key] != self.settings.get(key, factory)})
@@ -143,7 +143,7 @@ class SettingsMixin:
             self.words = list(values["words"])
         if look != (values["accent"], values["ui_font"]):
             self.apply_theme()
-        refresh_quality = report != (values["quality_off"], values["quality_levels"])
+        refresh_quality = report != [values[key] for key in ("quality_off", "quality_levels", "spell_dict")]
         if values["echoes"] != self.echoes_var.get():
             self.echoes_var.set(values["echoes"])
             refresh_quality = True

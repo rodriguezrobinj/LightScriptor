@@ -1,6 +1,7 @@
 """Escritura del libro y empaquetado de los recursos del EPUB."""
 
 import base64
+import contextlib
 import html
 import os
 import re
@@ -759,7 +760,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             z.writestr("OEBPS/cover.xhtml", mine("OEBPS/cover.xhtml", cover))
             cover_data = book.cover or (artwork.text_cover(book) if title_cover and not preview else b"")
             if cover_data and image_extension(cover_data) != "jpg":
-                cover_data = to_jpeg(cover_data)
+                with contextlib.suppress(ValueError):  # BookError, dañada: el libro sale igual y check_epub la señala
+                    cover_data = to_jpeg(cover_data)
             if not size_budget_mb:
                 z.writestr("OEBPS/cover.jpg", _shrink(cover_data, limit) if limit and cover_data else cover_data)
             total, done = len(pieces) + len(images) + 1, 1

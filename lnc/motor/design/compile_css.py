@@ -1,5 +1,7 @@
 """Compilación de hojas CSS por lector y degradación determinista e idempotente."""
 
+from dataclasses import replace
+from itertools import groupby
 from pathlib import Path
 import re
 
@@ -12,12 +14,15 @@ from .cssrules import (
     blend_on_white,
     contrast_text_for_bg,
     extract_bg_color,
+    floats,
+    is_drop_cap,
     is_extreme_dark_mode_color,
     is_opaque_color,
     luminance,
     normalize_selector,
     parse,
     parse_color,
+    replace_rgba,
 )
 from .stylesheets import (
     BASE_CSS,
@@ -35,8 +40,6 @@ from .tokens import theme_to_options
 
 TARGETS = ("epub3", "epub2", "kindle", "kobo", "apple", "ade", "preview")
 
-_RGBA_RE = re.compile(r"rgba\(\s*[^)]+\)", re.I)
-_FIRST_LETTER_RE = re.compile(r"::?first-letter\b", re.I)
 _DOUBLE_PSEUDO_RE = re.compile(r"::(after|before|first-letter|first-line)\b", re.I)
 _ZERO_BORDER_RE = re.compile(r"^(?:0(?:px|pt|em|rem|%)?|none|hidden)(?:\s+(?:none|hidden|0(?:px|pt|em|rem|%)?))*$", re.I)
 _ZERO_RADIUS_RE = re.compile(r"^(?:0(?:px|pt|em|rem|%)?\s*)+$", re.I)
@@ -117,19 +120,13 @@ def _shadow_color(val, blend_rgba):
     return ""
 
 
-def _replace_rgba(val):
-    """Sustituye cada rgba(...) por su equivalente #rrggbb mezclado sobre blanco."""
-    changed = False
-
-    def repl(match):
-        nonlocal changed
-        col = parse_color(match.group(0))
-        if col is None:
-            return match.group(0)
-        changed = True
-        return blend_on_white(col)
-
-    return _RGBA_RE.sub(repl, val), changed
+def _apart(rule):
+    """La regla en dos si junta una capitular flotante con otros selectores: solo la capitular pierde su flotación y sus
+    márgenes; «p::first-letter, img {…}» dejaba la imagen sin los suyos."""
+    caps = tuple(filter(is_drop_cap, rule.selectors))
+    if not caps or len(caps) == len(rule.selectors) or not floats(rule.decls):
+        return [rule]
+    return [replace(rule, selectors=caps), replace(rule, selectors=tuple(s for s in rule.selectors if s not in caps))]
 
 
 def _has_visible_border(decls):
@@ -154,13 +151,15 @@ def degrade(css, target):
     if not css or target == "epub3" or target not in TARGETS:
         return css
     if target == "preview":
-        return _replace_rgba(css)[0]
+        return replace_rgba(css)
     rules = parse(css)
     if not rules:
         return css
 
     is_legacy = target in ("epub2", "ade")
     is_restricted = target in ("kindle", "epub2", "ade")
+    if is_restricted:
+        rules = [part for rule in rules for part in _apart(rule)]
     # En Kindle rgba() se conserva: un tinte translúcido se adapta mejor al modo oscuro que un sólido sobre blanco.
 
     work = []  # lista paralela a rules: [selectors_list, decls_list, changed_bool]
@@ -207,40 +206,30 @@ def degrade(css, target):
             decls = filtered
 
         # 3. Capitular flotante (::first-letter / :first-letter con float) en Kindle, EPUB 2 y ADE
-        if is_restricted and any(_FIRST_LETTER_RE.search(s) for s in sels):
-            has_float = any(p == "float" and v.strip().lower() not in ("none", "initial", "unset") for p, v, _ in decls)
-            if has_float:
-                new_decls = []
-                set_size = False
-                for prop, val, imp in decls:
-                    if prop in _DROP_CAP_REMOVE:
-                        changed = True
-                        continue
-                    if prop == "font-size":
-                        new_decls.append(("font-size", "1.6em", imp))
-                        set_size = True
-                        changed = True
-                    else:
-                        new_decls.append((prop, val, imp))
-                if not set_size:
-                    new_decls.append(("font-size", "1.6em", False))
-                    changed = True
-                decls = new_decls
+        if is_restricted and any(map(is_drop_cap, sels)) and floats(decls):
+            new_decls = []
+            set_size = False
+            for prop, val, imp in decls:
+                if prop in _DROP_CAP_REMOVE:
+                    continue
+                if prop == "font-size":
+                    val, set_size = "1.6em", True
+                new_decls.append((prop, val, imp))
+            if not set_size:
+                new_decls.append(("font-size", "1.6em", False))
+            decls, changed = new_decls, True
 
         # 4. rgba() -> #rrggbb mezclado sobre blanco en EPUB 2 y ADE
         if is_legacy:
             rgba_bg = None
             new_decls = []
             for prop, val, imp in decls:
-                if "rgba(" in val.lower():
-                    new_val, did = _replace_rgba(val)
-                    if did:
-                        changed = True
-                        if prop in ("background", "background-color"):
-                            rgba_bg = extract_bg_color(prop, new_val)
-                    new_decls.append((prop, new_val, imp))
-                else:
-                    new_decls.append((prop, val, imp))
+                new_val = replace_rgba(val)
+                if new_val != val:
+                    changed = True
+                    if prop in ("background", "background-color"):
+                        rgba_bg = extract_bg_color(prop, new_val)
+                new_decls.append((prop, new_val, imp))
             decls = new_decls
             if is_opaque_color(rgba_bg) and not any(p == "color" for p, _, _ in decls):
                 decls.append(("color", contrast_text_for_bg(rgba_bg), False))
@@ -313,21 +302,23 @@ def degrade(css, target):
         work[idx] = [sels, decls, changed]
 
     edits = []
-    for idx, (rule, (sels, decls, changed)) in enumerate(zip(rules, work)):
-        extra = extra_after.get(idx, "")
-        if not changed and not extra:
+    for (start, end), group in groupby(range(len(rules)), lambda idx: (rules[idx].start, rules[idx].end)):
+        group = list(group)  # más de una: las partes de una misma regla (_apart)
+        if not any(work[idx][2] for idx in group):
+            if extra := "".join(extra_after.get(idx, "") for idx in group):
+                edits.append((end, end, extra))
             continue
-        start, end = rule.start, rule.end
-        if not changed:
-            edits.append((end, end, extra))
-        elif not decls:
+        text = ""
+        for idx in group:
+            sels, decls, _ = work[idx]
+            if decls:
+                body = "; ".join(_fmt_decl(p, v, imp) for p, v, imp in decls) + ";"
+                text += f"\n{', '.join(sels)} {{ {body} }}"
+            text += extra_after.get(idx, "")
+        if not any(work[idx][1] for idx in group):
             if end < len(css) and css[end] == "\n" and (start == 0 or css[start - 1] == "\n"):
                 end += 1
-            edits.append((start, end, extra.lstrip("\n")))
-        else:
-            body = "; ".join(_fmt_decl(p, v, imp) for p, v, imp in decls) + ";"
-            rebuilt = f"{', '.join(sels)} {{ {body} }}"
-            edits.append((start, end, rebuilt + extra))
+        edits.append((start, end, text.removeprefix("\n")))
 
     if not edits:
         return css

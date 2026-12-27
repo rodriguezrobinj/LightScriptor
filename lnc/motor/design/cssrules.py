@@ -64,6 +64,7 @@ _RGB_RE = re.compile(
     r"(?:\s*[,/]\s*([+-]?\d*(?:\.\d+)?%?))?\s*\)$",
     re.I,
 )
+_FIRST_LETTER_RE = re.compile(r"::?first-letter\b", re.I)
 _PSEUDO_EL_RE = re.compile(r"::?(:?after|before|first-letter|first-line)\b", re.I)
 _NON_COLOR_KEYWORDS = frozenset({"inherit", "transparent", "currentcolor", "initial", "unset", "revert", "revert-layer", "none"})
 BLACK = (0, 0, 0, 1.0)
@@ -344,6 +345,30 @@ def parse_color(value):
         except ValueError:
             return None
     return None
+
+
+# Lo que puede llevar «rgba(…)» sin ser un color: comentarios, cadenas («content»), url() y letras escapadas. Detrás de
+# otra letra tampoco lo es («mi-rgba(»)
+_RGBA_TOKEN = re.compile(r"""/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\burl\((?:\\.|[^)"'\\])*\)|\\."""
+                         r"""|(?<![\w-])(rgba\([^)]+\))""", re.I | re.S)
+
+
+def replace_rgba(css):
+    """css con cada color rgba(…) mezclado sobre blanco, como #rrggbb. Vale para un valor o para una hoja entera."""
+    def solid(match):
+        color = parse_color(match[1])
+        return match[0] if color is None else blend_on_white(color)
+
+    return _RGBA_TOKEN.sub(solid, css) if "rgba(" in css.lower() else css
+
+
+def is_drop_cap(selector):
+    return bool(_FIRST_LETTER_RE.search(selector))
+
+
+def floats(decls):
+    """¿Sacan estas declaraciones el elemento de la línea?"""
+    return any(p == "float" and v.strip().lower() not in ("none", "inherit", "initial", "unset") for p, v, _ in decls)
 
 
 def blend_on_white(rgba):

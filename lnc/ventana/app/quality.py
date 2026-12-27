@@ -337,7 +337,7 @@ class QualityMixin:
         if key in self.reports:
             found = [i for i in self.reports[key] if i.kind == "broken-link"]
         else:
-            found = convert.broken_links(self.book, key[-1])
+            found = convert.broken_links(self.book, key[-1], self.report_args(key)[1]["chapters"])
             for issue in found:  # como en el informe: con él, goto_issue elige el enlace y no el párrafo entero
                 issue.span = convert._issue_span(issue, self.book.blocks)
         level = (self.settings.get("quality_levels") or {}).get("broken-link")
@@ -350,7 +350,7 @@ class QualityMixin:
         heads = tuple(self.section_heads()) if self.tree.get_children() else tuple(b.candidates)
         return (b.title, b.cover, heads, tuple(tuple(s) for s in b.skipped),
                 tuple((x.kind, x.page, x.html, x.image, x.keep, x.layout, x.align, x.opening) for x in b.blocks),
-                self.echoes_var.get(), self.quality_language_var.get(),
+                self.echoes_var.get(), self.quality_language_var.get(), self.settings.get("spell_dict"),
                 tuple(self.glossary), self._known_words(), self.lang_var.get().strip(),
                 # los títulos de la lista: a ellos llegan los enlaces «lnc:cap:» (renombrar uno los rompe)
                 tuple(self.tree.set(str(k), "title") for k in self.section_heads()))

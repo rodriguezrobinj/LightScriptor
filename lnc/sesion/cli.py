@@ -11,11 +11,12 @@ from xml.etree.ElementTree import ParseError
 
 import pymupdf
 
-from lnc.motor import artwork, convert, design, faithful, series
+from lnc.motor import convert, design, faithful, series
 from lnc.util import sidefiles, updater
 
 from .conversion import (_batch_sources, _export_options, _pdf_options, _prepare, _write_book_epub, _write_docx,
-                         _write_html, _write_options, _write_pdf, join, stale_notes)
+                         _write_html, _write_options, _write_pdf, join, stale_notes,
+                         unread_notes)
 from .fields import EPUB_STYLE_APP, EPUB_STYLE_ORIGINAL
 from .review import _review_path, book_data, issue_key, series_data, unused_entries
 from .series import audit
@@ -156,11 +157,6 @@ def _write(book, chapters, removed, state, target, options, fmt=None, pdf_size=N
                           size if size in convert.PDF_SIZES else "A5")
     problems, _ = _write_book_epub(book, chapters, target, removed, options,
                                    unused_entries(state.get("unused_removed")) or None)
-    budget = options["size_budget_mb"]
-    size = Path(target).stat().st_size if budget else 0
-    if size > budget * artwork.MB:
-        weight, limit = (n.replace(".", ",") for n in (f"{size / artwork.MB:.2f}", f"{budget:g}"))
-        problems.insert(0, f"Pesa {weight} MB: ni con las imágenes al mínimo baja de {limit} MB.")
     return problems
 
 
@@ -173,7 +169,7 @@ def _convert_one(src, out=None, fmt=None, profile=None, asked=None, pdf_size=Non
         src, UNREVIEWED, "" if rebuild is None else EPUB_STYLE_APP if rebuild else EPUB_STYLE_ORIGINAL)
     options = _options(state, fmt, profile, asked)
     target = Path(out) if out else _output_path(src, fmt, options["kepub"], out_dir, taken)
-    notes = stale_notes(state, target)
+    notes = stale_notes(state, target) + unread_notes(book)
     return target, notes + _write(book, chapters, removed, state, target, options, fmt, pdf_size)
 
 

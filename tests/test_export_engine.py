@@ -1,19 +1,23 @@
 """Motor de exportación (lnc.motor.export): Word, Markdown, texto y página web con todo lo que lleva un libro."""
 
 import base64
+import hashlib
 import io
 import json
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+from pathlib import Path
 from time import time_ns
 from unittest.mock import patch
+from urllib.parse import unquote
 
 from PIL import Image
 
 from lnc.motor import convert, export
 from lnc.motor.convert.docx_styles import W
 from lnc.motor.convert.model import Block, Book
+from lnc.motor.export import files
 
 from tests.helpers import js, wait_for, with_chromium
 
@@ -266,3 +270,80 @@ def test_failed_export_keeps_the_previous_file():
                 raise AssertionError(f"{name}: no avisó del fallo")
         assert out.read_bytes() == b"antes"
     assert sorted(p.name for p in folder.iterdir()) == ["a.docx", "a.html", "a.txt"], list(folder.iterdir())
+
+
+def _picture_book(*pictures):
+    blocks = [Block("heading", 1, "Uno"), *(Block("image", 1, image=data) for data in pictures), Block("p", 1, "Fin.")]
+    return Book("El libro", "Ana", b"", blocks, [0])
+
+
+def test_failed_reexport_keeps_the_pictures_of_the_previous_one():
+    """Las ilustraciones se escribían sobre las de la publicación anterior antes de sustituir el documento: si algo
+    fallaba (disco lleno, archivo abierto), el documento viejo se quedaba con las imágenes del nuevo."""
+    red, blue, green, gray = (_picture(color) for color in ("red", "blue", "green", "gray"))
+
+    def shown(path):
+        """Los bytes de cada ilustración que cita el documento, en orden."""
+        found = re.findall(r'(?:src="|\]\()([^")]*_imagenes/[^")\s]+)', path.read_text(encoding="utf-8"))
+        return [(path.parent / unquote(name)).read_bytes() for name in found]
+
+    def html(book, out):
+        convert.write_html(book, [(0, "Uno")], out, embed_images=False)
+
+    def markdown(book, out):
+        convert.write_text(book, [(0, "Uno")], out, markdown=True, export_images=True)
+
+    for write, other, ext in ((html, markdown, ".html"), (markdown, html, ".md")):
+        folder = TMP / f"publicar {ext[1:]} ñ"
+        folder.mkdir()
+        out, twin = folder / f"Año 1 (á&b){ext}", folder / ("Año 1 (á&b).md" if ext == ".html" else "Año 1 (á&b).html")
+        write(_picture_book(red, green, red), out)
+        other(_picture_book(red, green), twin)
+        mine = folder / f"{out.stem}_imagenes" / "ilustracion-003.jpg"
+        mine.write_bytes(b"la puso el usuario")
+        before, real = out.read_bytes(), files.os.replace
+        assert shown(out) == [red, green, red] and shown(twin) == [red, green]
+
+        for bad in ("ilustracion-001", "ilustracion-002", out.name):  # la primera, la última y el documento
+            def fail(source, target):
+                if Path(target).name.startswith(bad):
+                    raise PermissionError(13, "ocupado", str(target))
+                return real(source, target)
+
+            with patch.object(files.os, "replace", fail):
+                try:
+                    write(_picture_book(blue, gray), out)
+                    raise AssertionError("no falló")
+                except PermissionError:
+                    pass
+            assert out.read_bytes() == before and shown(out) == [red, green, red] and shown(twin) == [red, green], bad
+            assert len(list(mine.parent.iterdir())) == 3, bad  # ni temporales ni ilustraciones del intento
+
+        taken = mine.with_name(f"ilustracion-001-{hashlib.sha256(blue).hexdigest()[:16]}.jpg")  # el nombre que le toca
+        taken.write_bytes(b"tambien del usuario")
+        write(_picture_book(blue, gray, green), out)
+        assert shown(out) == [blue, gray, green] and shown(twin) == [red, green]
+        kept = shown(out)[1]
+        name = next(f.name for f in mine.parent.iterdir() if f.read_bytes() == kept)
+        (folder / "notas.htm").write_text(f'<img src="{mine.parent.name.upper()}/{name.upper()}">',
+                                          encoding="utf-8" if ext == ".md" else "utf-16")  # como lo guarda el Bloc de notas
+        write(_picture_book(green), out)  # con menos: se van las que ya nadie cita, no la que cita otro documento
+        assert shown(out) == [green] and shown(twin) == [red, green]
+        assert sorted(f.read_bytes() for f in mine.parent.iterdir()) == sorted(
+            [red, green, green, gray, b"la puso el usuario", b"tambien del usuario"])
+
+
+def test_two_exports_to_the_same_file_do_not_mix():
+    out = TMP / "a la vez.md"
+    convert.write_text(_picture_book(PHOTO), [(0, "Uno")], out, markdown=True, export_images=True)
+    before = out.read_bytes()
+    for held in (files._only_writer(out), files.ImageFolder(out)):
+        with held:
+            try:
+                convert.write_text(_picture_book(COVER), [(0, "Uno")], out, markdown=True, export_images=True)
+                raise AssertionError("dos escritores a la vez")
+            except convert.BookError as e:
+                assert "exportando" in str(e)
+    assert out.read_bytes() == before
+    convert.write_text(_picture_book(COVER), [(0, "Uno")], out, markdown=True, export_images=True)
+    assert out.read_bytes() != before

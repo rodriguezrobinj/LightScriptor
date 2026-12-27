@@ -1322,6 +1322,7 @@ def test_window_options_quality_layers_profile():
             B("p", 1, "42"),  # core: number
             B("p", 1, "Haber si llegas pronto."),  # language: aver
             B("p", 1, "De repente corrió y de repente frenó."),  # style: crutch
+            B("p", 1, "El delmundo volvió aquella noche sin avisar a nadie."),  # pegadas: depende del diccionario
         ], [0]))
 
         # Por defecto: core + language, sin style
@@ -1329,6 +1330,16 @@ def test_window_options_quality_layers_profile():
         assert window.quality_layers() == frozenset({"core", "language"})
         default_kinds = {i.kind for i in window.quality_report()}
         assert "number" in default_kinds and "aver" in default_kinds and "crutch" not in default_kinds, default_kinds
+
+        # Otro diccionario en Opciones: el informe guardado era del de antes y seguía saliendo hasta editar algo
+        assert "glued" in default_kinds, default_kinds
+        custom = TMP / "propio"
+        custom.with_suffix(".aff").write_text("SET UTF-8\n", encoding="utf-8")
+        custom.with_suffix(".dic").write_text("2\nnoche\nnadie\n", encoding="utf-8")
+        window.accept_options(window.settings["defaults"], window.app_values() | {"spell_dict": f"{custom}.dic"})
+        assert "glued" not in {i.kind for i in window.quality_report()}
+        window.accept_options(window.settings["defaults"], window.app_values() | {"spell_dict": ""})
+        assert "glued" in {i.kind for i in window.quality_report()}
 
         # En Opciones: nueva casilla quality_language, etiqueta actualizada de echoes y las nuevas kinds en el selector
         dialog = window.open_options("Informe de calidad")
@@ -1372,6 +1383,7 @@ def test_window_options_quality_layers_profile():
         # Al reabrir la ventana se recuerda quality_language=False
         settings_path = sidefiles.SETTINGS
     finally:
+        convert.set_dictionary("")
         window.close()
     root2, again = visible_window(settings_path)
     try:

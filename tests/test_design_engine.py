@@ -327,6 +327,30 @@ def test_design_degrade_by_target_idempotent_and_deterministic():
     assert design.degrade(once, "kindle") == once
     assert "p.aviso, p.normal { margin: 0; }\np.aviso { color: #ffffff; }" in once, once
 
+    # Una capitular en la misma regla que otros: solo ella pierde su flotación; decía «img { font-size: 1.6em; }»
+    mixed = ("h1 { margin: 0; }\np::first-letter, img, a[title=\"x, y\"] { float: left !important; margin: 3em; color: red; }\n"
+             "@media print { p.b:first-letter, img.b { float: right; } }\nimg { margin: 1em; }\n")
+    for target, colons in (("kindle", "::"), ("epub2", ":"), ("ade", ":")):
+        once = design.degrade(mixed, target)
+        assert once == (f"h1 {{ margin: 0; }}\np{colons}first-letter {{ color: red; font-size: 1.6em; }}\n"
+                        'img, a[title="x, y"] { float: left !important; margin: 3em; color: red; }\n'
+                        "@media print { p.b:first-letter { font-size: 1.6em; }\nimg.b { float: right; } }\n"
+                        "img { margin: 1em; }\n"), once
+        assert design.degrade(once, target) == once
+    assert design.degrade(mixed, "kobo") == design.degrade(mixed, "epub3") == mixed
+
+    # rgba() dentro de un texto, un comentario, una ruta o el nombre de otra función no es un color
+    literal = ('p::before { content: "rgba(0, 0, 0, 0.5)"; color: rgba(0, 0, 0, 0.5); }\n'
+               "/* rgba(0, 0, 0, 0.5) */ div { background: url(rgba(0,0,0,.5).png) rgba(0,0,0,.5); --x: rgba(0,0,0,.5); "
+               "width: mi-rgba(0,0,0,.5); box-shadow: 0 0 rgba(var(--x), .5), 0 0 1px rgba(0,0,0,.5); }\n")
+    for target in ("epub2", "preview"):
+        once = design.degrade(literal, target)
+        assert once.count("rgba(0, 0, 0, 0.5)") == 2 and "url(rgba(0,0,0,.5).png) #808080; --x: #808080" in once, once
+        assert "color: #808080" in once and "mi-rgba(0,0,0,.5)" in once and design.degrade(once, target) == once, once
+    assert "0 0 rgba(var(--x), .5), 0 0 1px #808080" in design.degrade(literal, "preview")
+    told = design.check_reader_compatibility(design.degrade(literal, "epub2"), "Lector antiguo (EPUB 2)")
+    assert not [w for w in told if w.rule == "rgba"], told
+
     # Determinismo e idempotencia en todos los destinos
     for target in design.TARGETS:
         once = design.degrade(sample, target)

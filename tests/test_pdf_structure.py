@@ -2506,6 +2506,82 @@ def test_scanned_pdf_is_read_with_ocr():
     assert lined and all(ln[0] == 1 and 60 < ln[1] < 100 for b in lined for ln in b.lines), lined[:1]
 
 
+def _scan_of(pages, name):
+    """Un escaneado de páginas lisas, distintas entre sí, y lo que «lee» de cada una un OCR falso."""
+    scan = pymupdf.open()
+    for n in range(pages):
+        scan.new_page(width=420, height=595).draw_rect((20, 20, 60 + n % 300, 40), fill=(0, 0, 0))
+    path = TMP / name
+    scan.save(path)
+
+    def read(page):
+        with pymupdf.open() as out:
+            new = out.new_page(width=420, height=595)
+            for k in range(8):
+                new.insert_text((40, 60 + 20 * k), f"Era la linea {k} de la pagina {page.number + 1} y seguia el texto.")
+            return out.tobytes()
+    return path, read
+
+
+def test_unreadable_scanned_page_does_not_lose_the_others():
+    """Si el OCR fallaba en una página se perdía todo lo leído y el libro se rechazaba. La página queda como imagen en su
+    sitio y con su aviso; al reabrir solo se repite esa."""
+    from unittest.mock import patch
+
+    from lnc.motor.convert import pdf_ocr
+    from lnc.sesion import conversion
+
+    path, read = _scan_of(3, "ocr-una-falla.pdf")
+    asked, bad = [], [2]
+
+    def ocr(page):
+        asked.append(page.number + 1)
+        if page.number + 1 in bad:
+            raise RuntimeError("Tesseract no pudo")
+        return read(page)
+
+    with patch.object(pdf_ocr, "_ocr_page", ocr), patch.object(pdf_ocr, "_ocr_works", return_value=True):
+        book = conversion._analyze(path)[0]
+        issues = [(i.page, i.title) for i in convert.quality_report(book) if i.kind == "skipped"]
+        assert issues == [(2, "Página sin leer")] and conversion.unread_notes(book)[0].count("2") == 1, issues
+        assert {b.page for b in book.blocks if b.kind == "p"} == {1, 3}, book.blocks
+        assert asked == [1, 2, 3], asked
+        bad.clear()
+        book = conversion._analyze(path)[0]
+        assert asked == [1, 2, 3, 2] and not conversion.unread_notes(book), asked
+        assert {b.page for b in book.blocks if b.kind == "p"} == {1, 2, 3}
+
+
+def test_long_scan_resumes_where_the_ocr_broke():
+    """El OCR se avería en la página 498 de 500: se dice, y las 497 leídas no se repiten."""
+    from unittest.mock import patch
+
+    from lnc.motor.convert import pdf_ocr, pdf_input
+
+    path, read = _scan_of(500, "ocr-500.pdf")
+    asked, works = [], [False]
+
+    def ocr(page):
+        asked.append(page.number + 1)
+        if page.number + 1 >= 498 and not works[0]:
+            raise RuntimeError("sin memoria")
+        return read(page)
+
+    with pymupdf.open(path) as doc, patch.object(pdf_ocr, "_ocr_page", ocr), \
+            patch.object(pdf_ocr, "_ocr_works", side_effect=lambda: works[0]):
+        try:
+            pdf_ocr.ocr_document(doc, store=pdf_input._ocr_store(path))
+            raise AssertionError("dio por bueno un escaneado a medias")
+        except convert.BookError as e:
+            assert "498 de 500" in str(e), e
+        works[0] = True
+        asked.clear()
+        data, failed = pdf_ocr.ocr_document(doc, store=pdf_input._ocr_store(path))
+    assert asked == [498, 499, 500] and failed == [], (asked, failed)
+    with pymupdf.open("pdf", data) as out:
+        assert [f"pagina {n + 1} y" in out[n].get_text() for n in range(500)] == [True] * 500
+
+
 def test_scanned_comic_keeps_its_pages_as_pictures():
     """Un cómic escaneado (dos del corpus real): el OCR sacaba 127 capítulos de letras sueltas y se perdían las
     páginas. Ahora cada página es una ilustración; las de una novela escaneada se siguen leyendo."""

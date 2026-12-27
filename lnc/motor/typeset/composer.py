@@ -6,7 +6,6 @@ el EPUB, y también un EPUB de entrada con sus cambios. Aquí se separa en pieza
 import html as html_lib
 import io
 import re
-import urllib.parse
 import zipfile
 import posixpath
 from dataclasses import dataclass, field
@@ -17,6 +16,7 @@ from xml.etree import ElementTree
 import pymupdf
 
 from lnc.motor.convert.epub_output import write_epub
+from lnc.motor.convert.epub_paths import resolve
 from lnc.motor.convert.fonts import _sfnt_family_name, embedded_system_fonts, find_system_font, restricted_font_options
 from lnc.motor.convert.named_styles import clean_named_styles
 from lnc.motor.convert.storage import decode_xml
@@ -91,15 +91,7 @@ class TypesetDocument:
     locked: dict     # archivo -> familia de las fuentes que prohíben incrustarse
     fonts: list = field(default_factory=list)  # [EmbeddedFont] del equipo que lleva el libro
     source: io.BytesIO = None  # el EPUB de paso: el archivo lee de él
-
-
-def resolve(file, href):
-    """(archivo, ancla) al que lleva un enlace del libro, o None si sale de él."""
-    if re.match(r"[a-z][a-z0-9+.-]*:", href, re.I):
-        return None
-    path, _, anchor = href.partition("#")
-    path = posixpath.normpath(posixpath.join(posixpath.dirname(file), urllib.parse.unquote(path))) if path else file
-    return path, urllib.parse.unquote(anchor)
+    absent: dict = field(default_factory=dict)  # {hoja de estilos que no está en el libro: archivo que la pide}
 
 
 def _contents_of(z, items, ncx_id):
@@ -129,21 +121,24 @@ def _contents_of(z, items, ncx_id):
     return [(2 if "#" in key else 1, title, *key.partition("#")[::2]) for key, title in labels.items()]
 
 
-def _style_sheet(z, file, head, cache):
-    """El CSS que usa un XHTML, con las rutas de sus url() desde la raíz del EPUB: Story solo lee esas."""
+def _style_sheet(z, file, head, cache, absent):
+    """El CSS que usa un XHTML, con las rutas de sus url() desde la raíz del EPUB: Story solo lee esas. absent: {hoja que
+    falta: archivo que la pide}, donde se apunta."""
     def rooted(css, base):
         return _URL.sub(lambda m: m[0] if m[1].startswith("data:") else f'url("{resolve(base, m[1])[0]}")'
                         if resolve(base, m[1]) else m[0], css)
     out = []
     for link in _CSS_LINK.findall(head):
         href = re.search(r"""\bhref\s*=\s*["']([^"']+)["']""", link)
-        target = resolve(file, html_lib.unescape(href[1])) if href and "stylesheet" in link.lower() else None
+        rel = re.search(r"""\brel\s*=\s*["'][^"']*\bstylesheet\b""", link, re.I)  # no «preload» de stylesheet.css
+        target = resolve(file, html_lib.unescape(href[1])) if href and rel else None
         if target:
             if target[0] not in cache:
                 try:
                     cache[target[0]] = rooted(decode_xml(z.read(target[0])), target[0])
                 except KeyError:
                     cache[target[0]] = ""
+                    absent[target[0]] = file
             out.append(cache[target[0]])
     return "\n".join(out + [rooted(css, file) for css in _STYLE.findall(head)])
 
@@ -273,7 +268,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
     own_css = PDF_CSS + NOTE_CSS + f"img {{ max-height: {0.9 * box.height:.0f}pt; }}\n"
     if geometry.line_height:
         own_css += f"body {{ line-height: {geometry.line_height}; }}\n"
-    sheets, pages, notes = {}, [], {}
+    sheets, absent, pages, notes = {}, {}, [], {}
     bodies, called = {}, set()
 
     @lru_cache(maxsize=None)
@@ -291,7 +286,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
         found = _BODY.search(text)
         if "html" not in media or not found:
             continue
-        css = full_css(_style_sheet(z, file, text[:found.start()], sheets))
+        css = full_css(_style_sheet(z, file, text[:found.start()], sheets, absent))
         lang = (_LANG.search(text) or ("", book.language or "es"))[1]
         body = _SVG_IMAGE.sub(lambda m: f'<img src="{m[1]}" alt=""/>', found[2])
         body = _IMG_SRC.sub(lambda m: f'{m[1]}"{html_lib.escape((resolve(file, html_lib.unescape(m[2])) or ("",))[0])}"', body)
@@ -309,7 +304,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
 
     document = TypesetDocument([], toc, notes, archive,
                                {"title": book.title, "author": book.author, "series": book.series,
-                                "subjects": book.subjects}, [], locked)
+                                "subjects": book.subjects}, [], locked, absent=absent)
     chapter = ""  # el que corre: un archivo sin entrada en el índice es la continuación del anterior
     for n, (file, css, lang, opening, body, index) in enumerate(pages):
         progress(0.8 + 0.2 * n / len(pages))
