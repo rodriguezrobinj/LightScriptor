@@ -44,6 +44,7 @@ from lnc.qt.qtk import (
 )
 from lnc.sesion import series as series_jobs
 from lnc.util.sidefiles import APP_NAME
+from lnc.ventana import translation
 from lnc.ventana.series_check import SeriesCheck
 from lnc.ventana.rows import ON
 from pathlib import Path
@@ -839,7 +840,10 @@ class MetadataMixin:
             table.see(current)
             open_btn.setEnabled(True)
         column.addWidget(table, 1)
-        column.addLayout(_row(_label("Doble clic o «Abrir» para abrir el tomo", "muted"), 1, open_btn,
+        queue_btn = _button("Traducir la serie…", lambda: translation.show_queue(self, name or Path(folder).name, sources))
+        queue_btn.setToolTip("Traduce varios tomos seguidos y guarda cada uno, sin cambiar los libros")
+        queue_btn.setEnabled(bool(sources))
+        column.addLayout(_row(_label("Doble clic o «Abrir» para abrir el tomo", "muted"), 1, queue_btn, open_btn,
                               _button("Cerrar", win.close)))
         win.tabs = tabs
         win.resize(900, 640)

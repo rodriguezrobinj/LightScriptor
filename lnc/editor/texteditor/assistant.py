@@ -231,7 +231,7 @@ class AssistantMixin:
         """Glosario de traducción [[original, traducción]] y nombres propios de la serie para la IA. shared: lo que solo
         dicen los otros tomos (App.series_terms)."""
         items = []
-        for pair in shared.glossary(getattr(self.app, "tr_glossary", ()) or ()):
+        for pair in shared.glossary(getattr(self.app, "tr_glossary", ()) or (), getattr(self.app, "tr_cards", None)):
             if isinstance(pair, (list, tuple)) and len(pair) >= 2:
                 a, b = str(pair[0]).strip(), str(pair[1]).strip()
                 if a and b:
@@ -349,7 +349,7 @@ class AssistantMixin:
         # Un párrafo traducido con «Traducir» se vuelve a traducir con lo mismo que entonces, también lo de otros tomos
         shared = self.app.series_terms(target["source"], dst) if target["source"] else translate.SeriesTerms()
         glossary = self.assistant_glossary(shared)
-        notes = shared.notes(str(getattr(self.app, "tr_notes", "") or ""))
+        notes = shared.notes(str(getattr(self.app, "tr_notes", "") or ""), getattr(self.app, "tr_cards", None))
 
         self.close_assistant()
         win = Dialog(self.win)

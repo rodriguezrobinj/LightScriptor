@@ -236,7 +236,7 @@ def _fixed(form, rules):
     return html.unescape(form)
 
 
-def _notes(text):
+def notes_of(text):
     """[(nombre, nota)] de las líneas «Nombre: nota» de tr_notes; las demás son indicaciones generales."""
     found = (NOTE.fullmatch(line) for line in text.splitlines())
     return [(m[1], m[2].strip()) for m in found if m and len(m[1].split()) <= 4]
@@ -268,7 +268,7 @@ def build_canon(record, until=None, *, variant_paths=False):
         for source, target in d["vocab"]["tr_glossary"]:
             if source.strip() and target.strip():
                 translated[source.strip()][target.strip()].append(at)
-        for name, note in _notes(d["vocab"]["tr_notes"]):
+        for name, note in notes_of(d["vocab"]["tr_notes"]):
             notes.setdefault(name, (at, note))  # la del primer tomo que la tiene
     entries = _translated(translated, terms, label, places)
     for entry in entries:  # la traducción acordada manda sobre las formas parecidas del texto

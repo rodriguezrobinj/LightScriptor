@@ -17,7 +17,7 @@ DESIGN = {"style": "estilo", "separator": "separador", "separator_icon": "separa
           "full_page": "ilustraciones", "css_overrides": "CSS", "template": "plantilla",
           "named_styles": "estilos con nombre"}
 # Lo que es de toda la serie aunque el tomo ya tenga revisión: glosarios, diccionario, personajes y fragmentos
-VOCAB = ("words", "glossary", "tr_glossary", "tr_notes", "snippets")
+VOCAB = ("words", "glossary", "tr_glossary", "tr_notes", "tr_cards", "snippets")
 KINDS = {"personaje": "Personaje", "lugar": "Lugar", "habilidad": "Habilidad", "organizacion": "Organización",
          "termino": "Término"}
 ISSUES = {"glosario_desviado": "Términos distintos al glosario", "nombre_inconsistente": "Nombres escritos distinto",

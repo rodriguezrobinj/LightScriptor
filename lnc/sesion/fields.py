@@ -16,7 +16,7 @@ INHERITED = ("author", "publisher", "translator", "illustrator", "subjects", "la
              "typography", "shrink", "shrink_size", "size_budget", "gray", "trim", "font", "font_file", "epub2", "reading",
              "contents", "toc_style", "toc_subtitles", "toc_title", "toc_nav_subtitles", "toc_heading_align",
              "toc_sub_layout", "toc_sub_style", "toc_reading_format", "toc_reading_total", "toc_inc_synopsis",
-             "toc_inc_credits", "toc_inc_front_imgs", "toc_inc_notes", "full_page", "credits", "profile", "replacements", "horizontal", "kepub", "words", "hyphenate", "indent_all", "glossary", "tr_glossary", "tr_notes", "snippets",
+             "toc_inc_credits", "toc_inc_front_imgs", "toc_inc_notes", "full_page", "credits", "profile", "replacements", "horizontal", "kepub", "words", "hyphenate", "indent_all", "glossary", "tr_glossary", "tr_notes", "tr_cards", "snippets",
              "book_type", "franchise", "author_native", "illustrator_native", "relay", "epub_by", "distributor", "links",
              "synopsis", "endnotes", "note_style", "title_style", "heading_font", "heading_font_file", "box_style", "logo", "template",
              "named_styles")

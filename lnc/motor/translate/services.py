@@ -31,7 +31,7 @@ def _google(texts, src, dst):
 
     def ask(text):
         data = _request("Google", lambda: transport._form("https://translate.googleapis.com/translate_a/single?" + query,
-                                                {"q": text}), GOOGLE_TIP)
+                                                {"q": text}), GOOGLE_TIP, sent=(text,))
         try:
             return "".join(part[0] for part in data[0] or () if part and part[0]), data[2] if len(data) > 2 else ""
         except (TypeError, IndexError, KeyError):
@@ -40,7 +40,7 @@ def _google(texts, src, dst):
     if any(OPEN in t for t in texts):  # la otra puerta de Google gratis entiende HTML, y varios textos por petición
         fields = [("q", _markup(t, *SPAN)) for t in texts]
         data = _request("Google", lambda: transport._form(
-            "https://translate.googleapis.com/translate_a/t?" + query + "&format=html", fields), GOOGLE_TIP)
+            "https://translate.googleapis.com/translate_a/t?" + query + "&format=html", fields), GOOGLE_TIP, sent=texts)
         # sin decirle el idioma, cada respuesta es [texto, idioma]
         parts = [part if isinstance(part, list) else [part] for part in data] if isinstance(data, list) else []
         if len(parts) != len(texts) or not all(part and isinstance(part[0], str) for part in parts):
@@ -78,7 +78,8 @@ def _gcloud(texts, src, dst, api_key):
         body["source"] = src
     # la clave en una cabecera y no en la URL: las URL acaban en registros de proxies y de errores
     url = "https://translation.googleapis.com/language/translate/v2"
-    data = _request("Google Cloud", lambda: transport._post(url, {"X-Goog-Api-Key": api_key.strip()}, body))
+    data = _request("Google Cloud", lambda: transport._post(url, {"X-Goog-Api-Key": api_key.strip()}, body),
+                    sent=texts, secret=api_key.strip())
     found = data["data"]["translations"]
     return [_plain(t["translatedText"], dst) for t in found], _heard((t.get("detectedSourceLanguage") for t in found), src)
 
@@ -96,7 +97,8 @@ def _deepl(texts, src, dst, api_key, context):
     if context:
         body["context"] = "\n".join(original for original, _ in context)  # DeepL no cobra el contexto
     data = _request("DeepL", lambda: transport._post(f"https://{host}/v2/translate",
-                                           {"Authorization": f"DeepL-Auth-Key {api_key.strip()}"}, body))
+                                           {"Authorization": f"DeepL-Auth-Key {api_key.strip()}"}, body),
+                    sent=texts, secret=api_key.strip())
     found = data["translations"]
     return [_plain(t["text"], dst) for t in found], _heard((t.get("detected_source_language") for t in found), src)
 

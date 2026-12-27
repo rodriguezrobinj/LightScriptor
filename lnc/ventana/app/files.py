@@ -210,7 +210,7 @@ class FilesMixin:
         # Son del libro: llegan con la revisión (el glosario y los fragmentos, también heredados de otro tomo)
         self.glossary, self.tr_glossary, self.snippets, self.comments, self.alts = [], [], [], [], {}
         self.art_recipes, self.epub_looks = {}, {}
-        self.tr_notes, self.editor_at, self.work, self.marks = "", None, {}, []
+        self.tr_notes, self.tr_cards, self.editor_at, self.work, self.marks = "", {}, None, {}, []
         self.editor_history = {}
         if memos:
             convert.seed_report_memos(memos)

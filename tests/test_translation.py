@@ -90,8 +90,9 @@ def test_translate_hides_inline_icons():
 
 
 def test_translate_ai_batches_split_and_marks():
-    """La IA recibe lotes numerados con contexto y glosario; si devuelve un párrafo de menos, el lote se parte en dos
-    y no se pierde ni se corre ninguno. Las marcas estropeadas («< i>», «[Note: ») se arreglan."""
+    """La IA recibe lotes numerados con contexto y glosario; si devuelve un párrafo de menos, se pide solo ese; si no se
+    sabe cuál falta (los últimos), el lote se parte en dos y no se pierde ni se corre ninguno. Las marcas estropeadas
+    («< i>», «[Note: ») se arreglan."""
     from lnc.motor import translate
 
     fake = FakeAI(short=True)
@@ -103,11 +104,23 @@ def test_translate_ai_batches_split_and_marks():
                                   context=[("Before", "Antes")])
         url, headers, body = fake.calls[0]
         assert out == ["ES:" + t for t in texts], out
-        assert len(fake.calls) == 3 and url == "https://api.deepseek.com/chat/completions", fake.calls
+        assert len(fake.calls) == 2 and url == "https://api.deepseek.com/chat/completions", fake.calls
+        assert '"1": "Line 0"' in fake.calls[1][2]["messages"][1]["content"].split("Paragraphs:")[1]
         assert headers["Authorization"] == "Bearer k" and body["model"] == "deepseek-flash", (headers, body)
         system = body["messages"][0]["content"]
         assert "Subaru = Subaru" in system and "em dash" in system and "Before\n→ Antes" in body["messages"][1]["content"]
-        assert "Line 1\n→ ES:Line 1" in fake.calls[2][2]["messages"][1]["content"], "la segunda mitad ve la primera"
+        whole, halves = FakeAI(), []
+
+        def shifted(url, headers, body):  # juntó dos: los demás se corrieron un número y falta el último
+            halves.append(body["messages"][1]["content"])
+            answer = whole(url, headers, body)
+            if len(halves) > 1:
+                return answer
+            return {"choices": [{"message": {"content": json.dumps({str(n): f"mal {n}" for n in range(1, 5)})}}]}
+
+        translate.transport._post = shifted
+        assert translate.translate("DeepSeek", texts, "en", "es", api_key="k") == ["ES:" + t for t in texts]
+        assert len(halves) == 3 and "Line 1\n→ ES:Line 1" in halves[2], "la segunda mitad ve la primera"
         claude = FakeAI()
         translate.transport._post = claude
         assert translate.translate("Claude", ["Hi"], "auto", "en", api_key="c") == ["ES:Hi"]
@@ -556,10 +569,9 @@ def test_translate_review():
         assert "bookish" in system and "everyday words" in translate.instructions("en", "es")
         sent = json.loads(user[user.index("Paragraphs:") + len("Paragraphs:"):])
         assert sent["2"] == {"source": "She fell. Then she cried.", "translation": "Ella se cayó."}, sent
-        # Lo que no sirve se ignora: número que no existe, sin corrección, corrección igual a lo que hay
-        replies.append({"9": {"problem": "x", "fix": "y"}, "1": {"problem": "sin arreglo"},
-                        "2": {"problem": "igual", "fix": " Ella se  cayó. "}, "3": "mal"})
-        assert translate.review("DeepSeek", pairs, "en", "es", api_key="k") == [None, None, None]
+        # Una corrección igual a lo que hay no es un fallo; lo que no se entiende deja ese párrafo sin revisar
+        replies.append({"2": {"problem": "igual", "fix": " Ella se  cayó. "}, "3": "mal"})
+        assert translate.review("DeepSeek", pairs, "en", "es", api_key="k") == [None, None, False]
         # Las marcas de la corrección, arregladas como las de una traducción
         replies.append({"3": {"fix": "< i>Huyó</ I> lejos."}})
         out = translate.review("DeepSeek", pairs, "en", "es", api_key="k")
@@ -850,7 +862,7 @@ def test_window_translate_never_overwrites_what_it_could_not_read():
         win.parts["dst"].setCurrentIndex(win.parts["dst"].findData("en"))
         win.parts["glossary"]()
         load = next(b for b in window.root.findChildren(QPushButton) if b.text() == "Importar TMX…")
-        with patch("lnc.ventana.translation.views.filedialog.askopenfilename", return_value=str(tmx)):
+        with patch("lnc.ventana.translation.glossary_view.filedialog.askopenfilename", return_value=str(tmx)):
             load.click()
         imported = [v["text"] for v in translation.read(window.pdf)["done"].values()]
         win.parts["close"]()
@@ -1887,7 +1899,7 @@ def test_window_glossary_and_memory_files_come_and_go():
 
     from lnc.motor import translate
     from lnc.ventana import translation
-    from lnc.ventana.translation import views
+    from lnc.ventana.translation import glossary_view as views
     from PySide6.QtWidgets import QPushButton
 
     root, window = versioned_window()

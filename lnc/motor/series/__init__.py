@@ -13,6 +13,16 @@ from .catalog import (
     save_series,
     series_id,
 )
+from .cards import (
+    LOCKED,
+    PROPOSED,
+    aliases,
+    clean_cards,
+    export_canon,
+    import_canon,
+    merge_cards,
+    with_state,
+)
 from .coherence import audit_series, design_differences, master_design, summary
 from .files import (
     DONE,

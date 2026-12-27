@@ -258,11 +258,10 @@ class EditingMixin:
         «Traducir» y el asistente del editor. No se copia en este tomo: si cambia en el suyo, aquí también."""
         return series_jobs.terms(self.pdf, self.series_var.get().strip(), self.volume_var.get().strip(), text, dst)
 
-    def apply_translation(self, done, dst):
-        """Cambia cada párrafo del libro que tiene traducción en done ({clave: {"text"}}) de una vez (un Ctrl+Z lo
+    def apply_translation(self, texts, dst):
+        """Cambia cada párrafo del libro que tiene traducción en texts ({número de bloque: texto}) de una vez (un Ctrl+Z lo
         deshace), tras guardar lo de antes como versión «Antes de traducir». Los títulos conservan su tipo y el
         idioma del libro pasa a dst. Devuelve los párrafos cambiados, o None si no se pudo guardar la versión."""
-        texts = {k: v["text"] for k, v in done.items()}
         edits, kinds, changed = [], [], 0
         for start, end, _ in reversed(self.translation_sections()):  # de atrás adelante, como apply_edits pide
             old, new = convert.section_text(self.book, start, end), translate.translated_section(self.book, start, end, texts)
@@ -286,10 +285,12 @@ class EditingMixin:
     def translate_book(self):
         """Traducción automática con revisión lado a lado, como Ebook Translator de Calibre: cada párrafo con su
         traducción, que se corrige a mano o se pide otra vez; «Aplicar al libro» los cambia de una vez. Lo traducido
-        se guarda junto al PDF tras cada lote: se puede cerrar y seguir otro día sin pagar dos veces lo mismo."""
+        se guarda tras cada lote: se puede cerrar y seguir otro día sin pagar dos veces lo mismo."""
         return translation.show(self)
 
+    def translate_windows(self):
+        """Ventanas «Traducir», visibles u ocultas terminando su lote."""
+        return [w for w in self.root.findChildren(Dialog) if shiboken6.isValid(w) and "merge" in getattr(w, "parts", {})]
+
     def translations_running(self):
-        """Ventanas «Traducir» con un lote en camino, visibles u ocultas terminándolo."""
-        return [w for w in self.root.findChildren(Dialog) if shiboken6.isValid(w) and "merge" in getattr(w, "parts", {})
-                and w.parts["work"]["thread"]]
+        return [w for w in self.translate_windows() if w.parts["work"]["thread"]]

@@ -115,6 +115,8 @@ QPushButton#warn[flat="true"]:hover {{ background: {hover}; border-radius: 5px; 
 QPushButton#chip {{ border-radius: 12px; padding: 3px 12px; color: {muted}; }}
 QPushButton#chip:checked {{ background: {sel}; border-color: {acc}; color: {ink}; }}
 QPushButton#chip:checked:hover {{ background: {hover}; }}
+QPushButton#primary:focus[keyfocus="true"], QPushButton#accent:focus[keyfocus="true"], QPushButton#chip:checked:focus[keyfocus="true"] {{
+    border-color: {ink}; }}
 QPushButton#chip:disabled {{ color: {hint}; border-color: {line}; background: transparent; }}
 QPushButton#homeCard {{ background: {card}; border: 1px solid {line}; border-radius: 8px; }}
 QPushButton#homeCard:hover {{ background: {hover}; border-color: {edge}; }}
@@ -127,9 +129,9 @@ QPushButton#link:hover {{ color: {acc_hover}; }}
 QPushButton#link:disabled {{ color: {hint}; }}
 QCheckBox:disabled, QRadioButton:disabled, QGroupBox:disabled {{ color: {hint}; }}
 QCheckBox:focus[keyfocus="true"], QRadioButton:focus[keyfocus="true"] {{ color: {acc}; }}
-QLineEdit, QComboBox, QPlainTextEdit, QSpinBox, QListWidget {{ border: 1px solid {edge}; border-radius: 5px;
+QLineEdit, QComboBox, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QListWidget {{ border: 1px solid {edge}; border-radius: 5px;
     background: {base}; selection-background-color: {acc}; selection-color: {acc_ink}; }}
-QLineEdit, QComboBox, QSpinBox {{ padding: 3px 6px; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ padding: 3px 6px; }}
 QLineEdit#inlineEdit {{ padding: 0px 4px; border-radius: 3px; }}
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QAbstractSpinBox:disabled,
 QPlainTextEdit:disabled, QTextEdit:disabled {{ background: {bg}; border-color: {line}; color: {hint}; }}
@@ -143,7 +145,7 @@ QAbstractSpinBox::up-arrow {{ image: url("{chevron_up}"); width: 10px; height: 1
 QAbstractSpinBox::down-arrow {{ image: url("{chevron}"); width: 10px; height: 10px; }}
 QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off,
 QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {{ image: none; }}
-QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QComboBox:focus {{ border: 1px solid {acc}; }}
+QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border: 1px solid {acc}; }}
 QTextEdit#code, QTextEdit#code:focus {{ border: 0; border-radius: 0; background: {base}; selection-background-color: {acc};
     selection-color: {acc_ink}; font-family: "Cascadia Mono", "Consolas", monospace; }}
 QComboBox {{ background: {ctrl}; combobox-popup: 0; }}

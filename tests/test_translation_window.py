@@ -1,0 +1,375 @@
+"""La ventana «Traducir» sobre el servicio de sesión: variantes por aparición, continuar un trabajo, plan, historial y avisos."""
+import json
+
+from lnc.motor import convert, translate
+
+from tests.test_translation import wait_translation
+from tests.test_translation_protection import pick, pump, translating
+from tests.translation_tools import FakeBatches, FakeTransport, http_error
+
+TMP = None
+TWICE = "—¿Estás listo de verdad, capitán?"
+
+
+def twins(window):
+    """Pone la misma frase en dos capítulos del libro abierto."""
+    blocks = window.book.blocks
+    first = next(n for n, b in enumerate(blocks) if b.kind == "p")
+    blocks.insert(first + 1, convert.Block("p", 1, TWICE))
+    blocks.append(convert.Block("p", 1, TWICE))
+
+
+def test_window_same_sentence_keeps_two_translations():
+    """La misma frase dicha por dos personajes admite dos traducciones: se guardan, vuelven al reabrir, se aplican cada una en
+    su sitio y un solo Ctrl+Z las quita del libro. Con «Poner también en la otra igual» pasan a ser la misma. Cerrar la
+    aplicación con una a medio escribir la guarda."""
+    from lnc.ventana import translation
+    fake = FakeTransport()
+    with translating(fake) as (root, window, win, parts):
+        twins(window)
+        parts["scope"].activated.emit(0)
+        table = parts["table"]
+        both = [i for i in table.get_children() if table.set(i, "orig") == TWICE]
+        assert len(both) == 2, both
+        for iid, text in zip(both, ("“Are you truly ready, captain?”", "“You sure you're ready, cap?”")):
+            pick(root, table, iid)
+            parts["translation"].setPlainText(text)
+        parts["close"]()
+        win = window.translate_book()
+        parts, table = win.parts, win.parts["table"]
+        said = [table.set(i, "trans") for i in both]
+        assert said == ["“Are you truly ready, captain?”", "“You sure you're ready, cap?”"], said
+        before, lang = [b.html for b in window.book.blocks], window.lang_var.get()
+        parts["apply"]()
+        now = [b.html for b in window.book.blocks]
+        assert sum("truly ready" in t for t in now) == 1 and sum("ready, cap?" in t for t in now) == 1, now
+        assert {table.set(i, "state") for i in both} == {"Aplicado"}
+        window.undo()
+        assert [b.html for b in window.book.blocks] == before and window.lang_var.get() == lang
+        parts["scope"].activated.emit(0)  # como al volver a esta ventana
+        pick(root, table, both[0])
+        assert not win.ui.same_btn.isHidden()
+        win.ui.same_btn.click()
+        assert {table.set(i, "trans") for i in both} == {"“Are you truly ready, captain?”"}
+        assert any("ready, cap?" in v["text"] for v in parts["alternatives"](both[1])), "la que había se perdió"
+        parts["close"]()
+        saved = [v["text"] for v in translation.read(window.pdf)["done"].values()]
+        assert "“Are you truly ready, captain?”" in saved and not any("cap?" in text for text in saved), saved
+        win = window.translate_book()
+        pick(root, win.parts["table"], both[1])
+        win.parts["translation"].setPlainText("Escrito al salir.")
+    assert "Escrito al salir." in [v["text"] for v in translation.read(window.pdf)["done"].values()]
+
+
+def test_window_continues_what_was_paused():
+    """«Pausar» guarda lo que está en camino y no pide más; al reabrir, «Continuar» pide solo lo que falta y suma lo gastado."""
+    fake = FakeTransport()
+    with translating(fake) as (root, window, win, parts):
+        window.settings["translate"]["workers"] = 1
+        table = parts["table"]
+        arrived, go = fake.hold(table.set(table.get_children()[0], "orig")[:20].lstrip("# "))
+        parts["run"]()
+        pump(root, arrived.is_set)
+        parts["run"]()  # el mismo botón, que ahora dice «Pausar»
+        go.set()
+        wait_translation(root, win)
+        assert len(fake.calls) == 1 and "pausada" in parts["status"].text(), parts["status"].text()
+        done = {table.set(i, "orig") for i in table.get_children() if table.set(i, "trans")}
+        assert done, "lo que estaba en camino se guarda"
+        parts["close"]()
+        win = window.translate_book()
+        parts, table = win.parts, win.parts["table"]
+        assert not parts["resume_btn"].isHidden(), parts["status"].text()
+        parts["resume"]()
+        wait_translation(root, win)
+        assert all(table.set(i, "trans") for i in table.get_children()) and parts["resume_btn"].isHidden()
+        again = [t for call in fake.calls[1:] for t in call["paragraphs"].values() if t in done]
+        assert not again, again
+        jobs = win.ui.book.store.jobs()
+        assert [job["state"] for job in jobs] == ["terminado", "pausado"], jobs
+        assert jobs[0]["limits"]["before"]["requests"] == 1, jobs[0]["limits"]
+        parts["close"]()
+
+
+def test_window_plan_is_what_runs():
+    """«Plan y presupuesto…»: lo que calcula es lo que sale; el tope de peticiones para el trabajo, y el historial lo cuenta. La
+    casilla del capítulo entero de «Glosario y estilo…» es el perfil «Completo»."""
+    from unittest.mock import patch
+    from lnc.ventana.translation import plan_view
+    from lnc.ventana.translation.history_view import show_history
+    from lnc.ventana.translation.plan_view import show_plan
+    fake, late, work_out = FakeTransport(), [], plan_view._work_out
+    with translating(fake) as (root, window, win, parts):
+        win.ui.remember()
+        with patch.object(plan_view, "_work_out", lambda *args: late.append(args)):  # dos cálculos, y el viejo llega el último
+            box = show_plan(win.ui).parts
+            pump(root, lambda: late)
+            box["profile"].setCurrentIndex(box["profile"].findData("literario"))
+            pump(root, lambda: len(late) > 1)
+        for args in reversed(late):
+            work_out(*args)
+        pump(root, lambda: "peticiones" in box["total"].text())
+        win.plan_box.close()
+        box = show_plan(win.ui).parts
+        assert "api.deepseek.com" in box["where"].text(), box["where"].text()
+        box["profile"].setCurrentIndex(box["profile"].findData("economico"))
+        box["requests"].setValue(1)
+        box["workers"].setValue(1)
+        pump(root, lambda: "peticiones" in box["total"].text())
+        lots = sum(int(box["table"].set(i, "requests")) for i in box["table"].get_children())
+        assert lots >= 2, box["total"].text()
+        box["accept"]()
+        prefs = window.settings["translate"]
+        assert (prefs["profile"], prefs["budget"]["requests"], prefs["chapter"]) == ("economico", 1, False), prefs
+        assert prefs["models"]["DeepSeek"] and parts["key"].text() == "clave-falsa"
+        with patch("lnc.ventana.translation.jobs.messagebox.showerror") as told:
+            parts["run"]()
+            wait_translation(root, win)
+        assert len(fake.calls) == 1 and "presupuesto" in told.call_args[0][1], told.call_args
+        assert "only as context" not in json.dumps(fake.calls[0]["body"]), "el perfil económico no manda el capítulo"
+        history = show_history(win.ui).parts
+        assert history["table"].set("0", "requests") == "1" and "presupuesto" in history["detail"].text(), history["detail"].text()
+        by_chapter = [tuple(history["chapters"].set(i, c) for c in ("guardado", "fallo"))
+                      for i in history["chapters"].get_children()]
+        assert len(by_chapter) >= 2 and by_chapter[0][0] and any(not saved and failed for saved, failed in by_chapter), (
+            by_chapter)
+        win.history_box.close()
+        prefs["budget"] = {}
+        parts["resume"]()
+        wait_translation(root, win)
+        assert len(fake.calls) == lots, (len(fake.calls), lots)
+        parts["glossary"]()
+        assert not win.glossary_box["chapter"].isChecked()
+        win.glossary_box["chapter"].setChecked(True)
+        win.glossary_box["accept"]()
+        assert translate.profile_name(prefs) == "completo"
+        parts["close"]()
+
+
+def test_window_deferred_batch_is_asked_for_and_collected():
+    """«Envío aplazado»: apagado mientras no se marque; con un motor que no lo tiene se pregunta en vez de cobrar el precio normal
+    sin decirlo. Con Claude enseña destino, plazo y tope y solo sale con un «sí»; lo entregado no se pide otra vez, y al reabrir
+    se recoge desde el aviso. Uno que el servicio ya no tiene se puede dejar de esperar."""
+    from unittest.mock import patch
+    from lnc.sesion.translation import remote
+    from lnc.ventana.translation.history_view import show_history
+    from lnc.ventana.translation.plan_view import show_plan
+    fake, batches = FakeTransport(), FakeBatches()
+    with translating(fake) as (root, window, win, parts), batches.service(), patch(
+            "lnc.ventana.translation.deferred.messagebox.askyesno", return_value=False) as asked:
+        box = show_plan(win.ui).parts
+        assert not box["deferred"].isChecked() and not box["deferred"].isEnabled(), "DeepSeek no tiene envíos aplazados"
+        win.plan_box.close()
+        window.settings["translate"]["deferred"] = True
+        parts["run"]()
+        assert "precio normal" in asked.call_args[0][1] and not fake.calls and not batches.calls, asked.call_args
+        parts["engine"].setCurrentIndex(parts["engine"].findText("Claude"))
+        parts["engine"].activated.emit(parts["engine"].currentIndex())
+        parts["key"].setText("clave-falsa")
+        asked.reset_mock()
+        parts["run"]()
+        pump(root, lambda: asked.called and parts["resume_btn"].isEnabled())
+        said = asked.call_args[0][1]
+        assert all(word in said for word in ("api.anthropic.com", "29 días", "24", "Costará como mucho")) and not batches.calls, said
+        asked.return_value = True
+        parts["run"]()
+        pump(root, lambda: "Entregado" in parts["status"].text())
+        with patch("lnc.ventana.translation.jobs.messagebox.showinfo") as told:
+            parts["run"]()
+        assert "dos veces" in told.call_args[0][1] and len(batches.sent) == 1, told.call_args
+        parts["close"]()
+        win = window.translate_book()
+        parts, table = win.parts, win.parts["table"]
+        assert "envío aplazado" in parts["notice"].text(), parts["notice"].text()
+        win.ui.offer_remote()
+        parts["work"]["remedy"]()
+        pump(root, lambda: "aún trabaja" in parts["status"].text())
+        batches.finish()
+        parts["work"]["remedy"]()
+        pump(root, lambda: "Recogido" in parts["status"].text())
+        assert all(table.set(i, "trans") for i in table.get_children()) and not parts["notice"].text(), parts["status"].text()
+        assert not fake.calls and not remote.waiting(win.ui.book)
+
+        remote.send(win.ui.book, win.ui.order_for("translate"), [next(iter(win.ui.places))], "clave-falsa")
+        win.ui.offer_remote()
+        history = show_history(win.ui).parts
+        assert not history["ask"].isHidden() and not history["stop"].isHidden()
+        with patch.object(batches, "calls", batches.calls), patch(
+                "lnc.motor.translate.transport._get", side_effect=http_error(404)), patch(
+                "lnc.ventana.translation.deferred.messagebox.showerror"):
+            history["ask"].click()
+            pump(root, lambda: not parts["notice"].text())
+        assert not remote.waiting(win.ui.book) and win.ui.book.store.unknown(), "se pregunta antes de volver a pagarlo"
+        win.history_box.close()
+        parts["close"]()
+
+
+def test_window_says_what_is_missing_and_offers_it():
+    """Un capítulo falla: su párrafo dice por qué, lo demás queda traducido y «Continuar» pide solo lo que faltó. Una traducción
+    que llegó de otra copia se ve en «Por decidir»."""
+    from unittest.mock import patch
+    from lnc.sesion.translation import service
+    fake = FakeTransport()
+    with translating(fake) as (root, window, win, parts):
+        window.settings["translate"]["workers"] = 1
+        table = parts["table"]
+        bad = table.set(table.get_children()[-1], "orig").lstrip("# ")
+
+        def script(n, texts, body):
+            if bad in texts.values():
+                raise http_error(400)
+
+        fake.script = script
+        with patch("lnc.ventana.translation.jobs.messagebox.showerror"):
+            parts["run"]()
+            wait_translation(root, win)
+        missing = [i for i in table.get_children() if not table.set(i, "trans")]
+        assert 0 < len(missing) < len(table.get_children()) and "a medias" in parts["status"].text(), parts["status"].text()
+        pick(root, table, missing[-1])
+        assert "Sin traducir" in parts["doubt"].text(), parts["doubt"].text()
+        fake.script, sent = None, len(fake.calls)
+        parts["resume"]()
+        wait_translation(root, win)
+        assert all(table.set(i, "trans") for i in table.get_children())
+        asked = [t for call in fake.calls[sent:] for t in call["paragraphs"].values()]
+        assert sorted(asked) == sorted(table.set(i, "orig").removeprefix("# ") for i in missing), asked
+
+        iid = table.get_children()[0]
+        k = win.ui.rows[iid][0]
+        win.ui.put({}, late=[(k, win.ui.done[k] | {"text": "Otra manera.", "why": service.OTHER})])
+        win.ui.refresh({k})
+        assert parts["chips"]["decide"].isVisible() and parts["chips"]["decide"].text() == "Por decidir (1)"
+        parts["chips"]["decide"].click()
+        assert [i for i in table.get_children() if not table.rows[i].isHidden()] == [iid]
+        pick(root, table, iid)
+        win.ui.use_other(0)
+        assert table.set(iid, "trans") == "Otra manera." and table.set(iid, "state") == "A mano"
+        parts["close"]()
+
+
+def test_window_canon_keeps_who_decided():
+    """«Glosario y estilo…» dice qué propuso la IA y qué decidió una persona: corregirlo o «Confirmar» lo decide, y lo bloqueado
+    no lo cambian ni la IA ni una importación. Una nota que la IA amplía vuelve a la de antes con un botón. Las fichas van con la
+    revisión, llegan a la IA y se exportan."""
+    from unittest.mock import patch
+    from lnc.ventana.translation import glossary_view
+    fake = FakeTransport()
+    reply = {"glossary": {"Culto": "Cult", "Bosque": "Wood", "Torre": "Tower"},
+             "characters": {"Teto": "traidora", "Liriel": "diosa", "Mira": "alta y seria"}}
+    canon = window_file = None
+
+    def states(grid):
+        last = grid.columnCount() - 1
+        return {grid.item(n, 0).text(): grid.item(n, last).text() for n in range(grid.rowCount())}
+
+    with translating(fake) as (root, window, win, parts):
+        parts["glossary"]()
+        box = win.glossary_box
+        box["add_term"]("Bosque", "Forest")
+        n = box["add_person"]("Teto", "chica alegre, trata de usted a los mayores", {"gender": "mujer", "aliases": "la bruja"})
+        mira = box["add_person"]("Mira", "alta")
+        box["tabs"].setCurrentIndex(1)
+        box["people"].selectRow(n)
+        box["lock"]()
+        with patch.object(glossary_view.translate.transport, "_post",
+                          lambda *_: {"choices": [{"message": {"content": json.dumps(reply)}}]}):
+            box["suggest"]()
+            pump(root, lambda: "Liriel" in box["notes"]())
+        assert states(box["people"]) == {"Teto": "Bloqueado", "Mira": "Propuesto por la IA", "Liriel": "Propuesto por la IA"}, (
+            states(box["people"]))
+        assert "chica alegre" in box["notes"]() and "traidora" not in box["notes"](), box["notes"]()
+        assert ["Bosque", "Forest"] in box["pairs"]() and "2 cosas ya decididas siguen" in box["note"].text(), box["note"].text()
+        assert "Mira: alta y seria" in box["notes"]()
+        box["people"].selectRow(mira)
+        box["undo"]()
+        assert "Mira: alta\n" in box["notes"]() and states(box["people"])["Mira"] == "Aceptado", box["notes"]()
+        box["terms"].item(1, 1).setText("Sect")  # corregir es decidir
+        box["accept"]()
+        state = window.review_state()
+        assert state["tr_cards"] == {
+            "terms": {"Torre": {"state": "propuesta"}},
+            "people": {"Teto": {"gender": "mujer", "aliases": "la bruja", "state": "bloqueada"}, "Liriel": {"state": "propuesta"}},
+        }, state["tr_cards"]
+        style = win.ui.order_for("translate").style
+        assert "Teto: mujer; también se le llama: la bruja; chica alegre" in style["notes"], style["notes"]
+
+        parts["glossary"]()
+        box = win.glossary_box
+        box["tabs"].setCurrentIndex(1)
+        for _ in range(10):
+            root.update()
+        people = box["people"]
+        tall = [people.rowHeight(n) for n in range(people.rowCount())]
+        people.resizeRowsToContents()
+        assert tall == [people.rowHeight(n) for n in range(people.rowCount())], f"filas altísimas o notas cortadas: {tall}"
+        box["tabs"].setCurrentIndex(0)
+        box["terms"].selectRow(2)
+        box["confirm"]()
+        assert states(box["terms"]) == {"Bosque": "Aceptado", "Culto": "Aceptado", "Torre": "Aceptado"}, states(box["terms"])
+        window_file = str(TMP / "canon.json")
+        with patch.object(glossary_view.filedialog, "asksaveasfilename", lambda **_: window_file):
+            box["export_canon"]()
+        box["box"].close()
+        canon = json.loads(open(window_file, encoding="utf-8").read())
+        window.tr_glossary, window.tr_notes, window.tr_cards = [["Bosque", "Grove"]], "", {}
+        parts["glossary"]()
+        box = win.glossary_box
+        with patch.object(glossary_view.filedialog, "askopenfilename", lambda **_: window_file):
+            box["import_canon"]()
+        assert ["Bosque", "Grove"] in box["pairs"]() and ["Culto", "Sect"] in box["pairs"](), box["pairs"]()
+        assert states(box["people"])["Teto"] == "Bloqueado" and "5 entradas importadas. 1 ya estaba" in box["note"].text(), (
+            states(box["people"]), box["note"].text())
+        box["box"].close()
+        parts["close"]()
+    assert canon["terms"] and "clave-falsa" not in json.dumps(canon)
+
+
+def test_window_series_queue_translates_what_the_window_shows():
+    """«Traducir la serie…» lee cada tomo como lo dejó su revisión: los mismos capítulos, párrafos, glosario y personajes que su
+    ventana «Traducir». Pregunta antes de empezar, no cambia el libro y, al abrirlo, está todo traducido sin pedir nada más."""
+    from unittest.mock import patch
+    from lnc.sesion import series as series_jobs
+    from lnc.ventana import translation
+    fake = FakeTransport()
+    with translating(fake) as (root, window, win, parts):
+        heads = window.section_heads()
+        window.set_kind(str(heads[-1]), "Subtítulo", ask=False)
+        window.tree.set(str(heads[0]), "title", "Otro nombre")
+        window.series_var.set("Serie en cola")
+        window.tr_glossary, window.tr_notes = [["párrafo", "paragraph"]], "Mira: directa"
+        assert window.save_review()
+        parts["scope"].activated.emit(0)
+        ui, before = win.ui, [b.html for b in window.book.blocks]
+        ui.remember()
+        data = series_jobs.to_translate(str(window.pdf), "en")
+        shown = [(title, [text for _, _, text in translate.units(window.book, a, b)]) for a, b, title in window.translation_sections()]
+        assert data["sections"] == shown and [t for t, _ in shown] == ["Inicio del libro", "Otro nombre"], (data["sections"], shown)
+        order = ui.order_for("translate")
+        assert tuple(map(tuple, data["glossary"])) == order.glossary and data["glossary"] and data["style"]["notes"] == (
+            order.style["notes"]) == "Mira: directa", (data, order)
+        parts["close"]()
+
+        with patch("lnc.ventana.translation.series_view.messagebox.askyesno", return_value=False) as asked:
+            box = translation.show_queue(window, "Serie en cola", [window.pdf])
+            queue, table = box.queue, box.parts["table"]
+            assert translation.show_queue(window, "Serie en cola", []) is box and queue.volumes, "cerrar una soltaría la de la otra"
+            with patch("lnc.ventana.translation.series_view.messagebox.showinfo") as told:
+                box.parts["run"].click()
+            assert told.called and not queue.active and not asked.called, "nada elegido: no hay nada que empezar"
+            box.parts["include"].click()
+            box.parts["own"].requests.setValue(500)
+            box.parts["run"].click()
+            assert "api.deepseek.com" in asked.call_args[0][1] and not queue.active and not fake.calls, asked.call_args
+            asked.return_value = True
+            box.parts["run"].click()
+            pump(root, lambda: not queue.active, 30)
+            pump(root, lambda: table.set(str(window.pdf), "state") == "Terminado")
+        assert queue.volumes[0].limits["requests"] == 500 and queue.volumes[0].done == queue.volumes[0].total, queue.volumes
+        assert [b.html for b in window.book.blocks] == before, "la cola cambió el libro"
+        sent = len(fake.calls)
+        box.parts["close"]()
+        assert not translation.queues_running()
+        win = window.translate_book()
+        table = win.parts["table"]
+        assert all(table.set(i, "trans") for i in table.get_children()) and len(fake.calls) == sent
+        win.parts["close"]()

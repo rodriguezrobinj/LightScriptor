@@ -89,6 +89,9 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 ### Traducción integrada párrafo a párrafo
 - **Múltiples motores**: **Google Translate** (gratuito, sin clave), **Google Cloud**, **DeepL**, **OpenAI (ChatGPT)**, **DeepSeek**, **Claude**, **Gemini**, **OpenRouter** y servidores locales compatibles con OpenAI (**Ollama**, **LM Studio**, etc.).
 - **Pensada para novelas ligeras**: envía lotes con contexto de párrafos anteriores, protege etiquetas HTML e iconos en línea, aplica el glosario, los personajes y los nombres que ya decidieron los tomos anteriores de la serie (nunca los posteriores), le devuelve a la IA lo que el informe de calidad ve mal, a Google y DeepL les repite con el término ya puesto el párrafo que no respeta el glosario, permite pausar y reanudar guardando cada lote en disco y crea automáticamente una instantánea en **Versiones** antes de aplicar cambios.
+- **Coste a la vista**: «Plan y presupuesto…» enseña qué se envía, a dónde y cuántos tokens, con cuatro perfiles de contexto y topes de peticiones, tokens o dinero que no se pasan. «Historial de trabajos…» dice qué se guardó, qué falló y cuánto gastó.
+- **Series enteras**: «Traducir la serie…» pone varios tomos en cola, con su orden y sus topes, sin cambiar ningún libro. Con Claude hay además envíos aplazados a mitad de precio.
+- Todo el detalle, los archivos que usa y cómo recuperarse de un corte: [Traducción por lotes](docs/traduccion-operacion.md).
 
 ### Gestión de series, automatización y envío
 - **Memoria de series y AniList**: hereda automáticamente autor, ilustrador, traductor, glosario, diccionario personalizado, reglas de reemplazo, personajes y estilos entre volúmenes; incluye **Panel de serie** y búsqueda de metadatos en **AniList**.

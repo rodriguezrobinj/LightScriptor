@@ -9,26 +9,9 @@ from pathlib import Path
 
 from lnc.motor.convert.text_input import _read_decoded
 
-_CJK = re.compile(r"[぀-ヿ㐀-鿿가-힯]")
+from .capabilities import PRICES_DATE, known
 
-# Precios orientativos por millón de tokens (entrada, salida) en USD, de la fecha PRICES_DATE: cambian a menudo,
-# por eso la estimación la cita. shortcut: tabla fija en el código; si se quedan viejos, actualizarla aquí
-PRICES_DATE = "dic. 2026"
-MODEL_PRICES = (
-    ("gpt-4.1-mini", (0.40, 1.60)),
-    ("gpt-4.1-nano", (0.10, 0.40)),
-    ("gpt-4.1", (2.00, 8.00)),
-    ("gpt-4o-mini", (0.15, 0.60)),
-    ("gpt-4o", (2.50, 10.00)),
-    ("deepseek-flash", (0.14, 0.28)),
-    ("deepseek-chat", (0.27, 1.10)),
-    ("deepseek-v4", (0.55, 2.19)),
-    ("claude-sonnet", (3.00, 15.00)),
-    ("claude-haiku", (0.80, 4.00)),
-    ("claude-opus", (15.00, 75.00)),
-    ("gemini-2.5-flash", (0.15, 0.60)),
-    ("gemini-2.5-pro", (1.25, 10.00)),
-)
+_CJK = re.compile(r"[぀-ヿ㐀-鿿가-힯]")
 
 _TLS = threading.local()
 _LOCK = threading.Lock()
@@ -43,6 +26,15 @@ def set_cancel_event(stop):
 def set_usage_sink(callback):
     """Asocia callback(tokens_entrada, tokens_salida) al hilo actual."""
     _TLS.on_usage = callback
+
+
+def set_gate(value):
+    """Asocia al hilo actual la salida por la que pasa cada petición (budget.Gate): presupuesto, turnos y registro."""
+    _TLS.gate = value
+
+
+def gate():
+    return getattr(_TLS, "gate", None)
 
 
 def _cancel_event():
@@ -81,17 +73,22 @@ def abort_requests(stop):
     with _LOCK:
         items = list(_ACTIVE.pop(stop, ()))
     for resp in items:
-        try:
-            fp = getattr(resp, "fp", None)
-            raw = getattr(fp, "raw", None)
-            sock = getattr(raw, "_sock", None)
-            # El cierre de la respuesta puede esperar el bloqueo de read(); shutdown despierta al lector.
-            if sock is None:
-                resp.close()
-            else:
-                sock.shutdown(socket.SHUT_RDWR)
-        except (OSError, ValueError):
-            continue  # la petición pudo terminar mientras se pausaba
+        cut(resp)
+
+
+def cut(resp):
+    """Corta la lectura de una respuesta desde otro hilo."""
+    try:
+        fp = getattr(resp, "fp", None)
+        raw = getattr(fp, "raw", None)
+        sock = getattr(raw, "_sock", None)
+        # El cierre de la respuesta puede esperar el bloqueo de read(); shutdown despierta al lector.
+        if sock is None:
+            resp.close()
+        else:
+            sock.shutdown(socket.SHUT_RDWR)
+    except (OSError, ValueError):
+        pass  # la petición pudo terminar mientras tanto
 
 
 def report_usage(data):
@@ -105,8 +102,8 @@ def report_usage(data):
 
 def extract_usage(data):
     """Devuelve (tokens_entrada, tokens_salida) desde la respuesta JSON de la API, o (0, 0). OpenAI y su modo
-    compatible (Gemini, DeepSeek, OpenRouter) dan usage.prompt_tokens; Claude, input_tokens; la API nativa de
-    Gemini, usageMetadata.promptTokenCount."""
+    compatible (Gemini, DeepSeek, OpenRouter) dan usage.prompt_tokens; Claude, input_tokens, con lo que lee de su
+    memoria o guarda en ella aparte; la API nativa de Gemini, usageMetadata.promptTokenCount."""
     if not isinstance(data, dict):
         return 0, 0
     usage = data.get("usage")
@@ -115,23 +112,26 @@ def extract_usage(data):
         if not isinstance(meta, dict):
             return 0, 0
         usage = {"input_tokens": meta.get("promptTokenCount"), "output_tokens": meta.get("candidatesTokenCount")}
-    in_tok = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
-    out_tok = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
-    return max(0, in_tok), max(0, out_tok)
+
+    def many(name):  # lo que no es un número (una pasarela rara) no cuenta: un fallo dejaría el turno ocupado para siempre
+        n = usage.get(name)
+        return max(0, int(n)) if isinstance(n, int | float) and n < 1e12 else 0
+
+    # shortcut: lo guardado en la memoria de Claude se cuenta al precio normal (leerlo cuesta la décima parte; guardarlo, un
+    # cuarto más); con el precio de cada parte, el coste sería exacto
+    return (many("prompt_tokens") or many("input_tokens") + many("cache_read_input_tokens") + many("cache_creation_input_tokens"),
+            many("completion_tokens") or many("output_tokens"))
 
 
 def model_price(model):
     """(usd_entrada_1M, usd_salida_1M) si se conoce el modelo, o None."""
-    low = (model or "").strip().lower()
-    if not low:
-        return None
-    for prefix, prices in MODEL_PRICES:
-        if prefix in low:
-            return prices
-    return None
+    found = known(model)
+    return found.price if found else None
 
 
-def _tokens_of(text):
+def count_tokens(text):
+    """Tokens aproximados de un texto. shortcut: sin el tokenizador de cada modelo; si el uso real se aleja más de un 15 %,
+    ajustar aquí las dos proporciones."""
     cjk = len(_CJK.findall(text))
     other = max(0, len(text) - cjk)
     return int(cjk * 1.15 + other / 3.8)
@@ -141,7 +141,7 @@ def estimate_cost(texts, model="", overhead_per_batch=450, batch_size=30):
     """Estima tokens de entrada/salida y coste orientativo en USD para texts."""
     if not texts:
         return {"input": 0, "output": 0, "cost_usd": 0.0 if model_price(model) else None, "summary": ""}
-    src_tokens = sum(_tokens_of(t) for t in texts)
+    src_tokens = sum(count_tokens(t) for t in texts)
     batches = max(1, (len(texts) + batch_size - 1) // batch_size)
     in_tok = src_tokens + batches * overhead_per_batch
     out_tok = int(src_tokens * 1.25)

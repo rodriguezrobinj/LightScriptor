@@ -5,12 +5,13 @@ import logging
 import multiprocessing
 import os
 import pickle
+import queue
 import subprocess
 import time
 import traceback
 
 from lnc.motor import artwork, convert
-from lnc.util import registro
+from lnc.util import registro, sidefiles
 
 from .paths import _disk_error
 
@@ -51,6 +52,42 @@ def _worker(events, work, args, report):
                       time.perf_counter() - started, registro.peak_memory_mb(), details)
         events.put(("error", str(e) or type(e).__name__))  # MemoryError() no trae mensaje
         events.put(("log", f"{traceback.format_exc()}{details}"))  # la ventana lo apunta en errores.log
+
+
+def apart(work, *args, stop):
+    """work(*args) en otro proceso, para un hilo que no puede pasar por App.run. Devuelve su resultado, o None si se enciende
+    stop (un Event) antes de acabar. Lanza BookError con lo que haya fallado."""
+    events = multiprocessing.Queue()
+    proc = multiprocessing.Process(target=_worker, args=(events, work, args, False), daemon=True)
+    proc.start()
+    try:
+        while not stop.is_set():
+            try:
+                kind, *data = events.get(timeout=0.3)
+            except queue.Empty:
+                if proc.is_alive():
+                    continue
+                with contextlib.suppress(queue.Empty):  # murió justo tras contestar
+                    kind, *data = events.get(timeout=0.3)
+                    if kind == "done":
+                        return data[0]
+                raise convert.BookError("El proceso que leía el libro se cerró sin acabar.") from None
+            if kind == "rec":
+                registro.replay((kind, *data))
+            elif kind == "done":
+                return data[0]
+            elif kind == "error":
+                with contextlib.suppress(queue.Empty):  # el detalle llega detrás, si es un fallo nuestro
+                    after = events.get(timeout=0.3)
+                    if after[0] == "log":
+                        sidefiles.log_error(after[1])
+                raise convert.BookError(data[0])
+        return None
+    finally:
+        if proc.is_alive():
+            proc.join(1)
+        if proc.is_alive():
+            _kill_tree(proc.pid)
 
 
 def _kill_tree(pid):

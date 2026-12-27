@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lnc.motor import convert
+from lnc.motor.series.cards import clean_cards
 from lnc.motor.series.files import (fingerprint as _fingerprint, output_path, read_review as _read_review,  # noqa: F401
                                      review_path as _review_path, same_pdf as _same_pdf)
 from lnc.motor.series.model import volume_number
@@ -215,7 +216,7 @@ def _inherited(pdf, series, volume=""):
     def told(state):
         """state sin lo que aún no se sabe en este tomo ni lo que no decidió el suyo."""
         number = volume_number(state.get("volume"))
-        hidden = () if mine is None or number is None or number <= mine else ("tr_glossary", "tr_notes")
+        hidden = () if mine is None or number is None or number <= mine else ("tr_glossary", "tr_notes", "tr_cards")
         hidden += () if state.get("faithful") else ("epub_style",)
         return {name: value for name, value in state.items() if name not in hidden}
 
@@ -352,7 +353,7 @@ def _replay(book, state, samples=None):
     return done
 
 
-SERIES_DATA = ("template", "replacements", "words", "glossary", "tr_glossary", "snippets", "tr_notes")
+SERIES_DATA = ("template", "replacements", "words", "glossary", "tr_glossary", "snippets", "tr_notes", "tr_cards")
 
 
 def series_data(state, base):
@@ -377,6 +378,8 @@ def series_data(state, base):
         out["snippets"] = snippets
     if isinstance(state.get("tr_notes"), str):
         out["tr_notes"] = state["tr_notes"]
+    if isinstance(state.get("tr_cards"), dict):
+        out["tr_cards"] = clean_cards(state["tr_cards"])
     return out
 
 
@@ -474,7 +477,7 @@ def replay_saved(pdf, book, state, moved):
 # Lo que la revisión guarda además de los campos, en su orden, con lo que vale si no hay nada
 DATA_KEYS = (("edits", []), ("description", ""), ("cover", None), ("replacements", []), ("rows", {}),
              ("problems", None), ("words", []), ("glossary", []), ("tr_glossary", []), ("snippets", []),
-             ("ignored", []), ("comments", []), ("marks", []), ("alts", {}), ("art_recipes", {}), ("tr_notes", ""), ("editor_at", None),
+             ("ignored", []), ("comments", []), ("marks", []), ("alts", {}), ("art_recipes", {}), ("tr_notes", ""), ("tr_cards", {}), ("editor_at", None),
              ("work", {}), ("editor_history", {}), ("css_overrides", {}), ("epub_looks", {}), ("named_styles", []),
              ("score", None), ("template", {}))
 
