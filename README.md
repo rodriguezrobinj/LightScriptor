@@ -241,7 +241,7 @@ La suite incluye más de 1500 pruebas automatizadas en [`tests/`](tests/), un ar
 
 ### Integración continua y versiones
 
-- **Tests** ([`tests.yml`](.github/workflows/tests.yml)): cada PR y cada push a `master` ejecutan la suite en Windows. `master` solo acepta PR con el check `tests` en verde.
+- **Tests** ([`tests.yml`](.github/workflows/tests.yml)): cada PR y cada push a `master` ejecutan la suite en Windows. Las funciones nuevas y los cambios amplios entran en `master` por PR, con todos los checks en verde; los cambios pequeños y los arreglos urgentes, con push directo.
 - **Release** ([`release.yml`](.github/workflows/release.yml)): al empujar un tag `v*`, GitHub fija la versión en `lnc/util/updater.py`, construye el `.exe`, comprueba Chromium, compila el instalador `LightScriptor_<versión>_x64-setup.exe` con Inno Setup, arma `LightScriptor-portable.zip`, genera `SHA256SUMS.txt` y publica todo en la release con las notas de los PR:
   ```powershell
   git tag v0.5.0; git push origin v0.5.0
