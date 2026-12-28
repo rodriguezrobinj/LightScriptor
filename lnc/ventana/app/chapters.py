@@ -148,24 +148,25 @@ class ChapterMixin:
                 self.tree.set(item, "title", self._break_subtitle(block))
             self._update_break_row_visual(item)
 
-    def link_rows(self):
-        """Columna Tipo: una flecha baja de cada capítulo a las filas que van dentro de él en el EPUB
-        (subtítulos, ilustraciones, separadores), hasta el siguiente capítulo."""
-        shapes, group = {}, []
-        for i in self.tree.get_children() + ("",):  # "": cierra el último grupo
-            if not i or self.tree.set(i, "inc") == ON:
-                if len(group) > 1:
-                    shapes.update(dict.fromkeys(group[1:], "mid"))
-                    shapes[group[0]], shapes[group[-1]] = "root", "last"
-                group = [i]
-            elif group:
-                group.append(i)
+    def link_rows(self, hidden):
+        """Una línea por capítulo visible. Antes del primero, cada capítulo oculto conserva su grupo."""
+        shapes, root, last = {}, None, None
+        visible = False
+        for item in self.tree.get_children():
+            if self.tree.set(item, "inc") == ON and (not visible or int(item) not in hidden):
+                root = last = item
+                visible = int(item) not in hidden
+            elif root is not None:
+                shapes[last] = "root" if last == root else "mid"
+                shapes[item] = "last"
+                last = item
         self.tree.link(shapes, "inc")
 
     def mark_hidden(self, recolor=False):
         """Los títulos que no se ven en el libro (faithful.hidden_titles), en gris y con un ojo tachado: un EPUB con cada
         ilustración en su archivo llenaba la lista de capítulos «c93» que nadie encontraba en la página."""
         hidden = faithful.hidden_titles(self.book, self.original_css()) if self.book else set()
+        self.link_rows(hidden)
         for item in self.tree.get_children():
             if not self.is_title(item):
                 continue

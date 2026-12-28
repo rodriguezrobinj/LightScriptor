@@ -419,7 +419,7 @@ def indent_px(value, scale=1.0):
     """Píxeles de la hoja de un text-indent de CSS (1.5em, 12px, 0)."""
     value = value or ""
     indent, unit = css_number(value.lstrip("-"), "(em|px|%)?")
-    return indent * {"em": FONT_SIZE * 1.33 * scale, "%": 4.2}.get(unit, 1) * (-1 if value.startswith("-") else 1)
+    return indent * {"em": FONT_SIZE * 4 / 3 * scale, "%": 4.2}.get(unit, 1) * (-1 if value.startswith("-") else 1)
 
 
 def breaks_indent(block):
@@ -461,7 +461,7 @@ def first_line_indent(block, base="0", flat_after=False, after_break=None, expli
     return base
 
 
-def flow_changes(document, base="0", flat_after=False, inherited=None, headings=True):
+def flow_changes(document, base="0", flat_after=False, inherited=None, headings=True, zoom=1):
     """[(párrafo, formato)] de los párrafos cuya sangría en la hoja no es la de first_line_indent, o que no se alinean
     como heredan del EPUB: la hoja los dibuja como saldrán en él, también la sangría que pone el estilo del libro.
     inherited: {bloque: INHERITED} al cargar; un párrafo nuevo toma lo del anterior, que es donde se escribirá.
@@ -485,7 +485,7 @@ def flow_changes(document, base="0", flat_after=False, inherited=None, headings=
         indent, normal = _own_indent(f, base)
         if not (indent or cell or (plain if normal == base else indent_px(normal) == 0)):
             indent = first_line_indent(block, normal, flat_after, after_break, indent)
-        px = indent_px(indent, (f.property(NAMED_PARA) or {}).get("size", 1.0))
+        px = zoom * indent_px(indent, (f.property(NAMED_PARA) or {}).get("size", 1.0))
         if f.textIndent() != px:
             f.setTextIndent(px)
             f.setLeftMargin(max(f.leftMargin(), -px))

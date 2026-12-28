@@ -33,6 +33,7 @@ from .formats import (
     FRAMED,
     FRAME_BORDER,
     FRAME_KIND,
+    GENERIC_FAMILIES,
     HEADING,
     LEVEL,
     MONO,
@@ -357,13 +358,12 @@ class Look(QSyntaxHighlighter):
             f = QTextCharFormat()
             if ink:
                 f.setForeground(QColor(ink))
+            f.setFontFamilies(GENERIC_FAMILIES["serif" if kind in ("carta", "cita") else "sans-serif"])
             if kind == "carta":
-                f.setFontFamilies(["Georgia", "Times New Roman", "serif"])
                 f.setFontItalic(True)
             elif kind == "nota":
                 f.setProperty(QTextFormat.Property.FontSizeAdjustment, -1)
             elif kind == "cita":
-                f.setFontFamilies(["Georgia", "Times New Roman", "serif"])
                 f.setFontItalic(True)
                 f.setProperty(QTextFormat.Property.FontSizeAdjustment, 1)
             if not f.isEmpty():

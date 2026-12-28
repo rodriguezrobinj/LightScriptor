@@ -10,7 +10,7 @@ from pathlib import Path
 
 from lnc.motor.convert import BookError, counted
 from lnc.motor.series import path_key, series_id
-from lnc.motor.translate import Budget, flat
+from lnc.motor.translate import Budget
 from lnc.motor.translate.budget import KINDS
 from lnc.util import sidefiles
 
@@ -78,8 +78,7 @@ def close_all(seconds=10):
 def pending(book):
     """[id] de lo que aún no tiene traducción, en el orden del libro. Lo que ya está puesto en él no cuenta."""
     with book.lock:
-        said = {flat(v["text"]) for v in book.entries.values()}
-        return [k for _, ids in book.layout for k in ids if k not in book.entries and flat(book.text[k]) not in said]
+        return [k for _, ids in book.layout for k in ids if k not in book.entries]
 
 
 class Queue:

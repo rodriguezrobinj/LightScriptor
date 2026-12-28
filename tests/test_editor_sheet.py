@@ -3249,6 +3249,66 @@ def test_ribbon_color_palettes_and_system_fonts_preview():
         window.close()
 
 
+def test_sheet_paragraph_spacing_follows_template_and_zoom():
+    """El interlineado y la separación cambian con la plantilla sin convertirse en ediciones."""
+    B = convert.Block
+    root, window, ed = editor_on([B("heading", 1, "Inicio"), B("p", 1, "Primero."), B("p", 1, "Segundo.")], [0])
+    try:
+        sheet = ed.sheet
+        before = sheet.content()
+        window.style_var.set("Novela ligera")
+        window.template = {"line_height": "Amplio", "paragraph_gap": "Medio"}
+        ed.apply_heading_style(force=True)
+        sheet.indent_rule = ("1.5em", False)
+        for zoom in (100, 125, 100):
+            sheet.set_zoom(zoom)
+            f = sheet.document().find("Segundo.").blockFormat()
+            em = 16 * zoom / 100
+            assert (f.lineHeight(), f.bottomMargin(), f.textIndent()) == (1.75 * em, 0.8 * em, 1.5 * em)
+        window.template = {"paragraph_gap": "Sin espacio"}
+        ed.apply_heading_style()
+        assert sheet.document().find("Primero.").blockFormat().bottomMargin() == 0
+        assert sheet.content() == before and not sheet.changed_blocks()
+    finally:
+        ed.win.done(0)
+        window.close()
+
+
+def test_sheet_paragraph_font_follows_book_and_zoom():
+    """Comprueba la familia de los glifos dibujados, incluso con una fuente distinta para los títulos."""
+    B = convert.Block
+    root, window, ed = editor_on([B("heading", 1, "Inicio"), B("p", 1, "Texto de prueba.")], [0])
+    try:
+        def check_font(expected):
+            from PySide6.QtGui import QFontDatabase
+            root.update()
+            assert ed.sheet.document().defaultFont().family().startswith(expected)
+            if expected != "Bitter" and expected not in QFontDatabase.families():
+                return  # La plataforma offscreen solo carga las fuentes de fonts/.
+            block = ed.sheet.document().find("Texto de prueba.").block()
+            ed.sheet.document().documentLayout().blockBoundingRect(block)
+            drawn = {run.rawFont().familyName() for run in block.layout().glyphRuns(0, len(block.text()))}
+            assert drawn and all(name.startswith(expected) for name in drawn), drawn
+
+        window.font_var.set("Del lector")
+        window.heading_font_var.set("Eagle Lake")
+        window.style_var.set("Novela ligera")
+        ed.apply_heading_style(force=True)
+        check_font("Times New Roman")
+        ed.set_design_style("Novela web")
+        check_font("Arial")
+        window.font_var.set("Bitter")
+        ed.apply_heading_style()
+        ed.sheet.set_zoom(125)
+        check_font("Bitter")
+        assert not ed.sheet.changed_blocks()
+        spec = editor.parse_heading_css("body {font-family: serif} p {font-family: Georgia}")
+        assert spec["p"]["families"] == ["Georgia"] and spec["h1"]["families"][0] == "Times New Roman"
+    finally:
+        ed.win.done(0)
+        window.close()
+
+
 def test_hoja_titles_match_epub_style_font_color_alignment_and_decorations():
     """Los títulos en «Hoja» siguen fielmente el estilo del EPUB (alineación, letra, tamaño, versalitas, negrita,
     colores, bordes/adornos de plantilla y CSS propio) sin alterar dump() ni marcar el título como editado."""

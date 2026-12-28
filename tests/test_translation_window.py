@@ -19,6 +19,24 @@ def twins(window):
     blocks.append(convert.Block("p", 1, TWICE))
 
 
+def test_window_translation_matching_another_original_keeps_it_pending():
+    """Una traducción guardada no cuenta como aplicada en otro párrafo con ese mismo texto."""
+    from lnc.sesion.translation import series_queue
+    with translating(FakeTransport()) as (root, window, win, parts):
+        table = parts["table"]
+        first, other = [i for i in table.get_children() if window.book.blocks[int(i)].kind == "p"][:2]
+        target = table.set(other, "orig")
+        assert table.set(first, "orig") != target
+        pick(root, table, first)
+        parts["translation"].setPlainText(target)
+        parts["close"]()
+        win = window.translate_book()
+        table = win.parts["table"]
+        assert table.set(first, "trans") == target
+        assert win.ui.rows[other][0] in series_queue.pending(win.ui.book)
+        assert table.set(other, "state") == "Pendiente"
+
+
 def test_window_same_sentence_keeps_two_translations():
     """La misma frase dicha por dos personajes admite dos traducciones: se guardan, vuelven al reabrir, se aplican cada una en
     su sitio y un solo Ctrl+Z las quita del libro. Con «Poner también en la otra igual» pasan a ser la misma. Cerrar la

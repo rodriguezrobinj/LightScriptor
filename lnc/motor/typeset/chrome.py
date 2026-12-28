@@ -193,16 +193,22 @@ def _small_cap_letters(data):
                 if name.endswith(".sc") and (letter := agl.toUnicode(name[:-3]))}
     try:
         with TTFont(io.BytesIO(data), lazy=True) as font:
+            cmap = font.getBestCmap() or {}
+            # Times New Roman y Arial comparten glifo para el espacio y el espacio duro.
+            # MuPDF escoge U+00A0 para ambos y al copiar no quedan espacios normales.
+            out = {}
+            if cmap.get(32) and cmap[32] == cmap.get(160):
+                out[font.getGlyphID(cmap[32])] = " "
             table = font["GSUB"].table if "GSUB" in font else None
             if not table or not table.FeatureList:
-                return {}
+                return out
             letters = {}
-            for code, name in (font.getBestCmap() or {}).items():
+            for code, name in cmap.items():
                 letters.setdefault(name, chr(code))
-            out = {}
-            wanted = {n for r in table.FeatureList.FeatureRecord if r.FeatureTag in ("smcp", "c2sc")
-                      for n in r.Feature.LookupListIndex}
-            for n in wanted:
+            # Si smcp y c2sc comparten el glifo, la versalita del texto procede de la minúscula.
+            wanted = (n for tag in ("smcp", "c2sc") for r in table.FeatureList.FeatureRecord
+                      if r.FeatureTag == tag for n in r.Feature.LookupListIndex)
+            for n in dict.fromkeys(wanted):
                 for sub in table.LookupList.Lookup[n].SubTable:
                     sub = getattr(sub, "ExtSubTable", sub)
                     for name, small in getattr(sub, "mapping", {}).items():

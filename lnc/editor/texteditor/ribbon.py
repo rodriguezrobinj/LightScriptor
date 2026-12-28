@@ -231,10 +231,12 @@ class RibbonMixin(RibbonTabsMixin):
         if not force and style == self.sheet.heading_style:
             return
         self.sheet.heading_style = style
+        font = self.sheet.book_font()
         seen = set()
         for (start, end), page in self.pages.items():
             doc, look = page["doc"], page["look"]
             seen.add(id(look))
+            doc.setDefaultFont(font)
             look.heading_style = style
             if force:  # otro CSS, u otro diseño, con sus párrafos ya puestos
                 self.sheet.refresh_styles(doc, self.inherited_looks(start, end))
@@ -243,6 +245,7 @@ class RibbonMixin(RibbonTabsMixin):
                 self.sheet.refresh_headings(doc)
             look.rehighlight()
         if self.sheet.look is not None and id(self.sheet.look) not in seen:
+            self.sheet.document().setDefaultFont(font)
             self.sheet.look.heading_style = style
             self.sheet.refresh_headings(self.sheet.document(), restore=force)
             self.sheet.look.rehighlight()
@@ -466,7 +469,7 @@ class RibbonMixin(RibbonTabsMixin):
 
     def _sheet_rendered_font(self):
         """Nombre concreto de la fuente con la que se dibuja el carácter en el cursor dentro de la hoja."""
-        base = self.sheet.font()
+        base = self.sheet.document().defaultFont()
         resolved = self.sheet.currentCharFormat().font().resolve(base)
         return QFontInfo(resolved).family() or resolved.family() or base.family()
 

@@ -230,7 +230,9 @@ def mark_changes(look, text, changes, at, color, above="", below="", pieces=([],
     data = block.userData() if isinstance(block.userData(), Changes) else Changes()
     data.gone, data.above, data.below, data.pieces = [], [], below, pieces
     adds, gone = changes
-    if above and not make_room(look, block, text, at, above, {max(pos - 1, 0) for pos, _ in gone}, data):
+    taken = {max(pos - 1, 0) for pos, _ in gone}
+    if above and not make_room(look, block, text, at, above, taken, data):
+        taken.add(0)
         data.pieces = ([], pieces[1])  # sin hueco: va como texto dentro del párrafo
         gone = [(0, f"¶ {above} {gone[0][1]}")] + gone[1:] if gone and gone[0][0] == 0 else [(0, f"¶ {above}")] + gone
     for start, size in adds:  # fondo verde, como GitHub; por tramos del mismo formato: letra a letra tardaba segundos
@@ -253,6 +255,13 @@ def mark_changes(look, text, changes, at, color, above="", below="", pieces=([],
         font = shown.font().resolve(look.document().defaultFont())
         metrics = QFontMetrics(font)
         short = metrics.elidedText(old, Qt.TextElideMode.ElideMiddle, int(room))
+        # Qt descarta el ancho del espacio final al justificar la línea. Ancla el
+        # tachado largo a la letra anterior para que cuente al partir la línea.
+        if (short != old and pos > 1 and text[pos - 1] == " " and not text[pos - 2].isspace()
+                and pos - 2 not in taken):
+            pos -= 1
+            c = at(pos - 1)
+            f = QTextCharFormat(look.format(c))
         width = metrics.horizontalAdvance(short) + 2 * GAP
         f.setFontLetterSpacingType(QFont.SpacingType.AbsoluteSpacing)
         f.setFontLetterSpacing(width)
@@ -298,6 +307,7 @@ def make_room(look, block, text, at, above, taken, data):
     if space is None:  # una letra: invisible en grande, paint_removed la pinta en su tamaño
         f.setForeground(QColor(0, 0, 0, 0))
     look.setFormat(at(c), 1, f)
+    taken.add(c)
     data.above.append((at(c), text[c], space is None, above, font, ink))
     return True
 

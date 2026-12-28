@@ -41,7 +41,7 @@ def test_window_lists_all_headings_with_chapters_checked():
 
 def test_window_subtitles_continue_their_chapter():
     """Maryoku 6: la vista previa de un capítulo sigue con sus subtítulos («El lado del gran anciano»), no se
-    corta en el primero; un subtítulo quitado no sale. En la columna Tipo, una flecha baja de cada capítulo a
+    corta en el primero; un subtítulo quitado no sale. En la columna Tipo, una guía une cada capítulo con
     sus filas (subtítulos, quitados…); lo de antes del primer capítulo no cuelga de nada."""
     from lnc.ventana import app
 
@@ -74,6 +74,42 @@ def test_window_subtitles_continue_their_chapter():
     assert values == [app.OFF] * 3, values
     assert back == ("2",), back
     assert reading == "3 min", reading
+
+
+def test_window_nested_hidden_chapters():
+    """Una sola línea enlaza los títulos ocultos y todas las filas hasta el siguiente capítulo visible."""
+    root, window = visible_window()
+    hidden = '<h2 style="display:none">'
+    book = convert.Book("Libro", "", b"", [
+        convert.Block("heading", 1, "Cover", opening=hidden),
+        convert.Block("image", 1, image=JPEG),
+        convert.Block("heading", 2, "Capítulo 1"),
+        convert.Block("break", 2, "* * *"),
+        convert.Block("heading", 3, "c93", opening=hidden),
+        convert.Block("image", 3, image=JPEG),
+        convert.Block("heading", 4, "c9B", opening=hidden),
+        convert.Block("heading", 4, "El viaje"),
+        convert.Block("break", 4, "* * *"),
+        convert.Block("heading", 5, "Capítulo 2"),
+        convert.Block("p", 5, "Fin."),
+    ], [0, 2, 4, 6, 9])
+    try:
+        window.show_book(book)
+        root.update()
+        tree = window.tree
+        assert tree.itemDelegateForColumn(tree.columns.index("inc")) is not None
+        assert tree.itemDelegateForColumn(tree.columns.index("title")) is None
+        assert tree.branches == {
+            "0": "root", "1": "last", "2": "root", "3": "mid", "4": "mid",
+            "5": "mid", "6": "mid", "7": "mid", "8": "last",
+        }, tree.branches
+        assert tree.set("4", "inc") == "Capítulo" and tree.set("4", "title") == "c93"
+        book.blocks[4].opening = "<h2>"
+        window.mark_hidden()
+        assert tree.branches["4"] == "root" and tree.branches["5"] == "mid"
+        assert tree.branches["3"] == "last"
+    finally:
+        window.close()
 
 
 def test_window_previews_pdf_page_and_epub_for_selected_title():

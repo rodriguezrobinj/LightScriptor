@@ -66,7 +66,6 @@ class ReviewMixin:
     def update_reviewed(self):
         """Cabecera de la columna ✓: capítulos revisados de los que hay («✓ 12/30»). De paso, las flechas de
         pertenencia de la columna Tipo y los avisos del índice impreso: tras cualquier cambio de tipo se pasa por aquí."""
-        self.link_rows()
         self.mark_hidden()
         chapters = [i for i in self.tree.get_children() if self.tree.set(i, "inc") == ON]
         active = tuple((i, self.tree.set(i, "title")) for i in chapters)

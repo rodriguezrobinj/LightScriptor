@@ -103,6 +103,7 @@ SHEETS = [None]
 SHEET = QTextFormat.Property.UserProperty + 124  # letra: el número de su hoja en SHEETS; sin él, la primera
 REBUILT = False  # EPUB de entrada rehecho por la app («Estilo de la aplicación»): sus títulos salen con el estilo de ella
 FAMILIES = {}  # familia del CSS del libro abierto -> familia registrada en Qt (sus fuentes incrustadas)
+GENERIC_FAMILIES = convert.READER_FONTS
 _REGISTERED = {}  # sha1 de la fuente -> (id en QFontDatabase, familia en Qt) de las del libro abierto
 _SYSTEM_FAMILIES = None  # fuentes instaladas en el equipo, tomadas antes de registrar las incrustadas de un EPUB
 
@@ -241,10 +242,10 @@ def _css(v, decls):
             v["background"] = None if value in ("transparent", "none") else value
         elif key == "font-family":
             first = decls[key].split(",")[0].strip().strip("\"'")
-            if first.lower() not in ("serif", "sans-serif", "inherit", "monospace"):
+            if first.lower() in GENERIC_FAMILIES:
+                v["family"] = GENERIC_FAMILIES[first.lower()][0]
+            elif first.lower() not in ("inherit", "unset"):
                 v["family"] = FAMILIES.get(first, first)
-            elif first.lower() == "monospace":
-                v["family"] = "Consolas"
 
 
 def visual(stack, para=None, f=None):
@@ -542,7 +543,7 @@ def paragraph_look(opening, inherited="", chain=()):
     tag, attrs = m[1].lower(), m[2] or ""
     decls = {"font-weight": "bold", "font-size": HEADING_SIZES.get(tag, "1em")} if tag in convert.HEADING_TAGS else {}
     if CSS:
-        decls.update({k: v for k, v in CSS.props("body", []).items() if k == "font-family"})
+        # La fuente heredada del body ya está en el documento y cambia con el diseño del libro.
         decls.update(CSS.nested((*chain, (tag, tuple(_attr(attrs, "class").split())))))
     style = NAMED_LOOK.get(named_style_id(attrs)) if "est-" in attrs else None
     if style:
@@ -554,14 +555,13 @@ def paragraph_look(opening, inherited="", chain=()):
             decls[key] = value
     v = {}
     _css(v, decls)
-    if style and style.get("font-family") in ("serif", "sans-serif") and "font-family" not in inline_decls:
-        v["family"] = "Georgia" if style["font-family"] == "serif" else "Segoe UI"
     if style and "font-size" in style or tag in convert.HEADING_TAGS:
         v["named_size"] = True
     v.pop("background", None)  # el fondo de un párrafo del CSS (p { background: #fff }) pintaba cada letra en la hoja
     return v, {"align": decls.get("text-align", "").lower(), "indent": decls.get("text-indent", "").lower(),
                "quote": tag == "blockquote", "left": decls.get("margin-left", "").lower(),
                "above": decls.get("margin-top", "").lower(), "below": decls.get("margin-bottom", "").lower(),
+               "margin": decls.get("margin", ""), "line-height": decls.get("line-height", ""),
                "size": v.get("size", 1.0) if style else 1.0}
 
 
