@@ -100,7 +100,7 @@ from .pdf_ocr import title_picture
 from .sections import BACK_MATTER, CARD_TITLE, skipped
 from .storage import partial_path
 from .structure import ART_SECTION
-from .templates import template_css
+from .templates import clean_template, template_css
 from lnc.motor.design.compile_css import degrade, font_faces, sheet_css
 from .typography import _hyphenate, _replace, _rules, _typography
 
@@ -266,6 +266,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     for n, (title, is_chapter, _) in enumerate(sections, 1):
         if is_chapter:
             chapter_file.setdefault(title, f"sec{n:03d}.xhtml")
+    imported = clean_template(template)
+    continuous_title = "h1" in imported.get("reference", {}) and "number" not in imported
     subtitles = {}  # archivo de la sección -> [(archivo del ancla, ancla, título escapado)]: subentradas del índice
     more, fixed, trimmed = {}, set(), set()  # sección -> [(archivo, xhtml)] tras el suyo; páginas fijas; ya recortadas
     pages, marked = [], {b.page for b in before}  # [(archivo, página)] de la lista de páginas; páginas ya marcadas
@@ -277,7 +279,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
         chunks = []  # [(archivo, partes o (src, imagen, alt), es_ilustración)] ya cerrados de esta sección
         # quote=False: la limpieza tipográfica ve las comillas («"Hola"» -> «“Hola”»), no &quot;
         heading, spot = fix(styled.get(n) or html.escape(title, quote=False)), spots.get(n, "")
-        parts = [_chapter_heading(heading).replace("<h1>", f'<h1 id="titulo">{spot}', 1)] if is_chapter else []
+        heading_html = f"<h1>{heading}</h1>" if continuous_title else _chapter_heading(heading)
+        parts = [heading_html.replace("<h1>", f'<h1 id="titulo">{spot}', 1)] if is_chapter else []
         if n in veiled:  # en el índice y para los lectores de voz, pero no se ve
             parts = [f'<h1 id="titulo" class="oculto" style="display: none">{spot}{heading}</h1>']
         if n in drawn:  # el dibujo del PDF en lugar del texto; el nombre queda para el índice y los lectores de voz

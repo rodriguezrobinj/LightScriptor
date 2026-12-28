@@ -297,6 +297,7 @@ def _parse_rpr(rpr, theme):
     if u is not None:
         out["underline"] = _wattr(u, "val", "single").lower() not in ("none", "0", "false")
     if (font := _wattr(rpr.find(W + "rFonts"), "ascii")):
+        out["family"] = font
         out["mono"] = font == MONO
     va = rpr.find(W + "vertAlign")
     if va is not None:
@@ -358,7 +359,14 @@ def _parse_ppr(ppr, theme):
     if _bool_prop(ppr.find(W + "pageBreakBefore")):
         out["page_break_before"] = True
     spacing = ppr.find(W + "spacing")
+    indent = _wattr(ppr.find(W + "ind"), "firstLine")
+    if indent.isdecimal():
+        out["indent"] = int(indent) / 20
     if spacing is not None:
+        line = _wattr(spacing, "line")
+        if line.isdecimal():
+            out["leading"] = int(line) / 240 if _wattr(spacing, "lineRule", "auto") == "auto" else int(line) / 20
+            out["fixed"] = _wattr(spacing, "lineRule", "auto") != "auto"
         for edge in ("before", "after"):
             value = _wattr(spacing, edge, "")
             if value.isdecimal():

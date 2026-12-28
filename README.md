@@ -147,6 +147,18 @@ Ve a la sección de [**Releases**](https://github.com/rodriguezrobinj/LightScrip
 
 ---
 
+### Importar estilos de un PDF o DOCX
+
+Con un libro abierto, entra en **Diseñar plantilla → PDF y Word**. Elige **PDF o DOCX…** para usar un solo archivo o **PDF + DOCX…** para combinar dos versiones del mismo libro. En este último caso, selecciona primero el PDF y luego el documento de Word.
+
+La aplicación examina las primeras 32 páginas del PDF. Busca patrones de texto, títulos, subtítulos, subrayados, sangrías e interlineado. Si faltan niveles de título y no has elegido un DOCX, analiza una conversión temporal de hasta 12 páginas para identificar la estructura. Un DOCX original ayuda cuando el PDF es un escaneo o contiene títulos con tamaños similares.
+
+Revisa los encabezados y pies importados. Puedes sustituir textos fijos por `{title}`, `{author}`, `{series}` o `{chapter}` y escribir **Página `{page}` de `{pages}`** para actualizar la numeración. Usa **Ver página PDF** para comprobar el resultado. En **Personalizar → Guardar como…** puedes conservar el diseño para otros libros. **Aplicar al libro** confirma los cambios.
+
+En PDF, cada encabezado y pie admite dos zonas de texto, con variantes para páginas pares. El número puede ir separado. Los campos `{chapter_number}`, `{spread_left}` y `{spread_right}` representan el número del capítulo y los dos números de una doble página. Los gráficos repetidos se guardan como una imagen de fondo por margen. Revisa los resultados si hay portadillas, varios tamaños de papel o fuentes que faltan en el equipo.
+
+Word agrupa los textos en un párrafo por margen y usa el número de página individual. En EPUB adaptable se conservan los estilos de texto y el lector decide dónde termina cada página. Para aprovechar las mejoras del detector, vuelve a importar el documento de referencia.
+
 ## Atajos de teclado
 
 <details>

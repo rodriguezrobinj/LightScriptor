@@ -3,6 +3,8 @@ pasado a CSS, sin que quien diseña escriba CSS. Va tras el estilo, los títulos
 
 import re
 
+from .reference import clean_reference, reference_css
+
 # Cada opción: lo que se ve en el diálogo -> su CSS. La primera de cada una es la que no cambia nada
 ALIGN = {"Según el estilo": "", "Centrado": "center", "Izquierda": "left", "Derecha": "right"}
 NUMBER = {"Según el estilo": "",
@@ -63,6 +65,8 @@ def clean_template(raw):
            if key in CHOICES and value in CHOICES[key] and value != TEMPLATE_DEFAULTS[key]}
     if isinstance(raw.get("color"), str) and COLOR.fullmatch(raw["color"]):
         out["color"] = raw["color"].lower()
+    if reference := clean_reference(raw.get("reference")):
+        out["reference"] = reference
     return out
 
 
@@ -85,7 +89,8 @@ def template_css(template):
         head.append(f"color: {t['color']};")
     if BAND[t["band"]]:
         head.append(BAND[t["band"]].format(ink=ink, band=band))
-    css = f"h1 {{ {' '.join(head)} }}\n" if head else ""
+    css = reference_css(t.get("reference", {}))
+    css += f"h1 {{ {' '.join(head)} }}\n" if head else ""
     css += NUMBER[t["number"]]
     mark = ORNAMENT[t["ornament"]]
     if mark == "line":
@@ -99,6 +104,8 @@ def template_css(template):
     css += BOXES[t["box"]].replace("{ink}", ink) + NOTES[t["note"]]
     if LINE_HEIGHT[t["line_height"]]:
         css += f"body {{ line-height: {LINE_HEIGHT[t['line_height']]}; }}\n"
+        if t.get("reference", {}).get("p"):
+            css += "p { line-height: inherit; }\n"
     if PARAGRAPH_GAP[t["paragraph_gap"]]:
         css += f"p {{ margin-bottom: {PARAGRAPH_GAP[t['paragraph_gap']]}; }}\n"
     return css

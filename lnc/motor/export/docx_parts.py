@@ -140,25 +140,56 @@ def _language(code):
     return {"es": "es-ES", "en": "en-US", "ja": "ja-JP", "pt": "pt-BR"}.get(code.lower(), code)
 
 
-def styles_xml(doc):
+def reference_run(row):
+    xml = fonts(row.get("family", "")) + _toggle("b", row.get("bold")) + _toggle("i", row.get("italic"))
+    if "color" in row:
+        xml += f'<w:color w:val="{row["color"][1:]}"/>'
+    if "size" in row:
+        xml += f'<w:sz w:val="{round(row["size"] * 2)}"/>'
+    if "underline" in row:
+        xml += '<w:u w:val="single"/>' if row["underline"] else '<w:u w:val="none"/>'
+    return xml
+
+
+def reference_paragraph(row):
+    attrs = "".join(f' w:{edge}="{round(row["space_" + edge] * 20)}"' for edge in ("before", "after")
+                    if "space_" + edge in row)
+    if "leading" in row:
+        attrs += f' w:line="{round(row["leading"] * 240)}" w:lineRule="auto"'
+    xml = f'<w:spacing{attrs}/>' if attrs else ""
+    if "indent" in row:
+        xml += f'<w:ind w:firstLine="{round(row["indent"] * 20)}"/>'
+    if "align" in row:
+        xml += f'<w:jc w:val="{JUSTIFY[row["align"]]}"/>'
+    return xml
+
+
+def styles_xml(doc, reference=None):
     """word/styles.xml: los estilos de la app y uno de verdad por cada estilo con nombre del libro."""
     lang = escape(_language(doc.language))
+    reference = reference or {}
+    normal = reference.get("p", {})
+    body_style = (f"<w:pPr>{reference_paragraph(normal)}</w:pPr><w:rPr>{reference_run(normal)}</w:rPr>"
+                  if normal else "")
     parts = [
         # letra y separación en los valores por omisión, y Normal vacío: así una tabla puede cambiarlos con su estilo
         f'<w:docDefaults><w:rPrDefault><w:rPr>{fonts(FONT)}<w:sz w:val="{BASE_SIZE}"/><w:szCs w:val="{BASE_SIZE}"/>'
         f'<w:lang w:val="{lang}" w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>'
         '<w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>',
-        _style("paragraph", "Normal", "Normal", "", more=' w:default="1"'),
+        _style("paragraph", "Normal", "Normal", body_style, more=' w:default="1"'),
         '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr>'
         '<w:tblInd w:w="0" w:type="dxa"/><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>'
         '<w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>',
     ]
     for level, size in HEADING_SIZES.items():  # sin negrita: al reabrir el .docx quedaría escrita en cada título
         page = "<w:pageBreakBefore/>" if level == 1 else ""
+        row = reference.get(f"h{level}", {})
+        spacing_xml = reference_paragraph({"space_before": 12, "space_after": 8, **row})
+        run = reference_run({"size": size / 2, **row})
         parts.append(_style(
             "paragraph", f"Heading{level}", f"heading {level}",
-            f'<w:pPr><w:keepNext/><w:keepLines/>{page}<w:spacing w:before="240" w:after="160"/>'
-            f'<w:outlineLvl w:val="{level - 1}"/></w:pPr><w:rPr><w:sz w:val="{size}"/></w:rPr>', "Normal"))
+            f'<w:pPr><w:keepNext/><w:keepLines/>{page}{spacing_xml}'
+            f'<w:outlineLvl w:val="{level - 1}"/></w:pPr><w:rPr>{run}</w:rPr>', "Normal"))
     parts.append(_style("paragraph", "Cita", "Quote", '<w:pPr><w:ind w:left="567" w:right="567"/></w:pPr>', "Normal"))
     for kind, name in FRAME_NAMES.items():
         look = FRAMES[kind]
@@ -229,12 +260,14 @@ def relationships(items):
         for ident, kind, target, external in items) + "</Relationships>")
 
 
-def content_types():
+def content_types(bands=()):
     defaults = {"rels": "application/vnd.openxmlformats-package.relationships+xml", "xml": "application/xml",
                 "jpg": "image/jpeg", "png": "image/png", "gif": "image/gif"}
     parts = {f"/word/{name}.xml": f"{MAIN}.{kind}+xml" for name, kind in (
         ("document", "document.main"), ("styles", "styles"), ("numbering", "numbering"), ("settings", "settings"),
         ("footnotes", "footnotes"))}
+    for name, kind in bands:
+        parts[f"/word/{name}"] = f"{MAIN}.{kind}+xml"
     parts["/docProps/core.xml"] = "application/vnd.openxmlformats-package.core-properties+xml"
     return (f'{XML}<Types xmlns="{PACKAGE}/content-types">'
             + "".join(f'<Default Extension="{ext}" ContentType="{kind}"/>' for ext, kind in defaults.items())

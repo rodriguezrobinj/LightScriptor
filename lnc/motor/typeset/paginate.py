@@ -5,6 +5,9 @@ from dataclasses import dataclass, field
 
 import pymupdf
 
+from lnc.motor.design.template import clean_template
+from .reference import band_for, draw_bands, has_number
+
 from . import chrome
 from .composer import resolve
 from .footnotes import MAX_SHARE, NOTE_GAP, RULE_GAP, RULE_SHARE, allot
@@ -219,6 +222,7 @@ class Assembler:
 
     def __init__(self, document, options, page_map):
         self.document, self.options, self.map = document, options, page_map
+        self.reference = clean_template(options.template).get("reference", {})
         self.geometry, self.em = options.geometry, options.geometry.fontsize
         self.painter = chrome.Painter(document.archive, self.em)
         self.links = []  # (página desde 0, Rect, destino o dirección)
@@ -244,6 +248,15 @@ class Assembler:
             if page.kind == "image":
                 chrome.picture_page(pdf, n, page.picture, sheet.width,
                                     sheet.height if self.geometry.mirror_margins or bleed else None, bleed)
+        if self.reference:
+            cache = {}
+            chapter_number = 0
+            for n in drawn:
+                if pages[n].is_chapter_first:
+                    chapter_number += 1
+                if not pages[n].is_blank:
+                    words = dict(self.document.details, chapter_number=max(1, chapter_number), chapter=pages[n].chapter_title, page=n + 1, pages=len(pdf))
+                    draw_bands(pdf[n], self.reference, self.geometry.box(n + 1), words, cache)
         if bleed:
             chrome.add_bleed(pdf, bleed)
         if not len(pdf):
@@ -264,7 +277,8 @@ class Assembler:
         spec, box = self.options.header, self.geometry.box(folio)
         css = page.section.flow.css
         opening = page.is_chapter_first and spec.suppress_on_chapter_start
-        if spec.enabled and page.section.kind in ("chapter", "back") and not opening:
+        if (spec.enabled and page.section.kind in ("chapter", "back") and not opening
+                and not band_for(self.reference, "header", folio)):
             words = {**self.document.details, "chapter": page.chapter_title}
             chrome.header(self.painter, device, spec, box, self.em, folio, css, words)
         for band in page.bands:
@@ -272,7 +286,8 @@ class Assembler:
             if page.section.kind == "contents":
                 self.contents(device, page.section, band, box, css, folio)
         self.notes(device, page, box, folio)
-        if not (opening and spec.folio_position == "top-outer"):
+        custom_folio = has_number(self.reference, folio) or band_for(self.reference, "footer", folio)
+        if not custom_folio and not (opening and spec.folio_position == "top-outer"):
             x, base, align = chrome.folio_place(spec, box, self.em, self.geometry.height, folio)
             self.painter.write(device, str(folio), css, chrome.FOLIO_SCALE * self.em, x, base, align)
 

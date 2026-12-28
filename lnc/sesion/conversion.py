@@ -217,7 +217,7 @@ def _write_docx(book, chapters, out, removed, options, progress=None):
     """convert.write_docx en el proceso de trabajo, con la portada del libro si la tiene."""
     book = replace(book, language=options.get("lang") or book.language)
     convert.write_docx(book, chapters, out, removed=removed, progress=progress, include_cover=True,
-                       **_export_options(options))
+                       **_export_options(options, "template"))
     return []
 
 

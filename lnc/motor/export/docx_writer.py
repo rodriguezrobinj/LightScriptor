@@ -3,6 +3,8 @@
 Lo que aquí se escribe lo vuelve a leer convert.docx_input; los nombres de estilo que comparten (OWN_FRAMES,
 OWN_TABLES) están en docx_styles. El orden de los elementos de cada propiedad es el del esquema: Word lo exige."""
 
+import base64
+import re
 import zipfile
 from itertools import groupby
 
@@ -236,20 +238,76 @@ class _Writer:
                 progress(n, len(nodes))
         return "".join(out)
 
-    def save(self, path, include_cover, progress):
+    def page_parts(self, ref):
+        """Las cabeceras tienen sus propias relaciones con los recursos del paquete."""
+        files, section, overrides = {}, "", []
+        fields = {"{page}": "PAGE", "{pages}": "NUMPAGES", "{chapter}": "STYLEREF 1",
+                  "{title}": "TITLE", "{author}": "AUTHOR"}
+        even = any(key.startswith("even_") for key in ref)
+        for kind, tag in (("header", "hdr"), ("footer", "ftr")):
+            for prefix, variant in (("", "default"), ("even_", "even")):
+                row = ref.get(prefix + kind, ref.get(kind) if even else None)
+                folio = ref.get(prefix + "folio", ref.get("folio") if even else None) if kind == "footer" else None
+                if not row and folio:
+                    row, folio = folio, None
+                if not row:
+                    continue
+                name = prefix + kind + ".xml"
+                rid = self.relation(kind, name)
+                section += f'<w:{kind}Reference w:type="{variant}" r:id="{rid}"/>'
+                overrides.append((name, kind))
+                picture = ""
+                if data := row.get("image"):
+                    image = image_node(base64.b64decode(data))
+                    picture = self.drawing(image, kind, limits=(2000000, 340000))
+                    image_id, target = self.media[image.data]
+                    files[f"_rels/{name}.rels"] = parts.relationships([(image_id, f"{parts.OFFICE}/image", target, False)])
+                props = _props("rPr", parts.reference_run({"size": 9, **row}))
+                body = ""
+                extra = ref.get(prefix + kind + "2", ref.get(kind + "2", {}))
+                text = row.get("text", "")
+                if extra.get("text"):
+                    text += "    " + extra["text"]
+                text = re.sub(r"\{spread_left\}.*?\{spread_right\}", "{page}", text)
+                text = re.sub(r"(?i)\b(?:cap[i\u00ed]tulo|chapter)\s+\{chapter_number\}", "{chapter}", text)
+                for token in re.split(r"(\{\w+\})", text):
+                    if token in fields:
+                        body += f'<w:fldSimple w:instr="{fields[token]}" w:dirty="true"><w:r>{props}<w:t>1</w:t></w:r></w:fldSimple>'
+                    elif token:
+                        value = self.doc.series if token == "{series}" else token
+                        body += f'<w:r>{props}<w:t xml:space="preserve">{escape(value)}</w:t></w:r>'
+                content = body + picture if row.get("image_align") == "right" else picture + body
+                ppr = parts.reference_paragraph({"align": "center", "indent": 0, **row})
+                if folio:
+                    ppr = (f'<w:tabs><w:tab w:val="right" w:pos="{TEXT_WIDTH}"/></w:tabs>'
+                           + parts.reference_paragraph({**row, "align": "left", "indent": 0}))
+                    number_props = parts.reference_run({"size": 9, **folio})
+                    content += ('<w:r><w:tab/></w:r><w:fldSimple w:instr="PAGE" w:dirty="true">'
+                                f'<w:r><w:rPr>{number_props}</w:rPr><w:t>1</w:t></w:r></w:fldSimple>')
+                files[name] = (f'{parts.XML}<w:{tag} xmlns:w="{W_NS}" xmlns:r="{R_NS}">'
+                               f'<w:p><w:pPr>{ppr}</w:pPr>{content}</w:p></w:{tag}>')
+        return files, section, overrides
+
+    def save(self, path, include_cover, progress, reference):
         body = self.body(include_cover, progress)
+        files, section, overrides = self.page_parts(reference)
+        settings = parts.settings_xml()
+        if any(name.startswith("even_") for name in files):
+            settings = settings.replace("<w:footnotePr>", "<w:evenAndOddHeaders/><w:footnotePr>")
         notes = parts.footnotes_xml([(note.id, self.runs(note.runs, 18)) for note in self.doc.notes])
         document = (
-            f'{parts.XML}<w:document xmlns:w="{W_NS}" xmlns:r="{R_NS}"><w:body>{body}<w:sectPr>'
+            f'{parts.XML}<w:document xmlns:w="{W_NS}" xmlns:r="{R_NS}"><w:body>{body}<w:sectPr>{section}'
             f'<w:pgSz w:w="{PAGE[0]}" w:h="{PAGE[1]}"/><w:pgMar w:top="{MARGIN}" w:right="{MARGIN}" w:bottom="{MARGIN}" '
             f'w:left="{MARGIN}" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr></w:body></w:document>')
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
-            z.writestr("[Content_Types].xml", parts.content_types())
+            z.writestr("[Content_Types].xml", parts.content_types(overrides))
+            for name, xml in files.items():
+                z.writestr("word/" + name, xml)
             z.writestr("_rels/.rels", parts.root_relationships())
             z.writestr("word/document.xml", document)
-            z.writestr("word/styles.xml", parts.styles_xml(self.doc))
+            z.writestr("word/styles.xml", parts.styles_xml(self.doc, reference))
             z.writestr("word/numbering.xml", parts.numbering_xml(self.lists))
-            z.writestr("word/settings.xml", parts.settings_xml())
+            z.writestr("word/settings.xml", settings)
             z.writestr("word/footnotes.xml", notes)
             z.writestr("word/_rels/document.xml.rels", parts.relationships(self.rels))
             # las notas tienen sus propias relaciones: las mismas direcciones e iconos, con el mismo número
@@ -260,10 +318,11 @@ class _Writer:
 
 
 def write_docx(book, chapters, out_path, removed=(), typography=False, replacements=(), breaks=(), progress=None,
-               alts=None, include_cover=False):
+               alts=None, include_cover=False, template=None):
     """Exporta el libro como documento Word (.docx) editable. alts: {image_key: descripción} de las ilustraciones;
     include_cover: la portada en la primera página."""
     doc = build_document(book, chapters, removed, breaks, replacements, typography, alts)
     with atomic(out_path) as part:
-        _Writer(doc).save(part, include_cover, progress)
+        from lnc.motor.design.template import clean_template
+        _Writer(doc).save(part, include_cover, progress, clean_template(template).get("reference", {}))
     return str(out_path)
