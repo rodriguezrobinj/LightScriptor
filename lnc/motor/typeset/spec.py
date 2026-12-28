@@ -4,6 +4,8 @@ from dataclasses import dataclass, field, fields, replace
 
 import pymupdf
 
+from lnc.motor.design.template import clean_template
+
 FOOTNOTE_MODES = ("page", "chapter", "end")
 FOLIO_POSITIONS = ("bottom-center", "bottom-outer", "top-outer")
 CHAPTER_STARTS = ("any", "recto")
@@ -94,8 +96,29 @@ class TypesetOptions:
         como en el EPUB (endnotes). En un libro para imprimir el número va en la esquina de fuera."""
         header = header or RunningHeaderSpec(enabled=bool(running_headers),
                                              folio_position="bottom-outer" if mirror_margins else "bottom-center")
-        geometry = geometry or PageGeometry.for_size(size, bool(mirror_margins), header.enabled
-                                                     or header.folio_position == "top-outer")
+        if geometry is None:
+            reference = clean_template(options.get("template")).get("reference", {})
+            geometry = PageGeometry.for_size(size, bool(mirror_margins), header.enabled
+                                             or header.folio_position == "top-outer" or "header" in reference
+                                             or "even_header" in reference)
+            body_size = reference.get("p", {}).get("size")
+            if body_size and 6 <= body_size <= 24:
+                geometry = replace(geometry, fontsize=body_size)
+            body = reference.get("p", {})
+            if "left" in body and "right" in body:
+                w, h = geometry.width, geometry.height
+                original_w, original_h = body.get("paper_width", w), body.get("paper_height", h)
+                if abs(original_w / w - 1) < .025 and abs(original_h / h - 1) < .025:
+                    w, h = original_w, original_h
+                    geometry = replace(geometry, width=w, height=h)
+                top, bottom, *_ = geometry.margins
+                if "header" in reference:
+                    top = max(top, h * .096)
+                if "footer" in reference or "folio" in reference:
+                    bottom = max(bottom, h * .095)
+                mirror = abs(body.get("even_left", body["left"]) - body["left"]) > .02
+                geometry = replace(geometry, margins=(top, bottom, body["left"] * w, body["right"] * w),
+                                   mirror_margins=mirror or geometry.mirror_margins)
         own = {f.name for f in fields(cls)} - {"book"}
         named = {k: options.pop(k) for k in list(options) if k in own}
         return cls(geometry=geometry, header=header, chapter_start=chapter_start,

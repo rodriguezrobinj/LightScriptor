@@ -1,6 +1,7 @@
 """Modelo de temas de diseño (dataclasses inmutables), validación estricta, galería y conversión con opciones."""
 
 import copy
+from .reference import clean_reference
 from dataclasses import asdict, dataclass
 import math
 from pathlib import Path
@@ -93,6 +94,7 @@ class DesignTheme:
     blocks: Blocks = Blocks()
     toc: Toc = Toc()
     named_styles: tuple = ()
+    reference: dict | None = None
 
 
 # Estilos de párrafo predefinidos con contraste >= 4,5 sobre blanco y >= 3 sobre negro.
@@ -352,6 +354,7 @@ def theme_from_options(state, named_styles=(), name="", description="", author="
                             if raw.get("toc_reading_format") in TOC_READING_FORMATS else "Junto al título"),
         ),
         named_styles=cleaned_styles,
+        reference=tpl.get("reference"),
     )
 
 
@@ -377,6 +380,7 @@ def theme_to_options(theme):
         heading_font, heading_font_file = (_HEADING_OWN, str(found)) if found else ("La del texto", "")
 
     tpl = clean_template({
+        "reference": theme.reference,
         "align": ch.align,
         "number": ch.number_style,
         "ornament": ch.ornament,
@@ -416,6 +420,8 @@ def theme_to_options(theme):
 def theme_to_dict(theme):
     """Serializa el tema a un diccionario JSON portable sin rutas locales (*_file)."""
     data = asdict(theme)
+    if not theme.reference:
+        data.pop("reference", None)
     data["typography"].pop("body_font_file", None)
     data["typography"].pop("heading_font_file", None)
     data["named_styles"] = [copy.deepcopy(s) for s in theme.named_styles]
@@ -502,7 +508,10 @@ def _check_named_styles(raw_styles):
 
 def theme_from_dict(raw):
     """Valida estrictamente un diccionario JSON y devuelve un DesignTheme. Lanza ThemeError ante cualquier fallo."""
-    _check_keys(raw, {"meta", "base_style", "typography", "chapter_heading", "blocks", "toc", "named_styles"}, "tema")
+    _check_keys(raw, {"meta", "base_style", "typography", "chapter_heading", "blocks", "toc", "named_styles", "reference"}, "tema")
+    reference = clean_reference(raw.get("reference"))
+    if "reference" in raw and reference != raw["reference"]:
+        raise ThemeError("Estilos de referencia no válidos.")
 
     meta_raw = raw.get("meta", {})
     _check_keys(meta_raw, {"name", "description", "version", "author"}, "meta")
@@ -592,7 +601,7 @@ def theme_from_dict(raw):
 
     styles = _check_named_styles(raw.get("named_styles", ()))
     return DesignTheme(meta=meta, base_style=base_style, typography=typography,
-                       chapter_heading=chapter_heading, blocks=blocks, toc=toc, named_styles=styles)
+                       chapter_heading=chapter_heading, blocks=blocks, toc=toc, named_styles=styles, reference=reference or None)
 
 
 def missing_fonts(theme):

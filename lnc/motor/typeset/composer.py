@@ -25,6 +25,7 @@ from lnc.motor.convert.fonts import (
 from lnc.motor.convert.named_styles import clean_named_styles
 from lnc.motor.convert.storage import decode_xml
 from lnc.motor.design.compile_css import degrade
+from lnc.motor.design.template import clean_template
 
 from .footnotes import NOTE_CSS, extract_notes
 from .layout import OWN_ID, lay_out, mark
@@ -328,6 +329,11 @@ def _split(z, book, chapters, firsts, options, styles, progress):
     if geometry.line_height:
         own_css += f"body {{ line-height: {geometry.line_height}; }}\n"
     sheets, absent, pages, notes = {}, {}, [], {}
+    ref = clean_template(options.template).get("reference", {})
+    if ref.get("p", {}).get("paper_width") and not options.hyphenate:
+        own_css += "p { -webkit-hyphens: none; hyphens: none; }\n"
+    families = {ref[k]["family"] for k in ("p", "h1", "h2") if "family" in ref.get(k, {})}
+    imported_faces = "".join(_reader_faces(name, archive) for name in sorted(families))
     bodies, called = {}, set()
 
     @lru_cache(maxsize=None)
@@ -338,8 +344,8 @@ def _split(z, book, chapters, firsts, options, styles, progress):
     def full_css(css):
         # MuPDF no lee rgba(): las tablas salían sin el fondo de su cabecera ni de sus filas alternas
         defaults = "".join(reader_faces(generic) for generic in READER_FONTS
-                           if re.search(rf"font-family\s*:\s*{generic}(?=[\s,;}}])", css, re.I))
-        return degrade(defaults + css + "\n" + _caps_css(css, z, styles) + own_css, "preview")
+                           if not (generic == "serif" and "CharisSIL" in families) and re.search(rf"font-family\s*:\s*{generic}(?=[\s,;}}])", css, re.I))
+        return degrade(defaults + imported_faces + css + "\n" + _caps_css(css, z, styles) + own_css, "preview")
 
     # Primero las notas de todos los archivos: en un EPUB de entrada pueden ir en otro que sus llamadas
     for ident in order:

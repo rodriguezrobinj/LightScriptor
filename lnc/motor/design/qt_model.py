@@ -11,6 +11,7 @@ from lnc.motor.convert.named_styles import GENERIC_FONT_FAMILIES
 from .cssrules import Rule, _split_top_level, parse
 from .stylesheets import BASE_CSS, BOX_STYLES, ORIGINAL, STYLES, TITLE_STYLES
 from .template import LINE_HEIGHT, PARAGRAPH_GAP, template_css
+from .reference import reference_css
 from .tokens import _resolve_system_font_file
 
 _BORDER_STYLE_RE = re.compile(r"\b(solid|double|dashed|dotted|none|hidden)\b", re.I)
@@ -438,6 +439,8 @@ def qt_heading_spec(theme):
     rules.extend(_theme_font_rules(theme))
     if box_css := BOX_STYLES.get(bl.box_style, ""):
         rules.extend(_cached_rules(box_css))
+    if theme.reference:
+        rules.extend(_cached_rules(reference_css(theme.reference)))
     rules.extend(_cached_template_rules(
         ch.align, ch.number_style, ch.ornament, ch.band, ch.size, ch.opening,
         bl.box_preset, bl.note_preset, ty.line_height, ty.paragraph_gap, ch.accent_color,
@@ -453,6 +456,8 @@ def qt_paragraph_specs(theme):
         rules.extend(_cached_rules(STYLES.get(theme.base_style, STYLES["Clásico"])))
     rules.extend(_theme_font_rules(theme))
 
+    if theme.reference:
+        rules.extend(_cached_rules(reference_css(theme.reference)))
     body_props, p_props = {}, {}
     p_margin_bottom = None
     for rule in rules:
@@ -469,7 +474,8 @@ def qt_paragraph_specs(theme):
                     if sides is not None:
                         p_margin_bottom = sides[2]
 
-    lh_raw = LINE_HEIGHT.get(ty.line_height) or body_props.get("line-height", "1.5")
+    body = (theme.reference or {}).get("p", {})
+    lh_raw = LINE_HEIGHT.get(ty.line_height) or body.get("leading") or body_props.get("line-height", "1.5")
     try:
         line_height = float(lh_raw)
     except ValueError:
@@ -493,7 +499,7 @@ def qt_paragraph_specs(theme):
         color = ""
 
     base_p = {
-        "indent_em": 1.5 if ty.indent_all else 0.0,
+        "indent_em": body["indent"] / body.get("size", 12) if "indent" in body else 1.5 if ty.indent_all else 0.0,
         "line_height": line_height,
         "space_after_em": space_after_em,
         "align": align,
