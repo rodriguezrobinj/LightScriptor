@@ -61,10 +61,13 @@ def test_write_pdf_contents_page_numbers_links_and_body_font():
         links = {link["page"] + 1 for link in index.get_links() if link["kind"] == pymupdf.LINK_GOTO}
         right = max(w[2] for w in words)
         numbers = [w for w in words if w[4].isdigit() and w[2] > right - 1]
-        fonts = {f[3] for page in pdf for f in page.get_fonts()}
+        page = next(page for page in pdf if "Ella abrió" in page.get_text())
+        spans = [s for b in page.get_text("dict")["blocks"] for line in b.get("lines", []) for s in line["spans"]]
+        body = next(s for s in spans if "Ella abrió" in s["text"])
+        folio = next(s for s in spans if s["text"] == str(page.number + 1) and s["bbox"][1] > page.rect.height - 35)
     assert len(toc) == 3 and [w[4] for w in numbers] == [str(p) for p in toc.values()], (toc, numbers)
     assert links == set(toc.values()), (links, toc)
-    assert not any("Times" in f or "Tiro" in f for f in fonts), fonts
+    assert folio["font"] == body["font"], (folio, body)
     # Con el título lejos de su número, la vista se perdía: puntos guía de uno a otro, alineados entre líneas
     for number in numbers:
         same = sorted((w for w in words if abs(w[3] - number[3]) < 2 and w[0] < number[0]), key=lambda w: w[0])
@@ -105,7 +108,7 @@ def test_write_pdf_moves_subtitle_left_at_page_foot():
                   B("p", 1, "Más palabras " * 300)]
         out = TMP / f"subtitulo-pie-{words}.pdf"
         convert.write_pdf(convert.Book("Libro", "", b"", blocks, [0]), [(0, "Capítulo 1: Uno")], out, "A5",
-                          contents=False)
+                          contents=False, font="Liberation Serif")
         with pymupdf.open(out) as pdf:
             for n, page in enumerate(pdf):
                 hit = page.search_for("Lado de la bruja")
@@ -113,7 +116,7 @@ def test_write_pdf_moves_subtitle_left_at_page_foot():
                     lines = [l["bbox"] for b in page.get_text("dict")["blocks"] for l in b.get("lines", [])]
                     return n, round(hit[0].y0), sum(1 for box in lines if box[1] >= hit[0].y1 - 1)
 
-    stranded, roomy = place(692), place(560)  # sin arreglo: 1 línea debajo (el número de página); 12 líneas
+    stranded, roomy = place(720), place(610)  # métricas fijas, aunque cambie la fuente del lector
     assert stranded[1] < 60 and stranded[2] > 3, stranded
     assert roomy[1] > 300 and roomy[2] > 3, roomy
 

@@ -170,6 +170,20 @@ def test_one_bad_paragraph_does_not_lose_the_rest_of_its_batch():
     assert state == "parcial" and len(sink.done) == 5 and len(sink.problems) == 1, (state, sink.done, sink.problems)
 
 
+def test_budget_last_reservation_clears_rounding_residue():
+    """Dos envíos solapados terminan en orden de salida, sin dejar fracciones de dólar reservadas."""
+    series = translate.Budget(usd=1)
+    book = translate.Budget(above=series)
+    first = book.reserve(100, 0.1)
+    second = book.reserve(200, 0.2)
+    book.settle(first, 50, 0.05)
+    assert book.held["requests"] == 1 and book.held["usd"] > 0
+    book.free(second)
+    for budget in (book, series):
+        assert not any(budget.held.values()), budget.held
+        assert budget.used == {"requests": 2, "tokens": 50, "usd": 0.05}
+
+
 def test_budget_holds_with_several_workers():
     """Cinco capítulos compiten por un saldo que da para dos o tres peticiones: nunca sale más de lo reservado, lo gastado
     se anota al volver y lo que no se sabe si se cobró se queda reservado."""

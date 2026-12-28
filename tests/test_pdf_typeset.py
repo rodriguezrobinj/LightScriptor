@@ -41,6 +41,35 @@ def _body(page):
     return [box for box, text in _lines(page) if "pasillo" in text or "puerta" in text]
 
 
+def test_pdf_reader_fonts_and_chapter_design():
+    """El PDF respeta la letra del lector, la plantilla, las iniciales y el espaciado del EPUB."""
+    blocks = [B("heading", 1, ONE), B("p", 1, "Ella abrió la puerta."), B("p", 1, "Segundo párrafo."),
+              B("p", 1, "Tercer párrafo.")]
+    for style, family in (("Novela ligera", "Times New Roman"), ("Moderno", "Arial")):
+        template = {"color": "#c55a11", "opening": "Capitular", "ornament": "✦",
+                    "line_height": "Amplio", "paragraph_gap": "Medio"}
+        with _render(style, blocks, (0,), cover=False, contents=False, style=style, template=template) as pdf:
+            spans = [s for b in pdf[0].get_text("dict")["blocks"] for line in b.get("lines", []) for s in line["spans"]]
+            initial = next(s for s in spans if s["text"] == "E")
+            second = next(s for s in spans if "Segundo párrafo" in s["text"])
+            third = next(s for s in spans if "Tercer párrafo" in s["text"])
+            assert initial["size"] > 3 * second["size"] and initial["color"] == 0xc55a11
+            assert any("✦" in s["text"] and s["color"] == initial["color"] for s in spans)
+            assert abs(third["origin"][1] - second["origin"][1] - second["size"] * 2.55) < 0.5
+            if convert.find_system_font(family):
+                assert family in second["font"] and family in initial["font"], spans
+
+
+def test_pdf_dialogue_initial():
+    for n, (text, initial) in enumerate((("«Ella abrió la puerta»", "«E"), ("—¿Quién llama?", "—¿Q"))):
+        blocks = [B("heading", 1, ONE), B("p", 1, text), B("p", 1, "Segundo párrafo.")]
+        with _render(f"dialogo-{n}", blocks, (0,), cover=False, contents=False,
+                     template={"opening": "Capitular"}) as pdf:
+            spans = [s for b in pdf[0].get_text("dict")["blocks"] for line in b.get("lines", []) for s in line["spans"]]
+            size = next(s["size"] for s in spans if "Segundo párrafo" in s["text"])
+            assert "".join(s["text"] for s in spans if s["size"] > 3 * size) == initial
+
+
 def test_mirror_margins_and_running_headers():
     """Libro para imprimir: el margen ancho va del lado del lomo (a la izquierda en las impares) y el número, en la
     esquina de fuera. La cabecera dice el libro en las pares y el capítulo en las impares, y no sale en la portada, la
@@ -108,7 +137,8 @@ def test_footnotes_at_the_foot_of_their_page():
                 + "Sigue explicando detalles de la obra. " * (90 if n in (9, 30) else n % 4) + f"Final{n}.")
         blocks.append(B("p", 1, f'{TEXT * 2}Llamada{n}a<span class="nota">{note}</span> y más texto. {TEXT * 2}'))
     blocks += [B("p", 1, TEXT * 9) for _ in range(20)]  # sin más llamadas: el texto no puede aplazar la nota 30 hasta el final
-    with _render("notas-pie", blocks, (0,), footnote_mode="page", size="Bunkobon", hyphenate=False) as pdf:
+    # Cada identificador de llamada debe quedar entero para localizarlo en una sola página.
+    with _render("notas-pie", blocks, (0,), footnote_mode="page", size="Bunkobon", whole_words=True) as pdf:
         texts = [page.get_text() for page in pdf]
         whole = "\n".join(texts)
         page_of = lambda word: next(n for n, text in enumerate(texts) if word in text)
@@ -134,7 +164,7 @@ def test_footnotes_at_the_foot_of_their_page():
         call = next(page for page in pdf if "Llamada1a" in page.get_text())
         jumps = [link for link in call.get_links() if link["kind"] == pymupdf.LINK_GOTO]
         assert jumps and jumps[0]["page"] == call.number and jumps[0]["to"].y > jumps[0]["from"].y0, jumps[:1]
-    with _render("notas-capitulo", blocks, (0,), size="Bunkobon") as pdf:
+    with _render("notas-capitulo", blocks, (0,), size="Bunkobon", whole_words=True) as pdf:
         texts = [page.get_text() for page in pdf]
         assert not any("Aclaración1 " in text and "Llamada1a" in text for text in texts)
 

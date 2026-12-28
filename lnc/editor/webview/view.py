@@ -214,6 +214,30 @@ class EpubView(QWebEngineView):
         factor = self.scale if self.size_ is None else self.width() / max(self.size_[0], 1) * self.scale
         self.setZoomFactor(max(0.25, min(5.0, factor)))
 
+    def match_sheet_width(self, width):
+        """Ancho de lectura del editor en px CSS. El ajuste vive fuera del contenido editable."""
+        css = ""
+        if width:
+            css = "body { text-rendering: geometricPrecision; }"
+            if self.paginated:
+                css += (f"html {{ padding-inline: calc((100vw - {width}px) / 2) !important;"
+                        f"column-width: {width}px !important; column-gap: calc(100vw - {width}px) !important; }}")
+            else:
+                css += (f"html body {{ box-sizing: content-box !important; width: {width}px !important;"
+                        "margin: 0 auto !important; padding: 24px 0 !important; }")
+        self.page().runJavaScript(
+            """(function(css) {
+                if (!document.head) return;
+                let s = document.querySelector('head > style[data-lnc-width]');
+                if (!css) { if (s) s.remove(); return; }
+                if (!s) {
+                    s = document.createElement('style');
+                    s.setAttribute('data-lnc-width', '');
+                    document.head.appendChild(s);
+                }
+                if (s.textContent !== css) s.textContent = css;
+            })(%s)""" % json.dumps(css), WORLD)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.cover.setGeometry(self.rect())  # el aviso de cover_text, al ancho nuevo

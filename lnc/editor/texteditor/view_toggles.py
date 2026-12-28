@@ -1,11 +1,26 @@
 """Controles de vista y concentración del editor."""
 
 from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QWidget
 
 from lnc.qt import qtk
 
 class ViewTogglesMixin:
+    def page_width(self, percent=None):
+        """Ancho máximo de la hoja: crece con la letra, como la página en Word."""
+        return int(820 * (percent or self.text_zoom.value()) / 100)
+
+    def set_text_zoom(self, percent):
+        self.sheet.set_zoom(percent)
+        self.queue_text_width()
+        share = self.page_share if self.focused else 1.0  # más ancha solo en pantalla completa
+        self.sheet.setMaximumWidth(int(self.page_width(percent) * share))
+        font = QFont(self.code.font())
+        font.setPointSizeF(max(6.0, 9 * percent / 100))  # el código, a la par, conservando monoespaciada
+        self.code.setFont(font)
+        self.text_zoom_label.setText(f"{percent} %")
+
     def toggle_focus(self):
         """F11: modo concentración, solo la hoja a pantalla completa, sin cinta, barras ni paneles. Se cambia de
         capítulo con dos flechas a los lados de la hoja, y el capítulo y Revisado pasan a la barra de abajo (sin

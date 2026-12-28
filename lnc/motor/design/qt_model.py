@@ -18,7 +18,7 @@ _BORDER_WIDTH_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(px|pt|em|rem)\b", re.I)
 UA_SIZES = {"h1": 2.0, "h2": 1.5, "h3": 1.17, "h4": 1.0, "h5": 0.83, "h6": 0.67}  # sin font-size, las de un navegador
 SIZE_WORDS = {"xx-small": 0.5625, "x-small": 0.625, "small": 0.8125, "medium": 1.0, "large": 1.125, "x-large": 1.5,
               "xx-large": 2.0, "smaller": 1 / 1.2, "larger": 1.2}
-_TARGETS = ("body", "h1", "h1_num", "h1_name", "h1_name_long", "h1_after", "h2", "h3", "h4", "h5", "h6")
+_TARGETS = ("body", "p", "h1", "h1_num", "h1_name", "h1_name_long", "h1_after", "h2", "h3", "h4", "h5", "h6")
 
 
 def css_number(value, units):
@@ -136,8 +136,10 @@ def _match_selector(sel):
     s = re.sub(r"\s+", " ", sel.strip().lower())
     if not s:
         return []
-    if s == "body":
-        return [("body", (0, 1))]
+    if s in ("body", "p"):
+        return [(s, (0, 1))]
+    if s in ("body p", "body > p"):
+        return [("p", (0, 2))]
     if s in UA_SIZES:
         return [(s, (0, 1))]
     if s == "h1 span":
@@ -264,6 +266,20 @@ def _line_height(props, size, default):
     return n if unit is None else n / 100.0 if unit == "%" else n if unit == "em" else _em_value(raw) / size
 
 
+def paragraph_geometry(paragraph, own, em):
+    """Márgenes e interlineado en píxeles, incluida la regla particular del párrafo."""
+    size = own.get("size") or 1.0
+    sides = _four_sides(own.get("margin"), size)
+    top = sides[0] if sides else paragraph["margin_top_em"]
+    bottom = sides[2] if sides else paragraph["margin_bottom_em"]
+    if own.get("above"):
+        top = _em_value(own["above"], top, em=size)
+    if own.get("below"):
+        bottom = _em_value(own["below"], bottom, em=size)
+    line = _line_height(own, size, paragraph["line_height"]) if own.get("line-height") else paragraph["line_height"]
+    return top * em, bottom * em, line * em * size if line else None
+
+
 def _box_spec(props, char, size, line_height):
     """El título como caja: alineación, fondo, bordes, relleno y márgenes, en tamaños de letra del texto."""
     align = props.get("text-align", "left").strip().lower()
@@ -349,7 +365,16 @@ def _build_heading_spec(raw):
         char = _char_spec(raw[tag], parent_families=body_fams, default_size=UA_SIZES[tag], default_weight=700)
         subs[tag] = _box_spec(raw[tag], char, char["size_em"], body_line)
 
-    return {"h1": h1, "num": num, "name": name, "after": after, **subs}
+    p = raw["p"]
+    top, _, bottom, _ = p["_margin"]
+    paragraph = {
+        "families": _parse_raw_families(p.get("font-family", "")) or body_fams,
+        "align": p.get("text-align", raw["body"].get("text-align", "left")).strip().lower(),
+        "line_height": _line_height(p, 1.0, body_line),
+        "margin_top_em": 1.0 if top is None else top,
+        "margin_bottom_em": 1.0 if bottom is None else bottom,
+    }
+    return {"p": paragraph, "h1": h1, "num": num, "name": name, "after": after, **subs}
 
 
 def heading_spec_from_css(css):

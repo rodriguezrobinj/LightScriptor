@@ -23,6 +23,13 @@ logger = logging.getLogger("convert")
 # tipografías libres (OFL) en la carpeta fonts; Liberation Serif se parece a Times New Roman
 FONTS = {"Literata": "literata", "Bitter": "bitter", "Liberation Serif": "liberation"}
 FONT_DIR = ROOT / "fonts"  # en el .exe, junto a los módulos (--add-data fonts;fonts)
+READER_FONTS = {  # Familias genéricas de las vistas del editor en Windows.
+    "serif": ["Times New Roman", "serif"],
+    "sans-serif": ["Arial", "sans-serif"],
+    "monospace": ["Consolas", "Courier New", "monospace"],
+    "cursive": ["Comic Sans MS", "cursive"],
+    "fantasy": ["Impact", "fantasy"],
+}
 
 
 HEADING_FONTS = {"Eagle Lake": "eaglelake.ttf"}  # fuentes de títulos libres (OFL) en la carpeta fonts

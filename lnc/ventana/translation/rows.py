@@ -24,7 +24,7 @@ def bind_rows(ui):
     work, rows, index, table, chips, status = ui.work, ui.rows, ui.index, ui.table, ui.chips, ui.status
     box, sections, warnings = ui.translation_box, ui.sections, ui.warnings
     states, pending, pairs_now = collections.Counter(), collections.Counter(), collections.Counter()
-    state, spoken, blocks, applied = {}, {}, {}, set()  # fila -> estado; fila -> idiomas; bloque -> id; textos ya en el libro
+    state, spoken, blocks = {}, {}, {}  # fila -> estado; fila -> idiomas; bloque -> id
 
     # Estado de cada fila
     def reviewed(k):
@@ -37,7 +37,7 @@ def bind_rows(ui):
     def state_of(k, text, glossary):
         entry = done.get(k)
         if not entry:
-            return "Aplicado" if flat(text) in applied else "Pendiente"
+            return "Pendiente"
         now = ui.places[k].now if k in ui.places else ""
         if now and flat(now) == flat(entry["text"]):
             return "Aplicado"
@@ -105,12 +105,9 @@ def bind_rows(ui):
             ui.scope.setCurrentIndex(chosen)
             work["blocks"] = None
         place()
-        applied.clear()
-        applied.update(flat(v["text"]) for v in done.values())
         start, end = sections[ui.scope.currentData()][:2] if ui.scope.currentData() is not None else (0, len(owner.book.blocks))
         mine = [(str(n), *found) for n, found in blocks.items() if start <= n < end]
-        taken = known_elsewhere(book, ui.memory, [k for _, k, _ in mine if k not in done and flat(ui.places[k].text) not in applied],
-                                ui.dst.currentData())
+        taken = known_elsewhere(book, ui.memory, [k for _, k, _ in mine if k not in done], ui.dst.currentData())
         if taken:
             put(taken, quiet=True)
         table.delete(*table.get_children())

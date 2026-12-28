@@ -6,6 +6,7 @@ el EPUB, y también un EPUB de entrada con sus cambios. Aquí se separa en pieza
 import html as html_lib
 import io
 import re
+import unicodedata
 import zipfile
 import posixpath
 from dataclasses import dataclass, field
@@ -17,7 +18,10 @@ import pymupdf
 
 from lnc.motor.convert.epub_output import write_epub
 from lnc.motor.convert.epub_paths import resolve
-from lnc.motor.convert.fonts import _sfnt_family_name, embedded_system_fonts, find_system_font, restricted_font_options
+from lnc.motor.convert.fonts import (
+    READER_FONTS, _sfnt_family_name, embedded_system_fonts, find_system_font, font_data, restricted_font_options,
+    screen_epub_fonts,
+)
 from lnc.motor.convert.named_styles import clean_named_styles
 from lnc.motor.convert.storage import decode_xml
 from lnc.motor.design.compile_css import degrade
@@ -164,6 +168,61 @@ def _locked(data):
     return (_sfnt_family_name(data) or font.name) if font.flags["never-embed"] else ""
 
 
+def _reader_faces(generic, archive):
+    """MuPDF resuelve serif y sans-serif como Charis y Nimbus. Usa la misma familia que el editor si se permite."""
+    for family in (READER_FONTS[generic][:-1] if generic in READER_FONTS else (generic,)):
+        faces = find_system_font(family)
+        if not faces:
+            continue
+        rules = []
+        for n, (weight, slant, path, face) in enumerate(faces):
+            src = f"lnc-reader/{generic.replace(' ', '_')}-{n}.ttf"
+            try:
+                _, denied, whole = screen_epub_fonts({src: (path, face)}, "")
+                if denied or whole:  # El PDF se guarda con las fuentes reducidas.
+                    continue
+                data = font_data(path, face)
+            except OSError:
+                continue
+            if _locked(data):
+                continue
+            archive.add(data, src)
+            rules.append(f'@font-face {{ font-family: "{generic}"; font-weight: {weight or 400}; '
+                         f'font-style: {slant or "normal"}; src: url("{src}"); }}\n')
+        if rules:
+            return "".join(rules)
+    return ""
+
+
+def _with_initial(body, css):
+    """Story ignora ::first-letter. Aplica la regla de la plantilla a la inicial sin tocar el EPUB."""
+    rule = re.search(r"(?:^|})\s*h1\s*\+\s*p::first-letter\s*\{([^{}]+)\}", css, re.I)
+    if not rule:
+        return body
+    style = html_lib.escape(rule[1], quote=True)
+
+    def wrap(match):
+        prefix, text = match.groups()
+        # «Ella» y —¿Quién? llevan la apertura junto a la letra. Conserva las entidades del XHTML.
+        end = 0
+        found = False
+        for token in re.finditer(r"&#?\w+;|.", text):
+            char = (html_lib.unescape(token[0]) or token[0])[0]
+            category = unicodedata.category(char)
+            if found and not category.startswith("M"):
+                break
+            if not char.isspace() and not category.startswith("P"):
+                found = True
+            end = token.end()
+        if not found:
+            return match[0]
+        return f'{prefix}<span style="{style}">{text[:end]}</span>{text[end:]}'
+
+    # Puede haber anclas de página y formato en línea antes de la letra.
+    return re.sub(r"(</h1>\s*<p\b[^>]*>(?:\s*<(?:span|a|em|strong|i|b)\b[^>]*>|\s*</(?:span|a)>)*\s*)"
+                  r"([^<]+)", wrap, body, flags=re.I)
+
+
 def _caps_css(css, z, styles):
     """Dónde no puede haber versalitas de verdad: donde la letra no las trae MuPDF pondría minúsculas normales."""
     def real(selector):
@@ -272,9 +331,15 @@ def _split(z, book, chapters, firsts, options, styles, progress):
     bodies, called = {}, set()
 
     @lru_cache(maxsize=None)
+    def reader_faces(generic):
+        return _reader_faces(generic, archive)
+
+    @lru_cache(maxsize=None)
     def full_css(css):
         # MuPDF no lee rgba(): las tablas salían sin el fondo de su cabecera ni de sus filas alternas
-        return degrade(css + "\n" + _caps_css(css, z, styles) + own_css, "preview")
+        defaults = "".join(reader_faces(generic) for generic in READER_FONTS
+                           if re.search(rf"font-family\s*:\s*{generic}(?=[\s,;}}])", css, re.I))
+        return degrade(defaults + css + "\n" + _caps_css(css, z, styles) + own_css, "preview")
 
     # Primero las notas de todos los archivos: en un EPUB de entrada pueden ir en otro que sus llamadas
     for ident in order:
@@ -331,7 +396,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
                     marked, kinds, readings = mark(note)
                     notes[file, key] = Flow(f'<html lang="{lang}">{opening}{marked}</body></html>', css, kinds, readings)
             body = whole[len("<body>"):-len("</body>")]
-        marked, kinds, readings = mark(body)
+        marked, kinds, readings = mark(_with_initial(body, css))
         wrap = lambda part: f'<html lang="{lang}">{opening}{part}</body></html>'
         whole = f"<body>{marked}</body>"
         images = _images(parse(whole)) if "<img" in marked else []

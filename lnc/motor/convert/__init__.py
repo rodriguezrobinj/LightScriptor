@@ -143,6 +143,7 @@ from .fonts import (
     EmbeddedFont,
     FONTS,
     FONT_DIR,
+    READER_FONTS,
     HEADING_FONTS,
     HEADING_FONT_CHOICES,
     _needed_chars,

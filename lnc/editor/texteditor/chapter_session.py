@@ -268,6 +268,7 @@ class ChapterSessionMixin:
         doc.setUndoRedoEnabled(False)  # la más vieja es el principio: no se deshace más allá
         self.sheet.set_text(versions[0], check=False)
         self.sheet.refresh_indents(doc)  # sin deshacer no llega undoCommandAdded: el primer paso se llevaba la sangría
+        self.sheet.refresh_headings(doc)  # también el espaciado de los párrafos, antes de reconstruir los pasos
         doc.setUndoRedoEnabled(True)
         ahead = 0  # pasos tras el de ahora: se deshacen y quedan para rehacer
         for n, version in enumerate(versions[1:], 1):

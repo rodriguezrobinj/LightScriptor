@@ -20,14 +20,6 @@ from .formats import css_color, own_look, system_families
 PX_PER_PT = 96 / 72
 _BOOK_FONTS = {}  # str(Path) -> familia registrada en Qt (no contamina system_families)
 
-_GENERIC_MAP = {  # las de Chromium en Windows, que dibuja «EPUB» y «Hoja web»
-    "serif": ["Times New Roman", "serif"],
-    "sans-serif": ["Arial", "sans-serif"],
-    "monospace": ["Consolas", "Courier New", "monospace"],
-    "cursive": ["Comic Sans MS", "cursive"],
-    "fantasy": ["Impact", "fantasy"],
-}
-
 _INT_TO_WEIGHT = {
     400: QFont.Weight.Normal,
     500: QFont.Weight.Medium,
@@ -66,8 +58,8 @@ def _map_families(raw_families, font_map):
             mapped = font_map[name]
             if mapped not in out:
                 out.append(mapped)
-        elif low in _GENERIC_MAP:
-            for generic in _GENERIC_MAP[low]:
+        elif low in formats.GENERIC_FAMILIES:
+            for generic in formats.GENERIC_FAMILIES[low]:
                 if generic not in out:
                     out.append(generic)
         else:
@@ -131,7 +123,7 @@ def book_heading_style(style="Clásico", title_style="Según el estilo", font="D
             heading_font_css = 'h1, h1 span, h2 { font-family: "Titulos", serif; font-weight: normal; }\n'
 
     if origin:
-        rules = [(tag, formats.CSS.props(tag, [])) for tag in ("body", *UA_SIZES)] if formats.CSS else []
+        rules = [(tag, formats.CSS.props(tag, [])) for tag in ("body", "p", *UA_SIZES)] if formats.CSS else []
         css = "".join(f"{tag} {{ {_declared(props)} }}\n" for tag, props in rules if props)
         css += faithful_css(style, title_style, font if font in convert.FONTS else font_file,
                             heading_font if bundled_h else str(h_path or ""), "", template)[0]

@@ -75,6 +75,39 @@ class SidePanelMixin:
         view.page().lined.connect(self.epub_line)
         view.customContextMenuRequested.connect(self.original_menu)
         view.paged.connect(lambda _: self.closed or self.reader_paged())
+        view.paged.connect(lambda _: self.queue_text_width())
+        qtk.watch(view, self.watch_text_width)
+
+    def watch_text_width(self, event):
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide):
+            self.queue_text_width()
+        return False
+
+    def queue_text_width(self):
+        self.later("text_width", 40, self.match_text_width)
+
+    def match_text_width(self):
+        """En Libre, centra ambas columnas de texto al ancho de la más estrecha."""
+        if self.closed:
+            return
+        sheet = self.sheet
+        view = self.web if self.web_tab() else self.side_web if self.web_shown() else None
+        margins = sheet.viewportMargins()
+        left = right = width = 0
+        if (view and view.isVisible() and sheet.isVisible() and view.width() >= 240
+                and (view is self.web or self.device_size() is None)):
+            available = sheet.viewport().width() + margins.left() + margins.right() - 2 * sheet.document().documentMargin()
+            scale = self.text_zoom.value() / 100
+            width = int(min(available / scale, view.width() / view.zoomFactor() - 48))
+            if width >= 160:
+                extra = max(0, round(available - width * scale))
+                left, right = extra // 2, extra - extra // 2
+            else:
+                width = 0
+        if (left, right) != (margins.left(), margins.right()):
+            sheet.setViewportMargins(left, 0, right, 0)
+        if view and view.isVisible():
+            view.match_sheet_width(width)
 
     def reader_paged(self):
         """La página del lector llegó: el recuadro del cursor en ella y lo que se sale del ancho."""
@@ -94,7 +127,10 @@ class SidePanelMixin:
         row.addWidget(view, 1)
         row.addWidget(view.bar)
         view.show()
+        # Fija el ancho antes de situar el cursor y de atender clics sobre la hoja recién cargada.
+        view.ready.connect(self.match_text_width)
         view.ready.connect(self.web_ready)
+        qtk.watch(view, self.watch_text_width)
         view.failed.connect(self.web_failed)
         view.menu_at.connect(self.web_menu)
         view.died.connect(self.web_died)
@@ -716,6 +752,7 @@ class SidePanelMixin:
 
     def set_side_zoom(self, percent):
         """Aplica el porcentaje del deslizador del panel a la pestaña activa (original, EPUB, hoja web o texto)."""
+        self.queue_text_width()
         self.zoom_label.setText(f"{percent} %")
         if self.web_tab():
             self.web_zoom = percent

@@ -471,6 +471,114 @@ def test_editor_changes_inline_in_epub_tab_and_web_sheet():
     assert undone == "Primer párrafo & más." and "lnc-del" not in dumped, (undone, dumped[:300])
 
 
+def test_editor_views_share_text_measure():
+    """Mide los inicios de línea en Qt y en las dos páginas de Chromium con la misma fuente incrustada."""
+    from PySide6.QtCore import Qt
+    from lnc.ventana import app
+    text = ("Su esgrima parecía mágica. El joven observaba la espada mientras la luz entraba por la ventana. " * 4).strip()
+    measure = """(() => {
+        const p = Array.from(document.querySelectorAll('p')).find(p => p.textContent.startsWith('Su esgrima'));
+        if (!p || !document.querySelector('style[data-lnc-width]') || document.fonts.status !== 'loaded') return '';
+        const range = document.createRange(), lines = [], style = getComputedStyle(p);
+        const walk = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+        let pos = 0, last;
+        while (walk.nextNode()) {
+            const node = walk.currentNode;
+            for (let i = 0; i < node.length; ++i, ++pos) {
+                if (node.data[i] === ' ') continue;
+                range.setStart(node,i); range.setEnd(node,i+1);
+                const y = range.getBoundingClientRect().top;
+                if (y !== last) lines.push(pos);
+                last = y;
+            }
+        }
+        return JSON.stringify([p.clientWidth, parseFloat(style.lineHeight), parseFloat(style.marginBottom), lines]);
+    })()"""
+    with with_chromium():
+        root, window = visible_window()
+        try:
+            window.pdf = TMP / "ancho.pdf"
+            doc = pymupdf.open()
+            add_page(doc, 1, [(72, 100, "Inicio", 11, "helv")])
+            doc.save(window.pdf)
+            B = convert.Block
+            window.show_book(convert.Book("Libro", "", b"", [B("heading", 1, "Inicio"), B("p", 1, text),
+                                                              B("p", 1, "Final.")], [0]))
+            window.font_var.set("Bitter")
+            window.style_var.set("Novela ligera")
+            window.settings["editor_device"] = "Libre"
+            ed = app.TextEditor(window, "0", *window.section_bounds(0))
+            try:
+                results = []
+                for index, view in ((2, ed.web), (1, ed.side_web)):
+                    ed.side_tabs.setCurrentIndex(index)
+                    assert wait_for(lambda: ed.web.loaded if index == 2 else ed.side_web.pages > 0)
+                    assert wait_for(lambda: js(view, measure), 5), (index, view.size(), ed.sheet.size())
+                    results.append(json.loads(js(view, measure)))
+                block = next(b for b in ed.blocks() if b.text().startswith("Su esgrima"))
+                layout = block.layout()
+                starts = [layout.lineAt(i).textStart() for i in range(layout.lineCount())]
+                fmt = block.blockFormat()
+                assert results[0] == results[1], results
+                width, line, gap, breaks = results[0]
+                assert abs(layout.lineAt(0).width() - width) <= 1
+                assert abs(layout.lineAt(1).y() - layout.lineAt(0).y() - line) <= 1
+                assert fmt.bottomMargin() == gap and fmt.alignment() == Qt.AlignmentFlag.AlignJustify
+                assert starts == breaks, (starts, breaks)
+                ed.win.showNormal()
+                ed.win.resize(1366, 768)
+
+                def matches():
+                    result = js(ed.side_web, measure)
+                    if not result or not layout.lineCount():
+                        return False
+                    size, _, _, lines = json.loads(result)
+                    return (size != width and abs(size - layout.lineAt(0).width()) <= 1
+                            and lines == [layout.lineAt(i).textStart() for i in range(layout.lineCount())])
+
+                for left in (670, 800):
+                    ed.split.setSizes([0, 0, left, 1366 - left])
+                    assert wait_for(matches, 5), (js(ed.side_web, measure), layout.lineAt(0).width(),
+                                                  [layout.lineAt(i).textStart() for i in range(layout.lineCount())])
+                    width = layout.lineAt(0).width()
+                assert not ed.sheet.changed_blocks()
+            finally:
+                ed.win.done(0)
+        finally:
+            window.close()
+
+
+def test_editor_views_share_paragraph_font():
+    """La fuente de texto elegida llega a los párrafos de las tres vistas, también al abrir un EPUB."""
+    from lnc.ventana import app
+    with with_chromium():
+        src = sigil_epub(TMP / "Fuente de texto.epub")
+        root, window = visible_window()
+        try:
+            window.pdf = src
+            window.show_book(convert.analyze(src))
+            window.font_var.set("Bitter")
+            k = next(c for c in window.book.candidates if window.book.blocks[c].title.startswith("Capítulo 1"))
+            window.settings["editor_web"] = False
+            ed = app.TextEditor(window, str(k), *window.section_bounds(k))
+            try:
+                ed.side_tabs.setCurrentIndex(2)
+                assert wait_for(lambda: ed.web.loaded)
+                family = "getComputedStyle(Array.from(document.querySelectorAll('p')).find(p => p.textContent.includes('Tercero.'))).fontFamily"
+                web = js(ed.web, family)
+                ed.side_tabs.setCurrentIndex(1)
+                assert wait_for(lambda: ed.side_web.pages > 0 and ed.epub_lines is not None, 15)
+                epub = js(ed.side_web, family)
+                block = next(b for b in ed.blocks() if b.text().startswith("Tercero"))
+                drawn = {r.rawFont().familyName() for r in block.layout().glyphRuns(0, len(block.text()))}
+                assert web == epub and "Bitter" in web, (web, epub)
+                assert drawn and all(name.startswith("Bitter") for name in drawn), drawn
+            finally:
+                ed.win.done(0)
+        finally:
+            window.close()
+
+
 def test_editor_views_follow_typing_without_reloading():
     """Lo escrito en la hoja sale al momento en la hoja web y en la pestaña EPUB, sin recargar la página (tardaba
     segundos y volvía arriba): solo cambia su párrafo. Un párrafo nuevo (Intro) también llega a la hoja web sin

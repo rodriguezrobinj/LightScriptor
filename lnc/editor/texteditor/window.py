@@ -10,7 +10,7 @@ from datetime import datetime
 
 import shiboken6
 from PySide6.QtCore import QEvent, QSignalBlocker, Qt, QTimer
-from PySide6.QtGui import QFont, QKeyEvent, QKeySequence, QShortcut, QTextDocument
+from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -194,6 +194,7 @@ class TextEditor(
         # La barra de scroll de la hoja heredaba del escritorio la flecha de ensanchar al pasar del borde a ella
         sheet.verticalScrollBar().setCursor(Qt.CursorShape.ArrowCursor)
         qtk.watch(desk, self.on_desk_event)
+        qtk.watch(sheet.viewport(), self.watch_text_width)
         # Página del PDF a la derecha: se ajusta al ancho del panel y se amplía con el zoom
         self.canvas = qtk.Preview()
         self.scroll = QScrollArea()
@@ -760,19 +761,6 @@ class TextEditor(
     def option(self, key):
         """Opciones → Editor: lo elegido, o lo de siempre."""
         return self.app.settings.get(key, EDITOR_DEFAULTS[key])
-
-    def page_width(self, percent=None):
-        """Ancho máximo de la hoja: crece con la letra, como la página en Word."""
-        return int(820 * (percent or self.text_zoom.value()) / 100)
-
-    def set_text_zoom(self, percent):
-        self.sheet.set_zoom(percent)
-        share = self.page_share if self.focused else 1.0  # más ancha solo en pantalla completa
-        self.sheet.setMaximumWidth(int(self.page_width(percent) * share))
-        font = QFont(self.code.font())
-        font.setPointSizeF(max(6.0, 9 * percent / 100))  # el código, a la par, conservando monoespaciada
-        self.code.setFont(font)
-        self.text_zoom_label.setText(f"{percent} %")
 
     def on_desk_event(self, event):
         """En pantalla completa, arrastrar el borde de la hoja la ensancha (o la vuelve a estrechar), igual a los

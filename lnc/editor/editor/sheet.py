@@ -8,6 +8,7 @@ import difflib
 from PySide6.QtCore import QEvent, QMimeData, QUrl, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QFont,
     QImage,
     QTextBlockFormat,
     QTextCursor,
@@ -18,6 +19,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QTextEdit, QToolTip
 
 from lnc.motor import convert
+from lnc.motor.design.qt_model import paragraph_geometry
 
 from .changes import (
     removed_tip,
@@ -150,6 +152,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         self.pictures.update(pictures)
         self.color = color
         document = QTextDocument(self)
+        document.setUseDesignMetrics(True)
         document.setDocumentMargin(48)
         document.setProperty("toc_sheet", bool(toc_sheet))
         document.setProperty("plain_h1", tuple(plain_h1))
@@ -171,7 +174,9 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         document.contentsChange.connect(lambda pos, removed, added: self.trail(document, pos))
         # Letra y hoja antes del aspecto: con él puesto, cambiarlas volvía a colorear todo (3 veces al abrir)
         self.setDocument(document)
-        document.setDefaultFont(self.font())
+        document.setDefaultFont(self.book_font())
+        if self.zoom_scale != 1:
+            self.refresh_indents(document)
         self.refresh_headings(document)
         self.apply_marks(document)  # antes de maquetarla: si no, otra vez
         # Strange Grief 1 (432 párrafos): al llegar las palabras del corrector un párrafo de arriba cambiaba de alto,
@@ -248,7 +253,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         # el usuario y se ve al momento
         if self.adjusting() or document.isRedoAvailable() and not ruled:
             return
-        changes = flow_changes(document, *self.indent_rule, headings=not self.heading_style)
+        changes = flow_changes(document, *self.indent_rule, headings=not self.heading_style, zoom=self.zoom_scale)
         if not changes:
             return
         fresh = not document.isUndoAvailable() and not document.isRedoAvailable()
@@ -321,7 +326,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         self.refresh_headings(document, restore=True)
 
     def refresh_headings(self, document=None, restore=False):
-        """Alineación y márgenes/rellenos visuales de los títulos de la hoja según el estilo EPUB del libro
+        """Alineación, márgenes e interlineado de títulos y párrafos según el estilo EPUB del libro
         (sin alterar lo que devuelve dump ni añadir pasos de deshacer). restore: también los que ya no lo llevan y los
         párrafos con su etiqueta, como recién cargados (otro CSS, u otro diseño, con el editor abierto)."""
         document = document or self.document()
@@ -330,13 +335,21 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
                 or document.property("toc_sheet")):
             return
         base_pt = self.font().pointSizeF() or FONT_SIZE
+        paragraph = (self.heading_style or {}).get("p", {})
+        em = base_pt * 96 / 72
+        kinds = QTextBlockFormat.LineHeightTypes
         changes = []
+        cell = False
         block = document.firstBlock()
         while block.isValid():
+            # Durante la inserción Qt aún no reconoce currentTable(), igual que en flow_changes.
+            if (edge := document.characterAt(block.position() - 1)) in "\ufdd0\ufdd1":
+                cell = edge == "\ufdd0"
             bf = block.blockFormat()
-            cur = (bf.alignment(), round(bf.topMargin()), round(bf.bottomMargin()), round(bf.leftMargin()),
-                   round(bf.rightMargin()), round(bf.textIndent()), round(bf.lineHeight()) or 100)
-            want = (*cur[:6], 100)  # el alto de línea solo lo lleva un título: el párrafo partido de uno lo heredaba
+            cur = (bf.alignment(), bf.topMargin(), bf.bottomMargin(), bf.leftMargin(),
+                   bf.rightMargin(), bf.textIndent(), bf.lineHeight() or 100)
+            want = (*cur[:6], 100)
+            minimum = False
             if look := title_look(self.heading_style, block):
                 box = look[0]
                 side = inherited_of(bf).partition("|")[0]
@@ -349,10 +362,20 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
                 if not bf.property(HEADING):  # la sangría de un párrafo es cosa de refresh_indents
                     was.setTextIndent(bf.textIndent())
                     was.setLeftMargin(max(was.leftMargin(), -bf.textIndent()))
-                want = (was.alignment(), round(was.topMargin()), round(was.bottomMargin()), round(was.leftMargin()),
-                        round(was.rightMargin()), round(was.textIndent()), 100)
-            if cur != want:
-                changes.append((block, want))
+                want = (was.alignment(), was.topMargin(), was.bottomMargin(), was.leftMargin(),
+                        was.rightMargin(), was.textIndent(), 100)
+            if (paragraph and not cell and not bf.property(HEADING) and not bf.property(FRAMED)
+                    and bf.objectIndex() == -1 and _is_text(block)):
+                align, top, bottom, left, right, indent, _ = want
+                own = block_look(block)[1] if bf.property(OPENING) or inherited_of(bf) else {}
+                if not (bf.property(CENTERED) or bf.property(RIGHTED) or own.get("align")):
+                    align = _qt_align(paragraph)
+                top, bottom, tall = paragraph_geometry(paragraph, own, em)
+                minimum = tall is not None
+                want = (align, top, bottom, left, right, indent, tall or 100)
+            mode = kinds.MinimumHeight if minimum else kinds.SingleHeight if want[-1] == 100 else kinds.ProportionalHeight
+            if cur != want or bf.lineHeightType() != mode.value:
+                changes.append((block, want, mode))
             block = block.next()
         if not changes:
             return
@@ -360,18 +383,15 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         self.heading_styling = True
         try:
             with self.joined(document) as cursor:
-                for block, (align, top_m, bot_m, left_m, right_m, indent, tall) in changes:
+                for block, (align, top_m, bot_m, left_m, right_m, indent, tall), mode in changes:
                     f = block.blockFormat()
                     f.setAlignment(align)
                     f.setTopMargin(top_m)
                     f.setBottomMargin(bot_m)
                     f.setLeftMargin(left_m)
                     f.setRightMargin(right_m)
-                    if indent != round(f.textIndent()):  # sin redondear la que puso refresh_indents
-                        f.setTextIndent(indent)
-                    kinds = QTextBlockFormat.LineHeightTypes
-                    f.setLineHeight(0 if tall == 100 else tall,
-                                    (kinds.SingleHeight if tall == 100 else kinds.ProportionalHeight).value)
+                    f.setTextIndent(indent)
+                    f.setLineHeight(0 if mode == kinds.SingleHeight else tall, mode.value)
                     cursor.setPosition(block.position())
                     cursor.setBlockFormat(f)
         finally:
@@ -439,10 +459,13 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         """Muestra otra hoja ya cargada, con el tamaño de letra de ahora."""
         quiet, self.quiet = self.quiet, False
         self.setDocument(document)
-        font_changed = document.defaultFont() != self.font()
-        document.setDefaultFont(self.font())
+        font = self.book_font()
+        font_changed = document.defaultFont() != font
+        document.setDefaultFont(font)
         self.look = look
         look.heading_style = self.heading_style
+        if font_changed:
+            self.refresh_indents(document)
         self.refresh_headings(document)
         if font_changed and (self.heading_style or formats.NAMED_LOOK):  # tamaños en puntos: no siguen a la letra
             look.rehighlight()
@@ -468,11 +491,21 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
 
     quiet = False  # la próxima carga (set_content o use) es de paso, por Reemplazar todo: sin maquetarla
 
+    def book_font(self):
+        """El zoom viene de la interfaz, la familia del CSS que usan EPUB y Hoja web."""
+        font = self.font()
+        if families := (self.heading_style or {}).get("p", {}).get("families"):
+            font.setFamilies(families)
+            font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        return font
+
     def set_zoom(self, percent):
+        self.zoom_scale = percent / 100
         # En la hoja de estilo: la QSS de la ventana (9 pt para todo) pisaría un setFont o la fuente del documento
         self.setStyleSheet(f"QTextEdit#sheet {{ font-size: {FONT_SIZE * percent / 100:.1f}pt; }}")
-        self.document().setDefaultFont(self.font())
+        self.document().setDefaultFont(self.book_font())
         if self.heading_style and not self.document().property("toc_sheet"):
+            self.refresh_indents(self.document())
             self.refresh_headings(self.document())
         if formats.NAMED_LOOK or (self.heading_style and not self.document().property("toc_sheet")):
             self.look.rehighlight()
