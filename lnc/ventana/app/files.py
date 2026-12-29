@@ -369,6 +369,8 @@ class FilesMixin:
     def fill_pdf_menu(self):
         """«PDF ▾»: el tamaño preferido (Opciones → PDF) primero."""
         labels = {size: size for size in convert.PDF_SIZES} | {"A5": "A5, para leer o imprimir"}
+        if not convert.has_paper(self.template):
+            del labels[convert.MODEL_SIZE]
         preferred = self.pdf_size_var.get()
         self.pdf_menu.clear()
         for size in sorted(labels, key=lambda s: s != preferred):

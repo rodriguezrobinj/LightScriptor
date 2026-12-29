@@ -10,6 +10,7 @@ import struct
 import sys
 import urllib.parse
 import zipfile
+from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
 
@@ -369,6 +370,26 @@ def _system_font_index():
                 continue
         _SYSTEM_INDEX = index
     return _SYSTEM_INDEX
+
+
+@lru_cache(maxsize=256)
+def line_metrics(family):
+    """(alto sobre la línea base, bajo ella, alto de una línea sencilla de Word) de una letra, en partes de su tamaño.
+    Sin la letra en el equipo, lo de una normal."""
+    from fontTools.ttLib import TTFont, TTLibError
+    faces = _system_font_index().get((family or "").casefold())
+    if faces:
+        path, face, *_ = min(faces, key=lambda f: (f[3], abs(f[2] - 400)))
+        try:
+            with TTFont(path, fontNumber=face, lazy=True) as font:
+                unit, os2, hhea = font["head"].unitsPerEm, font["OS/2"], font["hhea"]
+                rise, fall = os2.usWinAscent, os2.usWinDescent
+                gap = max(0, hhea.lineGap - (rise + fall - (hhea.ascent - hhea.descent)))
+                if rise + fall:
+                    return rise / unit, fall / unit, (rise + fall + gap) / unit
+        except (OSError, KeyError, AttributeError, TTLibError):
+            pass
+    return .9, .25, 1.15
 
 
 def _pick_faces(entries):

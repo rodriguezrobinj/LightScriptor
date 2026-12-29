@@ -147,17 +147,28 @@ Ve a la sección de [**Releases**](https://github.com/rodriguezrobinj/LightScrip
 
 ---
 
-### Importar estilos de un PDF o DOCX
+### Hacer un PDF con el estilo de otro PDF o Word
 
-Con un libro abierto, entra en **Diseñar plantilla → PDF y Word**. Elige **PDF o DOCX…** para usar un solo archivo o **PDF + DOCX…** para combinar dos versiones del mismo libro. En este último caso, selecciona primero el PDF y luego el documento de Word.
+Con un libro abierto, entra en **Diseñar plantilla → PDF y Word** y elige **PDF o Word…**. Si tienes las dos versiones del mismo libro, **PDF + Word…** las combina: primero se elige el PDF y luego el Word.
 
-La aplicación examina las primeras 32 páginas del PDF. Busca patrones de texto, títulos, subtítulos, subrayados, sangrías e interlineado. Si faltan niveles de título y no has elegido un DOCX, analiza una conversión temporal de hasta 12 páginas para identificar la estructura. Un DOCX original ayuda cuando el PDF es un escaneo o contiene títulos con tamaños similares.
+La app mide el modelo y lo guarda en la plantilla:
 
-Revisa los encabezados y pies importados. Puedes sustituir textos fijos por `{title}`, `{author}`, `{series}` o `{chapter}` y escribir **Página `{page}` de `{pages}`** para actualizar la numeración. Usa **Ver página PDF** para comprobar el resultado. En **Personalizar → Guardar como…** puedes conservar el diseño para otros libros. **Aplicar al libro** confirma los cambios.
+- la hoja y los márgenes, también si cambian entre páginas pares e impares;
+- la letra, el tamaño, el interlineado, el espacio entre letras, la sangría y la separación de los párrafos;
+- los títulos, con el número y el nombre del capítulo por separado, su fondo y su adorno, y los subtítulos;
+- la letra capital y el separador de escenas;
+- los encabezados, los pies y el número de página, con sus logotipos y bandas de color.
 
-En PDF, cada encabezado y pie admite dos zonas de texto, con variantes para páginas pares. El número puede ir separado. Los campos `{chapter_number}`, `{spread_left}` y `{spread_right}` representan el número del capítulo y los dos números de una doble página. Los gráficos repetidos se guardan como una imagen de fondo por margen. Revisa los resultados si hay portadillas, varios tamaños de papel o fuentes que faltan en el equipo.
+A la derecha se ve una página del modelo junto a la misma clase de página de tu libro: inicio de capítulo, página par o página impar. Las páginas de un Word las dibuja Microsoft Word, si está instalado; sin él, el estilo sale igual y solo se ve el resultado. Los textos de encabezados y pies se pueden cambiar; `{title}`, `{chapter}`, `{page}` y los demás campos se rellenan solos.
 
-Word agrupa los textos en un párrafo por margen y usa el número de página individual. En EPUB adaptable se conservan los estilos de texto y el lector decide dónde termina cada página. Para aprovechar las mejoras del detector, vuelve a importar el documento de referencia.
+Después de **Aplicar al libro**, **PDF ▾** ofrece primero **Como el modelo**, con la hoja del documento importado. Los demás tamaños siguen disponibles. Al exportar a Word se conservan también la hoja, los márgenes, los estilos, los encabezados y los pies. El EPUB toma solo los estilos del texto: las páginas las pone el lector.
+
+Límites:
+
+- Si una letra del modelo no está en el equipo o no permite ir dentro de un PDF, sale otra en su lugar y la ventana lo avisa.
+- Un PDF escaneado se lee con OCR: se miden sus 20 primeras páginas, puede tardar un par de minutos y la letra es la más parecida del equipo. Con su Word sale más exacto.
+- En el Word exportado no sale el adorno que va encima de un título.
+- Las líneas pueden partirse en otro punto que en el original.
 
 ## Atajos de teclado
 

@@ -12,20 +12,23 @@ from .footnotes import allot, extract_notes
 from .layout import Segment, lay_out
 from .paginate import PageMap, PageMeta, build_pdf
 from .pdf_compat import write_pdf
+from .reference import unusable_fonts
 from .spec import (
     CHAPTER_STARTS,
     FOLIO_POSITIONS,
     FOOTNOTE_MODES,
+    MODEL_SIZE,
     PDF_NOTES,
     PDF_SIZES,
     PageGeometry,
     RunningHeaderSpec,
     TypesetOptions,
+    has_paper,
 )
 
 __all__ = [
-    "CHAPTER_STARTS", "FOLIO_POSITIONS", "FOOTNOTE_MODES", "Flow", "ILLUSTRATION_SHARE", "PAGE_GRAY", "PDF_CSS",
+    "CHAPTER_STARTS", "FOLIO_POSITIONS", "FOOTNOTE_MODES", "Flow", "ILLUSTRATION_SHARE", "MODEL_SIZE", "PAGE_GRAY", "PDF_CSS",
     "PDF_NOTES", "PDF_SIZES", "PageGeometry", "PageMap", "PageMeta", "Picture", "RunningHeaderSpec", "Section", "Segment",
-    "TypesetDocument", "TypesetOptions", "allot", "build_pdf", "compose", "extract_notes", "full_page_images", "lay_out",
-    "picture_page", "write_pdf",
+    "TypesetDocument", "TypesetOptions", "allot", "build_pdf", "compose", "extract_notes", "full_page_images", "has_paper", "lay_out",
+    "picture_page", "unusable_fonts", "write_pdf",
 ]

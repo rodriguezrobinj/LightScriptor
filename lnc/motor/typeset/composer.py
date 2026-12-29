@@ -3,6 +3,7 @@
 El HTML lo escribe write_epub en un EPUB de paso: el PDF sale con las mismas opciones, estilos, tablas y fuentes que
 el EPUB, y también un EPUB de entrada con sus cambios. Aquí se separa en piezas que el paginado coloca."""
 
+import base64
 import html as html_lib
 import io
 import re
@@ -25,10 +26,14 @@ from lnc.motor.convert.fonts import (
 from lnc.motor.convert.named_styles import clean_named_styles
 from lnc.motor.convert.storage import decode_xml
 from lnc.motor.design.compile_css import degrade
+from lnc.motor.design.cssrules import luminance
+from lnc.motor.design.reference import ALONE, MARKS, ROLES, THICK, on_paper
 from lnc.motor.design.template import clean_template
 
 from .footnotes import NOTE_CSS, extract_notes
+from .glyphs import adapted
 from .layout import OWN_ID, lay_out, mark
+from .tight import drop_cap, tighten
 
 ILLUSTRATION_SHARE = 0.25  # una imagen que ocupa más de esto de la página es una ilustración, no un adorno
 KEPT = {"body", "table", "thead", "tbody", "tfoot", "tr", "td", "th"}  # no se van con la ilustración que envuelven
@@ -37,11 +42,14 @@ KEPT = {"body", "table", "thead", "tbody", "tfoot", "tr", "td", "th"}  # no se v
 PDF_CSS = """@page { margin: 0; }
 body { margin: 0; padding: 0; }
 div.img, div.tp-img { page-break-before: auto; page-break-after: auto; }
+div.aparte { page-break-after: always; }
 hr.brk { width: auto; margin: 1.2em 33%; }
 a.nref, div.lnc-nota a, .nota a, ol.toc a, ol.notes a { color: inherit; text-decoration: none; }
 ol.toc { padding-right: 2.5em; }
 """  # el relleno de ol.toc: el hueco del número de página
 # Sin versalitas de verdad en la fuente, mayúsculas algo menores: se ven casi igual
+BLANK = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgYGBgAAAABQABeqhXUAAAAABJRU5ErkJggg==")  # un punto transparente
+_SELECTORS = {"p": "p", "h1": "h1", "name": "h1 .name, h1 .name.long", "h2": "h2"}
 CAPS_CSS = "{ font-variant: normal; text-transform: uppercase; }"
 SERIF = "Charis SIL"  # la letra con remates de MuPDF, que sí las tiene
 
@@ -53,6 +61,7 @@ _URL = re.compile(r"""url\(\s*["']?([^"')]+)["']?\s*\)""", re.I)
 _SVG_IMAGE = re.compile(r"""<svg\b(?:(?!</svg>).)*?<(?:\w+:)?image\b[^>]*?\bhref\s*=\s*["']([^"']+)["'](?:(?!</svg>).)*</svg>""",
                         re.S | re.I)
 _IMG_SRC = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*)["']([^"']*)["']""", re.I)
+_LOOSE_MARK = re.compile(r"(<span\b[^>]*\bpagebreak\b[^>]*></span>)\s*(<h[1-6]\b[^>]*>)", re.I)
 _ID_ATTR = re.compile(r"""(\s)id\s*=\s*["']([^"']+)["']""")
 
 
@@ -169,15 +178,19 @@ def _locked(data):
     return (_sfnt_family_name(data) or font.name) if font.flags["never-embed"] else ""
 
 
-def _reader_faces(generic, archive):
-    """MuPDF resuelve serif y sans-serif como Charis y Nimbus. Usa la misma familia que el editor si se permite."""
+def _reader_faces(generic, archive, name="", **change):
+    """MuPDF resuelve serif y sans-serif como Charis y Nimbus. Usa la misma familia que el editor si se permite. name: otro
+    nombre para la misma letra con un cambio (glyphs.adapted)."""
+    name = name or generic
     for family in (READER_FONTS[generic][:-1] if generic in READER_FONTS else (generic,)):
         faces = find_system_font(family)
         if not faces:
             continue
-        rules = []
+        rules, upright = [], [f for f in faces if f[1] != "italic"]
+        if change.get("slant") and upright:  # se tuerce la recta, que es lo que hizo el modelo, y responde como cursiva
+            faces = [(weight, "italic", path, face) for weight, _, path, face in upright]
         for n, (weight, slant, path, face) in enumerate(faces):
-            src = f"lnc-reader/{generic.replace(' ', '_')}-{n}.ttf"
+            src = f"lnc-reader/{name.replace(' ', '_')}-{n}.ttf"
             try:
                 _, denied, whole = screen_epub_fonts({src: (path, face)}, "")
                 if denied or whole:  # El PDF se guarda con las fuentes reducidas.
@@ -187,23 +200,24 @@ def _reader_faces(generic, archive):
                 continue
             if _locked(data):
                 continue
-            archive.add(data, src)
-            rules.append(f'@font-face {{ font-family: "{generic}"; font-weight: {weight or 400}; '
+            archive.add(adapted(data, **change), src)
+            rules.append(f'@font-face {{ font-family: "{name}"; font-weight: {weight or 400}; '
                          f'font-style: {slant or "normal"}; src: url("{src}"); }}\n')
         if rules:
             return "".join(rules)
     return ""
 
 
-def _with_initial(body, css):
-    """Story ignora ::first-letter. Aplica la regla de la plantilla a la inicial sin tocar el EPUB."""
-    rule = re.search(r"(?:^|})\s*h1\s*\+\s*p::first-letter\s*\{([^{}]+)\}", css, re.I)
+def _with_initial(body, css, drop=lambda letter, rest: ""):
+    """Story ignora ::first-letter. Aplica la regla de la plantilla a la inicial sin tocar el EPUB. drop: escribe un párrafo cuya
+    inicial baja varias líneas."""
+    rule = re.search(r"(?:^|})\s*h1\s*\+\s*p::first-letter[^{}]*\{([^{}]+)\}", css, re.I)
     if not rule:
         return body
     style = html_lib.escape(rule[1], quote=True)
 
     def wrap(match):
-        prefix, text = match.groups()
+        prefix, text, tail = match.groups()
         # «Ella» y —¿Quién? llevan la apertura junto a la letra. Conserva las entidades del XHTML.
         end = 0
         found = False
@@ -217,11 +231,27 @@ def _with_initial(body, css):
             end = token.end()
         if not found:
             return match[0]
-        return f'{prefix}<span style="{style}">{text[:end]}</span>{text[end:]}'
+        if fallen := drop(text[:end], text[end:] + tail):
+            return re.sub(r"<p\b(?![^>]*style=)", '<p style="text-indent:0"', prefix) + fallen
+        return f'{prefix}<span style="{style}">{text[:end]}</span>{text[end:]}{tail}'
 
     # Puede haber anclas de página y formato en línea antes de la letra.
-    return re.sub(r"(</h1>\s*<p\b[^>]*>(?:\s*<(?:span|a|em|strong|i|b)\b[^>]*>|\s*</(?:span|a)>)*\s*)"
-                  r"([^<]+)", wrap, body, flags=re.I)
+    return re.sub(r"(</h1>\s*(?:<div class=\"adorno\">.*?</div>\s*)?<p\b[^>]*>(?:\s*<(?:span|a|em|strong|i|b)\b[^>]*>|\s*</(?:span|a)>)*\s*)"
+                  r"([^<]+)(.*?)(?=</p>)", wrap, body, flags=re.I | re.S)
+
+
+def _uppercase(body, ref):
+    """Story tampoco pone mayúsculas: los títulos de un modelo que los lleva así se escriben ya en ellas."""
+    def upper(html, role):
+        if not ref.get(role, {}).get("caps"):
+            return html
+        return re.sub(r"<[^>]*>|&#?\w+;|[^<&]+", lambda m: m[0] if m[0][0] in "<&" else m[0].upper(), html)
+
+    def title(m):
+        number, name, rest = m[0].partition('<span class="name')
+        return upper(number, "h1") + name + upper(rest, "name")
+    body = re.sub(r"<h1\b.*?</h1>", title, body, flags=re.S)
+    return re.sub(r"<h2\b.*?</h2>", lambda m: upper(m[0], "h2"), body, flags=re.S)
 
 
 def _caps_css(css, z, styles):
@@ -332,8 +362,31 @@ def _split(z, book, chapters, firsts, options, styles, progress):
     ref = clean_template(options.template).get("reference", {})
     if ref.get("p", {}).get("paper_width") and not options.hyphenate:
         own_css += "p { -webkit-hyphens: none; hyphens: none; }\n"
-    families = {ref[k]["family"] for k in ("p", "h1", "h2") if "family" in ref.get(k, {})}
-    imported_faces = "".join(_reader_faces(name, archive) for name in sorted(families))
+    families = {ref[k]["family"] for k in ROLES + MARKS if "family" in ref.get(k, {})}
+    for role, selector in _SELECTORS.items():
+        row = ref.get(role, {})
+        thick = row.get("thick") and find_system_font(row.get("family", ""))
+        if thick or role == "name" and row and ref.get("h1", {}).get("thick"):  # el nombre hereda el trazo del número
+            own_css += (f"{selector} {{ -webkit-text-stroke-width: {THICK if thick else 0}em; "
+                        f"-webkit-text-stroke-color: {on_paper(row).get('color', '#000000')}; }}\n")
+    main, cap, head = ref.get("p", {}), ref.get("cap", {}), ref.get("h1", {})
+    if head.get("space_before", 0) > ALONE and geometry.height == main.get("paper_height"):
+        own_css += f"h1 {{ margin-top: {head['space_before']}pt; }}\n"
+    for role, selector in _SELECTORS.items():
+        # sobre un fondo oscuro, la letra clara del modelo sí se lee; y en papel el negro es negro, no el color del título que lo envuelve
+        color = ref.get(role, {}).get("color")
+        if color and (luminance(color) < .8 or "page" in ref or role in ("h1", "name") and "opening_page" in ref):
+            own_css += f"{selector} {{ color: {color}; }}\n"
+    archive.add(BLANK, "lnc-reader/blank.png")
+    kern = main.get("kern", True)  # las parejas de letras (AV, To): Word no las junta, y MuPDF siempre si la letra trae sus tablas
+    imported_faces = "".join(_reader_faces(name, archive, kern=kern) for name in sorted(families))
+    for role, selector in _SELECTORS.items():
+        row = ref.get(role, {})
+        if (row.get("tracking") or row.get("slant")) and "family" in row:
+            alias = f"{row['family']} {role}"
+            faces = _reader_faces(row["family"], archive, alias, kern=kern, tracking=row.get("tracking", 0), slant=row.get("slant", 0))
+            imported_faces += faces
+            own_css += f'{selector} {{ font-family: "{alias}"; }}\n' if faces else ""
     bodies, called = {}, set()
 
     @lru_cache(maxsize=None)
@@ -359,7 +412,8 @@ def _split(z, book, chapters, firsts, options, styles, progress):
             continue
         css = full_css(_style_sheet(z, file, text[:found.start()], sheets, absent))
         lang = (_LANG.search(text) or ("", book.language or "es"))[1]
-        body = _SVG_IMAGE.sub(lambda m: f'<img src="{m[1]}" alt=""/>', found[2])
+        body = _LOOSE_MARK.sub(r"\2\1", found[2])  # suelta entre dos títulos, MuPDF sumaría sus márgenes
+        body = _SVG_IMAGE.sub(lambda m: f'<img src="{m[1]}" alt=""/>', body)
         body = _IMG_SRC.sub(lambda m: f'{m[1]}"{html_lib.escape((resolve(file, html_lib.unescape(m[2])) or ("",))[0])}"', body)
         opening = f"<body{found[1]}>"
         # El índice que escribe la app (contenido.xhtml, en un EPUB de entrada) o su nav, si se lee como una página más
@@ -402,7 +456,15 @@ def _split(z, book, chapters, firsts, options, styles, progress):
                     marked, kinds, readings = mark(note)
                     notes[file, key] = Flow(f'<html lang="{lang}">{opening}{marked}</body></html>', css, kinds, readings)
             body = whole[len("<body>"):-len("</body>")]
-        marked, kinds, readings = mark(_with_initial(body, css))
+        fall = (lambda letter, rest: drop_cap(letter, rest, cap, main, geometry.fontsize, box.width)) if (
+            cap.get("lines", 1) > 1 and "family" in main and not options.hyphenate) else (lambda letter, rest: "")
+        body = _uppercase(_with_initial(body, css, fall), ref)
+        if head.get("alone"):  # el título llena su página y el texto empieza en la siguiente
+            body = re.sub(r"</h1>\s*(?:<div class=\"adorno\">.*?</div>)?(?=\s*<)", r'\g<0><div class="aparte"></div>', body, count=1, flags=re.S)
+        if main.get("shrink") and "family" in main and not options.hyphenate:
+            body = tighten(body, main["family"], geometry.fontsize, box.width, main.get("indent", 0), main["shrink"],
+                           main.get("tracking", 0))
+        marked, kinds, readings = mark(body)
         wrap = lambda part: f'<html lang="{lang}">{opening}{part}</body></html>'
         whole = f"<body>{marked}</body>"
         images = _images(parse(whole)) if "<img" in marked else []

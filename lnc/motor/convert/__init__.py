@@ -111,6 +111,7 @@ from .epub_render import (
     own_css,
     _chapter_heading,
     chapter_parts,
+    model_mark,
     _file_as,
     _fit_style,
     _full_page,
@@ -489,12 +490,14 @@ from .pdf_ocr import (
 )
 from .pdf_output import (
     ILLUSTRATION_SHARE,
+    MODEL_SIZE,
     PDF_NOTES,
     PDF_SIZES,
     PageGeometry,
     RunningHeaderSpec,
     TypesetOptions,
     _full_page_images,
+    has_paper,
     write_pdf,
 )
 from .sections import (

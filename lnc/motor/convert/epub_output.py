@@ -43,6 +43,7 @@ from .epub_render import (
     _rich,
     _section_kind,
     _separator,
+    model_mark,
     _separator_toc_icon,
     separator_subtitle_label,
     _stamp,
@@ -102,6 +103,7 @@ from .storage import partial_path
 from .structure import ART_SECTION
 from .templates import clean_template, template_css
 from lnc.motor.design.compile_css import degrade, font_faces, sheet_css
+from lnc.motor.design.stylesheets import separator_choice
 from .typography import _hyphenate, _replace, _rules, _typography
 
 # Perfil de salida -> opciones que fija; la ventana (Opciones) y la línea de comandos usan esta misma tabla
@@ -267,7 +269,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
         if is_chapter:
             chapter_file.setdefault(title, f"sec{n:03d}.xhtml")
     imported = clean_template(template)
-    continuous_title = "h1" in imported.get("reference", {}) and "number" not in imported
+    model = imported.get("reference", {})
+    continuous_title = "h1" in model and "name" not in model and "number" not in imported
     subtitles = {}  # archivo de la sección -> [(archivo del ancla, ancla, título escapado)]: subentradas del índice
     more, fixed, trimmed = {}, set(), set()  # sección -> [(archivo, xhtml)] tras el suyo; páginas fijas; ya recortadas
     pages, marked = [], {b.page for b in before}  # [(archivo, página)] de la lista de páginas; páginas ya marcadas
@@ -279,7 +282,9 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
         chunks = []  # [(archivo, partes o (src, imagen, alt), es_ilustración)] ya cerrados de esta sección
         # quote=False: la limpieza tipográfica ve las comillas («"Hola"» -> «“Hola”»), no &quot;
         heading, spot = fix(styled.get(n) or html.escape(title, quote=False)), spots.get(n, "")
-        heading_html = f"<h1>{heading}</h1>" if continuous_title else _chapter_heading(heading)
+        if "h1" in model and (bold := re.fullmatch(r"<b>([^<]*)</b>", re.sub(r"</b>(\s*)<b>", r"\1", heading))):
+            heading = bold[1]  # el grosor lo pone el modelo; con las etiquetas no se repartía en número y nombre
+        heading_html = f"<h1>{heading}</h1>" if continuous_title else _chapter_heading(heading, model.get("h1", {}).get("colon", False))
         parts = [heading_html.replace("<h1>", f'<h1 id="titulo">{spot}', 1)] if is_chapter else []
         if n in veiled:  # en el índice y para los lectores de voz, pero no se ve
             parts = [f'<h1 id="titulo" class="oculto" style="display: none">{spot}{heading}</h1>']
@@ -291,6 +296,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             parts = [f'<h1 class="imagen" id="titulo">{spot}<img src="{src}" alt="{html.escape(title)}"/></h1>']
         if stamp and is_chapter:  # el título del capítulo es su primer bloque
             parts = [_stamp(part, firsts[name]) for part in parts]
+        if "ornament" in model and is_chapter and n not in drawn and n not in veiled:
+            parts.insert(0 if model["ornament"].get("above") else 1, model_mark(model["ornament"], images, "adorno", ""))
         pending = None  # página que empieza en este tramo: su marca va en el siguiente párrafo o título
         notes = []  # (número, html) de las notas de esta sección: van al final, tras el texto
 
@@ -396,8 +403,11 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                     cls = f"img img-{b.align}" if b.align in ("left", "right", "justify") else "img"
                     parts.append(f'<div class="{cls}"><img src="{src}" alt="{html.escape(alt)}"{sized}/></div>')
             elif b.kind == "break" or k in breaks:
-                sep_html = _separator(b if b.kind == "break" else Block("break", b.page), k + first, style, separator, images,
-                                      separator_icon, separator_color, svg_images)
+                if "break" in model and separator_choice(separator) == "Según el estilo" and not (b.kind == "break" and is_rule(b)):
+                    sep_html = model_mark(model["break"], images)
+                else:
+                    sep_html = _separator(b if b.kind == "break" else Block("break", b.page), k + first, style, separator, images,
+                                          separator_icon, separator_color, svg_images)
                 if b.kind == "break" and not is_rule(b) and b.title:
                     anchor = f"t{k + first}"
                     sep_html = re.sub(r"<([a-zA-Z][\w:.-]*)\b", lambda m: f'<{m[1]} id="{anchor}"', sep_html, count=1)
