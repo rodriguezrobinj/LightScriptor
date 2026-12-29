@@ -58,6 +58,7 @@ from .docx_styles import (
     OWN_BREAK,
     OWN_FRAMES,
     OWN_ICON,
+    OWN_ORNAMENT,
     OWN_TABLES,
     R,
     R_NS,
@@ -72,7 +73,10 @@ from .docx_styles import (
     _StyleBook,
     _bool_prop,
     _decode_image,
+    _drawing_name,
+    _image_rids,
     _media_path,
+    _one_line,
     _parse_border,
     _parse_borders_box,
     _parse_ppr,
@@ -119,25 +123,6 @@ def _read_notes(z, path, elem_name, theme, styles, rels):
         if parts:
             notes[nid] = " ".join(parts)
     return notes
-
-
-def _image_rids(elem):
-    """rId de imágenes incrustadas en un <w:r> (DrawingML a:blip o VML v:imagedata)."""
-    rids = []
-    for blip in elem.findall(f".//{A}blip"):
-        rid = blip.get(R + "embed") or blip.get(R + "link")
-        if rid:
-            rids.append(rid)
-    for vimg in elem.findall(f".//{V}imagedata"):
-        rid = vimg.get(R + "id")
-        if rid:
-            rids.append(rid)
-    return rids
-
-
-def _drawing_name(elem):
-    """Nombre que lleva una imagen en Word (wp:docPr): la app marca así las suyas que no son ilustraciones."""
-    return next((el.get("name", "") for el in elem.iter() if el.tag.endswith("}docPr")), "")
 
 
 def _extract_para_runs(p, base_rpr, styles, theme, rels, footnotes, endnotes, z, body_color="#000000"):
@@ -710,7 +695,7 @@ def read_docx(docx_path, progress=None):
         blocks, heading_levels = [], {}  # block_index -> nivel (1..6)
         has_explicit_headings = ours = styles.ours()
         page = 1
-        after_break = True  # principio del documento
+        after_break, initial = True, ""  # principio del documento; la letra capital que espera su párrafo
 
         for idx, el in enumerate(elements):
             if progress and (idx % 25 == 0 or idx == total - 1):
@@ -731,16 +716,24 @@ def read_docx(docx_path, progress=None):
             own_frame = OWN_FRAMES.get(style_name)
             if own_frame is not None:  # la letra del recuadro la pone su tipo: aquí, solo lo que cambia el párrafo
                 ppr, base_rpr = _parse_ppr(ppr_el, theme), styles.default_rpr
+            elif ours and level:  # la de los títulos es la de la plantilla
+                base_rpr = {key: value for key, value in base_rpr.items() if key not in ("bold", "italic", "underline", "color")}
             if ppr.get("page_break_before") and blocks:
                 page += 1
                 after_break = True
 
             frag, imgs, breaks = _extract_para_runs(el, base_rpr, styles, theme, rels, footnotes, endnotes, z)
             plain = html.unescape(re.sub(r"<[^>]+>", "", frag)).strip()
+            if 0 < len(plain) < 4 and (box := el.find(f"{W}pPr/{W}framePr")) is not None and _wattr(box, "dropCap", "none") != "none":
+                initial = html.escape(plain, quote=False)
+                continue
+            if frag and initial:
+                frag, plain, initial = initial + frag, html.unescape(initial) + plain, ""
 
-            if imgs and not plain and _drawing_name(el) == OWN_BREAK:
-                blocks.append(Block("break", page, image=imgs[0]))
-                after_break = False
+            if imgs and not plain and (mark := _drawing_name(el)) in (OWN_BREAK, OWN_ORNAMENT):
+                if mark == OWN_BREAK:  # el adorno de los títulos es de la plantilla, no del libro
+                    blocks.append(Block("break", page, image=imgs[0]))
+                    after_break = False
                 continue
             if _is_horizontal_rule(el, ppr, plain):
                 blocks.append(Block("break", page, "", tag="hr"))
@@ -775,6 +768,7 @@ def read_docx(docx_path, progress=None):
                         visual_subtitle = True
 
                 if inferred is not None:
+                    frag = _one_line(frag, ours)
                     tag = f"h{min(6, max(1, inferred))}"
                     if not visual_subtitle:
                         heading_levels[len(blocks)] = inferred
