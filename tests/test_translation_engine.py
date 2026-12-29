@@ -173,6 +173,11 @@ def test_one_bad_paragraph_does_not_lose_the_rest_of_its_batch():
 def test_budget_holds_with_several_workers():
     """Cinco capítulos compiten por un saldo que da para dos o tres peticiones: nunca sale más de lo reservado, lo gastado
     se anota al volver y lo que no se sabe si se cobró se queda reservado."""
+    budget = translate.Budget(usd=1)
+    holds = [budget.reserve(5, usd) for usd in (.1, .2, .3)]
+    for n in (1, 0, 2):  # sumar y restar decimales en otro orden deja un resto
+        budget.settle(holds[n], 1, .0001)
+    assert not any(budget.held.values()), budget.held
     book = corpus(chapters=5, paragraphs=6, letters=120, marks=False, dialogue=False)[:5]
     for limits, spend in (({"requests": 3}, "requests"), ({"tokens": 5000}, "tokens"), ({"usd": 0.0035}, "usd")):
         budget = translate.Budget(**limits)
