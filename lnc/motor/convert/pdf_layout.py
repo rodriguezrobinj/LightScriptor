@@ -354,13 +354,16 @@ def _join_drop_caps(rows, body, cap_spans):
         else:
             continue
         nearby = rows[max(0, i - 4):i] + ([suffix] if suffix else []) + rows[i + 1:i + 5]
-        inset = [r for r in nearby if (abs(r.size - body) < 0.5 and not r.drop_cap and r.text
-                 and _beside_initial(cap.x1, r.x0, body) and cap.y - cap.size <= r.y <= cap.y + body * 0.4)]
+        level = [r for r in nearby if (abs(r.size - body) < 0.5 and not r.drop_cap and r.text and r.x0 >= cap.x1 - 0.2 * body
+                 and cap.y - cap.size <= r.y <= cap.y + body * 0.4)]
+        inset = [r for r in level if _beside_initial(cap.x1, r.x0, body)]
         if not inset:
             continue
-        first, *rest = sorted(inset, key=lambda r: r.y)
+        # Word guarda la sangría del párrafo: su primera línea empieza más allá que las otras pegadas a la capitular.
+        above = [r for r in level if r.y < min(o.y for o in inset) and r.x0 - cap.x1 < 5 * body][-1:]
+        first, *rest = above + sorted(inset, key=lambda r: r.y)
         # El hueco junto a la capitular distingue «E» + «ra» de una inicial que va sola.
-        gap = first.x0 - cap.x1
+        gap = inset[0].x0 - cap.x1 if above else first.x0 - cap.x1
         word_continues = gap < body * (0.5 if first.text[:1].islower() else 0.1)
         space = "" if word_continues else " "
         cap_box = _rect([cap, first])
