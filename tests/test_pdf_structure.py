@@ -1492,15 +1492,16 @@ def test_word_fit_uses_the_width_of_a_proportional_first_word():
 
 
 def test_drop_cap_joins_first_word_with_either_baseline():
-    """La capitular comparte línea base o baja hasta la segunda línea sin convertirse en capítulo."""
-    for dy in (0, 14):
+    """La capitular comparte línea base o baja hasta la segunda línea sin convertirse en capítulo. Word deja además la sangría
+    del párrafo en la primera línea, que empieza más allá que la segunda."""
+    for dy, start_x in ((0, 103), (14, 103), (14, 125)):
         doc = pymupdf.open()
         start = line("ra una vez en un pueblo muy lejano", 55) + "x"
         end = "donde todos se conocían.»"
         add_page(doc, 1, [(72, 100, "Capitulo 1: Inicio", 20, "helv"),
-                          (72, 150 + dy, "«E", 24, "cobo"), (103, 150, start, 11, "cour"),
+                          (72, 150 + dy, "«E", 24, "cobo"), (start_x, 150, start, 11, "cour"),
                           (103 if dy else 72, 164, end, 11, "cour")])
-        path = TMP / f"capitular-{dy}.pdf"
+        path = TMP / f"capitular-{dy}-{start_x}.pdf"
         doc.save(path)
         book = convert.analyze(path)
         texts = [(b.kind, convert._plain(b)) for b in book.blocks]
