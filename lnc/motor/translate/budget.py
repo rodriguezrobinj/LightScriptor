@@ -101,6 +101,8 @@ class Budget:
                 for kind, held in (("requests", 1), ("tokens", hold.tokens), ("usd", hold.usd or 0.0)):
                     b.held[kind] -= held
                     b.used[kind] += spent[kind]
+                if not b.held["requests"]:  # sin envíos abiertos no hay nada apartado, tampoco el resto de sumar y restar decimales
+                    b.held.update(tokens=0, usd=0.0)
             self.lock.notify_all()
 
 
