@@ -4,6 +4,8 @@ import re
 from datetime import datetime, timezone
 
 from lnc.motor.convert.docx_styles import HEADING_ID, MONO, OWN_FRAMES, OWN_TABLES, R_NS, W_NS
+from lnc.motor.convert.fonts import line_metrics
+from lnc.motor.design.reference import on_paper
 from lnc.util.sidefiles import APP_NAME
 
 from .files import escape
@@ -142,8 +144,11 @@ def _language(code):
 
 def reference_run(row):
     xml = fonts(row.get("family", "")) + _toggle("b", row.get("bold")) + _toggle("i", row.get("italic"))
+    xml += _toggle("caps", row.get("caps"))
     if "color" in row:
         xml += f'<w:color w:val="{row["color"][1:]}"/>'
+    if row.get("tracking") and "size" in row:
+        xml += f'<w:spacing w:val="{round(row["tracking"] * row["size"] * 20)}"/>'
     if "size" in row:
         xml += f'<w:sz w:val="{round(row["size"] * 2)}"/>'
     if "underline" in row:
@@ -151,12 +156,15 @@ def reference_run(row):
     return xml
 
 
-def reference_paragraph(row):
+def reference_paragraph(row, family=""):
+    """family: la letra del párrafo si la suya no está en row."""
     attrs = "".join(f' w:{edge}="{round(row["space_" + edge] * 20)}"' for edge in ("before", "after")
                     if "space_" + edge in row)
     if "leading" in row:
-        attrs += f' w:line="{round(row["leading"] * 240)}" w:lineRule="auto"'
-    xml = f'<w:spacing{attrs}/>' if attrs else ""
+        # Word multiplica el alto propio de la letra, no su tamaño
+        natural = line_metrics(row.get("family") or family or FONT)[2]
+        attrs += f' w:line="{round(row["leading"] / natural * 240)}" w:lineRule="auto"'
+    xml = shade(row.get("background", "")) + (f'<w:spacing{attrs}/>' if attrs else "")
     if "indent" in row:
         xml += f'<w:ind w:firstLine="{round(row["indent"] * 20)}"/>'
     if "align" in row:
@@ -168,7 +176,7 @@ def styles_xml(doc, reference=None):
     """word/styles.xml: los estilos de la app y uno de verdad por cada estilo con nombre del libro."""
     lang = escape(_language(doc.language))
     reference = reference or {}
-    normal = reference.get("p", {})
+    normal = on_paper(reference.get("p", {}))
     body_style = (f"<w:pPr>{reference_paragraph(normal)}</w:pPr><w:rPr>{reference_run(normal)}</w:rPr>"
                   if normal else "")
     parts = [
@@ -183,8 +191,8 @@ def styles_xml(doc, reference=None):
     ]
     for level, size in HEADING_SIZES.items():  # sin negrita: al reabrir el .docx quedaría escrita en cada título
         page = "<w:pageBreakBefore/>" if level == 1 else ""
-        row = reference.get(f"h{level}", {})
-        spacing_xml = reference_paragraph({"space_before": 12, "space_after": 8, **row})
+        row = on_paper(reference.get(f"h{level}", {}))
+        spacing_xml = reference_paragraph({"space_before": 12, "space_after": 8, **({"indent": 0} if normal.get("indent") else {}), **row}, normal.get("family", ""))
         run = reference_run({"size": size / 2, **row})
         parts.append(_style(
             "paragraph", f"Heading{level}", f"heading {level}",
@@ -234,9 +242,11 @@ def numbering_xml(lists):
     return f'{XML}<w:numbering xmlns:w="{W_NS}">{abstract}{nums}</w:numbering>'
 
 
-def settings_xml():
-    """word/settings.xml: sin el modo de compatibilidad de Word 2007 y con los separadores de las notas."""
-    return (f'{XML}<w:settings xmlns:w="{W_NS}"><w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>'
+def settings_xml(mirror=False, even=False):
+    """word/settings.xml: sin el modo de compatibilidad de Word 2007 y con los separadores de las notas. mirror: los
+    márgenes de las páginas pares, al revés; even: tienen su propia cabecera."""
+    pages = "<w:mirrorMargins/>" * mirror + "<w:evenAndOddHeaders/>" * even
+    return (f'{XML}<w:settings xmlns:w="{W_NS}">{pages}<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>'
             '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" '
             'w:val="15"/></w:compat></w:settings>')
 

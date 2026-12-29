@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image
 
 from .images import _jpeg
+from .pdf_headings import CHAPTER_LABEL
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -79,7 +80,7 @@ BORDER_SIDES = ("top", "bottom", "left", "right")
 # reconocen y vuelven a ser lo que eran. Por nombre: Word rehace los identificadores al guardar
 OWN_FRAMES = {"Marco": "", "Marco Juego": "juego", "Marco Carta": "carta", "Marco Nota": "nota", "Marco Cita": "cita"}
 OWN_TABLES = {"Tabla Libro": "", "Tabla Compacta": "compacta", "Tabla Cebra": "cebra", "Tabla Juego": "juego"}
-OWN_ICON, OWN_BREAK = "icono", "separador"  # nombres de sus imágenes que no son ilustraciones
+OWN_ICON, OWN_BREAK, OWN_ORNAMENT = "icono", "separador", "adorno"  # nombres de sus imágenes que no son ilustraciones
 OWN_ANCHOR = "_cap"  # marcador de cada título, al que apuntan los enlaces entre capítulos
 MONO = "Consolas"  # letra de <code>
 
@@ -124,7 +125,7 @@ def _resolve_color(val, theme_color="", tint="", shade="", theme=None):
 
 
 def _read_theme(z):
-    """Mapa de colores del tema desde word/theme/theme1.xml."""
+    """Colores del tema (y sus letras: major, títulos; minor, texto) desde word/theme/theme1.xml."""
     theme = dict(DEFAULT_THEME)
     if "word/theme/theme1.xml" not in z.namelist():
         return theme
@@ -132,6 +133,10 @@ def _read_theme(z):
         root = ET.fromstring(z.read("word/theme/theme1.xml"))
     except ET.ParseError:
         return theme
+    for kind in ("major", "minor"):
+        latin = root.find(f".//{A}{kind}Font/{A}latin")
+        if latin is not None and latin.get("typeface"):
+            theme[kind] = latin.get("typeface")
     scheme = root.find(f".//{A}clrScheme")
     if scheme is None:
         return theme
@@ -198,7 +203,7 @@ def _parse_border(el, theme):
         return None
     css_style = BORDER_CSS_STYLE.get(val, "solid")
     if css_style == "none":
-        return {"style": "none", "width": 0, "color": ""}
+        return {"style": "none", "width": 0, "color": "", "points": 0, "space": 0}
     sz_raw = _wattr(el, "sz", "4")
     try:
         sz = max(1, int(sz_raw))
@@ -208,7 +213,8 @@ def _parse_border(el, theme):
     width_px = max(1, round(sz / 6))
     color = _resolve_color(_wattr(el, "color"), _wattr(el, "themeColor"),
                            _wattr(el, "themeTint"), _wattr(el, "themeShade"), theme) or "#000000"
-    return {"style": css_style, "width": width_px, "color": color}
+    space = _wattr(el, "space")
+    return {"style": css_style, "width": width_px, "color": color, "points": sz / 8, "space": int(space) if space.isdecimal() else 0}
 
 
 def _parse_borders_box(el, theme):
@@ -289,14 +295,16 @@ def _parse_rpr(rpr, theme):
         return {}
     out = {}
     for prop, key in (("b", "bold"), ("i", "italic"), ("strike", "strike"), ("dstrike", "strike"),
-                      ("smallCaps", "small_caps")):
+                      ("smallCaps", "small_caps"), ("caps", "caps")):
         val = _bool_prop(rpr.find(W + prop))
         if val is not None:
             out[key] = val
     u = rpr.find(W + "u")
     if u is not None:
         out["underline"] = _wattr(u, "val", "single").lower() not in ("none", "0", "false")
-    if (font := _wattr(rpr.find(W + "rFonts"), "ascii")):
+    fonts = rpr.find(W + "rFonts")
+    # la letra del tema manda sobre la escrita al lado
+    if font := (theme or {}).get(_wattr(fonts, "asciiTheme")[:5]) or _wattr(fonts, "ascii"):
         out["family"] = font
         out["mono"] = font == MONO
     va = rpr.find(W + "vertAlign")
@@ -327,6 +335,9 @@ def _parse_rpr(rpr, theme):
     shadow = _parse_text_glow(rpr, theme)
     if shadow:
         out["shadow"] = shadow
+    apart = _wattr(rpr.find(W + "spacing"), "val")
+    if apart.lstrip("-").isdecimal():
+        out["spacing"] = int(apart) / 20  # puntos de más entre letra y letra
     rstyle = rpr.find(W + "rStyle")
     if rstyle is not None:
         out["rstyle"] = _wattr(rstyle, "val")
@@ -358,15 +369,26 @@ def _parse_ppr(ppr, theme):
             pass
     if _bool_prop(ppr.find(W + "pageBreakBefore")):
         out["page_break_before"] = True
+    if _bool_prop(ppr.find(W + "contextualSpacing")):
+        out["contextual"] = True
     spacing = ppr.find(W + "spacing")
-    indent = _wattr(ppr.find(W + "ind"), "firstLine")
-    if indent.isdecimal():
-        out["indent"] = int(indent) / 20
+    ind = ppr.find(W + "ind")
+    if _wattr(ind, "firstLine").isdecimal():
+        out["indent"] = int(_wattr(ind, "firstLine")) / 20
+    for side, alias in (("left", "start"), ("right", "end")):
+        value = _wattr(ind, side) or _wattr(ind, alias)
+        if value.lstrip("-").isdecimal():
+            out[f"ind_{side}"] = int(value) / 20
+    tabs = [(_wattr(t, "val"), int(_wattr(t, "pos")) / 20) for t in ppr.iterfind(f"{W}tabs/{W}tab")
+            if _wattr(t, "pos").lstrip("-").isdecimal()]
+    if tabs:
+        out["tabs"] = tabs
     if spacing is not None:
         line = _wattr(spacing, "line")
         if line.isdecimal():
             out["leading"] = int(line) / 240 if _wattr(spacing, "lineRule", "auto") == "auto" else int(line) / 20
             out["fixed"] = _wattr(spacing, "lineRule", "auto") != "auto"
+            out["rule"] = _wattr(spacing, "lineRule", "auto").lower()
         for edge in ("before", "after"):
             value = _wattr(spacing, edge, "")
             if value.isdecimal():
@@ -570,3 +592,30 @@ def _wrap_run(text_html, props, body_color="#000000"):
     return out
 
 
+def _one_line(frag, ours):
+    """Un título con su número y su nombre en dos renglones, en uno: «Capítulo 2: Nombre». ours: lo escribió la app, y la
+    letra propia del nombre es la de la plantilla."""
+    number, cut, name = (re.sub(r"<(?!br/)[^>]+>", "", frag) if ours else frag).partition("<br/>")
+    label = html.unescape(re.sub(r"<[^>]+>", "", number)).strip().rstrip(":")
+    if not cut or "<br/>" in name or not name.strip() or not CHAPTER_LABEL.fullmatch(label):
+        return frag
+    return f"{number.strip().rstrip(':')}: {name.strip()}"
+
+
+def _drawing_name(elem):
+    """Nombre que lleva una imagen en Word (wp:docPr): la app marca así las suyas que no son ilustraciones."""
+    return next((el.get("name", "") for el in elem.iter() if el.tag.endswith("}docPr")), "")
+
+
+def _image_rids(elem):
+    """rId de imágenes incrustadas en un <w:r> (DrawingML a:blip o VML v:imagedata)."""
+    rids = []
+    for blip in elem.findall(f".//{A}blip"):
+        rid = blip.get(R + "embed") or blip.get(R + "link")
+        if rid:
+            rids.append(rid)
+    for vimg in elem.findall(f".//{V}imagedata"):
+        rid = vimg.get(R + "id")
+        if rid:
+            rids.append(rid)
+    return rids

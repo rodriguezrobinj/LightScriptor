@@ -6,25 +6,27 @@ OWN_TABLES) están en docx_styles. El orden de los elementos de cada propiedad e
 import base64
 import re
 import zipfile
+from dataclasses import replace
 from itertools import groupby
 
-from lnc.motor.convert.docx_styles import A_NS, OWN_ANCHOR, OWN_BREAK, OWN_ICON, R_NS, W_NS
+from lnc.motor.convert.docx_styles import A_NS, OWN_ANCHOR, OWN_BREAK, OWN_ICON, OWN_ORNAMENT, R_NS, W_NS
+from lnc.motor.convert.epub_render import chapter_parts
+from lnc.motor.convert.fonts import line_metrics
 from lnc.motor.convert.markup import style_colors
+from lnc.motor.design.reference import on_paper
 
 from . import docx_parts as parts
 from .files import atomic, escape
+from .docx_model import page_of, spaced
 from .ir import build_document, image_node
 from .nodes import BreakNode, FrameNode, HeadingNode, ImageNode, InlineRun, ListNode, ParagraphNode, TableNode
 from .tables import SIDES, default_border
 
 WP_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 PIC_NS = "http://schemas.openxmlformats.org/drawingml/2006/picture"
-PAGE, MARGIN = (11906, 16838), 1417  # A4 y 2,5 cm, en vigésimas de punto
-TEXT_WIDTH = PAGE[0] - 2 * MARGIN
 EMU = 635  # por vigésima de punto
 PIXEL = 9525
 MAX_IMAGE = 5_040_000, 7_200_000  # 14 × 20 cm
-TEXT_IMAGE = TEXT_WIDTH * EMU, 8_600_000  # «justificada»: todo el ancho del texto
 ICON_HEIGHT, BREAK_HEIGHT = 140_000, 220_000  # como la letra; algo más un adorno de separador
 
 
@@ -33,8 +35,14 @@ def _props(tag, body):
 
 
 class _Writer:
-    def __init__(self, doc):
-        self.doc = doc
+    def __init__(self, doc, reference=None):
+        self.doc, self.ref = doc, spaced(reference or {})
+        self.page, self.margins, self.mirror = page_of(self.ref)
+        self.column = self.page[0] - self.margins["left"] - self.margins["right"]
+        room = self.page[1] - self.margins["top"] - self.margins["bottom"]
+        self.limits = min(MAX_IMAGE[0], self.column * EMU), min(MAX_IMAGE[1], round(room * .9) * EMU)
+        self.wide = self.column * EMU, min(8_600_000, round(room * .95) * EMU)  # «justificada»: todo el ancho del texto
+        self.initial = self.alone = False  # el párrafo que viene lleva la letra capital; empieza página
         self.named = {style.id: style for style in doc.styles}
         self.anchors = {node.anchor: f"{OWN_ANCHOR}{n}" for n, node in enumerate(
             (node for node in doc.nodes if isinstance(node, HeadingNode)), 1)}
@@ -95,35 +103,100 @@ class _Writer:
             out.append(body)
         return "".join(out)
 
-    def drawing(self, image, name, limits=MAX_IMAGE, height=0, fill=False):
-        """<w:r> con la imagen en la línea. height: alto fijo; fill: agranda hasta llenar limits."""
+    def drawing(self, image, name, limits=None, height=0, fill=False, strip=None):
+        """<w:r> con la imagen en la línea. height: alto fijo; fill: agranda hasta llenar limits; strip: (arriba, alto) en
+        partes de la hoja, de lado a lado y detrás del texto."""
         known = self.media.get(image.data)
         if known is None:
             target = f"media/image{len(self.media) + 1}.{image.ext}"
             known = self.media[image.data] = (self.relation("image", target), target)
         width, tall = max(1, image.width) * PIXEL, max(1, image.height) * PIXEL
+        limits = limits or self.limits
         scale = min(limits[0] / width, limits[1] / tall)
         scale = min(height / tall, limits[0] / width) if height else scale if fill else min(scale, 1)
         cx, cy = max(PIXEL, round(width * scale)), max(PIXEL, round(tall * scale))
+        opening, closing = f'<wp:inline xmlns:wp="{WP_NS}" distT="0" distB="0" distL="0" distR="0">', "</wp:inline>"
+        wrap = ""
+        if strip:
+            cx, cy = self.page[0] * EMU, round(strip[1] * self.page[1] * EMU)
+            opening = (f'<wp:anchor xmlns:wp="{WP_NS}" distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="1" '
+                       'behindDoc="1" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
+                       '<wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV '
+                       f'relativeFrom="page"><wp:posOffset>{round(strip[0] * self.page[1] * EMU)}</wp:posOffset></wp:positionV>')
+            wrap, closing = "<wp:wrapNone/>", "</wp:anchor>"
         self.drawings += 1
         n, alt = self.drawings, f' descr="{escape(image.alt)}"' if image.alt else ""
         return (
-            f'<w:r><w:drawing><wp:inline xmlns:wp="{WP_NS}" distT="0" distB="0" distL="0" distR="0">'
-            f'<wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{n}" name="{name}"{alt}/><a:graphic xmlns:a="{A_NS}">'
+            f'<w:r><w:drawing>{opening}<wp:extent cx="{cx}" cy="{cy}"/>{wrap}<wp:docPr id="{n}" name="{name}"{alt}/><a:graphic xmlns:a="{A_NS}">'
             f'<a:graphicData uri="{PIC_NS}"><pic:pic xmlns:pic="{PIC_NS}"><pic:nvPicPr><pic:cNvPr id="{n}" name="{name}"/>'
             f'<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{known[0]}"/><a:stretch><a:fillRect/></a:stretch>'
             f'</pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
-            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline>'
-            "</w:drawing></w:r>")
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>'
+            f"{closing}</w:drawing></w:r>")
 
     # Bloques
 
     def heading(self, node):
         self.bookmarks += 1
         level = min(4, node.level)
-        text = self.runs(node.runs, parts.HEADING_SIZES[level], node.hidden)
-        return (f'<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr><w:bookmarkStart w:id="{self.bookmarks}" '
-                f'w:name="{self.anchors[node.anchor]}"/>{text}<w:bookmarkEnd w:id="{self.bookmarks}"/></w:p>')
+        head = self.ref.get("h1", {}) if level == 1 else {}
+        self.initial, self.alone = level == 1 and not node.hidden, head.get("alone", False)
+        name = level == 1 and self.ref.get("name")
+        text = (name and not node.hidden and self.two_lines(node, head, name)) or self.runs(node.runs, parts.HEADING_SIZES[level], node.hidden)
+        out = (f'<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr><w:bookmarkStart w:id="{self.bookmarks}" '
+               f'w:name="{self.anchors[node.anchor]}"/>{text}<w:bookmarkEnd w:id="{self.bookmarks}"/></w:p>')
+        # shortcut: un adorno encima del título no se copia; tendría que ir en su propia hoja
+        if level == 1 and not node.hidden and "ornament" in self.ref and not self.ref["ornament"].get("above"):
+            out += self.mark(self.ref["ornament"], OWN_ORNAMENT, "<w:keepNext/>")
+        return out
+
+    def mark(self, row, name, before=""):
+        """Un párrafo con el dibujo o el texto de una fila de la plantilla: su separador o el adorno de sus títulos."""
+        if "image" in row:
+            content = self.drawing(image_node(base64.b64decode(row["image"])), name, (self.column * EMU, self.wide[1]),
+                                   height=round(row.get("height", 17) * 20 * EMU))
+        else:
+            content = f'<w:r>{_props("rPr", parts.reference_run(on_paper(row)))}<w:t>{escape(row["text"])}</w:t></w:r>'
+        look = {"indent": 0, "align": "center"} | {key: row[key] for key in ("space_before", "space_after", "align", "leading", "family")
+                                                  if key in row}
+        tiny = ""
+        if "image" in row:  # sin letra que mida más que el dibujo, ni interlineado que lo multiplique
+            look = {**look, "leading": line_metrics(parts.FONT)[2], "family": parts.FONT}
+            tiny = '<w:rPr><w:sz w:val="2"/></w:rPr>'
+            content = content.replace("<w:r>", "<w:r>" + tiny, 1)
+        return f"<w:p><w:pPr>{before}{parts.reference_paragraph(look)}{tiny}</w:pPr>{content}</w:p>"
+
+    def two_lines(self, node, head, name):
+        """Un «Capítulo 1: Nombre» sin formato, con el nombre debajo y con su propia letra; "" si no es así."""
+        found = chapter_parts(node.text) if len(node.runs) == 1 and node.runs[0].text == node.text else None
+        if not found:
+            return ""
+        write = lambda text, row: f'<w:r>{_props("rPr", parts.reference_run(row))}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
+        return write(found[0] + ":" * head.get("colon", False), {}) + "<w:r><w:br/></w:r>" + write(found[2], {"bold": False, "italic": False, "caps": False, "color": "#000000", **name})
+
+    def drop_cap(self, node):
+        """La inicial de un capítulo en su marco, como la escribe Word, y el párrafo sin ella."""
+        cap, body, first = self.ref["cap"], self.ref["p"], node.runs[0]
+        lines = max(2, cap["lines"])
+        # la última línea, sin su hueco de abajo: si sobra algo, Word aparta también la siguiente
+        leading = body.get("leading", 1.2)
+        tall = round(((lines - 1) * leading + min(leading, 1.15)) * body.get("size", 11) * 20)
+        letter = f'<w:r>{_props("rPr", parts.reference_run(on_paper(cap)))}<w:t>{escape(first.text[0])}</w:t></w:r>'
+        node.runs[0] = replace(first, text=first.text[1:])
+        node.indent = 0
+        return (f'<w:p><w:pPr><w:keepNext/><w:framePr w:dropCap="drop" w:lines="{lines}" w:wrap="around" w:vAnchor="text" '
+                f'w:hAnchor="text"/><w:spacing w:before="0" w:after="0" w:line="{tall}" w:lineRule="exact"/><w:ind w:firstLine="0"/>'
+                f'<w:textAlignment w:val="baseline"/></w:pPr>{letter}</w:p>')
+
+    def opening(self, node):
+        """Un párrafo suelto del texto: el primero de su capítulo puede llevar letra capital o empezar página."""
+        first, start, jump = node.runs[0] if node.runs else None, "", "<w:pageBreakBefore/>" * self.alone
+        if self.initial and "cap" in self.ref and "size" in self.ref["cap"] and first and first.text[:1].isalpha() and not node.style_id:
+            start = self.drop_cap(node)
+            if jump:
+                start, jump = start.replace("<w:keepNext/>", "<w:keepNext/>" + jump, 1), ""
+        self.initial = self.alone = False
+        return start + self.paragraph(node, before_spacing=jump)
 
     def paragraph(self, node, style="", before_spacing="", bold=False):
         """before_spacing: lo que el esquema pide antes de la separación (numeración, bordes, fondo)."""
@@ -156,11 +229,14 @@ class _Writer:
     def image(self, node):
         full = node.align == "justify"
         side = node.align if node.align in ("left", "right") else "center"
-        drawing = self.drawing(node, f"Ilustración {self.drawings + 1}", TEXT_IMAGE if full else MAX_IMAGE, fill=full)
+        drawing = self.drawing(node, f"Ilustración {self.drawings + 1}", self.wide if full else None, fill=full)
         out = f'<w:p><w:pPr><w:jc w:val="{side}"/></w:pPr>{drawing}</w:p>'
         return out + (self.paragraph(ParagraphNode([InlineRun(node.caption)], side)) if node.caption else "")
 
     def scene_break(self, node):
+        model = self.ref.get("break")
+        if model and (node.image or node.text):
+            return self.mark(model, OWN_BREAK)
         if not node.image and not node.text:
             return ('<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="999999"/></w:pBdr>'
                     "</w:pPr></w:p>")
@@ -172,7 +248,7 @@ class _Writer:
         line = default_border(node.table_style)
         edges = "".join(parts.border(side, node.borders[side]) for side in (*SIDES, "insideH", "insideV")
                         if node.borders[side] != line)
-        total = TEXT_WIDTH * node.width // 100
+        total = self.column * node.width // 100
         widths = [max(1, round(total * width / sum(node.col_widths))) for width in node.col_widths]
         head = int(bool(node.header_rows))
         xml = [
@@ -221,11 +297,11 @@ class _Writer:
         # el primer capítulo ya empieza página; lo demás necesita el salto
         chapter = bool(self.doc.nodes) and isinstance(self.doc.nodes[0], HeadingNode) and self.doc.nodes[0].level == 1
         page = "" if chapter else '<w:r><w:br w:type="page"/></w:r>'
-        return (f'<w:p><w:pPr><w:jc w:val="center"/></w:pPr>{self.drawing(self.doc.cover, "Portada", TEXT_IMAGE)}'
+        return (f'<w:p><w:pPr><w:jc w:val="center"/></w:pPr>{self.drawing(self.doc.cover, "Portada", self.wide)}'
                 f"{page}</w:p>")
 
     def body(self, include_cover, progress):
-        draw = {HeadingNode: self.heading, ParagraphNode: self.paragraph, FrameNode: self.frame, ListNode: self.list,
+        draw = {HeadingNode: self.heading, ParagraphNode: self.opening, FrameNode: self.frame, ListNode: self.list,
                 TableNode: self.table, ImageNode: self.image, BreakNode: self.scene_break}
         nodes = self.doc.nodes
         out = [self.cover()] if include_cover and self.doc.cover else []
@@ -241,71 +317,93 @@ class _Writer:
     def page_parts(self, ref):
         """Las cabeceras tienen sus propias relaciones con los recursos del paquete."""
         files, section, overrides = {}, "", []
-        fields = {"{page}": "PAGE", "{pages}": "NUMPAGES", "{chapter}": "STYLEREF 1",
-                  "{title}": "TITLE", "{author}": "AUTHOR"}
         even = any(key.startswith("even_") for key in ref)
         for kind, tag in (("header", "hdr"), ("footer", "ftr")):
-            for prefix, variant in (("", "default"), ("even_", "even")):
-                row = ref.get(prefix + kind, ref.get(kind) if even else None)
-                folio = ref.get(prefix + "folio", ref.get("folio") if even else None) if kind == "footer" else None
-                if not row and folio:
-                    row, folio = folio, None
-                if not row:
+            for prefix, variant in (("", "default"), ("even_", "even"))[:1 + even]:
+                keys = (kind, kind + "2", kind + "3") + ("folio",) * (kind == "footer")
+                rows = [row for key in keys if (row := ref.get(prefix + key, ref.get(key)))]
+                sheet = ref.get("page", {}).get("image") if kind == "header" else ""  # el fondo de la hoja cuelga de su cabecera
+                if not rows and not sheet:
                     continue
                 name = prefix + kind + ".xml"
-                rid = self.relation(kind, name)
-                section += f'<w:{kind}Reference w:type="{variant}" r:id="{rid}"/>'
+                section += f'<w:{kind}Reference w:type="{variant}" r:id="{self.relation(kind, name)}"/>'
                 overrides.append((name, kind))
-                picture = ""
-                if data := row.get("image"):
-                    image = image_node(base64.b64decode(data))
-                    picture = self.drawing(image, kind, limits=(2000000, 340000))
-                    image_id, target = self.media[image.data]
-                    files[f"_rels/{name}.rels"] = parts.relationships([(image_id, f"{parts.OFFICE}/image", target, False)])
-                props = _props("rPr", parts.reference_run({"size": 9, **row}))
-                body = ""
-                extra = ref.get(prefix + kind + "2", ref.get(kind + "2", {}))
-                text = row.get("text", "")
-                if extra.get("text"):
-                    text += "    " + extra["text"]
-                text = re.sub(r"\{spread_left\}.*?\{spread_right\}", "{page}", text)
-                text = re.sub(r"(?i)\b(?:cap[i\u00ed]tulo|chapter)\s+\{chapter_number\}", "{chapter}", text)
-                for token in re.split(r"(\{\w+\})", text):
-                    if token in fields:
-                        body += f'<w:fldSimple w:instr="{fields[token]}" w:dirty="true"><w:r>{props}<w:t>1</w:t></w:r></w:fldSimple>'
-                    elif token:
-                        value = self.doc.series if token == "{series}" else token
-                        body += f'<w:r>{props}<w:t xml:space="preserve">{escape(value)}</w:t></w:r>'
-                content = body + picture if row.get("image_align") == "right" else picture + body
-                ppr = parts.reference_paragraph({"align": "center", "indent": 0, **row})
-                if folio:
-                    ppr = (f'<w:tabs><w:tab w:val="right" w:pos="{TEXT_WIDTH}"/></w:tabs>'
-                           + parts.reference_paragraph({**row, "align": "left", "indent": 0}))
-                    number_props = parts.reference_run({"size": 9, **folio})
-                    content += ('<w:r><w:tab/></w:r><w:fldSimple w:instr="PAGE" w:dirty="true">'
-                                f'<w:r><w:rPr>{number_props}</w:rPr><w:t>1</w:t></w:r></w:fldSimple>')
-                files[name] = (f'{parts.XML}<w:{tag} xmlns:w="{W_NS}" xmlns:r="{R_NS}">'
-                               f'<w:p><w:pPr>{ppr}</w:pPr>{content}</w:p></w:{tag}>')
+                picture, used, first = "", [], rows[0] if rows else {}
+                for data, tall in ((sheet, 1), (first.get("image"), first.get("depth"))):
+                    if data:
+                        image = image_node(base64.b64decode(data))
+                        picture += (self.drawing(image, kind, strip=(0 if kind == "header" else 1 - tall, tall)) if tall
+                                    else self.drawing(image, kind, limits=(2000000, 340000)))
+                        image_id, target = self.media[image.data]
+                        used.append((image_id, f"{parts.OFFICE}/image", target, False))
+                if used:
+                    files[f"_rels/{name}.rels"] = parts.relationships(dict.fromkeys(used))
+                side = first.get("image_align", "left")
+                files[name] = (f'{parts.XML}<w:{tag} xmlns:w="{W_NS}" xmlns:r="{R_NS}">{self.band_lines(rows, kind)}'
+                               f'<w:p><w:pPr><w:spacing w:after="0"/><w:jc w:val="{side}"/></w:pPr>{picture}</w:p></w:{tag}>')
         return files, section, overrides
 
-    def save(self, path, include_cover, progress, reference):
+    def band_lines(self, rows, kind):
+        """Los textos de una cabecera o un pie donde estaban en el modelo: cada renglón en un marco del ancho de la hoja,
+        con un tabulador por texto."""
+        lines = []
+        for row in sorted((r for r in rows if r.get("text")), key=lambda r: r.get("baseline", 0)):
+            row = {"size": 9, "x": .5, "anchor": "center", "baseline": .05 if kind == "header" else .95} | row
+            if lines and row["baseline"] - lines[-1][0]["baseline"] < .006:
+                lines[-1].append(row)
+            else:
+                lines.append([row])
+        out = ""
+        for line in lines:
+            line.sort(key=lambda r: r["x"])
+            tabs = "".join(f'<w:tab w:val="{r["anchor"]}" w:pos="{max(1, round(r["x"] * self.page[0]))}"/>' for r in line)
+            rise = max(line_metrics(r.get("family") or parts.FONT)[0] * r["size"] for r in line)
+            top = max(1, round(line[0]["baseline"] * self.page[1] - rise * 20))
+            out += (f'<w:p><w:pPr><w:framePr w:w="{self.page[0]}" w:wrap="around" w:vAnchor="page" w:hAnchor="page" w:x="1" w:y="{top}"/>'
+                    f'<w:tabs>{tabs}</w:tabs><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>'
+                    '<w:ind w:firstLine="0"/><w:jc w:val="left"/></w:pPr>'
+                    + "".join("<w:r><w:tab/></w:r>" + self.band_text(r) for r in line) + "</w:p>")
+        return out
+
+    def band_text(self, row):
+        fields = {"{page}": "PAGE", "{pages}": "NUMPAGES", "{chapter}": "STYLEREF 1", "{title}": "TITLE", "{author}": "AUTHOR"}
+        props = _props("rPr", parts.reference_run(row))
+        text = re.sub(r"\{spread_left\}.*?\{spread_right\}", "{page}", row["text"])
+        text = re.sub(r"(?i)\b(?:cap[i\u00ed]tulo|chapter)\s+\{chapter_number\}", "{chapter}", text)
+        out = ""
+        for token in re.split(r"(\{\w+\})", text):
+            if token in fields:
+                # campo por partes: en un fldSimple, Word olvida la letra y el color al calcularlo
+                mark = lambda kind: f'<w:r>{props}<w:fldChar w:fldCharType="{kind}"/></w:r>'
+                out += (f'{mark("begin")}<w:r>{props}<w:instrText xml:space="preserve"> {fields[token]} </w:instrText></w:r>'
+                        f'{mark("separate")}<w:r>{props}<w:t>1</w:t></w:r>{mark("end")}')
+            elif token:
+                value = self.doc.series if token == "{series}" else token
+                out += f'<w:r>{props}<w:t xml:space="preserve">{escape(value)}</w:t></w:r>'
+        return out
+
+    def save(self, path, include_cover, progress):
         body = self.body(include_cover, progress)
-        files, section, overrides = self.page_parts(reference)
-        settings = parts.settings_xml()
-        if any(name.startswith("even_") for name in files):
-            settings = settings.replace("<w:footnotePr>", "<w:evenAndOddHeaders/><w:footnotePr>")
+        files, section, overrides = self.page_parts(self.ref)
+        edges = dict(self.margins)
+        if "paper_width" not in self.ref.get("p", {}):  # sin los márgenes del modelo, una franja alta empuja el texto
+            for side, edge in (("header", "top"), ("footer", "bottom")):
+                edges[edge] = max([edges[edge], *(round((row.get("depth", 0) + .012) * self.page[1])
+                                                  for key, row in self.ref.items() if side in key)])
+        settings = parts.settings_xml(self.mirror, any(name.startswith("even_") for name in files))
         notes = parts.footnotes_xml([(note.id, self.runs(note.runs, 18)) for note in self.doc.notes])
         document = (
             f'{parts.XML}<w:document xmlns:w="{W_NS}" xmlns:r="{R_NS}"><w:body>{body}<w:sectPr>{section}'
-            f'<w:pgSz w:w="{PAGE[0]}" w:h="{PAGE[1]}"/><w:pgMar w:top="{MARGIN}" w:right="{MARGIN}" w:bottom="{MARGIN}" '
-            f'w:left="{MARGIN}" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr></w:body></w:document>')
+            f'<w:pgSz w:w="{self.page[0]}" w:h="{self.page[1]}"/><w:pgMar w:top="{edges["top"]}" w:right="{edges["right"]}" '
+            f'w:bottom="{edges["bottom"]}" w:left="{edges["left"]}" w:header="{min(709, edges["top"] // 2)}" '
+            f'w:footer="{min(709, edges["bottom"] // 2)}" w:gutter="0"/></w:sectPr></w:body></w:document>')
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr("[Content_Types].xml", parts.content_types(overrides))
             for name, xml in files.items():
                 z.writestr("word/" + name, xml)
             z.writestr("_rels/.rels", parts.root_relationships())
             z.writestr("word/document.xml", document)
-            z.writestr("word/styles.xml", parts.styles_xml(self.doc, reference))
+            z.writestr("word/styles.xml", parts.styles_xml(self.doc, self.ref))
             z.writestr("word/numbering.xml", parts.numbering_xml(self.lists))
             z.writestr("word/settings.xml", settings)
             z.writestr("word/footnotes.xml", notes)
@@ -324,5 +422,5 @@ def write_docx(book, chapters, out_path, removed=(), typography=False, replaceme
     doc = build_document(book, chapters, removed, breaks, replacements, typography, alts)
     with atomic(out_path) as part:
         from lnc.motor.design.template import clean_template
-        _Writer(doc).save(part, include_cover, progress, clean_template(template).get("reference", {}))
+        _Writer(doc, clean_template(template).get("reference")).save(part, include_cover, progress)
     return str(out_path)
