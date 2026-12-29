@@ -13,6 +13,7 @@ CHAPTER_STARTS = ("any", "recto")
 PDF_NOTES = {"Como en el EPUB": "", "Al pie de la página": "page", "Al final del capítulo": "chapter",
              "Al final del libro": "end"}
 
+MODEL_SIZE = "Como el modelo"  # el papel del PDF o el Word importado en la plantilla; sin él, A5
 # Nombre en la ventana -> (ancho, alto, letra) en puntos
 PDF_SIZES = {
     "A5": (420, 595, 10.5),
@@ -21,7 +22,13 @@ PDF_SIZES = {
     "5×8″": (360, 576, 10),
     "e-reader 6″": (300, 400, 9),
     "A4": (595, 842, 12),
+    MODEL_SIZE: (420, 595, 10.5),
 }
+
+
+def has_paper(template):
+    """¿La plantilla trae un papel medido, para «Como el modelo»?"""
+    return "paper_width" in clean_template(template).get("reference", {}).get("p", {})
 
 
 @dataclass(frozen=True)
@@ -108,7 +115,7 @@ class TypesetOptions:
             if "left" in body and "right" in body:
                 w, h = geometry.width, geometry.height
                 original_w, original_h = body.get("paper_width", w), body.get("paper_height", h)
-                if abs(original_w / w - 1) < .025 and abs(original_h / h - 1) < .025:
+                if size == MODEL_SIZE or abs(original_w / w - 1) < .025 and abs(original_h / h - 1) < .025:
                     w, h = original_w, original_h
                     geometry = replace(geometry, width=w, height=h)
                 top, bottom, *_ = geometry.margins
@@ -116,6 +123,8 @@ class TypesetOptions:
                     top = max(top, h * .096)
                 if "footer" in reference or "folio" in reference:
                     bottom = max(bottom, h * .095)
+                if "top" in body and "bottom" in body:  # medidos: ya dejan sitio a sus franjas
+                    top, bottom = body["top"] * h, body["bottom"] * h
                 mirror = abs(body.get("even_left", body["left"]) - body["left"]) > .02
                 geometry = replace(geometry, margins=(top, bottom, body["left"] * w, body["right"] * w),
                                    mirror_margins=mirror or geometry.mirror_margins)

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import pymupdf
 
 from lnc.motor.design.template import clean_template
-from .reference import band_for, draw_bands, has_number
+from .reference import band_for, chapter_mark, draw_bands, has_number
 
 from . import chrome
 from .composer import resolve
@@ -250,13 +250,14 @@ class Assembler:
                                     sheet.height if self.geometry.mirror_margins or bleed else None, bleed)
         if self.reference:
             cache = {}
-            chapter_number = 0
+            count, number, label = 0, None, ""
             for n in drawn:
                 if pages[n].is_chapter_first:
-                    chapter_number += 1
+                    count += 1
+                    number, label = chapter_mark(pages[n].chapter_title, count)
                 if not pages[n].is_blank:
-                    words = dict(self.document.details, chapter_number=max(1, chapter_number), chapter=pages[n].chapter_title, page=n + 1, pages=len(pdf))
-                    draw_bands(pdf[n], self.reference, self.geometry.box(n + 1), words, cache)
+                    words = dict(self.document.details, chapter_number=number, chapter_label=label, chapter=pages[n].chapter_title, page=n + 1, pages=len(pdf))
+                    draw_bands(pdf[n], self.reference, self.geometry.box(n + 1), words, cache, pages[n].is_chapter_first)
         if bleed:
             chrome.add_bleed(pdf, bleed)
         if not len(pdf):
@@ -274,19 +275,24 @@ class Assembler:
     def paint(self, device, page, folio):
         if page.is_blank:
             return
+        first = page.is_chapter_first
         spec, box = self.options.header, self.geometry.box(folio)
         css = page.section.flow.css
         opening = page.is_chapter_first and spec.suppress_on_chapter_start
         if (spec.enabled and page.section.kind in ("chapter", "back") and not opening
-                and not band_for(self.reference, "header", folio)):
+                and not band_for(self.reference, "header", folio, first)):
             words = {**self.document.details, "chapter": page.chapter_title}
             chrome.header(self.painter, device, spec, box, self.em, folio, css, words)
+        lift = self.reference.get("h1", {}).get("lift", 0) if first else 0  # el modelo sube la página de sus títulos
+        text = box - (0, lift, 0, lift)
         for band in page.bands:
-            self.band(device, band, box, css, page.section.file, folio)
+            self.band(device, band, text, css, page.section.file, folio)
             if page.section.kind == "contents":
-                self.contents(device, page.section, band, box, css, folio)
+                self.contents(device, page.section, band, text, css, folio)
         self.notes(device, page, box, folio)
-        custom_folio = has_number(self.reference, folio) or band_for(self.reference, "footer", folio)
+        # un modelo con sus páginas medidas y sin número tampoco lo lleva aquí
+        custom_folio = (has_number(self.reference, folio) or band_for(self.reference, "footer", folio)
+                        or "top" in self.reference.get("p", {}))
         if not custom_folio and not (opening and spec.folio_position == "top-outer"):
             x, base, align = chrome.folio_place(spec, box, self.em, self.geometry.height, folio)
             self.painter.write(device, str(folio), css, chrome.FOLIO_SCALE * self.em, x, base, align)

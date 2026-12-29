@@ -14,16 +14,15 @@ import pymupdf
 import shiboken6
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFormLayout, QGridLayout, QLabel, QLineEdit, QPlainTextEdit,
-                               QScrollArea, QSizePolicy, QSplitter, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFormLayout, QGridLayout, QLabel, QPlainTextEdit, QScrollArea,
+                               QSizePolicy, QSplitter, QStackedWidget, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from lnc.motor import convert, design
-from lnc.motor.design.import_reference import import_reference
-from lnc.motor.design.reference import BANDS
 from lnc.qt import qtk
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion.conversion import _write_options
 from lnc.sesion.fields import HEADING_OWN
+from lnc.ventana.reference_panel import ReferencePanel
 
 LABELS = (("align", "Alineación del título"), ("size", "Tamaño del título"), ("number", "Número del capítulo"),
           ("ornament", "Adorno bajo el título"), ("band", "Banda o marco del título"),
@@ -130,7 +129,7 @@ class TemplateDesigner:
         split = QSplitter(Qt.Orientation.Horizontal)
         column.addWidget(split, 1)
 
-        tabs = QTabWidget()
+        tabs = self.tabs = QTabWidget()
         self.gallery_cards = {}
         tabs.addTab(self.build_gallery(), "Galería")
         left = QWidget()
@@ -167,7 +166,8 @@ class TemplateDesigner:
         custom.setWidgetResizable(True)
         custom.setWidget(left)
         tabs.addTab(custom, "Personalizar")
-        tabs.addTab(self.reference_panel(), "PDF y Word")
+        self.reference = ReferencePanel(self)
+        tabs.addTab(self.reference.tab, "PDF y Word")
         tabs.addTab(self.build_compat(), "Compatibilidad")
         split.addWidget(tabs)
 
@@ -183,14 +183,17 @@ class TemplateDesigner:
             missing.setAlignment(Qt.AlignmentFlag.AlignCenter)
             missing.setWordWrap(True)
             pane.addWidget(missing, 1)
-        split.addWidget(right)
+        self.sides = QStackedWidget()
+        self.sides.addWidget(right)
+        self.sides.addWidget(self.reference.pages)
+        split.addWidget(self.sides)
         split.setSizes([440, 660])
         self.note = QLabel("", objectName="muted")  # lo que cambia el tema importado además de la plantilla
         self.note.setTextFormat(Qt.TextFormat.PlainText)
         self.note.setWordWrap(True)
         self.note.hide()
         column.addWidget(self.note)
-        column.addLayout(qtk.row(qtk.button("Importar estilos…", lambda: tabs.setCurrentWidget(self.reference_tab)),
+        column.addLayout(qtk.row(qtk.button("Importar estilos…", lambda: tabs.setCurrentWidget(self.reference.tab)),
                                  qtk.button("Importar tema (.lnstyle)…", self.import_theme),
                                  qtk.button("Exportar tema (.lnstyle)…", self.export_theme), 1,
                                  qtk.button("Aplicar al libro", self.accept, "primary"),
@@ -200,91 +203,29 @@ class TemplateDesigner:
         self.timer.setInterval(150)  # varios cambios seguidos, una sola muestra
         self.timer.timeout.connect(self.refresh)
         self.sync()
+        tabs.currentChanged.connect(lambda _: self.show_side())
         win.show()
         self.timer.start()
         qtk.after(16, self.fill_thumbnail, iter(self.gallery_cards.values()))
 
-    def reference_panel(self):
-        panel = QWidget()
-        layout = QFormLayout(panel)
-        hint = QLabel("Elige un PDF o DOCX como modelo. Si tienes ambos, combina el diseño del PDF con los "
-                      "estilos de Word. Se analizan hasta 32 páginas del PDF. Los encabezados, las imágenes "
-                      "de margen y los números se conservan en PDF y Word. El lector EPUB gestiona la paginación.")
-        hint.setWordWrap(True)
-        layout.addRow(hint)
-        layout.addRow(qtk.row(qtk.button("PDF o DOCX…", lambda: self.read_reference(False)),
-                              qtk.button("PDF + DOCX…", lambda: self.read_reference(True)), 1))
-        self.reference_info = QLabel()
-        self.reference_info.setWordWrap(True)
-        self.reference_info.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addRow(self.reference_info)
-        self.band_boxes = {}
-        for key, label in zip(BANDS, ("Encabezado", "Pie", "Encabezado par", "Pie par", "Número", "Número par",
-                                      "Encabezado adicional", "Pie adicional", "Encabezado adicional par", "Pie adicional par")):
-            box = self.band_boxes[key] = QLineEdit()
-            box.setMaxLength(180)
-            box.setPlaceholderText("Igual que en impares" if key.startswith("even") else "Sin texto importado")
-            box.textEdited.connect(lambda text, k=key: self.edit_band(k, text))
-            layout.addRow(label, box)
-        fields = QLabel("Campos disponibles · {page}, {pages}, {title}, {chapter}, {author}, {series}, {chapter_number}, {spread_left} y {spread_right}. "
-                        "Revisa los textos fijos antes de guardar la plantilla.")
-        fields.setWordWrap(True)
-        layout.addRow(fields)
-        layout.addRow(qtk.row(qtk.button("Ver página PDF", self.preview_reference),
-                              qtk.button("Quitar importación", self.clear_reference), 1))
-        self.page_sample = QLabel()
-        self.page_sample.setTextFormat(Qt.TextFormat.PlainText)
-        self.page_sample.setWordWrap(True)
-        layout.addRow(self.page_sample)
-        self.reference_tab = QScrollArea()
-        self.reference_tab.setWidgetResizable(True)
-        self.reference_tab.setWidget(panel)
-        return self.reference_tab
-
-    def read_reference(self, paired):
-        types = [("PDF", "*.pdf"), ("Word", "*.docx")]
-        path = filedialog.askopenfilename(title="Importar estilos", filetypes=types[:1] if paired else types, parent=self.win)
-        if not path:
-            return
-        companion = None
-        if paired:
-            companion = filedialog.askopenfilename(title="DOCX del mismo libro", filetypes=types[1:], parent=self.win)
-            if not companion:
-                return
-        try:
-            ref = import_reference(path, companion)
-        except Exception as exc:
-            messagebox.showerror("Importar estilos", f"No se pudo analizar el documento.\n{exc}", parent=self.win)
+    def use_reference(self, ref):
+        """El estilo de un documento empieza una plantilla nueva; None lo quita y deja lo demás."""
+        if ref is None:
+            self.state.pop("reference", None)
+            self.sync()
+            self.timer.start()
             return
         self.forget_theme()
         self.saved_box.setCurrentIndex(0)
         self.load_state({**convert.TEMPLATE_DEFAULTS, "font": self.state["font"],
                          "heading_font": self.state["heading_font"], "reference": ref})
-        self.preview_reference()
 
-    def edit_band(self, key, text):
-        ref = self.state.setdefault("reference", {})
-        ref.setdefault(key, {})["text"] = text
-        self.page_sample.clear()
-
-    def clear_reference(self):
-        self.state.pop("reference", None)
-        self.sync()
-        self.timer.start()
-
-    def preview_reference(self):
-        book = sample_book(self.owner.book)
-        book.blocks.insert(1, convert.Block("heading", 1, "Subtítulo de muestra"))
-        out = Path(self.tmp.name) / "pagina.pdf"
-        try:
-            convert.write_pdf(book, [(0, convert._plain(book.blocks[0]))], out, **self.options())
-            with pymupdf.open(out) as pdf:
-                pix = pdf[0].get_pixmap()
-                picture = QPixmap()
-                picture.loadFromData(pix.tobytes("png"))
-                self.page_sample.setPixmap(picture.scaledToWidth(320, Qt.TransformationMode.SmoothTransformation))
-        except Exception as exc:
-            self.page_sample.setText(f"No se pudo mostrar la página. {exc}")
+    def show_side(self):
+        """A la derecha, la muestra del EPUB o, en «PDF y Word», el modelo junto al resultado."""
+        paper = self.tabs.currentWidget() is self.reference.tab
+        self.sides.setCurrentIndex(int(paper))
+        if paper and not self.reference.result:
+            self.reference.refresh()
 
     def build_gallery(self):
         scroll = QScrollArea()
@@ -494,18 +435,7 @@ class TemplateDesigner:
         return convert.clean_template(self.state)
 
     def sync(self):
-        ref = self.state.get("reference", {})
-        summary = []
-        for key, label in (("p", "Texto"), ("h1", "Título"), ("h2", "Subtítulo")):
-            if row := ref.get(key):
-                details = [row.get("family", ""), f"{row['size']} pt" if "size" in row else "",
-                           f"interlineado {row['leading']}" if "leading" in row else "",
-                           "subrayado" if row.get("underline") else ""]
-                summary.append(label + " · " + ", ".join(filter(None, details)))
-        self.reference_info.setText("\n".join(summary) or "Sin estilos de texto importados")
-        for key, box in self.band_boxes.items():
-            box.setText(ref.get(key, {}).get("text", ""))
-        self.page_sample.clear()
+        self.reference.sync()
         for key, box in self.boxes.items():
             with QSignalBlocker(box):
                 if box.findText(self.state[key]) < 0:  # letra de un archivo o del equipo
@@ -524,11 +454,14 @@ class TemplateDesigner:
 
     def set(self, key, value):
         if key in ("font", "heading_font"):
-            for role in (("p",) if key == "font" else ("h1", "h2")):
-                self.state.get("reference", {}).get(role, {}).pop("family", None)
+            for role in (("p",) if key == "font" else ("h1", "name", "h2")):
+                row = self.state.get("reference", {}).get(role, {})
+                row.pop("family", None)
+                row.pop("thick", None)
         self.state[key] = value
         self.sync()
         self.timer.start()
+        self.reference.timer.start()
 
     def pick_color(self):
         chosen = QColorDialog.getColor(QColor(self.state.get("color") or "#8b1a1a"), self.win, "Color de los títulos")
@@ -574,6 +507,7 @@ class TemplateDesigner:
 
     def load_state(self, state):
         self.state = state.copy()
+        self.reference.forget()
         self.sync()
         self.timer.start()
 
@@ -604,8 +538,13 @@ class TemplateDesigner:
     def accept(self):
         """La plantilla, las letras y lo demás del tema, al libro: revisión, vista previa de la ventana y del editor."""
         owner, styles, before = self.owner, self.styles(), self.book_styles()
+        paper = lambda: [convert.clean_template(owner.template).get("reference", {}).get("p", {}).get(f"paper_{side}")
+                         for side in ("width", "height")]
+        old = paper()
         owner.template = self.template()
         fields = owner.fields()
+        if paper() != old:  # la hoja del modelo sale primero en «PDF ▾»; sin modelo, la de siempre
+            fields["pdf_size"].set(convert.MODEL_SIZE if convert.has_paper(owner.template) else "A5")
         if self.state["font"] not in BODY_FONTS:
             owner.show_font(self.state["font"])
         # el archivo antes que el nombre: el editor redibuja los títulos con cada cambio
@@ -633,12 +572,13 @@ class TemplateDesigner:
             editor.sync_design_controls()
             editor.apply_indent_rule()
             editor._redraw_css_previews()
-        owner.status.setText("Plantilla de diseño aplicada al libro")
         self.cancel()
+        owner.status.setText("Plantilla de diseño aplicada al libro")
 
     def cancel(self):
         self.closed = True
         self.timer.stop()
+        self.reference.stop()
         self.win.on_reject = None
         self.win.close()
         try:

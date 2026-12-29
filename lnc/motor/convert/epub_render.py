@@ -1,5 +1,6 @@
 """Convenciones de XHTML, estilos, metadatos y marcado Kobo para escribir EPUB."""
 
+import base64
 import difflib
 import hashlib
 import html
@@ -112,13 +113,24 @@ def chapter_parts(title):
     return m[1], title[m.end(1):m.start(2)], m[2], "name long" if len(html.unescape(m[2])) > 45 else "name"
 
 
-def _chapter_heading(title):
+def _chapter_heading(title, colon=False):
     """<h1> de un capítulo: si empieza por "Capítulo 3:" o similar, número y nombre en dos líneas. Con formato
-    (<i>), solo si cada parte cierra sus etiquetas."""
+    (<i>), solo si cada parte cierra sus etiquetas. colon: el número conserva sus dos puntos, como en la plantilla importada."""
     if not (parts := chapter_parts(title)):
         return f"<h1>{title}</h1>"
     num, _, name, kind = parts
-    return f'<h1><span class="num">{num}</span> <span class="{kind}">{name}</span></h1>'
+    return f'<h1><span class="num">{num}{":" * colon}</span> <span class="{kind}">{name}</span></h1>'
+
+
+def model_mark(row, images, kind="brk-img", alt="* * *"):
+    """El separador de escena de una plantilla importada, su texto o su dibujo; con kind «adorno», el de sus títulos."""
+    if "image" not in row:
+        return f'<p class="brk">{html.escape(row["text"], quote=False)}</p>'
+    data = base64.b64decode(row["image"])
+    src = f"img/{kind}-{image_key(data)}.png"
+    images[src] = data
+    return f'<div class="{kind}"><img src="{src}" alt="{alt}"/></div>'
+
 
 CONTAINER = """<?xml version="1.0" encoding="utf-8"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
