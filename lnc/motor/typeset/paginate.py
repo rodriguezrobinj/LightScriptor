@@ -312,25 +312,35 @@ class Assembler:
         if last.frame and band.last < last.frame.last:
             frame, below = last.frame, 0
             segment.draw(device, box.x0, y + band.y1 - band.y0, frame.inner1, frame.y1, below=1, text=False)
-        segment.draw(device, box.x0, y, band.y0, band.y1, above, below)
-        self.over(device, segment, band.y0, band.y1, box.x0, y - band.y0, css)
-        self.gather(file, segment, band.y0, band.y1, box.x0, y - band.y0, folio)
+        cut = segment.cut(band.first, band.last)
+        if cut:  # la línea anterior pisa a la primera: sin esto, sus tildes salían cortadas
+            above, below = max(above, .25 * self.em), max(below, .25 * self.em)
+        segment.draw(device, box.x0, y, band.y0, band.y1, above, below, cut=cut)
+        self.over(device, segment, band.y0, band.y1, box.x0, y - band.y0, css, cut)
+        self.gather(file, segment, band.y0, band.y1, box.x0, y - band.y0, folio, cut)
 
-    def over(self, device, segment, y0, y1, dx, dy, css):
+    @staticmethod
+    def lift(segment, rect, y0, y1, cut):
+        """Lo que sube algo que va en la franja, o None si va en otra."""
+        if cut:
+            return (cut.rise(rect) or 0) if cut.lo <= segment.base(rect) < cut.hi else None
+        return 0 if y0 <= (rect.y0 + rect.y1) / 2 < y1 else None
+
+    def over(self, device, segment, y0, y1, dx, dy, css, cut=None):
         """Las lecturas del furigana, sobre su palabra."""
         for reading, rect, color in segment.readings:
-            if y0 <= (rect.y0 + rect.y1) / 2 < y1:
+            if (up := self.lift(segment, rect, y0, y1, cut)) is not None:
                 size = 0.5 * rect.height
                 self.painter.write(device, reading, css, size, dx + (rect.x0 + rect.x1) / 2,
-                                   dy + rect.y0 - 0.12 * size, "center", color=f"#{color:06x}")
+                                   dy - up + rect.y0 - 0.12 * size, "center", color=f"#{color:06x}")
 
-    def gather(self, file, segment, y0, y1, dx, dy, folio):
+    def gather(self, file, segment, y0, y1, dx, dy, folio, cut=None):
         """Los enlaces de la franja, con su sitio en la página; se ponen cuando el PDF está escrito."""
         for href, rect in segment.links:
-            if y0 <= (rect.y0 + rect.y1) / 2 < y1:
+            if (up := self.lift(segment, rect, y0, y1, cut)) is not None:
                 target = resolve(file, href)
                 if target or href.lower().startswith(("http://", "https://", "mailto:")):
-                    self.links.append((folio - 1, rect + (dx, dy, dx, dy), target or href))
+                    self.links.append((folio - 1, rect + (dx, dy - up, dx, dy - up), target or href))
 
     def notes(self, device, page, box, folio):
         """Las notas de la página, apoyadas en el pie de la caja, bajo su filete."""

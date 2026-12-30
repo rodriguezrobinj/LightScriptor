@@ -354,6 +354,34 @@ def test_table_cells_keep_their_line_and_their_shading():
     assert {"Clase", "Mago1", "Mago3"} <= shaded and not {"Mago0", "Mago2"} & shaded, (shaded, fills)
 
 
+def test_table_row_taller_than_a_page_goes_on_at_the_top():
+    """Una fila más alta que la página, con dos columnas de letra distinta: cada una sigue arriba en la siguiente, sin repetir ni
+    perder líneas, y cada subrayado y cada enlace, con su palabra."""
+    left = " ".join((f'<u>izq{n:03}</u>' if n % 7 else f'<a href="https://a.example/{n}">izq{n:03}</a>') + " palabra corriente" for n in range(150))
+    right = " ".join(f'<span style="font-size:1.35em">der{n:03} letra mayor</span>' for n in range(90))
+    blocks = [B("heading", 1, ONE), B("p", 1, "Clase | Daño", align="table-head:cebra"), B("p", 1, f"{left} | {right}", align="table:cebra")]
+    out = TMP / "fila_alta.pdf"
+    convert.write_pdf(convert.Book("Libro", "", b"", blocks, [0]), [(0, ONE)], out, contents=False)
+    seen, tops = [], []
+    with pymupdf.open(out) as pdf:
+        for page in pdf:
+            words = [w for w in page.get_text("words") if w[4][:3] in ("izq", "der")]
+            seen += [w[4] for w in words]
+            lines = [(span["origin"][1] - .8 * span["size"], span["origin"][0] > page.rect.width / 2) for b in page.get_text("dict")["blocks"]
+                     for line in b.get("lines", ()) for span in line["spans"] if span["size"] > 9 and span["origin"][1] < page.rect.height - 45]
+            tops.append([min((y for y, side in lines if side == right), default=None) for right in (False, True)])
+            at = {w[4]: pymupdf.Rect(w[:4]) for w in words}
+            strokes = [item[1] for d in page.get_drawings() for item in d["items"] if item[0] == "l"]
+            for word, box in at.items():
+                if word[0] == "i" and int(word[3:]) % 7:
+                    assert any(abs(s.x - box.x0) < 2 and box.y0 + 8 < s.y < box.y1 + 1 for s in strokes), (page.number, word, box)
+            for link in page.get_links():
+                word = f"izq{int(link['uri'].rsplit('/', 1)[1]):03}"
+                assert abs(link["from"].y0 - at[word].y0) < 3 and abs(link["from"].x0 - at[word].x0) < 2, (page.number, link, at[word])
+    assert sorted(seen) == sorted([f"izq{n:03}" for n in range(150)] + [f"der{n:03}" for n in range(90)])
+    assert len(tops) > 2 and all(abs(a - b) < 2 for a, b in tops[1:] if a and b), tops
+
+
 def test_text_fills_its_page_before_an_illustration():
     """El texto no se corta donde hay una ilustración: llena su página y la ilustración va en la siguiente (cada una
     dejaba una página casi vacía delante). Ni el texto ni las ilustraciones cambian de orden ni se pierden: la de antes
