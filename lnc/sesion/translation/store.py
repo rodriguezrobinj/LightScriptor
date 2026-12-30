@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 
-from lnc.util import sidefiles
+from lnc.util import sidefiles, system
 
 SCHEMA = 1
 KEEP = 12  # traducciones anteriores que se conservan de cada párrafo
@@ -80,13 +80,7 @@ class _Lock:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.file = open(path, "a+b")
         try:
-            if os.name == "nt":
-                import msvcrt
-                self.file.seek(0)
-                msvcrt.locking(self.file.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.file, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            system.lock(self.file, wait)
         except OSError:
             self.file.close()
             raise Busy() from None

@@ -55,6 +55,8 @@ class RibbonMixin(RibbonTabsMixin):
         self.compact, self.ribbon_level, self.ribbon_rows = [], 0, []
         self.glyphs = []  # (botón, glifo, tamaño): se vuelven a pintar al cambiar de tema (recolor)
 
+        hidden, self.ribbon_groups = set(self.app.settings.get("ribbon_hidden") or ()), []
+
         def big(button, icon):
             """Botón grande de Word: glifo arriba y nombre debajo."""
             self.glyphs.append((button, theme.ICONS[icon], GLYPH))
@@ -117,8 +119,10 @@ class RibbonMixin(RibbonTabsMixin):
         def group(caption, *rows):
             """Grupo de la cinta: rejilla alineada (QLayout) o filas de botones con el nombre del grupo abajo y una
             línea vertical que lo separa del anterior."""
-            row = self.ribbon_rows[-1]
-            if row.count():
+            row, name = self.ribbon_rows[-1], f"{tabs.tabText(tabs.count() - 1)} · {caption}"
+            self.ribbon_groups.append(name)
+            shown = name not in hidden
+            if shown and row.count():
                 line = QFrame(objectName="sep")
                 line.setFixedWidth(1)
                 row.addWidget(line)
@@ -150,7 +154,12 @@ class RibbonMixin(RibbonTabsMixin):
             label = _label(caption, "muted")
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             box.addWidget(label)
-            row.addLayout(box)
+            if shown:
+                row.addLayout(box)
+            else:  # quitado en «Personalizar…»: sus botones existen, que el resto del editor los usa
+                away = QWidget(bar)
+                away.setLayout(box)
+                away.hide()
             return label
 
         self.home_tab(page, group, tool, menu_tool)
@@ -162,7 +171,9 @@ class RibbonMixin(RibbonTabsMixin):
         self.table_tools_tab(page, group, tool, menu_tool)
         self.frame_tools_tab(page, group, tool, menu_tool)
 
-        for row in self.ribbon_rows:
+        for n, row in enumerate(self.ribbon_rows):
+            if not row.count() and n:  # todos sus grupos quitados
+                tabs.setTabVisible(n, False)
             row.addStretch(1)
 
         # A la derecha de las pestañas, como «Compartir» en Word: dónde estás y a dónde ir, en cualquier pestaña.

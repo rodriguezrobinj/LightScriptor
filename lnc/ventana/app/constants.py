@@ -10,11 +10,10 @@ from lnc.sesion.fields import (BOOK_FIELDS, EPUB_DEFAULTS, EPUB_STYLE_APP, EPUB_
                                FONT_CHOICES, HEADING_OWN, INHERITED, LANG, LANGUAGES, MORE_FIELDS, SERIES_VOCAB, TOC_TITLES)
 from lnc.sesion.rows import (BREAK_NEXT, CUT, DROPPED, IMAGE_NEXT, IMG, INDEX, KEYS, NEXT, OFF, ON, ROTATED, SEP,
                              SEP_SUB, SPLIT, WIDE_NEXT)
+from lnc.util.system import EXPLORER  # noqa: F401 (se reexporta)
 from pathlib import Path
 
 
-WINDOWS = Path(os.environ.get("SystemRoot") or "C:/Windows")
-EXPLORER = str(WINDOWS / "explorer.exe")
 
 COVER = "cover"  # fila fija de la portada, arriba de la lista: no es un bloque del libro
 CONTENTS = "contents"  # fila fija de la página «Contenido» del EPUB, bajo la portada
@@ -52,5 +51,5 @@ LEVEL_PLURAL = {level: names[1] for level, names in LEVEL_NAMES.items()}
 BLOCK_TOOLS = ("spelling_window", "page_window", "quality_window", "images_window", "weight_window", "cover_window", "goto_window",
                "more_window")
 # Las que guardan en el libro abierto lo que leyeron del anterior: se cierran al abrir otro libro
-BOOK_TOOLS = ("translate_window", "versions_window", "replacements_window", "glossary_window", "online_window",
+BOOK_TOOLS = ("audio_window", "translate_window", "versions_window", "replacements_window", "glossary_window", "online_window",
               "characters_window")

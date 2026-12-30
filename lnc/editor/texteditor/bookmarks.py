@@ -135,7 +135,10 @@ class BookmarksMixin:
             self.marks_changed()
 
     def bookmark_menu(self, menu, block):
-        """Lo del marcador en el clic derecho de la hoja."""
+        """Lo del marcador y la biblia de serie en el clic derecho de la hoja."""
+        chosen = self.web.page().selectedText() if self.web_on else self.sheet.textCursor().selectedText()
+        if chosen.strip():
+            menu.addAction("Añadir a la biblia de serie…", lambda: self.add_fact(chosen))
         k = self.mark_target(block)
         if k is None:
             return
@@ -144,6 +147,12 @@ class BookmarksMixin:
             menu.addAction("Quitar marcador\tCtrl+F2", lambda: self.remove_bookmark(block))
         else:
             menu.addAction("Marcar para revisar…", lambda: self.bookmark_note(block))
+
+    def add_fact(self, fragment):
+        from lnc.ventana import bible_panel
+        title = next((s[0] for s in self.sections if s[1:3] == self.current), "")
+        if bible_panel.add_fact(self.app, self.win, fragment, title):
+            self.tell("Añadido a la biblia de serie")
 
     def next_bookmark(self):
         """F2: el siguiente marcador desde el cursor, también en los capítulos siguientes; al acabar, el primero."""

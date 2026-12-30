@@ -299,6 +299,16 @@ class ImageMixin:
 
         return self.run(artwork.apply_recipes, (items,), done, report=True, busy="Limpiando ilustraciones…")
 
+    def letter_image(self, k, original, recipe):
+        """La ilustración k rehecha desde original con recipe, sus rótulos incluidos, en un paso de deshacer. La original se guarda, y
+        con la receta se puede volver a abrir y seguir cambiando."""
+        data = artwork.apply_recipe(original, recipe)
+        source = _store_bytes(original, "." + illustrations.image_ext(original))
+        self.replace_images([(k, data, _store_bytes(data, "." + illustrations.image_ext(data)))], same=True)
+        if recipe:
+            self.art_recipes[convert.image_key(data)] = {"source": str(source), "recipe": recipe}
+        self.status.setText("Ilustración rotulada · Ctrl+Z para deshacer")
+
     def in_book(self, k):
         """La fila de la ilustración del bloque k va al EPUB."""
         return self.tree.exists(str(k)) and self.tree.set(str(k), "inc") in (IMG, SPLIT, ROTATED)

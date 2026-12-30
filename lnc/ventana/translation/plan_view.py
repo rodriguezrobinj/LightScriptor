@@ -24,6 +24,8 @@ HOME = ("localhost", "127.0.0.1", "::1")
 def destination(name, base):
     """A dónde va el texto del libro con ese motor, dicho para la persona."""
     info = translate.ENGINES[name]
+    if info["kind"].startswith(translate.PLUGIN):
+        return f"El texto va a «{name}», un programa que instalaste en tu equipo. LightScriptor no sabe si lo envía a otro sitio."
     host = {"google": "translate.googleapis.com", "gcloud": "translation.googleapis.com", "deepl": "api.deepl.com"}.get(
         info["kind"]) or urlsplit(base if info.get("custom") else info.get("base", "")).hostname or "un servidor sin indicar"
     if info.get("gateway") or info.get("custom") and host in HOME and urlsplit(base).port in GATEWAYS:

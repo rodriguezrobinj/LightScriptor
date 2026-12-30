@@ -34,6 +34,7 @@ from lnc.ventana.report import issue_key as _issue_key
 from lnc.ventana.rows import ON
 
 from .language_tools import GRAMMAR_KINDS
+from .live_grammar import LiveIssue
 from .settings import FRONT
 
 DIALOG_KINDS = frozenset({"dialog", "dialog-quotes", "dialog-case"})  # avisos de convert.TYPOS sobre diálogos
@@ -153,7 +154,11 @@ class ReviewsMixin:
         return [k for k, _ in self.pages[self.current]["lines"]] if self.current in self.pages else []
 
     def block_issues(self, block):
-        """Avisos del párrafo si sigue como al abrir el editor (si se cambió, ya no valen)."""
+        """Avisos del párrafo si sigue como al abrir el editor (si se cambió, ya no valen), y los de la gramática mientras se
+        escribe, que son del texto de ahora."""
+        return self.book_issues(block) + self.live_issues(block)
+
+    def book_issues(self, block):
         k = block.blockFormat().property(editor.SOURCE)
         if k is None or k not in self.issues or editor.objects_of(block):
             return []
@@ -191,6 +196,8 @@ class ReviewsMixin:
     def issue_letters(block, issue):
         """(inicio, fin) del problema en el texto del párrafo de la hoja; sin posición, todo. La marca invisible de una
         etiqueta vacía (<a id="…"></a>) no es letra para el informe; el mismo carácter escrito en el libro, sí."""
+        if isinstance(issue, LiveIssue):  # el suyo ya es de la hoja
+            return issue.span
         at, n, parts = [], 0, block.begin()
         while not parts.atEnd():
             piece = parts.fragment()
@@ -421,6 +428,10 @@ class ReviewsMixin:
     def fix_issue(self, issue=None, go_next=True):
         """«Arreglar»: el cambio del aviso, en la hoja (un paso de deshacer); desde la barra, luego el siguiente."""
         issue = issue or self.shown_issue
+        if isinstance(issue, LiveIssue):
+            if self.fix_live(issue) and go_next:
+                self.next_issue()
+            return
         if not issue or not issue.edit or not self.sheet.replace_sources(*issue.edit):
             QApplication.beep()
             return
@@ -428,16 +439,6 @@ class ReviewsMixin:
         self.tell("Aviso arreglado · Ctrl+Z para deshacer")
         if go_next:
             self.next_issue()
-
-    @staticmethod
-    def fix_preview(issue):
-        """El texto con el arreglo, alrededor de lo que cambia: «…estoy seguro de que se…»."""
-        after = re.sub(r"\s+", " ", convert.line_text(issue.edit[2]).removeprefix("# "))
-        start = issue.span[0] if issue.span else 0
-        left = max(0, after.rfind(" ", 0, max(start - 12, 0)) + 1)
-        right = after.find(" ", min(start + 36, len(after)))
-        right = len(after) if right < 0 else right
-        return ("…" if left else "") + after[left:right].strip() + ("…" if right < len(after) else "")
 
     def ignore_issue(self, issue):
         """«Ignorar este aviso»: como en el informe de calidad, se recuerda en la revisión. Un comentario se quita."""
@@ -807,10 +808,7 @@ class ReviewsMixin:
                 action = QWidgetAction(menu)
                 action.setDefaultWidget(label)
                 menu.addAction(action)
-            if issue.edit:
-                change = self.fix_preview(issue)
-                menu.addAction(f"Arreglar: «{change}»" if issue.edit[2] else "Arreglar: quitar este párrafo",
-                               lambda i=issue: self.fix_issue(i, go_next=False))
+            self.fix_actions(menu, issue)
             menu.addAction("Quitar comentario" if issue.kind == "comment" else "Ignorar este aviso",
                            lambda i=issue: self.ignore_issue(i))
             menu.addAction("Aviso siguiente\tF8", self.next_issue)

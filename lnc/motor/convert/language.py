@@ -1,6 +1,7 @@
 """Ortografía, nombres, honoríficos y métricas de lectura."""
 
 import collections
+import functools
 import html
 import math
 from pathlib import Path
@@ -9,7 +10,7 @@ import unicodedata
 
 from lnc import ROOT
 
-from .markup import TAGS, _plain
+from .markup import TAGS, _plain, _unhtml
 from .memo import _memo
 
 
@@ -420,9 +421,19 @@ def word_count(text):
     return len(CJK.sub(" ", text).split()) + round(letters / 2.2)
 
 
+@functools.lru_cache(maxsize=1 << 17)
+def _html_words(text):
+    return word_count(_unhtml(text))
+
+
+def block_words(block):
+    """Palabras de un bloque. Se recuerdan: la lista las suma todas tras cada edición, y con 3000 páginas eran un segundo."""
+    return _html_words(block.html)
+
+
 def reading_minutes(blocks):
     """Minutos de lectura de unos bloques, a 230 palabras por minuto."""
-    words = sum(word_count(_plain(b)) for b in blocks if b.kind in ("p", "heading"))
+    words = sum(block_words(b) for b in blocks if b.kind in ("p", "heading"))
     return max(1, round(words / 230)) if words else 0
 
 

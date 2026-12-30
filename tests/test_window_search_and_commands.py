@@ -1009,9 +1009,11 @@ def test_every_dialog_shows_all_the_widgets_it_creates():
     try:
         with patch.object(window, "run", lambda *args, **options: False), patch("webbrowser.open"), \
                 patch("os.startfile"), patch.multiple(app.filedialog, **nothing), \
+                patch("lnc.util.association.register") as register, patch("lnc.util.association.unregister"), \
                 patch.multiple(app.messagebox, **{name: lambda *args, **options: False for name in (
                     "showinfo", "showwarning", "showerror", "askyesno")}):
             open_all(window)
+            assert register.called  # sin sustituirla, esta prueba cambiaba el registro de Windows de quien la corre
             before[:] = loose()
             window.confirm_image(len(window.book.blocks) - 1, JPEG)
             editor_book(window)
@@ -1051,6 +1053,8 @@ def test_quality_window_does_not_fix_the_wrong_paragraph():
             before = texts()
             parts["fix"].click()
         kept, warned = texts() == before, told.called
+        with patch.object(window, "book", None):  # al abrir otro libro, el informe sigue vivo un momento: cambiar el tema fallaba
+            window.apply_theme()
         window.undo()
         window.apply_edits([[1, 3, "Párrafo 0 del capítulo."]], "0")
         choose()

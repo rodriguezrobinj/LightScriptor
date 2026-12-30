@@ -16,7 +16,7 @@ from lnc.util import sidefiles
 
 from . import service, store
 from .exchange import NewerFile, known_elsewhere, remember_series, series_memory
-from .jobs import Job, examples
+from .jobs import Job, dated, examples
 from .service import open_book
 
 WAITING, READING, RUNNING, DONE, PAUSED, BLOCKED, FAILED = ("en espera", "leyendo", "traduciendo", "terminado", "pausado",
@@ -281,7 +281,7 @@ class Queue:
             volume.total, volume.done = len(book.text), len(book.text) - len(left)
             if wanted:
                 mine = dataclasses.replace(order, glossary=tuple(tuple(pair) for pair in data["glossary"]),
-                                           style=order.style | data["style"] | {"examples": examples(book)})
+                                           style=order.style | data["style"] | {"examples": examples(book), "dated": dated(book, data.get("timeline"))})
                 with self.lock:
                     job = self.job = Job(book, mine, wanted, api_key, {k: v for k, v in volume.limits.items() if v}, volume.spent,
                                          budget, queue_id=self.id)

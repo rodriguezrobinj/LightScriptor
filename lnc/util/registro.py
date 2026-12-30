@@ -383,8 +383,8 @@ def summary(text):
 
 
 if __name__ == "__main__":  # python -m lnc.util.registro [carpeta]: el resumen de registro.log y sus copias rotadas
-    import os
-    base = Path(os.environ.get("APPDATA", Path.home()))
+    from lnc.util import system
+    base = system.data_home()
     default_dir = base / "LightScriptor"
     if not default_dir.is_dir() and (base / "PDF a EPUB").is_dir():
         default_dir = base / "PDF a EPUB"

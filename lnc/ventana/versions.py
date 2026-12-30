@@ -4,9 +4,6 @@ import difflib
 import html
 import json
 import os
-import shutil
-import zipfile
-import zlib
 from datetime import datetime
 from pathlib import Path
 
@@ -16,7 +13,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QSplitter, QStackedWidg
 from lnc.motor import convert
 from lnc.editor import editor
 from lnc.qt import qtk
-from lnc.util import sidefiles
+from lnc.sesion.versions import append, load, path, write  # noqa: F401
 from lnc.qt import theme
 from lnc.qt.qtk import messagebox
 
@@ -24,7 +21,7 @@ from lnc.qt.qtk import messagebox
 # PDF. Restaurar una no borra las posteriores: así conviven alternativas del mismo tomo.
 # No cuentan para saber si una versión automática repite la última
 NOISE = ("problems", "pdf", "editor_at", "work", "faithful", "editor_history", "anchors", "threshold",
-         "score", "epub_output")
+         "score", "epub_output", "texts")
 COMPARE_LIMIT = 300  # párrafos cambiados que se muestran al comparar: más no se leen y la ventana tardaría
 FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volume": "Vol.", "publisher": "Grupo",
                 "translator": "Traductor", "illustrator": "Ilustraciones", "proofreader": "Corrección",
@@ -54,10 +51,11 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "autocase": "Mayúsculas del español al abrir", "replacements": "Reemplazos",
                 "words": "Diccionario de la serie", "glossary": "Glosario", "tr_glossary": "Glosario de traducción",
                 "tr_notes": "Personajes y estilo de traducción", "tr_cards": "Fichas de términos y personajes",
-                "snippets": "Fragmentos",
+                "snippets": "Fragmentos", "grammar_rules": "Reglas de gramática",
                 "ignored": "Avisos ignorados", "comments": "Comentarios", "marks": "Marcadores",
                 "alts": "Descripciones de ilustraciones", "art_recipes": "Limpieza de ilustraciones", "css_overrides": "CSS personalizado", "extra_files": "Archivos añadidos manualmente", "word_goal": "Meta de palabras",
-                "stage": "Estado editorial", "timeline": "Cronología de la serie",
+                "stage": "Estado editorial", "timeline": "Cronología de la serie", "speakers": "Quién habla en cada diálogo",
+                "publication_ignored": "Comprobaciones de publicación ignoradas",
                 "unused_removed": "Archivos y reglas sin uso retirados",
                 "named_styles": "Estilos con nombre",
                 "echoes": "Avisos de estilo", "quality_language": "Avisos de lengua",
@@ -77,66 +75,6 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "heading_font_file": "Archivo de fuente de títulos", "box_style": "Estilo de recuadros", "logo": "Logo",
                 "template": "Plantilla de diseño",
                 "title_image": "Ilustración de la página de título"}
-
-
-def path(pdf):
-    return sidefiles.path(pdf, ".lnepub.versiones.zip")
-
-
-def load(pdf):
-    """Versiones guardadas de este PDF, de la más antigua a la más nueva, y el .bak donde se apartó el archivo si
-    estaba dañado (si no, None): así la versión siguiente no lo pisa. OSError si no se puede leer."""
-    file_path = path(pdf)
-    try:
-        with zipfile.ZipFile(file_path) as z:
-            versions = [json.loads(z.read(name)) for name in sorted(z.namelist())]
-        if all(isinstance(v, dict) and isinstance(v.get("state"), dict) and "name" in v for v in versions):
-            return versions, None
-    except FileNotFoundError:
-        return [], None
-    except (zipfile.BadZipFile, zlib.error, ValueError, KeyError):
-        pass
-    backup = sidefiles.backup(file_path)
-    os.replace(file_path, backup)
-    return [], backup
-
-
-def write(pdf, versions):
-    """Escribe todas las versiones o ninguna, como _write_json; sin versiones, borra el archivo."""
-    file_path = path(pdf)
-    if not versions:
-        file_path.unlink(missing_ok=True)
-        return
-    tmp = file_path.with_name(f"{file_path.name}.{os.getpid()}.tmp")  # propio: dos ventanas renombraban el mismo a medias
-    try:
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-            for n, version in enumerate(versions):
-                z.writestr(f"{n:04}.json", json.dumps(version, ensure_ascii=False))
-        os.replace(tmp, file_path)
-    except OSError:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
-def append(pdf, version):
-    """Añade una versión al final del zip sin reescribir las de antes: con muchas, rehacerlo entero en cada EPUB
-    generado tardaba más y más. Borrar y renombrar sí lo reescriben entero (write). Se añade sobre una
-    copia y luego se cambia por el original: un corte a medias no deja el zip roto con todas las versiones dentro."""
-    file_path = path(pdf)
-    tmp = file_path.with_name(f"{file_path.name}.{os.getpid()}.tmp")  # propio: dos ventanas renombraban el mismo a medias
-    try:
-        if file_path.exists():
-            shutil.copyfile(file_path, tmp)  # copia de bytes, sin recomprimir: sigue siendo rápido
-        with zipfile.ZipFile(tmp, "a", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-            names = set(z.namelist())
-            n = len(names)
-            while f"{n:04}.json" in names:  # nombres por orden: load las lee así
-                n += 1
-            z.writestr(f"{n:04}.json", json.dumps(version, ensure_ascii=False))
-        os.replace(tmp, file_path)
-    except OSError:
-        tmp.unlink(missing_ok=True)
-        raise
 
 
 def _shown(key, value):

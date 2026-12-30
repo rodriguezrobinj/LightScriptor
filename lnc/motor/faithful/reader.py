@@ -7,6 +7,7 @@ import re
 import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 from lnc.motor import artwork, convert
 from lnc.util import registro
@@ -210,7 +211,7 @@ def _repeated(z, items, order, names):
 
 
 # Lo que zipfile lanza con una entrada rota, cifrada o con otra compresión: su texto va en inglés
-ZIP_ERRORS = (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError)
+ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, OSError, RuntimeError, NotImplementedError, EOFError)
 
 
 def _zip_problem(e):
@@ -421,7 +422,7 @@ def cover_data(path):
             _, opf, items, _, _ = package(z)
             cover = _cover_path(opf, items)
             return _member(z, cover) if cover in z.namelist() else b""
-    except (zipfile.BadZipFile, OSError, ET.ParseError, KeyError, StopIteration, ValueError):
+    except (*ZIP_ERRORS, ET.ParseError, KeyError, StopIteration, ValueError):
         return b""
 
 
@@ -430,7 +431,7 @@ def _member(z, name):
     sin ella en vez de no abrir."""
     try:
         return z.read(name)
-    except (zipfile.BadZipFile, EOFError, OSError, ValueError) as e:
+    except (zipfile.BadZipFile, zlib.error, EOFError, OSError, ValueError) as e:
         logging.getLogger(registro.part(__name__)).warning("Imagen dañada en el EPUB: %s (%s)", name, e)
         return b""
 
@@ -516,7 +517,7 @@ class BookStyle:
                 for href, text in edited.items():
                     if href not in seen_css and href.lower().endswith(".css"):
                         self._read(z, href, text, names)
-        except (OSError, zipfile.BadZipFile, KeyError, StopIteration, ET.ParseError, AttributeError):
+        except (*ZIP_ERRORS, KeyError, StopIteration, ET.ParseError, AttributeError):
             pass  # sin su aspecto: la hoja se ve como la de un PDF
         self.rules.sort(key=lambda rule: rule[:2])
         self.cache = {}  # chain -> nested: se pide por cada trozo de texto de la hoja

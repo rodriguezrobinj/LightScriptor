@@ -251,3 +251,20 @@ def series_memory(pdf, series):
             if k not in memory or entry["hand"] or not memory[k]["hand"]:
                 memory[k] = entry | {"volume": volume}
     return memory
+
+
+def unapplied(pdf, lines):
+    """Cuántos párrafos del libro (lines: los de convert.section_text) tienen una traducción guardada que no está puesta, o un
+    problema de la IA revisora sin decidir."""
+    from lnc.motor import convert
+    if not path(pdf).is_file():
+        return 0
+    done, n = read(pdf)["done"], 0
+    said = {e["text"].strip(): e for e in done.values()}
+    for line in lines:
+        text = convert.split_prefix(line)[1].strip()
+        entry = done.get(key(text))
+        n += bool(entry and entry["text"].strip() != text)
+        put = said.get(text)
+        n += bool(put and (put.get("review") or {}).get("problem") and not put["review"].get("decision"))
+    return n

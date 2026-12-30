@@ -16,8 +16,9 @@ from lnc.qt.qtk import StatusLabel, filedialog, messagebox, row as _row
 from lnc.sesion.fields import epub_look
 from lnc.util import sidefiles
 from lnc.util.sidefiles import APP_NAME
+from lnc.ventana import projects, recipes
 from lnc.ventana.pages import number_source as _number_source
-from lnc.ventana.publication import ready
+from lnc.ventana.publication import FORMATS, ready, validate
 from lnc.ventana.rows import CUT, DROPPED, plan as _plan
 from lnc.ventana.series_check import book_lock_key, failed_text, lock_revision, new_book_lock
 from pathlib import Path
@@ -92,9 +93,9 @@ class FilesMixin:
     def open_pdf(self):
         path = filedialog.askopenfilename(
             # .doc también, como al soltarlo: read_docx explica que hay que guardarlo como .docx
-            filetypes=[("Todos los libros compatibles", " ".join("*" + ext for ext in SOURCE_EXTS)),
+            filetypes=[("Todos los libros compatibles", " ".join("*" + ext for ext in (*SOURCE_EXTS, ".lncproj"))),
                        ("PDF", "*.pdf"), ("EPUB", "*.epub"), ("Word", "*.docx *.doc"),
-                       ("Kindle y Mobipocket", "*.mobi *.azw3 *.azw"), ("FictionBook", "*.fb2 *.fb2.zip"),
+                       ("Kindle y Mobipocket", "*.mobi *.azw3 *.azw"), ("FictionBook", "*.fb2 *.fb2.zip"), ("Proyecto portátil", "*.lncproj"),
                        ("Texto y Markdown", "*.txt *.md *.markdown *.html *.htm")],
             initialdir=self.settings.get("folder"),
         )
@@ -151,10 +152,16 @@ class FilesMixin:
         if not p.is_file() and not p.is_dir():
             messagebox.showerror("Error", f"No se encuentra el archivo:\n{path}")
             return
+        if p.suffix.lower() == ".lncproj":  # doble clic en el Explorador, soltado o elegido
+            projects.open_project(self, str(p))
+            return
+        if self.host and self.host.reveal(p.resolve()):  # ya abierto en otra pestaña
+            return
         if not self.save_review() and not messagebox.askyesno(
                 "Abrir", f"{self.status.text()}.\n\n¿Abrir el otro libro igual? Se pierde lo revisado en este desde la "
                          "última vez que se guardó."):
             return
+        self.leave_backup()
         if not self.lock_book(Path(path).resolve()):
             messagebox.showerror("Abrir", f"«{Path(path).name}» ya está abierto en otra ventana de {APP_NAME}.\n\n"
                                           "Ciérralo allí para abrirlo aquí: si no, cada ventana guardaría su revisión "
@@ -176,10 +183,10 @@ class FilesMixin:
         self.pdf_caption.setText(self.source_name())
         self.tree.delete(*self.tree.get_children())
         # Nada del libro anterior bajo el esqueleto: sus miniaturas, sus leyendas y su recuento de revisados
+        self.matches = []  # antes de esconder la barra: el foco pasa a la lista, elige una fila y era del libro anterior
         self.find_bar.hide()  # sus resultados van por número de bloque: «Reemplazar» cambiaba el libro nuevo
         self.find_results.clear()
         self.find_results.hide()
-        self.matches = []
         self.thumb_job += 1
         self.strip.clear()
         self.thumbs = {}
@@ -200,8 +207,9 @@ class FilesMixin:
         su índice impreso y los JPEG 2000 que arreglar, si ya se calcularon en el proceso de trabajo."""
         self.discard_spare_editor()
         self.book = book
-        # las palabras que revisa la ortografía del editor, ya sacadas al abrirlo (era parte de lo que tardaba)
-        qtk.after(1500, lambda: self.book is book and self.spell_candidates())
+        # las palabras que revisa la ortografía del editor, ya sacadas al abrirlo (era parte de lo que tardaba). En un hilo: con 3000
+        # páginas son 3 s
+        qtk.after(1500, threading.Thread(target=lambda: self.book is book and self.spell_candidates(), daemon=True, name="palabras").start)
         LOG.info("Libro: «%s» · %d bloques · %d títulos · %d ilustraciones · %s", book.title, len(book.blocks),
                  len(book.candidates), sum(b.kind == "image" for b in book.blocks),
                  self.source_kind())
@@ -210,7 +218,7 @@ class FilesMixin:
         self.anchor_cache.clear()  # la copia de trabajo era del libro anterior (y retenía sus ilustraciones)
         # Son del libro: llegan con la revisión (el glosario y los fragmentos, también heredados de otro tomo)
         self.glossary, self.tr_glossary, self.snippets, self.comments, self.alts = [], [], [], [], {}
-        self.art_recipes, self.epub_looks = {}, {}
+        self.art_recipes, self.epub_looks, self.grammar_rules = {}, {}, []
         self.tr_notes, self.tr_cards, self.editor_at, self.work, self.marks = "", {}, None, {}, []
         self.editor_history = {}
         if memos:
@@ -246,7 +254,7 @@ class FilesMixin:
         self.words, self.ignored, self.unknown = [], [], set()
         self.cover_choice, self.cover_lost = None, False
         self.cover_label.setText(f"Portada: la del {self.source_kind()}")
-        if self.pdf_doc is None and self.tabs.currentIndex() in (0, 2):
+        if self.pdf_doc is None and self.tabs.currentIndex() != 1:
             self.tabs.setCurrentIndex(1)  # la vista previa del Word falló: abrir directamente en la del EPUB
         self.edits, self.analyzed = [], len(book.blocks)
         self.quality_due = True  # el botón de calidad, con la lista llena y el informe del proceso ya guardado
@@ -304,6 +312,10 @@ class FilesMixin:
         text += f" · {convert.counted(scenes, 'separador', 'separadores')}" if scenes else ""  # al final: si no cabe, se corta esto
         restored = restore(self.pdf, book) if self.pdf else Restored()
         loaded = self.load_review(restored=restored)
+        self.start_backups()
+        if self.pdf and getattr(self, "resuming", None) == str(self.pdf):
+            qtk.after(0, lambda: self.book is book and self.edit_text())
+        self.resuming = None
         if loaded:
             text = "Revisión anterior recuperada"
             if loaded == "moved":  # traslado por contenido: un cambio pudo caer en otro párrafo, que se revise
@@ -349,6 +361,7 @@ class FilesMixin:
             self.tree.see(start)
         elif not start:
             self.update_preview()  # sin filas que elegir (ni títulos ni ilustraciones): el libro entero
+        self.desk.show()
 
     def generate(self):
         if not ready(self, ".epub"):
@@ -414,7 +427,7 @@ class FilesMixin:
 
     def export_as(self, ext, label, write, *extra):
         """«Exportar como ▸»: pide el archivo y lo escribe write en el proceso de trabajo."""
-        if not self.book or not ready(self, ext):
+        if not self.book or ext in FORMATS and not ready(self, ext):
             return
         chosen = filedialog.asksaveasfilename(filetypes=[(label, f"*{ext}")], initialdir=self.pdf.parent,
                                               initialfile=f"{self.out_name(ext)}{ext}")
@@ -526,9 +539,11 @@ class FilesMixin:
         self.save_review()  # el panel de serie muestra los avisos del último EPUB
         low_out = str(out).lower()
         kind = {".pdf": "PDF", ".docx": "Word", ".html": "Página web", ".md": "Markdown",
-                ".txt": "Texto"}.get(Path(low_out).suffix, "EPUB")
+                ".txt": "Texto"}.get(Path(low_out).suffix, "EPUB" if low_out.endswith(".epub") else Path(low_out).suffix[1:].upper())
         self.add_version(f"{kind} generado · {Path(out).name}", auto=True)  # lo publicado, para compararlo luego
         self.result_dialog(out, problems, unused_total=unused_total)
+        if self.publish_profile:  # generado desde el «Centro de publicación»: se comprueba el archivo que quedó
+            validate(self, out, self.publish_profile)
 
     def fill_recent(self):
         """Menú «Recientes», la pantalla de inicio (fill_home) y su biblioteca (fill_library): las series, con los tomos
@@ -537,7 +552,9 @@ class FilesMixin:
         recent = [p for p in self.settings.get("recent", []) if isinstance(p, str)]
         for path in recent:
             self.recent_menu.addAction(Path(path).name, lambda p=path: self.open_path(p))
-        shelf, loose = library.shelves(recent, self.library_memo)
+        kept = {library._key(p): p for paths in self.collections().values() for p in paths}  # lo de una colección no caduca
+        known = {library._key(p) for p in recent}
+        shelf, loose = library.shelves(recent + [p for k, p in kept.items() if k not in known], self.library_memo)
         groups, infos = [], {}  # infos: cada tomo leído una vez, también para el inicio
         for series, volumes in shelf:
             infos.update((library._key(v["path"]), v) for v in volumes)
@@ -611,6 +628,10 @@ class FilesMixin:
         """Clic derecho en un reciente: abrir su carpeta o quitarlo de la lista (el archivo no se toca)."""
         item = self.recent_list.itemAt(pos)
         path = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if item and not path:  # una serie: sus colecciones
+            menu = self.recent_popup = QMenu(self.recent_list)
+            self.collection_menu(menu, [p for p, _ in self.library_groups[self.recent_list.row(item)][2]])
+            menu.popup(self.recent_list.viewport().mapToGlobal(pos))
         if not path:
             return
         self.recent_actions(path, self.recent_list, self.recent_list.viewport().mapToGlobal(pos))
@@ -619,9 +640,17 @@ class FilesMixin:
         """El menú de un reciente en pos (de la pantalla)."""
         menu = QMenu(parent)
         menu.addAction("Abrir carpeta", lambda: self.open_external(path, folder=True)).setEnabled(Path(path).exists())
+        info = library.volume(path, self.library_memo) if Path(path).is_file() else {}
+        menu.addAction("Seguir en el editor donde lo dejaste", lambda: self.resume(path)).setEnabled(bool(info.get("resume")))
+        self.collection_menu(menu, [path])
         menu.addAction("Quitar de recientes", lambda: self.forget_recent(path))
         menu.popup(pos)
         self.recent_popup = menu
+
+    def resume(self, path):
+        """Abre el libro y, al acabar de leerlo, el editor en el sitio donde se cerró."""
+        self.resuming = str(Path(path).resolve())
+        self.open_path(path)
 
     def forget_recent(self, path):
         self.settings["recent"] = [p for p in self.settings.get("recent", []) if p != path]
@@ -713,7 +742,9 @@ class FilesMixin:
 
     def poll_watch(self):
         """Convierte los PDF nuevos de la carpeta vigilada, salvo si la ventana está ocupada con otro trabajo."""
-        if not self.watch or self.done or not Path(self.watch).is_dir():
+        if not self.resting:
+            recipes.tick(self)
+        if self.resting or not self.watch or self.done or not Path(self.watch).is_dir():
             return
         ready, self.watch_sizes = ready_books(self.watch, self.watch_sizes, self.watch_skip)
         if ready:

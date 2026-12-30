@@ -58,8 +58,8 @@ class PreviewMixin:
         """Tamaño fijo de cada vista previa (proporción 3:4) según el sitio que tienen. No depende de la
         página: así cambiar de dispositivo o de página no mueve el resto de la ventana."""
         if self.views_size is None:
-            shown = 1 if self.tabs.currentIndex() != 2 else 2
-            room_w = self.pages.width() // shown - (24 if shown == 2 else 20)
+            shown = {2: 2, 3: 3}.get(self.tabs.currentIndex(), 1)
+            room_w = self.pages.width() // shown - (24 if shown > 1 else 20)
             room_h = self.pages.height() - PREVIEW_CHROME - 16
             if self.pages.height() < 60:  # aún sin dibujar: tamaño normal
                 return 315, 420
@@ -348,7 +348,7 @@ class PreviewMixin:
                 if key != self.preview_key:  # lo mismo que ya está escrito y maquetado: no se rehace
                     self.preview_key, self.preview_doc = None, self.preview_doc and self.preview_doc[1].close()
                     convert.write_epub(part, chapters, self.preview_path, **options)
-                    self.preview_key = key
+                    self.preview_key, self.preview_part = key, (part, chapters, options)
                     self.preview_faithful = (bool(part.origin) and Path(part.origin).is_file()
                                              and not options["rebuild_epub"])
             except Exception:
@@ -458,6 +458,7 @@ class PreviewMixin:
             return
         view.show_image(self.box_size(), image)
         self.epub_caption.setText(f"EPUB · {self.device_var.get()} · {self.epub_page + 1}/{self.epub_pages}")
+        self.draw_word()
 
     def device_image(self, page, dark):
         """Página del EPUB en la pantalla del dispositivo. Una de maquetación fija (Kadokawa: 716×1024, o el doble

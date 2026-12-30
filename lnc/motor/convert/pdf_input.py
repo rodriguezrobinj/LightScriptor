@@ -111,15 +111,18 @@ def _picture_book(doc, pdf_path, progress):
                 volume=volume)
 
 
-def _ocr_store(pdf_path):
-    """Las páginas ya leídas de este escaneado, con este motor: otro archivo u otra versión empiezan de cero."""
+OTHER_WAY = "Si no está en español, elige su idioma en Herramientas → «Escaneo y texto…»."
+
+
+def _ocr_store(pdf_path, settings=""):
+    """Las páginas ya leídas de este escaneado, con este motor y estos ajustes: otro archivo u otra versión empiezan de cero."""
     try:
         with open(pdf_path, "rb") as f:
             source = hashlib.file_digest(f, "sha256").hexdigest()
         model = (Path(OCR_DIR) / "spa.traineddata").stat().st_size
     except OSError:
         return None
-    return UnitStore("ocr", 1, source, model, pymupdf.__version__, SCAN_DPI, SCAN_TEXT)
+    return UnitStore("ocr", 1, source, model, pymupdf.__version__, SCAN_DPI, SCAN_TEXT, *filter(None, [settings]))
 
 
 def _read_book(pdf_path, progress, threshold, scanned=False):
@@ -174,17 +177,20 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             if progress:
                 progress(i + 1, 2 * n)
         pages = _strip_margins(pages, heights)
-        if not any(pages) and not any(tables):
+        from lnc.motor.ocr import Corrections, settings_key  # aquí: ese paquete usa módulos de este
+        work = None if scanned else Corrections.load(pdf_path)
+        if work or not any(pages) and not any(tables):
             # Escaneado: se lee con OCR en una copia temporal (nunca junto al PDF del usuario) y se analiza esa
             # Una sola barra sin retrocesos: lectura 0-50 %, OCR (lo lento) 50-90 %, análisis de la copia 90-100 %
             def stage(start, share):  # de start a start + share décimas de la barra
                 return progress and (lambda done, total: progress(start * total + share * done, 10 * total))
 
-            if not scanned and is_comic(doc):
+            if not scanned and not work and is_comic(doc):
                 return _picture_book(doc, pdf_path, stage(5, 5))
-            read = None if scanned else ocr_document(doc, stage(5, 4), _ocr_store(pdf_path))
+            read = None if scanned else ocr_document(
+                doc, stage(5, 4), _ocr_store(pdf_path, work and settings_key(work.settings)), work)
             if read is None:
-                raise BookError(f"El {kind} no tiene texto (parece escaneado) y el OCR no pudo leerlo.")
+                raise BookError(f"El {kind} no tiene texto (parece escaneado) y el OCR no pudo leerlo. {OTHER_WAY}")
             with tempfile.TemporaryDirectory(prefix="lnepub-ocr-") as folder:
                 copy = Path(folder) / Path(pdf_path).name  # el mismo nombre: serie y volumen salen de él
                 copy.write_bytes(read[0])
@@ -193,7 +199,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                     book.skipped += [(page, 0, OCR_FAILED) for page in read[1]]
                     return book
                 except BookError:  # el OCR leyó manchas o cuatro palabras: el aviso debe decir que fue el OCR
-                    raise BookError(f"El {kind} parece escaneado y el OCR no sacó texto de novela.") from None
+                    raise BookError(f"El {kind} parece escaneado y el OCR no sacó texto de novela. {OTHER_WAY}") from None
 
         sizes = collections.Counter()  # tamaño de letra -> caracteres
         for rows in pages:

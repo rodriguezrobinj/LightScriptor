@@ -114,6 +114,8 @@ def digest(state):
             "done": sum(len(r) > 2 and bool(r[2]) for r in chapters), "total": len(chapters),
             "score": score if isinstance(score, int) and not isinstance(score, bool) else None,
             "blocks": blocks if isinstance(blocks, int) else 0,
+            "texts": state["texts"] if type(state.get("texts")) is int else 0,  # párrafos con texto, para el avance de la traducción
+            "resume": type(state.get("editor_at")) is int,  # el editor quedó en algún sitio
             "cover": bool(state.get("cover")),  # portada elegida a mano
             "output": state["epub_output"] if isinstance(state.get("epub_output"), str) else "",
             "design": design, "meta": {k: str(state.get(k) or "").strip() for k in META},

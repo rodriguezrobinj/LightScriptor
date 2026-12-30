@@ -544,10 +544,7 @@ class WebMixin:
                     action = QWidgetAction(menu)
                     action.setDefaultWidget(label)
                     menu.addAction(action)
-                if issue.edit:
-                    change = self.fix_preview(issue)
-                    menu.addAction(f"Arreglar: «{change}»" if issue.edit[2] else "Arreglar: quitar este párrafo",
-                                   lambda i=issue: self.on_sheet(lambda: self.fix_issue(i, go_next=False)))
+                self.fix_actions(menu, issue, self.on_sheet)
                 menu.addAction("Quitar comentario" if issue.kind == "comment" else "Ignorar este aviso",
                                lambda i=issue: (self.ignore_issue(i), self.web_marks()))
                 menu.addAction("Aviso siguiente\tF8", self.next_issue)

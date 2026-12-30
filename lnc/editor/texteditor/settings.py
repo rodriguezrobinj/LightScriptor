@@ -17,6 +17,16 @@ COVER_PAGE = "Portada"  # en el editor, la portada del libro, solo para ver (sec
 COVER = (-2, -2)
 CONTENTS = (-1, -1)
 CHAPTER_WIDTHS = (300, 180, 170, 140)  # botón de capítulo del editor en cada nivel de la cinta (fit_ribbon)
+# Pestañas y grupos de la cinta que «Personalizar…» deja quitar (ajuste «ribbon_hidden»): los de tablas y recuadros solo salen
+# con el cursor en uno. Al cambiar la cinta, cambia esto (lo comprueba test_workspaces)
+RIBBON = {
+    "Inicio": ["Edición", "Fuente", "Párrafo"],
+    "Formato": ["Letra", "Estilos", "Limpiar", "Sangría y saltos", "Japonés", "Original"],
+    "Diseño": ["Libro", "Párrafos", "Títulos", "Separadores", "Índice de contenido", "Ilustraciones"],
+    "Insertar": ["Texto y símbolos", "Ilustraciones y tabla", "Estructura"],
+    "Revisar": ["Revisión", "Corrección", "Asistente", "Estadísticas", "Voz"],
+    "Vista": ["Mostrar", "Ventana"],
+}
 GLYPH = 24                                           # px del glifo de un botón grande de la cinta, como en Word
 SMALL_GLYPH = 16                                     # px del glifo de un botón pequeño de la cinta
 

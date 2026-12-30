@@ -984,6 +984,57 @@ def test_book_catalog_button_searches_title_and_author():
         window.close()
 
 
+def test_library_filters_add_up_and_reach_each_volume():
+    """Buscar un número deja ese tomo y no la serie entera, los filtros se suman y una colección guarda sus libros
+    aunque salgan de los recientes."""
+    from lnc.motor.translate import key
+    from lnc.sesion.translation import exchange
+    from lnc.util import sidefiles
+    from lnc.ventana import app
+    from lnc.ventana.rows import ON
+    folder = TMP / f"filtros-{time_ns()}"
+    folder.mkdir()
+    vols = [folder / f"Otra Serie Vol {n}.pdf" for n in (1, 2, 12)]
+    for n, pdf in zip((1, 2, 12), vols):
+        pdf.write_bytes(make_novel().read_bytes())
+        sidefiles.write_json(app._review_path(pdf), {
+            "pdf": app.review._fingerprint(pdf), "blocks": 0, "series": "Otra Serie", "volume": str(n), "texts": 2, "editor_at": 1 if n == 2 else None,
+            "stage": "En revisión" if n != 2 else "Validado", "rows": {"0": [ON, "Uno", "✓"], "1": [ON, "Dos", "✓" if n == 1 else ""]}})
+    sidefiles.write_json(exchange.path(vols[1]), {"version": 2, "src": "ja", "dst": "es", "done": {key("Hola."): {"text": "Hello."}}})
+    root, window = visible_window()
+
+    def tiles():
+        return [Path(t.toolTip()).stem.rsplit(" ", 1)[1] for t in window.library_shelf.tiles]
+    try:
+        window.settings["recent"] = [str(vols[0])]
+        window.fill_recent()
+        assert tiles() == ["1", "2", "12"]
+        window.library_filter.setText("otra 2")
+        assert tiles() == ["2"]
+        window.library_filter.setText("")
+        window.library_chosen = {"stage": "En revisión"}
+        window.filter_library()
+        assert tiles() == ["1", "12"]
+        window.library_chosen["review"] = "Completa"
+        window.filter_library()
+        assert tiles() == ["1"] and window.filters_btn.text() == "Filtros (2)"
+        window.library_chosen = {"translation": "A medias"}
+        window.filter_library()
+        assert tiles() == ["2"] and "traducido 50 %" in " ".join(label.text() for label in window.library_shelf.tiles[0].findChildren(app.QLabel))
+        window.library_chosen = {"stage": "Publicado"}
+        window.filter_library()
+        assert not window.library_shelf.tiles
+        window.settings["collections"] = {"Favoritos": [str(vols[2])], 7: "mal"}
+        window.settings["recent"] = []
+        window.library_chosen = {"collection": "Favoritos"}
+        window.fill_recent()
+        assert tiles() == ["12"]
+        window.drop_collection("Favoritos")
+        assert not window.library_chosen and vols[2].is_file()
+    finally:
+        window.close()
+
+
 def test_start_screen_library_groups_series_and_acts_on_it():
     """Biblioteca: una serie es un solo elemento de la lista; al elegirla salen los tomos de su carpeta que tienen
     revisión, en orden de tomo, cada uno con su nota, su estado y si su diseño es otro; pulsarlo lo abre. «Igualar

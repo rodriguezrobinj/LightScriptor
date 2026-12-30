@@ -21,7 +21,7 @@ from .fields import EPUB_STYLE_APP, EPUB_STYLE_ORIGINAL
 from .review import _review_path, book_data, issue_key, series_data, unused_entries
 from .series import audit
 
-CLI_COMMANDS = frozenset({"convertir", "lote", "calidad", "omnibus", "--ayuda", "-h", "--help", "--version"})
+CLI_COMMANDS = frozenset({"convertir", "lote", "calidad", "omnibus", "receta", "--ayuda", "-h", "--help", "--version"})
 
 # Nombre corto en la línea de comandos -> perfil de convert.OUTPUT_PROFILES (la misma tabla que la ventana)
 PROFILES = {"movil": "Móvil", "tinta": "E-reader de tinta", "tablet": "Tablet", "kindle": "Kindle", "kobo": "Kobo",
@@ -342,6 +342,8 @@ def build_parser():
     p_omn.add_argument("-o", "--salida", required=True, help="Archivo de salida.")
     p_omn.add_argument("--titulo", default="", help="Título del recopilatorio.")
     add_common(p_omn)
+    from .recipes import command  # las recetas usan este módulo
+    command.add_parser(sub)
     return parser
 
 
@@ -363,6 +365,9 @@ def main(argv=None):
             return _cmd_calidad(args)
         if args.cmd == "omnibus":
             return _cmd_omnibus(args)
+        if args.cmd == "receta":
+            from .recipes import command
+            return command.run(args)
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1

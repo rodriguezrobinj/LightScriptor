@@ -348,10 +348,13 @@ class RibbonTabsMixin:
             ("Marcador siguiente\tF2", self.next_bookmark), None,
             ("Ver todos los marcadores…", self.bookmarks_dialog)], icon="bookmark")
         group("Revisión", [self.changes_btn, self.issues_btn, self.comments_btn, self.bookmarks_btn])
-        self.grammar_btn, _ = menu_tool("Gramática", "LanguageTool revisa la gramática del capítulo abierto y F8 pasa "
+        self.grammar_btn, grammar_menu = menu_tool("Gramática", "LanguageTool revisa la gramática del capítulo abierto y F8 pasa "
                                         "por sus avisos (el motor se elige en Opciones → Ortografía)", [
             ("Revisar este capítulo", self.check_chapter_grammar),
-            ("Aviso de gramática siguiente", self.next_grammar)])
+            ("Aviso de gramática siguiente", self.next_grammar), None])
+        self.live_action = grammar_menu.addAction("Revisar mientras escribo")
+        self.live_action.setCheckable(True)
+        self.live_action.triggered.connect(self.toggle_live)
         corr_grid = grid(h=4, v=4)
         corr_grid.addWidget(tool("Ortografía", "Siguiente palabra subrayada desde el cursor, con sus sugerencias "
                                  "(Alt+F7)", self.next_misspelling, glyph="spell", level=2),

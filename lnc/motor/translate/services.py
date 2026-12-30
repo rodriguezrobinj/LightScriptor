@@ -8,6 +8,8 @@ import urllib.parse
 from lnc.motor import convert
 
 from . import transport
+from .engines import ENGINES
+from .segments import LIMITS
 from .transport import TranslateError, _request
 
 DEEPL_TARGET = {"en": "EN-US", "pt": "PT-BR", "zh": "ZH-HANS"}  # DeepL ya no acepta "EN" ni "PT" como destino
@@ -16,8 +18,20 @@ GOOGLE_TIP = (" Google gratis corta cuando se le pide mucho seguido: espera un r
               "o una IA.")
 
 OPEN, CLOSE = "\ufdd0", "\ufdd1"  # nunca son letras: ningún libro las trae
+PLUGIN = "plugin-"  # tipo de los motores que ponen los complementos: PLUGIN + su id
 SPAN = '<span translate="no">', "</span>"  # así lo pide Google; DeepL, con una etiqueta que se le nombra
 KEPT = re.compile(r"<(/?)(?:span|x)\b[^>]*>")
+
+
+def use_plugins():
+    """Pone en ENGINES los complementos de traducir activados hoy y quita los que ya no lo están."""
+    from lnc.motor import plugins
+    for name in [n for n, info in ENGINES.items() if info["kind"].startswith(PLUGIN)]:
+        del ENGINES[name]
+    for plugin in plugins.active("translate"):
+        kind = PLUGIN + plugin.id
+        ENGINES[f"{plugin.name} (complemento)"] = {"kind": kind}
+        LIMITS[kind] = LIMITS["deepl"]
 
 
 def _heard(langs, src):
@@ -107,6 +121,13 @@ def ask(kind, texts, src, dst, api_key="", context=()):
     """Una petición al motor de ese tipo: ([una traducción por texto, en orden], idioma de los originales)."""
     if kind == "google":
         return _google(texts, src, dst)
+    if kind.startswith(PLUGIN):
+        from lnc.motor import plugins
+        try:
+            found, heard = plugins.translate(kind.removeprefix(PLUGIN), [_markup(t, "<x>", "</x>") for t in texts], src, dst)
+        except plugins.PluginError as e:
+            raise transport.failure(str(e), "modelo") from e
+        return [_plain(t, dst) for t in found], _heard([heard], src)
     if kind == "gcloud":
         return _gcloud(texts, src, dst, api_key)
     return _deepl(texts, src, dst, api_key, context)

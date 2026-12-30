@@ -90,12 +90,17 @@ def to_translate(path, dst):
     starts = sorted({0, *heads})
     sections = [(heads.get(a, "Inicio del libro"), [text for _, _, text in translate.units(book, a, b)])
                 for a, b in zip(starts, [*starts[1:], len(book.blocks)])]
+    return for_translation(path, dst, state, sections)
+
+
+def for_translation(path, dst, state, sections):
+    """Lo de to_translate de un tomo ya leído: sus sections y, de su revisión (state), con qué se traduce."""
     own = series_data(state, {"tr_glossary": [], "tr_notes": "", "tr_cards": {}})
     name, volume, cards = str(state.get("series", "")).strip(), str(state.get("volume", "")).strip(), own["tr_cards"]
     known = terms(path, name, volume, "\n".join(text for _, texts in sections for text in texts), dst)
     return {"sections": sections, "series": name, "glossary": known.glossary(own["tr_glossary"], cards),
             "style": {"notes": known.notes(own["tr_notes"], cards), "names": list(known.names), "called": known.called(cards),
-                      "kept": list(known.kept)}}
+                      "kept": list(known.kept)}, "timeline": state.get("timeline")}
 
 
 def _master(name):
@@ -136,7 +141,8 @@ def apply_design(source, targets, vocab=False, replace_styles=False, lock=None, 
 
 VOCAB_NAMES = {"words": ("palabra", "palabras"), "glossary": ("nombre del glosario", "nombres del glosario"),
                "tr_glossary": ("término de traducción", "términos de traducción"),
-               "tr_notes": ("nota de personaje", "notas de personajes"), "snippets": ("fragmento", "fragmentos")}
+               "tr_notes": ("nota de personaje", "notas de personajes"), "snippets": ("fragmento", "fragmentos"),
+               "grammar_rules": ("regla de gramática", "reglas de gramática")}
 
 
 def preview(source, targets, vocab=False, replace_styles=False):

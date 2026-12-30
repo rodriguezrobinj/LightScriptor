@@ -1,14 +1,16 @@
-"""Cifrado DPAPI de Windows para las claves API de traducción y gramática."""
+"""Cifrado de las claves API de traducción y gramática: DPAPI en Windows; en otro sistema, su almacén de contraseñas."""
 
 import base64
 import ctypes
+import secrets
 import sys
 
-from lnc.util import registro
+from lnc.util import credentials, registro
 
 # Claves API cifradas con DPAPI de Windows: solo este usuario en este equipo las puede leer.
 # CRYPTPROTECT_UI_FORBIDDEN (0x01) evita que Windows abra diálogos en el proceso de trabajo o en pruebas.
 _DPAPI_UI_FORBIDDEN = 0x01
+_STORED = "almacen:"  # fuera de Windows, en los ajustes solo va el nombre con que se guardó
 
 
 class _Blob(ctypes.Structure):
@@ -45,6 +47,10 @@ def _dpapi(data, protect):
 def protect(text):
     """Clave API cifrada, en base64, para guardarla en las preferencias."""
     registro.secret(text)
+    if text and sys.platform != "win32":
+        name = f"clave-{secrets.token_hex(8)}"
+        credentials.put(name, "api", text)
+        return _STORED + name
     return base64.b64encode(_dpapi(text.encode("utf-8"), True)).decode("ascii") if text else ""
 
 
@@ -58,6 +64,8 @@ def kept_key(stored, typed):
 
 def unprotect(data):
     """La clave guardada con protect; "" si no se puede leer (otro usuario u otro equipo)."""
+    if isinstance(data, str) and data.startswith(_STORED):
+        return credentials.get(data.removeprefix(_STORED))
     try:
         return registro.secret(_dpapi(base64.b64decode(data), False).decode("utf-8") if data else "")
     except (OSError, ValueError, AttributeError):

@@ -6,12 +6,13 @@ miran el texto; canon trae los nombres de la serie. Un trabajo entero: context d
 budget y limits deciden si algo sale, runner lo ejecuta y occurrences da a cada párrafo su identidad.
 Lo que las pruebas cambian se lee en su submódulo: transport._post, _get, _form y _sleep, y tasks._chat."""
 from .canon import SeriesTerms, from_series
-from .capabilities import PRICES_DATE, capabilities
+from .capabilities import PRICES_DATE, capabilities, character_price
 from .checks import ARTICLES, STRUCTURE, _stem, damage, doubts, faults, quality
 from .budget import Budget, Gate
 from .chat import Reply, _json, _Mismatch, _parse
 from .context import PROFILES, digest, profile_name, relevant_notes, relevant_terms, short_line
 from .crypto import _DPAPI_UI_FORBIDDEN, _Blob, _dpapi, kept_key, protect, unprotect
+from .extract import estimate as estimate_facts, extract
 from .engines import AI, CHAPTER, CONTEXT, ENGINES, GATEWAY_TIP, LANG_NAMES, LANGS, VARIANTS
 from .extras import (
     abort_requests,
@@ -55,7 +56,7 @@ from .segments import (
     units,
     whole,
 )
-from .services import DEEPL_TARGET, GOOGLE_TIP
+from .services import DEEPL_TARGET, GOOGLE_TIP, PLUGIN, use_plugins
 from .tasks import assist, attempt, models, propose, review, summarize, translate
 from .terms import inconsistent, similar
 from .transport import RETRIES, TranslateCancelled, TranslateError, _request, failure, retry_after

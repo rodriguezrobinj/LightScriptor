@@ -117,8 +117,8 @@ class WorkerMixin:
                 pickle.dump(args, f, protocol=pickle.HIGHEST_PROTOCOL)
             standby, self.standby = self.standby, None
             if standby and standby[0].is_alive():  # el preparado: ya importado, empieza enseguida
-                self.proc, self.events, jobs = standby
-                jobs.put((work, self.args_file, report))
+                self.proc, self.events, self.jobs = standby  # jobs, guardada: en Linux, soltarla la borra antes de que el proceso la abra
+                self.jobs.put((work, self.args_file, report))
             else:
                 self.proc = multiprocessing.Process(target=_worker, args=(self.events, work, self.args_file, report),
                                                     daemon=True)
@@ -135,7 +135,7 @@ class WorkerMixin:
     def warm_worker(self):
         """Deja un proceso de trabajo arrancado y esperando (_standby), para que el siguiente trabajo no espere a que
         arranque. Uno solo, y no mientras trabaja otro (le quitaría CPU)."""
-        if not STANDBY or self.closed or self.done or (self.standby and self.standby[0].is_alive()):
+        if not STANDBY or self.closed or self.resting or self.done or (self.standby and self.standby[0].is_alive()):
             return
         self.standby = _start_standby()
 
@@ -179,12 +179,18 @@ class WorkerMixin:
                 sidefiles.log_error(event[1])
             elif event[0] == "rec":  # una línea de su registro
                 registro.replay(event)
+            elif self.resting:  # detrás de otra pestaña: su resultado, y lo que abra, cuando se vuelva (wake)
+                self.held = event
             else:
                 self.finish(event)
         # Un proceso que muere sin avisar (fallo de MuPDF, falta de memoria) no envía "error".
         # Su último evento ya está en la cola antes de que termine, así que se mira después de vaciarla.
-        if self.done and not self.proc.is_alive() and self.events.empty():
-            self.finish(("error", f"El proceso de trabajo terminó inesperadamente (código {self.proc.exitcode})."))
+        if self.done and not self.held and not self.proc.is_alive() and self.events.empty():
+            event = ("error", f"El proceso de trabajo terminó inesperadamente (código {self.proc.exitcode}).")
+            if self.resting:
+                self.held = event
+            else:
+                self.finish(event)
         latest, self.latest = self.latest, None
         if latest:
             done, total = latest

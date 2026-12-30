@@ -842,9 +842,12 @@ def test_window_translate_never_overwrites_what_it_could_not_read():
     from unittest.mock import patch
     from PySide6.QtWidgets import QPushButton
     from lnc.motor import translate
+    from lnc.sesion.translation import store
     from lnc.ventana import translation
 
     root, window = versioned_window()
+    for base in store.folder().glob("*.sqlite*"):  # la prueba de antes tradujo un libro con este mismo nombre
+        base.unlink()
     saved = translation.path(window.pdf)
     tmx = TMP / "memoria.tmx"
     text = " ".join(convert._plain(window.book.blocks[-1]).split())

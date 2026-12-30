@@ -119,7 +119,6 @@ from .constants import (
     THUMB_HEIGHT,
     TOC_TITLES,
     WIDE_NEXT,
-    WINDOWS,
 )
 from .conversion import (
     WATCH_MS,
@@ -143,13 +142,10 @@ from .conversion import (
 from .core import (
     App,
     Window,
-    _check_chromium,
     _dropped_pdf,
-    _log_start,
     _skeleton_page,
     _skeleton_rows,
     _skeleton_strip,
-    main,
 )
 from .delivery import (
     KINDLE_MAIL,
@@ -217,7 +213,7 @@ from .paths import (
     _thumb_path,
 )
 from .preview import THUMBS_PER_TICK, THUMBS_TICK_S
-from .quality import _comment_block, _quality_summary, _word_count_fast
+from .quality import _comment_block, _quality_summary
 from .review_migrate import anchors_match, build_anchors, migrate_by_anchors
 from .profiles import PROFILES_FILE, _group, _learn, _read_profiles, _threshold
 from .review import (
@@ -242,4 +238,6 @@ from .review import (
 )
 from .search import _FindHits, _plain_fast, _snippet
 from .settings import _same_type
+from .start import _check_chromium, _log_start
+from .tabs import Shell, main
 from .workers import STANDBY, _kill_tree, _render_thumbs, _standby, _start_standby, _worker

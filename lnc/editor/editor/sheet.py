@@ -609,7 +609,14 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
             self.refit_typed(start)
         elif ((not mods and self.joins_blocks(key)) or (event.matches(QKeySequence.StandardKey.Cut)
                                                          and self.joins_blocks())):
-            with self.lists_joined():  # solo entonces: los Retroceso sueltos siguen juntándose en un deshacer
+            if self.isReadOnly() or not self.textCursor().hasSelection():
+                with self.lists_joined():  # solo entonces: los Retroceso sueltos siguen juntándose en un deshacer
+                    super().keyPressEvent(event)
+            elif event.matches(QKeySequence.StandardKey.Cut):
+                self.cut()
+            elif key in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete) or typed.isprintable() and typed:
+                self.replace_paragraphs(typed if typed.isprintable() else "")
+            else:  # Inicio, flechas: solo mueven el cursor
                 super().keyPressEvent(event)
             self.refit_typed(start)
         else:
@@ -655,7 +662,10 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
 
     def cut(self):
         self.keep_objects_apart()
-        with self.lists_joined():
+        if self.joins_blocks() and not self.isReadOnly():
+            self.copy()
+            self.replace_paragraphs()
+        else:
             super().cut()
 
     # Portapapeles

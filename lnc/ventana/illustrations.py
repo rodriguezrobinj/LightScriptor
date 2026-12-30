@@ -12,6 +12,7 @@ from lnc.qt import qtk
 from lnc.qt import theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.util.sidefiles import size_text
+from lnc.ventana import lettering
 
 IMAGE_TYPES = [("Imagen", "*.jpg *.jpeg *.png *.webp")]
 BUSY = "Espera a que termine el trabajo en curso"
@@ -477,6 +478,15 @@ def show(owner):
         if owner.clean_images([order[row]], win, finished, descreen=descreen) is False:
             note.setText(BUSY)
 
+    def letter():
+        row = listing.currentRow()
+
+        def finished():
+            if shiboken6.isValid(win):
+                fill(row)
+                note.setText("Ilustración rotulada · Ctrl+Z en la ventana principal para deshacer")
+        return lettering.show(owner, order[row], win, finished)
+
     def describe_one():
         row = listing.currentRow()
         if owner.describe(order[row], win) is not None:
@@ -514,6 +524,7 @@ def show(owner):
     prepare_menu.addAction("Unir lámina doble…", join)
     prepare_menu.addAction("Limpiar ilustración B&&N…", clean)
     prepare_menu.addAction("Limpiar y suavizar la trama…", lambda: clean(descreen=True))
+    prepare_menu.addAction("Rotular: tapar y traducir su texto…", letter)
     prepare_menu.addSeparator()
     prepare_menu.addAction("Optimizar peso del libro…", lambda: owner.optimize_weight(win))
     export_btn = qtk.menu_button("Exportar", export_menu)
@@ -532,6 +543,6 @@ def show(owner):
                  "describe": describe_one, "export_all": export_all, "export_one": export_one,
                  "replace_one": replace_one, "replace_folder": replace_folder, "crop_one": crop_one,
                  "improve_btn": improve_btn, "improve_menu": improve_menu,
-                 "tags": tags, "fill": fill, "refresh": refresh, "join": join, "clean": clean, "prepare_menu": prepare_menu,
+                 "tags": tags, "fill": fill, "refresh": refresh, "join": join, "clean": clean, "letter": letter, "prepare_menu": prepare_menu,
                  "optimize": lambda: owner.optimize_weight(win)}
     owner.images_window = win

@@ -2,17 +2,91 @@
 nota de calidad, EPUB al día) y lo que se hace con toda la serie: ver qué tomos tienen otro diseño y copiar el de uno a
 los demás. Lo hace lnc.motor.series; aquí, lo que la ventana (files.py, home.py) le pide. Sin Qt."""
 
+import re
+import time
+from pathlib import Path
+
 from lnc.motor import series
 from lnc.motor.series import DESIGN, STALE  # noqa: F401
-from lnc.motor.series.files import epub_name, out_base, output_path, path_key as _key
+from lnc.motor.series.files import DONE, FRESH, IN_PROGRESS, epub_name, out_base, output_path, path_key as _key
 from lnc.sesion import series as jobs
 from lnc.sesion.conversion import _batch_out
+from lnc.sesion.projects import STAGES
+from lnc.sesion.translation import exchange
+
+STATUS = (FRESH, IN_PROGRESS, DONE, STALE, "No se encuentra")
+PROGRESS = ("Sin empezar", "A medias", "Completa")
+DATES = {"Última semana": 7, "Último mes": 31, "Último año": 366}
+FILTERS = {"collection": "Colección", "stage": "Estado editorial", "review": "Revisión", "translation": "Traducción", "epub": "EPUB",
+           "kind": "Formato", "date": "Revisado"}
 
 
 def volume(pdf, memo):
     """Un tomo para su tarjeta: ruta, serie, número, capítulos revisados de los que hay, nota de calidad, estado y
     diseño. memo: lo leído de cada revisión, que no se repite mientras no cambie."""
-    return series.read_volume(pdf, memo)
+    return _more(series.read_volume(pdf, memo), pdf, memo)
+
+
+def _more(info, pdf, memo):
+    """El tomo con lo que está fuera de su revisión: cuánto hay traducido y cuándo se revisó."""
+    return {**info, "translated": _translated(pdf, memo), "when": info["stamp"][0] / 1e9 if info["stamp"] else 0}
+
+
+def _translated(pdf, memo):
+    """Párrafos con traducción guardada junto al libro; solo se vuelve a leer si el archivo cambió."""
+    try:
+        found = exchange.path(pdf).stat()
+    except OSError:
+        return 0
+    stamp, old = (found.st_mtime_ns, found.st_size), memo.get(("translated", _key(pdf)))
+    if old is None or old[0] != stamp:
+        try:
+            data = exchange.parse(exchange.path(pdf))
+            count = len(data["done"]) + sum(v is not None for v in data["places"].values())
+        except (OSError, exchange.NewerFile, *exchange.DAMAGED):
+            count = 0
+        memo["translated", _key(pdf)] = old = stamp, count
+    return old[1]
+
+
+def progress(done, total):
+    return PROGRESS[0] if not done else PROGRESS[2] if total and done >= total else PROGRESS[1]
+
+
+def facts(path, info, collections, kind):
+    """Lo que cada filtro mira de un tomo: {filtro: [valores]}."""
+    info = info or {}
+    return {"collection": [n for n, paths in collections.items() if _key(path) in {_key(p) for p in paths}],
+            "stage": [info.get("stage", STAGES[0])], "review": [progress(info.get("done"), info.get("total"))],
+            "translation": [progress(info.get("translated"), info.get("texts"))], "epub": [info.get("status", "No se encuentra")],
+            "kind": [kind], "date": [n for n, days in DATES.items() if time.time() - (info.get("when") or 0) < 86400 * days]}
+
+
+def wanted(query, series_name, path, info):
+    """¿Están todas las palabras buscadas en el tomo? Un número es el del volumen o una palabra entera: «3» no es «13»."""
+    info = info or {}
+    volume = str(info.get("volume") or "")
+    text = " ".join((series_name, Path(path).name, info.get("title") or "", info.get("series") or "", info.get("stage") or STAGES[0],
+                     f"volumen {volume} vol. {volume} tomo {volume}" if volume else "")).casefold()
+    return all(re.search(rf"(?<!\d){re.escape(w)}(?!\d)", text) if w.isdigit() else w in text for w in query.casefold().split())
+
+
+def visible(groups, query, chosen, collections, kind_of):
+    """{posición en groups: [los tomos que pasan la búsqueda y todos los filtros]}, sin los grupos vacíos. chosen: {filtro:
+    valor}."""
+    out = {}
+    for n, (_, name, volumes, _) in enumerate(groups):
+        keep = [(path, info) for path, info in volumes if wanted(query, name, path, info)
+                and all(value in facts(path, info, collections, kind_of(path))[f] for f, value in chosen.items())]
+        if keep:
+            out[n] = keep
+    return out
+
+
+def clean_collections(value):
+    """Las colecciones de los ajustes: {nombre: [ruta]}."""
+    value = value if isinstance(value, dict) else {}
+    return {str(n)[:60]: [p for p in paths if isinstance(p, str)] for n, paths in value.items() if isinstance(paths, list) and str(n).strip()}
 
 
 def shelves(recent, memo):
@@ -23,7 +97,7 @@ def shelves(recent, memo):
     shelf = []
     for found in groups.values():
         if len(found) > 1:
-            shelf.append((found[-1]["series"], found))
+            shelf.append((found[-1]["series"], [_more(info, info["path"], memo) for info in found]))
         else:
             loose += [p for p in recent if _key(p) == _key(found[0]["path"])]
     keep = {p: n for n, p in enumerate(recent)}

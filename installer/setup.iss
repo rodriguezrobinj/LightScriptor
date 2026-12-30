@@ -16,11 +16,23 @@
 #define AppPublisher "LightScriptor"
 #define AppURL "https://github.com/rodriguezrobinj/LightScriptor"
 #define AppExeName "LightScriptor.exe"
-#define DistDir "..\dist\LightScriptor"
+#ifndef DistDir
+  #define DistDir "..\dist\LightScriptor"
+#endif
+; tests/test_installer.py compila con /DPrueba: otro identificador, sin accesos directos ni registro. Nunca toca una instalación de verdad
+#ifdef Prueba
+  #define AppGuid "{{0B9B7D0E-6C1B-4B0E-9C53-PRUEBA000001}"
+#else
+  #define AppGuid "{{F3F4BAAF-7ADA-40DD-8A83-0BB31ADFEDEA}"
+#endif
 
 [Setup]
 ; Identificador fijo para que nuevas versiones actualicen sobre la anterior sin duplicar entradas
-AppId={{F3F4BAAF-7ADA-40DD-8A83-0BB31ADFEDEA}
+AppId={#AppGuid}
+#ifdef Prueba
+CreateUninstallRegKey=no
+UsePreviousAppDir=no
+#endif
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
@@ -76,20 +88,31 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 spanish.OpenWithTask=Registrar en el menú «Abrir con…» para archivos PDF, EPUB y Word (.docx)
 english.OpenWithTask=Register in the "Open with…" menu for PDF, EPUB and Word (.docx) files
+spanish.ProjectTask=Abrir los proyectos (.lncproj) con doble clic
+english.ProjectTask=Open projects (.lncproj) with a double click
+spanish.ProjectType=Proyecto de LightScriptor
+english.ProjectType=LightScriptor project
 spanish.DocumentType=Libro para LightScriptor
 english.DocumentType=Book for LightScriptor
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "openwith"; Description: "{cm:OpenWithTask}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "projects"; Description: "{cm:ProjectTask}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [InstallDelete]
-; Limpia _internal en actualizaciones para no dejar DLLs antiguas de PySide6, Chromium o PyMuPDF
+; Limpia _internal en actualizaciones para no dejar DLLs antiguas de PySide6, Chromium o PyMuPDF. Con una versión que funciona ya no está:
+; ssInstall la apartó en {app}\anterior
 Type: filesandordirs; Name: "{app}\_internal"
+#ifndef Prueba
 ; Limpia el ejecutable y accesos directos heredados del nombre anterior («Light Novel Creator» / «PDF a EPUB.exe»)
 Type: files; Name: "{app}\PDF a EPUB.exe"
 Type: files; Name: "{autoprograms}\Light Novel Creator.lnk"
 Type: files; Name: "{autodesktop}\Light Novel Creator.lnk"
+#endif
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\anterior"
 
 [Files]
 ; Sin carpeta datos\: así la versión instalada guarda ajustes y cachés en %APPDATA%\LightScriptor
@@ -97,6 +120,7 @@ Source: "{#DistDir}\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#DistDir}\*"; DestDir: "{app}"; Excludes: "{#AppExeName},datos\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
+#ifndef Prueba
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Comment: "Convertir y editar novelas ligeras en EPUB"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon; Comment: "Convertir y editar novelas ligeras en EPUB"
@@ -124,13 +148,121 @@ Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\.epub\OpenWithProgids"; ValueType: string; ValueName: "LightScriptor.Document"; ValueData: ""; Flags: uninsdeletevalue; Tasks: openwith
 Root: HKA; Subkey: "Software\Classes\.docx\OpenWithProgids"; ValueType: string; ValueName: "LightScriptor.Document"; ValueData: ""; Flags: uninsdeletevalue; Tasks: openwith
 
+; Los proyectos portátiles son de esta aplicación. El mismo identificador que lnc/util/association.py, que lo pone y lo quita
+; desde el menú; al desinstalar se borra
+Root: HKA; Subkey: "Software\Classes\LightScriptor.Project"; ValueType: string; ValueData: "{cm:ProjectType}"; Flags: uninsdeletekey; Tasks: projects
+Root: HKA; Subkey: "Software\Classes\LightScriptor.Project\DefaultIcon"; ValueType: string; ValueData: """{app}\{#AppExeName}"",0"; Tasks: projects
+Root: HKA; Subkey: "Software\Classes\LightScriptor.Project\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExeName}"" ""%1"""; Tasks: projects
+Root: HKA; Subkey: "Software\Classes\.lncproj"; ValueType: string; ValueData: "LightScriptor.Project"; Flags: uninsdeletekeyifempty uninsdeletevalue; Tasks: projects
+#endif
+
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-; La actualización desde la app (/SILENT /RELAUNCH=1) la reabre: la app ya se cerró sola y Restart Manager no la reabriría
-Filename: "{app}\{#AppExeName}"; Flags: nowait; Check: ShouldRelaunch
 
 [Code]
-function ShouldRelaunch: Boolean;
+{ Una actualización no borra la versión que funciona hasta que la nueva demuestra que arranca. ssInstall aparta la de antes en
+  «anterior» (renombrar es inmediato y no ocupa más), ssPostInstall le pregunta a la nueva con --comprobar, y si no contesta bien, o si la
+  instalación se queda a medias, vuelve la de antes. }
+var
+  Kept, Back: Boolean;
+
+function Old(Name: String): String;
 begin
-  Result := ExpandConstant('{param:relaunch|0}') = '1';
+  Result := ExpandConstant('{app}\anterior\') + Name;
+end;
+
+function Now(Name: String): String;
+begin
+  Result := ExpandConstant('{app}\') + Name;
+end;
+
+{ La aplicación puede tardar un momento en soltar sus archivos }
+function Move(Source, Target: String): Boolean;
+var
+  N: Integer;
+begin
+  Result := RenameFile(Source, Target);
+  for N := 1 to 20 do begin
+    if Result then Break;
+    Sleep(500);
+    Result := RenameFile(Source, Target);
+  end;
+end;
+
+procedure RestoreOld;
+begin
+  Kept := False;
+  DeleteFile(Now('{#AppExeName}'));
+  DelTree(Now('_internal'), True, True, True);
+  if Move(Old('{#AppExeName}'), Now('{#AppExeName}')) and Move(Old('_internal'), Now('_internal')) then begin
+    DelTree(Now('anterior'), True, True, True);
+    Back := True;
+    Log('Vuelve la versión anterior');
+  end else
+    Log('No se pudo devolver la versión anterior: sigue en ' + Now('anterior'));
+end;
+
+procedure KeepOld;
+begin
+  if FileExists(Old('{#AppExeName}')) and DirExists(Old('_internal')) then begin
+    { Un corte de luz dejó a medias la vez anterior: la buena es la apartada }
+    Kept := True;
+    Exit;
+  end;
+  if not (FileExists(Now('{#AppExeName}')) and DirExists(Now('_internal'))) then Exit;
+  DelTree(Now('anterior'), True, True, True);
+  ForceDirectories(Now('anterior'));
+  if not Move(Now('_internal'), Old('_internal')) then begin
+    DelTree(Now('anterior'), True, True, True);
+    RaiseException('LightScriptor sigue abierto o hay un programa usando sus archivos. No se ha cambiado nada: ciérralo y vuelve a intentarlo.');
+  end;
+  Kept := True;
+  if not Move(Now('{#AppExeName}'), Old('{#AppExeName}')) then begin
+    Kept := False;
+    Move(Old('_internal'), Now('_internal'));
+    RaiseException('LightScriptor sigue abierto o hay un programa usando sus archivos. No se ha cambiado nada: ciérralo y vuelve a intentarlo.');
+  end;
+end;
+
+{ La actualización desde la app (/SILENT /RELAUNCH=1) la reabre: la app ya se cerró sola y Restart Manager no la reabriría. [Run] no sirve:
+  va antes de ssPostInstall, sin saber aún qué versión queda }
+procedure Relaunch;
+var
+  Code: Integer;
+  Params: String;
+begin
+  if ExpandConstant('{param:relaunch|0}') <> '1' then Exit;
+  if Back then Params := '--actualizacion-fallida';
+  Exec(Now('{#AppExeName}'), Params, '', SW_SHOW, ewNoWait, Code);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+begin
+  if CurStep = ssInstall then
+    KeepOld
+  else if (CurStep = ssPostInstall) and Kept then begin
+    WizardForm.StatusLabel.Caption := 'Comprobando que la versión nueva arranca…';
+    if Exec(Now('{#AppExeName}'), '--comprobar', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then begin
+      Kept := False;
+      DelTree(Now('anterior'), True, True, True);
+    end else begin
+      Log('La versión nueva no arranca');
+      RestoreOld;
+      SuppressibleMsgBox('La versión nueva no arranca en este equipo. Se ha dejado la que ya tenías, con tus libros y ajustes como estaban.',
+                         mbError, MB_OK, IDOK);
+    end;
+  end;
+  if CurStep = ssPostInstall then
+    Relaunch;
+end;
+
+{ Cancelada o fallida a medias: también vuelve la de antes }
+procedure DeinitializeSetup;
+begin
+  if Kept then begin
+    RestoreOld;
+    Relaunch;
+  end;
 end;

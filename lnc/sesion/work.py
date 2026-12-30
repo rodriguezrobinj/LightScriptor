@@ -12,7 +12,7 @@ import traceback
 
 from lnc.motor import artwork, convert
 from lnc.motor.design.word_pages import close_word
-from lnc.util import registro, sidefiles
+from lnc.util import registro, sidefiles, system
 
 from .paths import _disk_error
 
@@ -94,8 +94,6 @@ def apart(work, *args, stop):
 def _kill_tree(pid):
     """Mata el proceso de trabajo con los que lanzó (java de EPUBCheck, Real-ESRGAN): terminate() solo mataba a
     ese y los suyos seguían hasta 10 min gastando CPU o GPU."""
-    if os.name == "nt":
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=10,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    system.kill_tree(pid)
+    if system.WINDOWS:
         close_word(pid)

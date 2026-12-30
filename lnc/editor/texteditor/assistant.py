@@ -27,7 +27,7 @@ from lnc.qt import qtk, theme
 from lnc.qt.qtk import Dialog, StatusLabel, messagebox
 from lnc.qt.qtk import button as _button, label as _label, row as _row
 from lnc.util import sidefiles
-from lnc.ventana import report
+from lnc.ventana import narrative, report
 
 from .source_text import _block_plain_text, _is_source_block
 
@@ -350,6 +350,8 @@ class AssistantMixin:
         shared = self.app.series_terms(target["source"], dst) if target["source"] else translate.SeriesTerms()
         glossary = self.assistant_glossary(shared)
         notes = shared.notes(str(getattr(self.app, "tr_notes", "") or ""), getattr(self.app, "tr_cards", None))
+        if self.current:
+            notes = "\n".join(filter(None, [notes, *narrative.assistant_notes(self.app, self.current[0], target["text"] + "\n" + target["source"])]))
 
         self.close_assistant()
         win = Dialog(self.win)

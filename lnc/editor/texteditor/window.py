@@ -52,6 +52,7 @@ from .design import DesignMixin
 from .epub_device import EPUB_DEVICES, EPUB_FLOWS, EPUB_FREE, EpubDeviceMixin, _EpubStage
 from .frame_tools import FrameToolsMixin
 from .language_tools import LanguageToolsMixin
+from .live_grammar import LiveGrammarMixin
 from .navigation_history import NavigationHistoryMixin
 from .named_styles import NamedStylesMixin
 from .navigator import NavigatorMixin
@@ -90,6 +91,7 @@ class TextEditor(
     CssPanelMixin,
     FileEditorMixin,
     LanguageToolsMixin,
+    LiveGrammarMixin,
     WebMixin,
     CodeViewMixin,
     EpubDeviceMixin,
@@ -283,7 +285,8 @@ class TextEditor(
             if self.epub_device not in valid_devs:
                 self.epub_device = 'E-reader 6"'
             self.device_combo = QComboBox()
-            for label_text, key in EPUB_DEVICES:
+            own = [(name, name) for name in DEVICES if name not in dict(map(reversed, EPUB_DEVICES))]
+            for label_text, key in (*EPUB_DEVICES[:-1], *own, EPUB_DEVICES[-1]):
                 self.device_combo.addItem(label_text, key)
             self.device_combo.setCurrentIndex(max(0, self.device_combo.findData(self.epub_device)))
             self.device_combo.setToolTip("Tamaño de lector simulado en la vista previa del EPUB")
@@ -375,6 +378,7 @@ class TextEditor(
             sheet.textChanged.connect(lambda: not self.web_on and self.web_tab()
                                       and self.later("webview", 40, self.sync_web_live))
         sheet.textChanged.connect(lambda: self.later("status", 300, self.update_status))
+        sheet.textChanged.connect(self.live_later)
         sheet.textChanged.connect(lambda: self.later("writing", 300, self.update_writing_status))
         # Sin reiniciar la cuenta en cada aviso (la ortografía repinta y avisa sin parar): como mucho 5 s de trabajo perdido
         sheet.textChanged.connect(lambda: "draft" in self.pending or self.later("draft", DRAFT_MS, self.write_draft))
@@ -462,6 +466,7 @@ class TextEditor(
                 self._build_web_sheet()
             self.reset_view()
         self.closed = False
+        self.begin_live()
         self.focused, self.before_focus = False, []
         self.reading, self.speaker = None, None  # párrafo que se lee en voz alta (QTextBlock) y la voz (Speaker)
         self.read_turn, self.view_wanted = None, 0  # petición de lectura a la hoja web y pestaña pedida, las últimas
@@ -805,6 +810,7 @@ class TextEditor(
         self.closed = True
         if shiboken6.isValid(self.sheet):  # al destruirse, la hoja aún avisaría de cambios del cursor
             self.sheet.blockSignals(True)
+        self.live_check.cancel()
         for job in self.pending.values():
             qtk.cancel(job)
         self.pending.clear()

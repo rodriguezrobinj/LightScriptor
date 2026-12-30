@@ -1,125 +1,296 @@
-"""Cronología editable y decisiones que afectan al capítulo elegido."""
-from PySide6.QtWidgets import (QDialog, QVBoxLayout, QFormLayout, QComboBox, QLineEdit, QPlainTextEdit, QCheckBox,
-                               QListWidget, QLabel, QMessageBox)
+"""«Biblia de serie»: las fichas, el glosario y los hechos de todos los tomos, con su procedencia, en una sola lista."""
+import re
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHeaderView, QLabel, QLineEdit, QMenu, QPlainTextEdit, QTreeWidget,
+                               QTreeWidgetItem)
+
 from lnc.motor import convert, series
 from lnc.motor.series import bible
-from lnc.qt import qtk
+from lnc.qt import qtk, theme
+from lnc.qt.qtk import messagebox
+
+ROLE = Qt.ItemDataRole.UserRole
+NOTHING = "Escribe el nombre y lo que se sabe de él."
+
+
+def _vocab(app):
+    return {"tr_glossary": app.tr_glossary, "tr_notes": app.tr_notes, "tr_cards": app.tr_cards}
+
+
+def _keep(app, vocab, timeline):
+    """Guarda la biblia del tomo si cambió. True si quedó guardada."""
+    if vocab == _vocab(app) and timeline == app.timeline:
+        return False
+    app.timeline = timeline
+    for name, value in vocab.items():
+        setattr(app, name, value)
+    if app.save_review():
+        app.status.setText("Biblia de serie guardada en la revisión del tomo")
+        return True
+    return False
+
+
+def _flat(text):
+    return " ".join(re.sub(r"[\u2028\u2029\ufffc]", " ", text).split())
+
+
+def find_block(app, fragment):
+    """El bloque del libro que tiene fragment, o None."""
+    wanted = _flat(fragment).strip("… ").casefold()
+    return next((k for k, b in enumerate(app.book.blocks) if wanted and wanted in _flat(convert.body_text(b)).casefold()), None)
+
+
+def add_fact(app, parent, fragment, chapter):
+    """«Añadir a la biblia de serie…» del editor: un hecho con el trozo elegido como procedencia."""
+    fragment = _flat(fragment)
+    found = fact_dialog(app, parent, {"chapter": chapter, "fragment": fragment, "subject": fragment if len(fragment) <= 40 else ""})
+    return bool(found) and _keep(app, _vocab(app), [*app.timeline, found])
+
+
+def _form(app, parent, title, fields):
+    win, column = app.dialog(title, modal=True, parent=parent)
+    win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+    form = QFormLayout()
+    for name, field in fields:
+        if name:
+            field.setAccessibleName(name)
+            form.addRow(name, field)
+        else:
+            form.addRow(field)
+    column.addLayout(form)
+    column.addLayout(qtk.row(1, qtk.button("Guardar", win.accept, "primary"), qtk.button("Cancelar", win.reject)))
+    return win
+
+
+def _ask(win, read):
+    """Lo escrito cuando vale, o None si se cancela. read() da el porqué, un texto, mientras no valga."""
+    out = None
+    while win.exec():
+        out = read()
+        if not isinstance(out, str):
+            break
+        messagebox.showinfo(win.windowTitle(), out, parent=win)
+        out = None
+    win.deleteLater()
+    return out
+
+
+def fact_dialog(app, parent, old):
+    kind, chapter = QComboBox(), QComboBox()
+    kind.addItems(bible.KINDS)
+    kind.setCurrentText(old.get("kind", bible.KINDS[0]))
+    chapter.setEditable(True)
+    chapter.addItems([title for _, _, title in app.translation_sections()])
+    chapter.setCurrentText(old.get("chapter", ""))
+    limits = dict(bible.FIELDS)
+    subject, names = QLineEdit(old.get("subject", "")), QLineEdit(old.get("aliases", ""))
+    subject.setMaxLength(limits["subject"])
+    names.setMaxLength(limits["aliases"])
+    names.setPlaceholderText("Separados por comas; también en japonés")
+    fact, fragment = QPlainTextEdit(old.get("fact", "")), QPlainTextEdit(old.get("fragment", ""))
+    for edit in (fact, fragment):
+        edit.setTabChangesFocus(True)
+        edit.setMaximumHeight(90)
+    details = {name: QLineEdit(old.get(name, "")) for name in ("other", "attribute", "value", "moment")}
+    for name, edit in details.items():
+        edit.setMaxLength(limits[name])
+    details["attribute"].setPlaceholderText("edad, ojos, cabello, carácter, habilidad, estado…")
+    details["moment"].setPlaceholderText("día 3, año 1874, 12/4/1874…")
+    share = QCheckBox("Usar como contexto al traducir los capítulos y tomos posteriores")
+    share.setChecked(bool(old.get("share")))
+    meant = QCheckBox("Es un cambio de la historia: no lo señales como contradicción")
+    meant.setChecked(bool(old.get("meant")))
+    win = _form(app, parent, "Hecho de la serie", (
+        ("Categoría", kind), ("Nombre o término", subject), ("Otros nombres", names), ("Hecho", fact), ("Capítulo", chapter),
+        ("Fragmento", fragment), ("Con quién", details["other"]), ("Atributo", details["attribute"]), ("Valor", details["value"]),
+        ("Cuándo", details["moment"]), ("", share), ("", meant)))
+
+    def read():
+        for name, edit in (("Hecho", fact), ("Fragmento", fragment)):
+            limit = limits["fact" if edit is fact else "fragment"]
+            if len(edit.toPlainText()) > limit:
+                return f"{name}: {limit} letras como mucho."
+        found = bible.clean([{"kind": kind.currentText(), "chapter": chapter.currentText(), "subject": subject.text(), "aliases": names.text(),
+                              "fact": fact.toPlainText(), "fragment": fragment.toPlainText(), "share": share.isChecked(),
+                              "meant": meant.isChecked(), **{name: edit.text() for name, edit in details.items()}}])
+        return found[0] if found else NOTHING
+    return _ask(win, read)
+
+
+def card_dialog(app, parent, source, name="", text="", card=None):
+    """La ficha de un personaje o un término: (nombre, nota o traducción, ficha), o None."""
+    card, person = card or {}, source == bible.PERSON
+    subject, about = QLineEdit(name), QLineEdit(text)
+    labels = {"aliases": "Otros nombres", "gender": "Género", "manner": "Trato", "relations": "Relaciones", "kind": "Qué es"}
+    fields = {f: QLineEdit(card.get(f, "")) for f in series.cards.FIELDS["people" if person else "terms"]}
+    win = _form(app, parent, "Personaje" if person else "Término", [
+        ("Nombre" if person else "Original", subject), ("Nota" if person else "Traducción", about), *((labels[f], w) for f, w in fields.items())])
+
+    def read():
+        new = {f: w.text().strip() for f, w in fields.items() if w.text().strip()}
+        if card.get("state") == series.LOCKED:
+            new["state"] = series.LOCKED
+        # «Nombre: nota» se guarda en una línea: dos puntos en el nombre la partirían
+        named = " ".join(subject.text().replace(":", " ").split() if person else subject.text().split())
+        said = " ".join(about.text().split())
+        return (named, said, new) if named and (said or person and new) else NOTHING
+    return _ask(win, read)
 
 
 def show(app):
     name, volume = app.series_var.get().strip(), app.volume_var.get().strip()
     record = series.load_series(name) if name else None
-    previous = bible.earlier(record, app.pdf, volume)
     chapters = app.translation_sections()
-    win = QDialog(app.root)
-    win.resize(810, 610)
-    win.setWindowTitle(f"Biblia de serie · {name or 'Sin serie'} · {volume or 'Sin número'}")
-    layout = QVBoxLayout(win)
-    label = QLabel("Los hechos de este tomo se editan aquí. Los anteriores se consultan en modo lectura."
-                   if name and series.volume_number(volume) is not None else
-                   "Indica la serie y el número en Editar datos para consultar los hechos de tomos anteriores.")
-    label.setWordWrap(True)
-    layout.addWidget(label)
-    chapter = QComboBox()
-    chapter.addItems([title for _, _, title in chapters])
-    layout.addLayout(qtk.row(QLabel("Contexto del capítulo"), chapter))
-    context = QPlainTextEdit(readOnly=True)
-    context.setMaximumHeight(130)
-    layout.addWidget(context)
-    search = QLineEdit(placeholderText="Buscar por personaje, categoría, hecho o capítulo…")
-    layout.addWidget(search)
-    listing = QListWidget()
-    layout.addWidget(listing, 1)
-    mine = list(app.timeline)
-    visible = []
-    cache = {}
+    now = {"vocab": _vocab(app), "timeline": list(app.timeline)}
+    win, column = app.dialog(f"Biblia de serie · {name or 'Sin serie'} · {volume or 'sin número'}", modal=True)
+    win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+    win.resize(*theme.DIALOG["l"])
+    if not name or series.volume_number(volume) is None:
+        column.addWidget(qtk.label("Sin la serie y el número del tomo («Editar datos») no se sabe qué tomos van antes.", "muted"))
+    search = QLineEdit(placeholderText="Buscar nombre, hecho, capítulo o tomo…")
+    search.setClearButtonEnabled(True)
+    kind, state, chapter = QComboBox(), QComboBox(), QComboBox()
+    kind.addItems(["Todas las categorías", *bible.KINDS])
+    state.addItem("Cualquier estado", None)
+    for code, text in bible.STATES.items():
+        state.addItem(text, code)
+    chapter.addItems(["Todo el libro", *(title for _, _, title in chapters)])
+    later = QCheckBox("Ver también los tomos posteriores o sin número")
+    column.addLayout(qtk.row(search, kind, state))
+    column.addLayout(qtk.row(QLabel("Lo que sale en"), chapter, 1, later))
+    tree = QTreeWidget()
+    tree.setRootIsDecorated(False)
+    tree.setUniformRowHeights(True)
+    tree.setHeaderLabels(("Tomo", "Categoría", "Nombre", "Hecho o traducción", "Capítulo", "Estado"))
+    for n in (0, 1, 5):
+        tree.header().setSectionResizeMode(n, QHeaderView.ResizeMode.ResizeToContents)
+    tree.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+    tree.header().setStretchLastSection(False)
+    for field, text in ((search, "Buscar"), (kind, "Categoría"), (state, "Estado"), (chapter, "Capítulo"), (tree, "Biblia de serie")):
+        field.setAccessibleName(text)
+    column.addWidget(tree, 1)
+    detail = qtk.label("", "muted")
+    detail.setWordWrap(True)
+    detail.setMinimumHeight(56)
+    detail.setAlignment(Qt.AlignmentFlag.AlignTop)
+    column.addWidget(detail)
+    shown = []
 
-    def refresh():
-        n = chapter.currentIndex()
-        text = ""
-        if n >= 0:
-            start, end, _ = chapters[n]
+    def rows():
+        return bible.everything(record, app.pdf, volume, now["vocab"], now["timeline"])
+
+    def refresh(*_):
+        at, text = tree.indexOfTopLevelItem(tree.currentItem()), None
+        if chapter.currentIndex() > 0:
+            start, end, _ = chapters[chapter.currentIndex() - 1]
             text = "\n".join(convert._plain(b) for b in app.book.blocks[start:end] if b.kind in ("p", "heading"))
-        if n not in cache:
-            shared = app.series_terms(text, app.lang_var.get().strip() or "es") if name and volume else None
-            lines = []
-            if shared:
-                lines += [f"Revisar «{a}» · tomo {vol} usa «{b}»" for a, (b, vol) in shared.conflicts(app.tr_glossary).items()]
-                lines += [f"{a} → {b} · tomo {v}" for a, b, v in shared.new_pairs(app.tr_glossary)]
-                lines += [f"{a} · {b} (tomo {v})" for a, b, v in shared.new_people(app.tr_notes)]
-            lines += [f"{a} → {b}" for a, b in app.tr_glossary if a in text or b in text]
-            lines += [line for line in app.tr_notes.splitlines() if line.split(":")[0].strip() in text]
-            lines += list(bible.context(previous, text))
-            cache[n] = lines
-        context.setPlainText("\n".join(cache[n]) or "Sin coincidencias en el glosario y los hechos compartidos.")
-        listing.clear()
-        visible.clear()
-        query = search.text().strip().casefold()
-        rows = [(v, r, None) for v, r in previous] + [(volume, r, i) for i, r in enumerate(mine)]
-        for v, r, i in rows:
-            prefix = f"Tomo {v}" if i is None else "Actual"
-            line = f"{prefix} · {r['chapter']} · {r['kind']} · {r['subject']} — {r['fact']}"
-            if query in line.casefold():
-                listing.addItem(line)
-                listing.item(listing.count()-1).setToolTip(line)
-                visible.append(i)
-        selection()
+        shown[:] = bible.find(rows(), search.text(), kind.currentText() if kind.currentIndex() else "", state.currentData(),
+                              text=text, later=later.isChecked())
+        tree.clear()
+        for row in shown:
+            mark = {bible.LATER: " (posterior)", bible.UNKNOWN: " (sin orden)"}.get(row["when"], "")
+            item = QTreeWidgetItem(tree, [row["volume"] + mark, row["kind"], row["subject"], row["fact"], row["chapter"],
+                                          bible.STATES[row["state"]] + ("" if row["share"] else " · privado")])
+            item.setToolTip(3, row["fact"])
+        tree.setCurrentItem(tree.topLevelItem(max(0, min(at, len(shown) - 1))))
+        choose()
 
-    def selection():
-        n = listing.currentRow()
-        enabled = n >= 0 and visible[n] is not None
-        edit.setEnabled(enabled)
-        remove.setEnabled(enabled)
+    def picked():
+        n = tree.indexOfTopLevelItem(tree.currentItem())
+        return shown[n] if 0 <= n < len(shown) else None
 
-    def change(index=None):
-        old = mine[index] if index is not None else {}
-        box = QDialog(win)
-        box.setWindowTitle("Hecho de este tomo")
-        form = QFormLayout(box)
-        category, where = QComboBox(), QComboBox()
-        category.addItems(bible.KINDS)
-        category.setCurrentText(old.get("kind", bible.KINDS[0]))
-        where.setEditable(True)
-        where.addItems([t for _, _, t in chapters])
-        where.setCurrentText(old.get("chapter", chapter.currentText()))
-        subject = QLineEdit(old.get("subject", ""))
-        subject.setMaxLength(100)
-        fact = QPlainTextEdit(old.get("fact", ""))
-        share = QCheckBox("Usar como contexto de traducción en tomos posteriores")
-        share.setChecked(old.get("share", False))
-        for title, field in (("Categoría", category), ("Capítulo", where), ("Nombre o término", subject),
-                             ("Hecho (máx. 500)", fact)):
-            form.addRow(title, field)
-        form.addRow(share)
-        form.addRow(qtk.button("Cancelar", box.reject), qtk.button("Guardar", box.accept))
-        while box.exec():
-            data = bible.clean([dict(kind=category.currentText(), chapter=where.currentText(), subject=subject.text(),
-                                     fact=fact.toPlainText(), share=share.isChecked())])
-            if not data or len(fact.toPlainText()) > 500:
-                QMessageBox.information(box, "Hecho", "Escribe el nombre y un hecho de hasta 500 caracteres.")
-                continue
-            if index is None:
-                mine.extend(data)
-            else:
-                mine[index] = data[0]
-            refresh()
-            break
-        box.deleteLater()
+    def choose(*_):
+        row = picked()
+        mine = bool(row) and row["when"] == bible.NOW
+        edit.setEnabled(mine)
+        remove.setEnabled(mine)
+        confirm.setEnabled(mine and row["state"] in (series.PROPOSED, bible.REJECTED))
+        reject.setEnabled(mine and row["state"] == series.PROPOSED)
+        goto.setEnabled(mine and bool(row["fragment"] or row["source"] != bible.FACT))
+        lines = []
+        if row:
+            if row["fragment"]:
+                lines.append(f"«{row['fragment']}»")
+            if row["aliases"]:
+                lines.append(f"También: {row['aliases']}")
+            if row["source"] == bible.TERM:
+                lines += [f"El tomo {r['volume']} lo traduce «{r['fact']}»" for r in rows() if r["source"] == bible.TERM and r["fact"] != row["fact"]
+                          and r["subject"].casefold() == row["subject"].casefold() and r["when"] == bible.EARLIER and mine]
+            lines += ["De otro tomo: se cambia en el suyo."] if not mine else []
+        detail.setText("\n".join(lines))
 
-    def delete():
-        mine.pop(visible[listing.currentRow()])
+    def change(row=None, source=bible.FACT):
+        source = row["source"] if row else source
+        if source == bible.FACT:
+            here = chapters[chapter.currentIndex() - 1][2] if chapter.currentIndex() > 0 else ""
+            found = fact_dialog(app, win, row or {"chapter": here})
+            if found:
+                if row:
+                    now["timeline"][row["at"]] = found
+                else:
+                    now["timeline"].append(found)
+        else:
+            old = row["subject"] if row else ""
+            found = card_dialog(app, win, source, old, *(bible.card_of(now["vocab"], source, old) if row else ()))
+            if found:
+                now["vocab"] = bible.put_card(now["vocab"], source, *found, old=old)
         refresh()
 
-    edit = qtk.button("Editar", lambda: change(visible[listing.currentRow()]))
-    remove = qtk.button("Quitar", delete)
-    layout.addLayout(qtk.row(qtk.button("Añadir hecho…", lambda: change()), edit, remove, 1,
-                             qtk.button("Cancelar", win.reject), qtk.button("Guardar cambios", win.accept)))
-    listing.currentRowChanged.connect(selection)
-    search.textChanged.connect(refresh)
-    chapter.currentIndexChanged.connect(refresh)
+    def decide(yes):
+        now["vocab"], now["timeline"] = bible.decide(now["vocab"], now["timeline"], picked(), yes)
+        refresh()
+
+    def delete():
+        row = picked()
+        if row["source"] == bible.FACT:
+            now["timeline"].pop(row["at"])
+        else:
+            now["vocab"] = bible.put_card(now["vocab"], row["source"], "", "", {}, row["subject"])
+        refresh()
+
+    def go():
+        row = picked()
+        k = find_block(app, row["fragment"]) if row["fragment"] else next(
+            (k for k, b in enumerate(app.book.blocks) if any(bible.appears(n, convert.body_text(b))
+                                                             for n in (row["subject"], row["fact"], *series.cards.aliases(row)))), None)
+        if k is None:
+            detail.setText("Ese texto ya no está en el libro.")
+            return
+        win.accept()
+        _keep(app, **now)
+        editor = app.open_block(k)
+        if editor and editor.goto_mark(k):
+            editor.tell(f"{row['subject']}: {row['fact']}")
+
+    def export():
+        private = any(not r["share"] or r["state"] == bible.REJECTED for r in shown) and messagebox.askyesno(
+            "Exportar biblia de serie", "¿Incluir también los hechos privados y los rechazados?", parent=win)
+        path = qtk.filedialog.asksaveasfilename(parent=win, title="Exportar biblia de serie", initialfile=f"Biblia de {name or 'la serie'}.md",
+                                                defaultextension=".md", filetypes=[("Markdown", "*.md"), ("Hoja de cálculo CSV", "*.csv"),
+                                                                                   ("JSON", "*.json")])
+        if path:
+            try:
+                count = bible.export(shown, path, name or "Sin serie", private=private)
+            except OSError as e:
+                messagebox.showerror("Exportar biblia de serie", f"No se pudo escribir: {e.strerror}", parent=win)
+                return
+            detail.setText(f"{convert.counted(count, 'fila exportada', 'filas exportadas')}.")
+
+    menu = QMenu(win)
+    menu.addAction("Hecho…", lambda: change())
+    menu.addAction("Personaje…", lambda: change(source=bible.PERSON))
+    menu.addAction("Término…", lambda: change(source=bible.TERM))
+    edit, remove = qtk.button("Editar…", lambda: change(picked())), qtk.button("Quitar", delete)
+    confirm, reject = qtk.button("Confirmar", lambda: decide(True)), qtk.button("Rechazar", lambda: decide(False))
+    goto = qtk.button("Ir al texto", go)
+    column.addLayout(qtk.row(qtk.menu_button("Añadir", menu), edit, remove, confirm, reject, goto, 1, qtk.button("Exportar…", export),
+                             qtk.button("Guardar", win.accept, "primary"), qtk.button("Cancelar", win.reject)))
+    for signal in (search.textChanged, kind.currentIndexChanged, state.currentIndexChanged, chapter.currentIndexChanged, later.toggled):
+        signal.connect(refresh)
+    tree.currentItemChanged.connect(choose)
+    tree.itemDoubleClicked.connect(lambda *_: edit.isEnabled() and change(picked()))
     refresh()
-    if win.exec() and mine != app.timeline:
-        app.timeline = mine
-        if app.save_review():
-            app.status.setText("Cronología guardada en la revisión del tomo")
+    if win.exec():
+        _keep(app, **now)
     win.deleteLater()

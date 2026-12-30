@@ -5,6 +5,7 @@ import contextlib
 import difflib
 import functools
 import io
+import json
 import logging
 import os
 from pathlib import Path
@@ -88,11 +89,11 @@ def _quiet_c_stderr():
 
 
 @contextlib.contextmanager
-def ocr_scan(pix):
+def ocr_scan(pix, language="spa", tessdata=None):
     """PDF de una página con el texto que Tesseract lee en pix. Su segmentador escribe en el stderr de C avisos que no
     son errores («Image too small to scale!!», «Line cannot be recognized!!», 10 por muestra de 23 libros)."""
     with _quiet_c_stderr():
-        data = pix.pdfocr_tobytes(language="spa", tessdata=str(OCR_DIR))
+        data = pix.pdfocr_tobytes(language=language, tessdata=str(tessdata or OCR_DIR))
     with pymupdf.open("pdf", data) as scan:
         yield scan
 
@@ -507,21 +508,40 @@ def _ocr_works():
         return False
 
 
-def ocr_document(doc, progress=None, store=None):
+def _corrected_page(page, n, work, store):
+    """La página n según lo que se decidió en «Escaneo y texto» (work: ocr.Corrections): la hoja corregida, la que ya traía su
+    texto, o la leída con los ajustes del libro."""
+    from lnc.motor.ocr import clean_page, compose, reading
+    read = work.pages.get(n)
+    if read is None and not work.everything and sum(c.isalpha() for c in page.get_text()) >= SCAN_TEXT:
+        with pymupdf.open() as same:
+            same.insert_pdf(page.parent, from_page=n, to_page=n)
+            return same.tobytes(garbage=3, deflate=True)
+    if read is None:
+        kept = store and store.get(f"hoja-{n}")
+        read = clean_page(json.loads(kept)) if kept else reading.read_page(page, work.settings)
+        if store and not kept:
+            store.put(f"hoja-{n}", json.dumps(read, ensure_ascii=False).encode())
+    return compose.page_pdf(page, read)
+
+
+def ocr_document(doc, progress=None, store=None, work=None):
     """Un PDF escaneado (solo imágenes), con el texto leído por el Tesseract de MuPDF en cada página, del mismo tamaño
     que el original: así el análisis y el panel «Original» casan. Devuelve (los bytes del PDF, [páginas que no se
     pudieron leer]): esas quedan como estaban, en su sitio. None si no se pudo leer nada.
 
     store (UnitStore): cada página leída se guarda ahí al momento, y las que ya estén no se vuelven a leer (~1 s cada
-    una). Si el OCR deja de funcionar a mitad, BookError; lo leído queda."""
+    una). work: los ajustes y las correcciones del libro, si las tiene. Si el OCR deja de funcionar a mitad, BookError; lo leído queda."""
     if not has_ocr_data():
         return None
     out, letters, failed = pymupdf.open(), 0, []
     try:
         for i, page in enumerate(doc):
-            data = store and store.get(i)
+            data = store and not work and store.get(i)
             try:
-                if not data:
+                if work:
+                    data = _corrected_page(page, i, work, store)
+                elif not data:
                     data = _ocr_page(page)
                     if store:
                         store.put(i, data)
@@ -529,6 +549,8 @@ def ocr_document(doc, progress=None, store=None):
                     letters += sum(c.isalpha() for c in scan[0].get_text())
                     out.insert_pdf(scan)
             except Exception as e:
+                if work and isinstance(e, BookError):  # falta un idioma por descargar: no es una página dañada
+                    raise
                 if not _ocr_works():
                     if len(failed) == i:  # ni una página: sin modelo o sin OCR en este MuPDF
                         return None

@@ -22,7 +22,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lnc.motor import convert
-from lnc.motor.convert.markup import LINE_MARK, LITERAL_LT, line_text, mark_text
+from lnc.motor.convert.markup import LINE_MARK, LITERAL_LT, NOTE_MARK, line_text, mark_text
+from lnc.util import system
 
 LT_VERSION = "6.6"
 LT_URL = f"https://languagetool.org/download/LanguageTool-{LT_VERSION}.zip"
@@ -46,6 +47,7 @@ ENGINES = {"local": "En este equipo (descarga LanguageTool, necesita Java)",
            "custom": "Servidor propio", "premium": "LanguageTool Premium"}
 INCOMPLETE = ("LanguageTool dio una respuesta incompleta: ese texto sigue sin revisar y lo anterior ya está guardado. "
               "Vuelve a pulsar «Revisar gramática»; si se repite, comprueba el servidor en Opciones → Ortografía.")
+SKIPPED = re.compile(NOTE_MARK.pattern + "|\ufffc")
 SENTENCE_END = re.compile(r"[.!?…][»”\"')\]]*\s+")
 
 
@@ -185,10 +187,10 @@ def _sound(row):
             and min(row[:2]) >= 0 and all(isinstance(option, str) for option in row[3]))
 
 
-def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, done=None, *, picky=False):
+def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, done=None, *, picky=False, post=None):
     """Los fallos de cada texto: [[inicio, largo, mensaje, sugerencias, regla, categoría]…], con índices de Python, o
     None si LanguageTool no acabó de revisarlo. done(primero, fin, fallos) recibe cada lote al acabarlo (para guardarlo
-    ya); progress(hechos, total)."""
+    ya); progress(hechos, total). post: otra forma de pedirlo (grammar_live)."""
     found = [[] for _ in texts]
     todo = batches(texts, limit)[::-1]
     while todo:
@@ -205,7 +207,7 @@ def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, d
         for text in chunk:
             starts.append(at)
             at += _units(text) + 2
-        reply = _post(base, fields)
+        reply = (post or _post)(base, fields)
         matches = _matches(reply, at - 2)
         warnings = reply.get("warnings")
         if isinstance(warnings, dict) and warnings.get("incompleteResults"):  # se le acabó el tiempo: con menos, acaba
@@ -250,17 +252,37 @@ def _replace_visible(line, start, wrong, replacement):
     return None
 
 
-def issues(blocks, found, *, variants=False):
-    """Avisos del informe para los párrafos de blocks ya revisados (found: {key(texto): fallos})."""
+def without_notes(shown, keep=False):
+    """(texto que se revisa, posición en shown de cada letra): el párrafo como lo enseña el editor, sin sus notas ni los
+    objetos (una ilustración, un icono), que no son parte de la frase. keep: con lo que dice la nota, sin «[Nota: » ni «]»."""
+    gone = [m.span() for m in SKIPPED.finditer(shown)]
+    if keep:  # como convert._plain, que es lo que guarda «Revisar gramática»
+        gone = [cut for a, b in gone for cut in (((a, shown.index(":", a) + 2), (b - 1, b)) if b - a > 1 else ((a, b),))]
+    kept = [n for n in range(len(shown)) if not any(a <= n < b for a, b in gone)] if gone else list(range(len(shown)))
+    text = "".join(shown[n] for n in kept)
+    lead = len(text) - len(text.lstrip())
+    return text.strip(), kept[lead:lead + len(text.strip())]
+
+
+def place_of(positions, start, length):
+    """(inicio, fin) en el párrafo del editor de un fallo; None si una nota lo parte: cambiarlo se la llevaría."""
+    if not length or start + length > len(positions) or positions[start + length - 1] - positions[start] != length - 1:
+        return None
+    return positions[start], positions[start] + length
+
+
+def issues(blocks, found, *, variants=False, rules=None):
+    """Avisos del informe para los párrafos de blocks ya revisados (found: {key(texto): fallos}). rules: las reglas propias y
+    las excepciones (grammar_rules.Rules), que valen también para lo que no se ha revisado."""
     out = []
     for k, b in enumerate(blocks):
-        if b.kind != "p" or not found:
+        if b.kind != "p" or not (found or rules):
             continue
         text = convert._plain(b).strip()
-        matches = found.get(key(text), ())
-        # el trozo exacto, como el editor muestra el párrafo: si no coincide (notas dentro), todo el párrafo
+        matches = rules.apply(text, found.get(key(text))) if rules else found.get(key(text), ())
+        # el trozo exacto, como el editor muestra el párrafo: si no coincide, todo el párrafo
         shown = convert.shown_text(b, k) if matches else ""
-        lead = len(shown) - len(shown.lstrip()) if shown.strip() == text else None
+        said, positions = without_notes(shown, keep=True) if matches else ("", [])
         line = convert._line(b, k) if matches else ""
         for start, length, message, options, rule, category in matches:
             wrong = text[start:start + length]
@@ -270,7 +292,8 @@ def issues(blocks, found, *, variants=False):
             head, tail = max(0, start - 50), start + length + 50
             dots = ("…" if head else "", "…" if tail < len(text) else "")
             before = dots[0] + text[head:tail].strip() + dots[1]
-            fixed = _replace_visible(line, lead + start, wrong, options[0]) if options and lead is not None else None
+            at = place_of(positions, start, length) if said == text else None
+            fixed = _replace_visible(line, at[0], wrong, options[0]) if options and at else None
             edit, after = (k, k + 1, fixed) if fixed is not None else None, ""
             if edit:
                 after = dots[0] + (text[head:start] + options[0] + text[start + length:tail]).strip() + dots[1]
@@ -281,14 +304,13 @@ def issues(blocks, found, *, variants=False):
                 solution = "Revisa la frase con «Editar texto…» (tecla E)."
             if len(options) > 1:
                 solution += " Otras opciones: " + ", ".join(f"«{o}»" for o in options[1:]) + "."
-            shown = wrong if len(wrong) <= 40 else wrong[:39] + "…"
-            issue = convert.Issue(kind, k, b.page, level, f"{name}: «{shown}»", message or "LanguageTool lo marca.",
-                                     solution, before, after, edit, text[max(0, start - 30):start + length + 30],
-                                       None if lead is None else (lead + start, lead + start + length))
+            named = wrong if len(wrong) <= 40 else wrong[:39] + "…"
+            issue = convert.Issue(kind, k, b.page, level, f"{name}: «{named}»", message or "LanguageTool lo marca.",
+                                     solution, before, after, edit, text[max(0, start - 30):start + length + 30], at)
             if variants:
                 choices = {}
                 for option in options:
-                    changed = _replace_visible(line, lead + start, wrong, option) if lead is not None else None
+                    changed = _replace_visible(line, at[0], wrong, option) if at else None
                     if changed is not None:
                         choices[option] = (k, k + 1, changed)
                 out.append((issue, rule, choices))
@@ -301,11 +323,9 @@ def load(path, lang, profile=""):
     """{key: fallos} de la caché de path, vacía si es de otras reglas, otro idioma u otro servidor (sus avisos ya no
     valen). De una de antes, que no dice de qué servidor es, solo lo que tiene avisos: lo que daba por limpio pudo
     salir de una respuesta incompleta, y se vuelve a revisar."""
-    try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict) or data.get("rules") != RULES_ID or data.get("lang") != lang:
+    data = next((d for d in _saved(path) if d.get("rules") == RULES_ID and d.get("lang") == lang
+                 and d.get("profile", profile) == profile), None)
+    if data is None:
         return {}
     found, old = data.get("found"), "profile" not in data
     if not isinstance(found, dict) or not (old or data["profile"] == profile):
@@ -314,11 +334,31 @@ def load(path, lang, profile=""):
             if isinstance(rows, list) and (rows or not old) and all(map(_sound, rows))}
 
 
+def _saved(path):
+    """Lo revisado con cada idioma, servidor y reglas, lo último usado primero. El archivo guarda lo último como siempre
+    (lo leen las versiones de antes) y lo demás en «otras»: cambiar de idioma o de motor y volver no lo pierde."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    others = data.get("otras") if isinstance(data, dict) else None
+    return [d for d in (data, *(others if isinstance(others, list) else ())) if isinstance(d, dict)]
+
+
+def merge(path, lang, profile, new):
+    """Añade a la caché lo revisado mientras se escribía."""
+    found = load(path, lang, profile)
+    if any(found.get(k) != rows for k, rows in new.items()):
+        _save(path, lang, profile, found | new)
+
+
 def _save(path, lang, profile, found):
     """Escribe la caché de una vez: un corte a mitad no deja un JSON roto."""
+    others = [{k: v for k, v in d.items() if k != "otras"} for d in _saved(path)
+              if (d.get("rules"), d.get("lang"), d.get("profile", profile)) != (RULES_ID, lang, profile)][:4]
     tmp = Path(f"{path}.{os.getpid()}.tmp")
     try:
-        tmp.write_text(json.dumps({"rules": RULES_ID, "lang": lang, "profile": profile, "found": found},
+        tmp.write_text(json.dumps({"rules": RULES_ID, "lang": lang, "profile": profile, "found": found, "otras": others},
                                   ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
     except OSError as e:
@@ -436,9 +476,7 @@ def stop(proc):
     cerrar la ventana solo moría el lanzador (quedaba un Java de 1 GB por sesión)."""
     if proc.poll() is not None:
         return
-    with contextlib.suppress(OSError, subprocess.TimeoutExpired):  # la ventana se cierra igual
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=20,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    system.kill_tree(proc.pid, 20)
     if proc.poll() is None:  # taskkill no pudo (bloqueado en el equipo): al menos el proceso abierto aquí
         with contextlib.suppress(OSError):
             proc.terminate()

@@ -238,6 +238,8 @@ class Caption(QWidget):
         flags = window.windowFlags()
         self.buttons = {}
         for name, glyph, tip, action, shown in (
+                ("dock", "\ue718", "Acoplar a la ventana principal", lambda: window.dock_action(),
+                 getattr(window, "dock_action", None)),
                 ("min", "", "Minimizar", window.showMinimized, flags & Qt.WindowType.WindowMinimizeButtonHint),
                 ("max", "", "Maximizar", self.toggle, flags & Qt.WindowType.WindowMaximizeButtonHint),
                 ("close", "", "Cerrar", window.close, True)):
@@ -345,13 +347,24 @@ def caption_event(window, kind, message):
 
 def use_caption(window):
     """Pone la barra propia a window (en Windows; sin pantalla, en las pruebas, sigue la del sistema)."""
-    if QApplication.platformName() == "windows" and getattr(window, "caption", None) is None:
+    if window.isWindow() and QApplication.platformName() == "windows" and getattr(window, "caption", None) is None:
         window.caption = Caption(window)
         if window.testAttribute(Qt.WidgetAttribute.WA_WState_Created):
             # Un diálogo ya creado tiene el marco calculado con la barra de Windows: se veían las dos. FRAMECHANGED
             # hace que Windows lo vuelva a pedir (WM_NCCALCSIZE, caption_event) sin moverlo ni cambiar su tamaño
             import ctypes
             ctypes.windll.user32.SetWindowPos(int(window.winId()), 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
+
+
+def drop_caption(window):
+    """Quita la barra propia: la ventana pasa a ser una pieza de otra (un panel). Al volver a ser ventana sale otra."""
+    caption, window.caption = getattr(window, "caption", None), None
+    if caption is not None:
+        window.removeEventFilter(caption)
+        margins = window.contentsMargins()
+        window.setContentsMargins(margins.left(), max(0, margins.top() - CAPTION), margins.right(), margins.bottom())
+        caption.hide()
+        caption.deleteLater()
 
 
 def ask_line(parent, title, label, text):
@@ -420,6 +433,8 @@ class Dialog(QDialog):
         if self.layout():  # con el alto de la barra ya sumado: si no, se medía sin ella y luego crecía 32 px
             self.layout().activate()
         super().showEvent(event)
+        if not self.isWindow():  # acoplada: su sitio lo pone el panel
+            return
         if self.windowState() & Qt.WindowState.WindowMaximized:  # moverla la sacaría de maximizada
             return
         area = self.screen().availableGeometry()
