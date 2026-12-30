@@ -30,6 +30,7 @@ MODULES = [
     "test_artwork_engine",
     "test_pdf_styles",
     "test_reference",
+    "test_publication",
     "test_epub_output",
     "test_design_engine",
     "test_epub_unused",

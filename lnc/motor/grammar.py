@@ -185,7 +185,7 @@ def _sound(row):
             and min(row[:2]) >= 0 and all(isinstance(option, str) for option in row[3]))
 
 
-def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, done=None):
+def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, done=None, *, picky=False):
     """Los fallos de cada texto: [[inicio, largo, mensaje, sugerencias, regla, categoría]…], con índices de Python, o
     None si LanguageTool no acabó de revisarlo. done(primero, fin, fallos) recibe cada lote al acabarlo (para guardarlo
     ya); progress(hechos, total)."""
@@ -197,6 +197,8 @@ def check(texts, base, lang, user="", api_key="", limit=50_000, progress=None, d
         if len(chunk) == 1 and _units(chunk[0]) > limit:
             continue
         fields = {"text": "\n\n".join(chunk), "language": lang, "disabledRules": ",".join(DISABLED)}
+        if picky:
+            fields["level"] = "picky"
         if user and api_key:
             fields.update(username=user, apiKey=api_key)
         starts, at = [], 0
@@ -248,7 +250,7 @@ def _replace_visible(line, start, wrong, replacement):
     return None
 
 
-def issues(blocks, found):
+def issues(blocks, found, *, variants=False):
     """Avisos del informe para los párrafos de blocks ya revisados (found: {key(texto): fallos})."""
     out = []
     for k, b in enumerate(blocks):
@@ -280,9 +282,18 @@ def issues(blocks, found):
             if len(options) > 1:
                 solution += " Otras opciones: " + ", ".join(f"«{o}»" for o in options[1:]) + "."
             shown = wrong if len(wrong) <= 40 else wrong[:39] + "…"
-            out.append(convert.Issue(kind, k, b.page, level, f"{name}: «{shown}»", message or "LanguageTool lo marca.",
+            issue = convert.Issue(kind, k, b.page, level, f"{name}: «{shown}»", message or "LanguageTool lo marca.",
                                      solution, before, after, edit, text[max(0, start - 30):start + length + 30],
-                                     None if lead is None else (lead + start, lead + start + length)))
+                                       None if lead is None else (lead + start, lead + start + length))
+            if variants:
+                choices = {}
+                for option in options:
+                    changed = _replace_visible(line, lead + start, wrong, option) if lead is not None else None
+                    if changed is not None:
+                        choices[option] = (k, k + 1, changed)
+                out.append((issue, rule, choices))
+            else:
+                out.append(issue)
     return out
 
 
@@ -346,7 +357,7 @@ def review(path, base, texts, lang, user="", api_key="", limit=50_000, wait=0, l
     if todo:
         if wait:
             ready(base, wait, log)
-        check(todo, base, lang, user, api_key, limit, progress, keep)
+        check(todo, base, lang, user, api_key, limit, progress, keep, picky=profile.endswith(":picky"))
     elif split:  # se cerró tras el último trozo, antes de juntarlos
         keep(0, 0, [])
     skipped = sum(not cut for cut in cuts.values())

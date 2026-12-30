@@ -8,6 +8,7 @@ import re
 
 from lnc.motor import series
 from lnc.motor.series.canon import notes_of
+from lnc.motor.series import bible
 from lnc.motor.series.cards import PROPOSED, aliases, merge_cards, with_state
 
 from .segments import CJK
@@ -29,6 +30,7 @@ class SeriesTerms:
     numbered: bool = True
     cards: dict = dataclasses.field(default_factory=dict)
     guesses: frozenset = frozenset()
+    facts: tuple = ()
 
     def new_pairs(self, own):
         """Los términos sobre los que el glosario del tomo ([[original, traducción]]) no dice nada."""
@@ -73,7 +75,7 @@ class SeriesTerms:
         lines += [f"{a}: {_told(known.pop(a, {}), b)}" for a, b, _ in self.new_people(own)]
         lines += [f"{name}: {_told(card)}" for name, card in known.items() if set(card) - {"state"}]
         kinds = merge_cards(cards, self.cards).get("terms", {}).items()
-        return "\n".join(lines + [f"{name}: {card['kind']}" for name, card in kinds if card.get("kind")])
+        return "\n".join(lines + [f"{name}: {card['kind']}" for name, card in kinds if card.get("kind")] + list(self.facts))
 
     def called(self, cards=None):
         """[(otro nombre, personaje)] de las fichas: para saber que un personaje sale aunque lo llamen de otra forma."""
@@ -162,4 +164,5 @@ def from_series(record, path, volume, text, dst):
     # sabe el original y en este texto no sale
     names = [e.canonical for e in shared if e.canonical not in text and e.term not in text
              and (e.source != "traduccion" or bool(CJK.search(e.term)) != foreign)]
-    return SeriesTerms(pairs, tuple(people[:MANY]), tuple(names[:MANY]), kept, cards=cards, guesses=guesses)
+    facts = bible.context(bible.earlier(record, path, volume), text)
+    return SeriesTerms(pairs, tuple(people[:MANY]), tuple(names[:MANY]), kept, cards=cards, guesses=guesses, facts=facts)

@@ -330,13 +330,20 @@ class GrammarMixin:
                 qtk.cancel(self.lang_timer)
             self.lang_timer = qtk.after(600, lambda: self.book and self.update_quality())
 
+    def grammar_source(self):
+        path = _grammar_path(self.pdf)
+        profile = grammar.profile(*self.grammar_engine()[:2])
+        if self.settings.get("grammar_picky"):
+            path = path.with_suffix(".intensiva.json")
+            profile += ":picky"
+        return path, self.lang_var.get().strip() or "es", profile
+
     def grammar_issues(self):
         """Avisos de LanguageTool de los párrafos ya revisados con «Revisar gramática» (su caché junto al libro).
         Recordados por la caché y los bloques: el informe se pide a menudo."""
         if not self.book or not self.pdf:
             return []
-        path, lang = _grammar_path(self.pdf), self.lang_var.get().strip() or "es"
-        profile = grammar.profile(*self.grammar_engine()[:2])
+        path, lang, profile = self.grammar_source()
         try:
             stamp = path.stat().st_mtime_ns
         except OSError:
@@ -365,8 +372,7 @@ class GrammarMixin:
         if not self.book:
             return
         engine, base, user, key = self.grammar_engine()
-        path, lang = _grammar_path(self.pdf), self.lang_var.get().strip() or "es"
-        profile = grammar.profile(engine, base)
+        path, lang, profile = self.grammar_source()
         # Lo que sigue en inglés (ya es «Texto sin traducir») revisado como español solo da avisos sin sentido
         english = not lang.lower().startswith("en")
         start, end = bounds or (0, len(self.book.blocks))

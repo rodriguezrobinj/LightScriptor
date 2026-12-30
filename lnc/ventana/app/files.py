@@ -17,6 +17,7 @@ from lnc.sesion.fields import epub_look
 from lnc.util import sidefiles
 from lnc.util.sidefiles import APP_NAME
 from lnc.ventana.pages import number_source as _number_source
+from lnc.ventana.publication import ready
 from lnc.ventana.rows import CUT, DROPPED, plan as _plan
 from lnc.ventana.series_check import book_lock_key, failed_text, lock_revision, new_book_lock
 from pathlib import Path
@@ -350,6 +351,8 @@ class FilesMixin:
             self.update_preview()  # sin filas que elegir (ni títulos ni ilustraciones): el libro entero
 
     def generate(self):
+        if not ready(self, ".epub"):
+            return
         folder = self.settings.get("out_folder") or ""
         chosen = filedialog.asksaveasfilename(filetypes=[("EPUB", "*.epub")],
                                               initialdir=folder if folder and Path(folder).is_dir() else self.pdf.parent,
@@ -379,7 +382,7 @@ class FilesMixin:
 
     def generate_pdf(self, size):
         """«PDF ▾»: el libro maquetado en PDF al tamaño elegido (convert.PDF_SIZES), con las opciones del EPUB."""
-        if not self.book:
+        if not self.book or not ready(self, ".pdf"):
             return
         chosen = filedialog.asksaveasfilename(filetypes=[("PDF", "*.pdf")], initialdir=self.pdf.parent,
                                               initialfile=f"{_out(self.pdf).name} ({size}).pdf")
@@ -411,7 +414,7 @@ class FilesMixin:
 
     def export_as(self, ext, label, write, *extra):
         """«Exportar como ▸»: pide el archivo y lo escribe write en el proceso de trabajo."""
-        if not self.book:
+        if not self.book or not ready(self, ext):
             return
         chosen = filedialog.asksaveasfilename(filetypes=[(label, f"*{ext}")], initialdir=self.pdf.parent,
                                               initialfile=f"{self.out_name(ext)}{ext}")

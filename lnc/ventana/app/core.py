@@ -215,6 +215,8 @@ class App(
         self.replacements = []                 # [[buscar, reemplazo]]; se editan en su propio cuadro
         self.template = {}                     # plantilla de «Diseñar plantilla…» (convert.template_css)
         self.word_goal = 0                     # meta de palabras de este libro
+        self.stage = "Importado"
+        self.timeline = []
         self.words = []                        # diccionario de la serie: palabras que la ortografía da por buenas
         self.glossary = []                     # glosario de la serie: los nombres como deben ir
         self.tr_glossary = []                  # glosario de traducción de la serie: [[original, traducción]]
@@ -285,6 +287,10 @@ class App(
         self.batch_btn = _button("Convertir carpeta…", self.convert_folder)
         self.recent_menu = QMenu(root)
         tools = QMenu(root)
+        from lnc.ventana import bible_panel, fidelity, grammar_panel, projects, publication as publishing
+        publication = tools.addMenu("Publicación y proyectos")
+        publication.addAction("Comparar dos PDF…", lambda: fidelity.choose(self))
+        publication.addAction("Abrir proyecto portátil…", lambda: projects.restore(self))
         # Las que trabajan sobre el libro abierto: ocultas sin libro (update_chrome), no un aviso al pulsarlas
         self.book_actions = [tools.addAction(text, action) for text, action in (
             ("Ir al capítulo…\tCtrl+G", self.goto_chapter), ("Informe de calidad…", self.quality),
@@ -297,6 +303,11 @@ class App(
             ("Traducir…", self.translate_book),
             ("Versiones…", self.versions))]
         export_menu = tools.addMenu("Exportar como")
+        self.book_actions.append(publication.addAction("Centro de publicación…", lambda: publishing.review(self)))
+        self.book_actions.append(publication.addAction("Guardar copia portátil…", lambda: projects.save(self)))
+        self.book_actions.append(publication.addAction("Estado editorial…", lambda: projects.stage(self)))
+        self.book_actions.append(publication.addAction("Gramática avanzada…", lambda: grammar_panel.show(self)))
+        self.book_actions.append(publication.addAction("Biblia de serie…", lambda: bible_panel.show(self)))
         export_menu.addAction("Word (.docx)…", self.export_docx)
         export_menu.addAction("Markdown (.md)…", lambda: self.export_text(markdown=True))
         export_menu.addAction("Texto plano (.txt)…", lambda: self.export_text(markdown=False))

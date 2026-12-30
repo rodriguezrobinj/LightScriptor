@@ -8,7 +8,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMenu, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout,
-                               QWidget)
+                               QWidget, QLineEdit)
 from lnc.motor import convert
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import StatusLabel, button as _button, label as _label, row as _row
@@ -278,6 +278,9 @@ class HomeMixin:
         column.setSpacing(theme.SPACE["pad"])
         column.addWidget(StatusLabel("Todos los recientes", objectName="title"))
         self.recent_list = QListWidget()
+        self.library_filter = QLineEdit(placeholderText="Serie, título, archivo o estado…")
+        self.library_filter.textChanged.connect(self.filter_library)
+        column.addWidget(self.library_filter)
         self.recent_list.setStyleSheet("QListWidget { border: 0; background: transparent; padding: 0; }")
         self.recent_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)  # tarjetas altas
         self.recent_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -348,6 +351,21 @@ class HomeMixin:
         self.recent_list.setCurrentRow(chosen if groups else -1)
         self.recent_list.blockSignals(False)
         self.show_group(chosen if groups else -1)
+        self.filter_library()
+
+    def filter_library(self):
+        query = self.library_filter.text().casefold().strip()
+        matches = []
+        for n, (_, name, volumes, _) in enumerate(self.library_groups):
+            texts = [name]
+            for path, info in volumes:
+                texts.extend((Path(path).name, (info or {}).get("title", ""), (info or {}).get("stage", "Importado")))
+            found = any(query in text.casefold() for text in texts)
+            self.recent_list.item(n).setHidden(not found)
+            if found:
+                matches.append(n)
+        if self.recent_list.currentRow() not in matches:
+            self.recent_list.setCurrentRow(matches[0] if matches else -1)
 
     def show_group(self, n):
         """A la derecha de la biblioteca, el resumen y los tomos del elemento n de la lista."""
@@ -417,6 +435,8 @@ class HomeMixin:
         path = Path(path)
         name = f"Volumen {info['volume']}" if info and info["series"] and info["volume"] else path.stem
         parts = [self.book_kind(path)]
+        if info:
+            parts.append(info.get("stage", "Importado"))
         if info and info["score"] is not None:
             parts.append(f"nota {info['score']}")
         if info and _review_path(path).is_file():
