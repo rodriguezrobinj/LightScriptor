@@ -19,7 +19,7 @@ from .prepare import Prepared
 DOUBT = .9     # por debajo, el renglón se enseña como duda
 SECOND = .72   # tamaño de la segunda lectura
 PAD = 20       # píxeles de blanco alrededor: pegado al borde, Tesseract lee mal
-CJK = "　-ヿ㐀-鿿豈-﫿＀-￯"
+CJK = "　-ヿ㐀-鿿\uf900-\ufaff＀-￯"
 JOINED = re.compile(f"(?<=[{CJK}]) (?=[{CJK}])")
 DASHES = re.compile("—[-–—]+")  # una raya algo torcida se lee como dos
 CJK_TITLE = re.compile(r"第.{1,5}[章話部巻卷节節回]|プロローグ|エピローグ|序章|終章|あとがき|后记|後記")
