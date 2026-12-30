@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from lnc.motor import convert
+from lnc.motor.typeset import FOLIO_LABELS, ORIENTATIONS
 from lnc.motor.series.model import VOCAB as SERIES_VOCAB  # noqa: F401
 
 from .paths import _font_file
@@ -19,8 +20,11 @@ INHERITED = ("author", "publisher", "translator", "illustrator", "subjects", "la
              "toc_inc_credits", "toc_inc_front_imgs", "toc_inc_notes", "full_page", "credits", "profile", "replacements", "horizontal", "kepub", "words", "hyphenate", "indent_all", "glossary", "tr_glossary", "tr_notes", "tr_cards", "snippets", "grammar_rules",
              "book_type", "franchise", "author_native", "illustrator_native", "relay", "epub_by", "distributor", "links",
              "synopsis", "endnotes", "note_style", "title_style", "heading_font", "heading_font_file", "box_style", "logo", "template",
-             "pdf_size",  # «Como el modelo» va con la plantilla
-             "named_styles")
+    "pdf_size",  # «Como el modelo» va con la plantilla
+    "pdf_orientation", "pdf_width_mm", "pdf_height_mm", "pdf_margin_top_mm", "pdf_margin_bottom_mm",
+    "pdf_margin_inner_mm", "pdf_margin_outer_mm", "pdf_binding_mm", "pdf_font_size", "pdf_line_height",
+    "pdf_folio", "pdf_header_even", "pdf_header_odd", "pdf_footer",
+    "named_styles")
 BOOK_FIELDS = ("title", "author", "series", "volume", "publisher", "translator", "description", "illustrator",
                "proofreader", "editor", "original_title", "subjects", "date")  # datos del libro en la revisión
 # Los de «Más datos…» (página de título y catálogo): también son datos del libro, como convert.Book
@@ -83,6 +87,20 @@ FIELD_DEFAULTS = {
     "indent_all": False,  # sangría también tras título y separador (casilla del editor)
     "whole_words": False,  # PDF maquetado sin palabras partidas al final de línea
     "pdf_size": "A5",  # tamaño de PDF que sale primero en «PDF ▾»
+    "pdf_orientation": "Vertical",  # Vertical u Horizontal
+    "pdf_width_mm": 148.0,  # ancho en mm cuando pdf_size == «Personalizado»
+    "pdf_height_mm": 210.0,  # alto en mm cuando pdf_size == «Personalizado»
+    "pdf_margin_top_mm": 0.0,  # 0 = margen automático o del modelo importado
+    "pdf_margin_bottom_mm": 0.0,
+    "pdf_margin_inner_mm": 0.0,
+    "pdf_margin_outer_mm": 0.0,
+    "pdf_binding_mm": 0.0,  # margen extra de encuadernación en el lomo (mm)
+    "pdf_font_size": 0.0,  # 0 = tamaño automático del papel o modelo (6..24 pt)
+    "pdf_line_height": 0.0,  # 0 = interlineado del estilo o plantilla (1.0..3.0)
+    "pdf_folio": "Automático",  # posición del número de página (FOLIO_LABELS)
+    "pdf_header_even": "",  # plantilla de cabecera par (vacío = {title})
+    "pdf_header_odd": "",  # plantilla de cabecera impar (vacío = {chapter})
+    "pdf_footer": "",  # texto opcional de pie de página
     "pdf_headers": False,  # PDF con cabeceras corrientes: el libro en las pares, el capítulo en las impares
     "pdf_mirror": False,  # márgenes espejo, para imprimir y encuadernar
     "pdf_recto": False,  # cada capítulo empieza en página impar
@@ -162,6 +180,7 @@ def switch_epub_style(state, chosen, defaults):
 # Campo -> (valores que admite, el que toma si trae otro)
 CHOICES = (("epub_style", EPUB_STYLE_CHOICES, EPUB_STYLE_ORIGINAL),
            ("pdf_size", convert.PDF_SIZES, "A5"), ("pdf_notes", convert.PDF_NOTES, "Como en el EPUB"),
+           ("pdf_orientation", ORIENTATIONS, "Vertical"), ("pdf_folio", FOLIO_LABELS, "Automático"),
            ("title_style", convert.TITLE_STYLES, "Según el estilo"),
            ("toc_style", convert.TOC_STYLES, "Clásico"),
            ("toc_nav_subtitles", convert.TOC_NAV_CHOICES, "Igual que la página"),
@@ -182,6 +201,26 @@ def clean_fields(fields):
     for name, choices, default in CHOICES:
         if out[name] not in choices:
             out[name] = default
+    # Saneado de campos numéricos PDF (archivos editados a mano o migraciones)
+    bounds = (
+        ("pdf_width_mm", 36.0, 700.0, 148.0),
+        ("pdf_height_mm", 43.0, 1050.0, 210.0),
+        ("pdf_margin_top_mm", 0.0, 150.0, 0.0),
+        ("pdf_margin_bottom_mm", 0.0, 150.0, 0.0),
+        ("pdf_margin_inner_mm", 0.0, 150.0, 0.0),
+        ("pdf_margin_outer_mm", 0.0, 150.0, 0.0),
+        ("pdf_binding_mm", 0.0, 60.0, 0.0),
+        ("pdf_font_size", 0.0, 24.0, 0.0),
+        ("pdf_line_height", 0.0, 3.0, 0.0),
+    )
+    for name, low, high, default in bounds:
+        try:
+            val = float(out.get(name, default))
+        except (TypeError, ValueError):
+            val = default
+        if val < low or val > high:
+            val = default
+        out[name] = val
     if out["epub_style"] == EPUB_STYLE_APP and out["style"] == convert.ORIGINAL:  # rehecho no lleva su CSS
         out["style"] = "Clásico"
     if not str(out["toc_title"] or "").strip():

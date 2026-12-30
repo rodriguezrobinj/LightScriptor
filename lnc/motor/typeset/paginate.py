@@ -36,6 +36,7 @@ class PageMeta:
     footnotes: list = field(default_factory=list)  # [NotePart]
     bands: list = field(default_factory=list)
     picture: bytes = b""
+    picture_block_id: int | None = None
 
     @property
     def is_blank(self):
@@ -82,7 +83,7 @@ class Paginator:
         sink = True  # el primer texto conserva su margen de arriba: el título de capítulo baja en la página
         fresh, flow = opens, section.flow
         segments = lay_out(flow.html, flow.css, self.document.archive, self.width, self.em, self.height, flow.kinds,
-                           flow.readings)
+                           flow.readings, flow.block_ids)
         end = len(segments), 0
         self.pictures = [(next(((n, s.anchors[item.before]) for n, s in enumerate(segments) if item.before in s.anchors),
                                end), item) for item in section.pictures]
@@ -101,7 +102,8 @@ class Paginator:
         while self.pictures and not self.waiting and self.pictures[0][0] <= place:
             item = self.pictures.pop(0)[1]
             if chrome.picture_size(item.data):  # una imagen dañada no deja una página en blanco
-                self.pages.append(PageMeta("image", section, section.title, fresh, picture=item.data))
+                self.pages.append(PageMeta("image", section, section.title, fresh, picture=item.data,
+                                           picture_block_id=item.block_index))
                 for anchor in item.anchors:
                     self.places.setdefault((section.file, anchor), (len(self.pages), 0))
 
@@ -290,9 +292,25 @@ class Assembler:
             if page.section.kind == "contents":
                 self.contents(device, page.section, band, text, css, folio)
         self.notes(device, page, box, folio)
+        # Pie de página personalizado cuando el usuario lo configura
+        if spec.footer_template and not band_for(self.reference, "footer", folio):
+            words = {**self.document.details, "chapter": page.chapter_title, "page": folio, "pages": len(self.map.pages)}
+            try:
+                ftext = " ".join(spec.footer_template.format(**words).split())
+            except (KeyError, ValueError):
+                ftext = spec.footer_template
+            if ftext:
+                fsize = chrome.FOLIO_SCALE * self.em
+                fbase = self.geometry.height - (self.geometry.height - box.y1) / 2 + 0.5 * self.em
+                ftext = self.painter.fitted(ftext, css, fsize, box.width * 0.75)
+                align = "left" if spec.folio_position == "bottom-outer" and folio % 2 else "right" if spec.folio_position == "bottom-outer" else "center"
+                fx = box.x0 if align == "left" else box.x1 if align == "right" else (box.x0 + box.x1) / 2
+                if spec.folio_position == "bottom-center":
+                    fbase -= 1.15 * fsize
+                self.painter.write(device, ftext, css, fsize, fx, fbase, align)
         # un modelo con sus páginas medidas y sin número tampoco lo lleva aquí
-        custom_folio = (has_number(self.reference, folio) or band_for(self.reference, "footer", folio)
-                        or "top" in self.reference.get("p", {}))
+        custom_folio = (spec.folio_position == "none" or has_number(self.reference, folio)
+                        or band_for(self.reference, "footer", folio) or "top" in self.reference.get("p", {}))
         if not custom_folio and not (opening and spec.folio_position == "top-outer"):
             x, base, align = chrome.folio_place(spec, box, self.em, self.geometry.height, folio)
             self.painter.write(device, str(folio), css, chrome.FOLIO_SCALE * self.em, x, base, align)

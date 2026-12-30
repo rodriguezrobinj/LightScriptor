@@ -89,11 +89,13 @@ class WebMixin:
     def toggle_web(self):
         """La pestaña «Hoja web» del panel, o vuelta a «Original»."""
         if self.web is not None:
-            self.side_tabs.setCurrentIndex(0 if self.web_tab() else WEB_TAB)
+            target = self.side_tab_index("original" if self.web_tab() else "web")
+            if target is not None:
+                self.side_tabs.setCurrentIndex(target)
 
     def web_tab(self):
         # al cerrarse el editor aún llegan cambios de foco, con las pestañas ya borradas
-        return self.web is not None and shiboken6.isValid(self.side_tabs) and self.side_tabs.currentIndex() == WEB_TAB
+        return self.web is not None and self.side_tab_key() == "web"
 
     def doc_rev(self):
         doc = self.sheet.document()
@@ -782,6 +784,7 @@ class WebMixin:
             self.web.call("takeEdits", done=lambda data: self.web_trail(doc, prev, prev_lines, data))
             self.web.call("rehome")  # la hoja de Qt ya tiene los párrafos de ahora
             self.web_home = None
+            self.schedule_pdf_preview()
         if text is not None:
             self.web_base, self.web_rev = text, self.doc_rev()  # las dos hojas, iguales
             self.web_lines = [line for lines in self.sheet.all_lines() for line in lines]
@@ -817,7 +820,7 @@ class WebMixin:
         self.update_tools()
 
     def web_shown(self):
-        return self.side_web is not None and self.side_tabs.currentIndex() == 1
+        return self.side_web is not None and self.side_tab_key() == "epub"
 
     def sync_web(self):
         """Pregunta a la hoja web si tiene cambios ahora mismo (como mucho 1 s): cerrar la ventana no espera al

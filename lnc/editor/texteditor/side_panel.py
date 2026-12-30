@@ -9,6 +9,7 @@ import traceback
 import zipfile
 from pathlib import Path
 
+import shiboken6
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeySequence, QPalette, QShortcut, QTextCursor
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QSlider, QWidget
@@ -183,14 +184,50 @@ class SidePanelMixin:
                 starts.setdefault(self.app.book.blocks[k].page, k)
         return starts
 
+    def side_tab_index(self, key):
+        """Índice en side_tabs de la pestaña lógica («original», «epub», «web», «pdf», «source_text»), o None."""
+        if not hasattr(self, "side_tabs") or not shiboken6.isValid(self.side_tabs):
+            return None
+        for i in range(self.side_tabs.count()):
+            if self.side_tabs.tabData(i) == key:
+                return i
+        return None
+
+    def side_tab_key(self, index=None):
+        """Clave lógica de la pestaña index (o la activa) en side_tabs."""
+        if not hasattr(self, "side_tabs") or not shiboken6.isValid(self.side_tabs):
+            return ""
+        idx = self.side_tabs.currentIndex() if index is None else index
+        return str(self.side_tabs.tabData(idx) or "") if 0 <= idx < self.side_tabs.count() else ""
+
+    def _restore_side_tab(self):
+        """Selecciona la pestaña inicial del panel lateral según preferencias, sin depender de índices fijos."""
+        side = self.option("editor_side")
+        by_name = {"Original": "original", "EPUB": "epub", "Hoja web": "web", "PDF": "pdf",
+                   "Texto original": "source_text"}
+        wanted = by_name.get(side)
+        if wanted is None:
+            if self.app.settings.get("editor_pdf", False):
+                wanted = "pdf"
+            elif self.web is not None and self.app.settings.get("editor_web", False):
+                wanted = "web"
+            elif self.text_tab is not None and self.app.settings.get("editor_source_text", False):
+                wanted = "source_text"
+            else:
+                wanted = "original"
+        idx = self.side_tab_index(wanted)
+        if idx is not None:
+            self.side_tabs.setCurrentIndex(idx)
+
     def show_side(self, index):
-        """Pestaña del panel: «Original» (la página de origen), «EPUB» (el capítulo como saldrá), «Hoja web» (el
-        capítulo con el aspecto del libro, editable) o «Texto original» (el texto previo a la traducción)."""
-        web = index == 1 and self.side_web is not None
-        sheet_web = index == WEB_TAB and self.web is not None
+        """Pestaña del panel: «Original» (documento de entrada), «EPUB», «Hoja web», «PDF» (PDF de salida) o «Texto original»."""
+        key = self.side_tab_key(index)
+        web = key == "epub" and self.side_web is not None
+        sheet_web = key == "web" and self.web is not None
+        pdf_out = key == "pdf"
         self.used_epub |= web
         self.used_web |= sheet_web
-        text_src = self.text_tab is not None and index == self.text_tab
+        text_src = key == "source_text" and self.text_tab is not None
         flushing = self.web is not None and self.web_on and not sheet_web
         if self.web is not None:
             if flushing:  # lo escrito en la web pasa a la hoja antes de dibujar la pestaña nueva
@@ -204,7 +241,9 @@ class SidePanelMixin:
                         self.do(name, *args)
                     if self.closed:
                         return
-                    if self.web_shown():
+                    if self.pdf_side_active():
+                        self._activate_pdf_tab()
+                    elif self.web_shown():
                         self.draw_web()
                     elif self.text_tab_shown():
                         self.source_drawn = None
@@ -217,6 +256,9 @@ class SidePanelMixin:
                 self.flush_web(after_leave)
             self.app.settings["editor_web"] = sheet_web  # la próxima vez, el editor abre con la misma pestaña
             self.app.save_settings()
+        if self.app.settings.get("editor_pdf", False) != pdf_out:
+            self.app.settings["editor_pdf"] = pdf_out
+            self.app.save_settings()
         if self.text_tab is not None and self.app.settings.get("editor_source_text", False) != text_src:
             self.app.settings["editor_source_text"] = text_src
             self.app.save_settings()
@@ -226,6 +268,8 @@ class SidePanelMixin:
             self.refresh_web()
         elif flushing:
             return
+        elif pdf_out:
+            self._activate_pdf_tab()
         elif web:
             self.draw_web()
         elif text_src:
@@ -239,13 +283,20 @@ class SidePanelMixin:
 
     def sync_side_controls(self, index):
         """Actualiza los controles de la pestaña sin escribir preferencias ni dibujar el capítulo."""
-        original = bool(self.original_epub) and self.side_web is not None and index == 0
-        web = original or index == 1 and self.side_web is not None
-        sheet_web = index == WEB_TAB and self.web is not None
-        text_src = self.text_tab is not None and index == self.text_tab
+        key = self.side_tab_key(index)
+        original = bool(self.original_epub) and self.side_web is not None and key == "original"
+        web = original or key == "epub" and self.side_web is not None
+        sheet_web = key == "web" and self.web is not None
+        pdf_out = key == "pdf"
+        text_src = key == "source_text" and self.text_tab is not None
         if self.web is not None:
             self.web_box.setVisible(sheet_web)
-        self.scroll.setVisible(not web and not sheet_web and not text_src)
+        self.scroll.setVisible(not web and not sheet_web and not text_src and not pdf_out)
+        if hasattr(self, "pdf_view") and self.pdf_view is not None:
+            ctrl = getattr(self, "_pdf_ctrl", None)
+            self.pdf_view.setVisible(pdf_out or bool(ctrl and ctrl.simultaneous_pane))
+        for w in getattr(self, "side_footer_widgets", ()):
+            w.setVisible(not pdf_out)
         if self.source_text_view is not None:
             self.source_text_view.setVisible(text_src)
         if self.side_web is not None:
@@ -257,7 +308,7 @@ class SidePanelMixin:
             self.epub_overflows = 0
         # «Título en imagen» solo guarda su hueco en «Original» para no estrechar el selector de lector en «EPUB»
         policy = self.source_note.sizePolicy()
-        retain = not web and not sheet_web and not text_src
+        retain = not web and not sheet_web and not text_src and not pdf_out
         if policy.retainSizeWhenHidden() != retain:
             policy.setRetainSizeWhenHidden(retain)
             self.source_note.setSizePolicy(policy)
@@ -802,6 +853,7 @@ class SidePanelMixin:
             self.web.set_dark(on or self.app.dark)  # con el tema oscuro, la hoja web nunca en blanco
             if self.web.loaded:
                 self.web_marks()  # lo quitado con ilustraciones es una imagen: con la letra del modo nuevo
+        self.sync_pdf_theme()
 
     def show_web_page(self, view):
         """«Página n de m» de la pestaña EPUB u hoja web: lo que cabe en la vista es una página."""

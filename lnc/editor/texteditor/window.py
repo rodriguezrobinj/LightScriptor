@@ -56,6 +56,7 @@ from .live_grammar import LiveGrammarMixin
 from .navigation_history import NavigationHistoryMixin
 from .named_styles import NamedStylesMixin
 from .navigator import NavigatorMixin
+from .pdf_preview import PdfPreviewMixin
 from .picture_actions import PictureActionsMixin
 from .reviews import ReviewsMixin, _log_work
 from .ribbon import RibbonMixin
@@ -96,6 +97,7 @@ class TextEditor(
     CodeViewMixin,
     EpubDeviceMixin,
     SourceTextMixin,
+    PdfPreviewMixin,
     SidePanelMixin,
     SideSourceMixin,
     ChapterSessionMixin,
@@ -229,6 +231,8 @@ class TextEditor(
         # Sin flechas: al pasar a una pestaña más ancha en negrita («Texto original»), Qt sacaba dos botones vacíos
         self.side_tabs = QTabBar(usesScrollButtons=False, drawBase=False)
         self.side_tabs.addTab("Original")
+        self.side_tabs.setTabData(0, "original")
+        self.side_tabs.setTabToolTip(0, "Documento original de entrada")
         self.side_web = self.web = None
         self.epub_box = self.epub_stage = self.web_box = None
         self.device_box = self.device_combo = self.flow_combo = self.overflow_btn = None
@@ -245,7 +249,7 @@ class TextEditor(
         side_column.addLayout(side_head)
         side_column.addWidget(self.scroll, 1)
         if has_web:
-            self.side_tabs.addTab("EPUB")
+            self.side_tabs.setTabData(self.side_tabs.addTab("EPUB"), "epub")
             self.epub_box = QWidget()
             self.epub_stage = _EpubStage(self.fit_epub_box, lambda: self.app.dark)
             self.epub_stage.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -253,7 +257,7 @@ class TextEditor(
             self.epub_box.hide()
             side_column.addWidget(self.epub_box, 1)
             self._build_epub_view()
-            self.side_tabs.addTab("Hoja web")
+            self.side_tabs.setTabData(self.side_tabs.addTab("Hoja web"), "web")
             self.web_box = QWidget()
             self._web_layout(self.web_box)
             self.web_box.hide()
@@ -261,10 +265,12 @@ class TextEditor(
             self.web_poll = QTimer(win)  # la cinta sigue al cursor de la hoja web
             self.web_poll.timeout.connect(self.poll_web)
             self._build_web_sheet()
-        # Pestaña «Texto original» al final (sin alterar los índices existentes): solo si hay originales guardados
+        self._build_pdf_preview(side_column)
+        # Pestaña «Texto original» al final: solo si hay originales guardados
         self.text_tab, self.source_text_view = None, None
         if self.load_source_texts():
             self.text_tab = self.side_tabs.addTab("Texto original")
+            self.side_tabs.setTabData(self.text_tab, "source_text")
             self.source_text_view = _SourceTextView(self.pick_source_text, self.source_text_menu, self.zoom)
             self.source_text_view.hide()
             side_column.addWidget(self.source_text_view, 1)
@@ -311,6 +317,7 @@ class TextEditor(
             self.overflow_btn.hide()
             side_column.addWidget(self.overflow_btn, 0, Qt.AlignmentFlag.AlignLeft)
             side_head.addWidget(self.device_box)
+        self.side_footer_widgets = [*controls, self.side_zoom_bar]
         side_column.addLayout(_row(*controls, 1, self.side_zoom_bar))
         # Sobre la hoja, como «Original | EPUB» del panel: una sola vista a la vez, la hoja o su código HTML
         self.view_tabs = QTabBar(usesScrollButtons=False, drawBase=False)
@@ -335,6 +342,7 @@ class TextEditor(
                                               theme.SPACE["pad"], theme.SPACE["tight"])))
         self.code_bar.hide()
         left_column.addWidget(self.code_bar)
+        self._build_print_layout(left_column)
         self.split = QSplitter()
         self.split.addWidget(self.nav_panel())
         self.split.addWidget(self.files_panel())
@@ -403,6 +411,8 @@ class TextEditor(
         # La pestaña EPUB: lo escrito, al momento en su párrafo (patch_epub); rehecha entera, al parar de escribir
         sheet.textChanged.connect(lambda: self.web_shown() and not self.web_on and self.later("epublive", 30, self.patch_epub))
         sheet.textChanged.connect(lambda: self.web_shown() and self.later("web", 1200, self.draw_web))
+        sheet.textChanged.connect(lambda: self.schedule_pdf_preview())
+        self.code.textChanged.connect(lambda: self.code.isVisible() and self.schedule_pdf_preview())
         sheet.command.connect(self.on_command)
         sheet.released.connect(self.on_sheet_release)
         sheet.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -574,18 +584,8 @@ class TextEditor(
             if self.option("editor_resume"):
                 self.offer_resume()
         self.update_writing_status()
-        # Pestaña del panel: la elegida en Opciones o la última usada (la hoja web se recuerda); se escribe en la hoja
-        # hasta que se pulsa en la web
-        side = self.option("editor_side")
-        if side == "EPUB" and self.side_web is not None:
-            self.side_tabs.setCurrentIndex(1)
-        elif side == "Texto original" and self.text_tab is not None:
-            self.side_tabs.setCurrentIndex(self.text_tab)
-        elif self.web is not None and (side == "Hoja web" or side == EDITOR_SIDES[0]
-                                       and app.settings.get("editor_web", False)):
-            self.side_tabs.setCurrentIndex(WEB_TAB)
-        elif self.text_tab is not None and side == EDITOR_SIDES[0] and app.settings.get("editor_source_text", False):
-            self.side_tabs.setCurrentIndex(self.text_tab)
+        self._begin_pdf_preview()
+        self._restore_side_tab()
         QApplication.instance().installEventFilter(self.side_keys)
         QApplication.instance().focusChanged.connect(self.navigation_focus_changed)
         if self.web is not None:
@@ -611,8 +611,8 @@ class TextEditor(
         sheet.setFocus()
 
     def focus_page(self):
-        """El foco a la hoja a la vista: con la hoja web, a ella (en la de Qt, oculta, se escribía a ciegas)."""
-        (self.web if self.web_on else self.sheet).setFocus()
+        """El foco a la hoja a la vista: con la hoja web o diseño de impresión, a ellas."""
+        (self.web if self.web_on else self.print_view.surface if self.print_layout_visible() else self.sheet).setFocus()
 
     def tell(self, text):
         """Nota de la última herramienta en la barra de estado; se borra sola: tras deshacer ya no sería cierta."""
@@ -726,7 +726,7 @@ class TextEditor(
             if self.painter_mode is not None:
                 self.disarm_painter()
             self.activate_web()
-        elif self.web_on and any(new is w or w.isAncestorOf(new) for w in (self.sheet, self.code)):
+        elif self.web_on and any(new is w or w.isAncestorOf(new) for w in (self.sheet, self.code, self.print_view)):
             if self.leaving is not None:  # ya se está volcando al salir: no lanzar un segundo flush_web
                 return
             pos = self.sheet.textCursor().position()
@@ -761,6 +761,7 @@ class TextEditor(
             self.later("draft", DRAFT_MS, self.write_draft)
         if self.web_shown():
             self.later("web", 1200, self.draw_web)
+        self.schedule_pdf_preview()
         self.later("nav", 600, self.refill_nav)
 
     def option(self, key):
@@ -816,6 +817,7 @@ class TextEditor(
         self.pending.clear()
         self._stop_css_timers()
         self.revert_css_provisional()
+        self._close_pdf_preview()
         if active and self.app.book:
             self.app.book.named_styles = self.opened_named_styles
         if shiboken6.isValid(self.css_window):  # su ventana, aparte: no se cierra sola con el editor

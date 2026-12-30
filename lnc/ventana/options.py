@@ -174,14 +174,12 @@ OPTIONS = (
     Option("Editor", "editor_undo", "choice", "Deshacer y rehacer",
            "«Por capítulo»: cada capítulo con su propio deshacer, como hasta ahora. «Todo el libro»: Ctrl+Z deshace "
            "el último cambio, en el capítulo que sea, y lo abre si es otro, como en Word."),
-    Option("Editor", "editor_side", "choice", "Pestaña del panel al abrir",
-           "Lo que se ve a la derecha de la hoja: la página original, el capítulo como saldrá en el EPUB o la hoja web."),
-    Option("Editor", "editor_zoom", "number", "Tamaño de la hoja al abrir (%)",
-           "El de la barra de abajo del editor; se puede cambiar mientras se escribe."),
-    Option("Editor", "editor_changes", "check", "Mostrar cambios al abrir",
-           "Lo editado, marcado en la hoja desde el principio (Vista → Mostrar cambios)."),
-    Option("Editor", "editor_nav", "check", "Panel de navegación al abrir",
-           "Títulos, avisos, comentarios y cambios del capítulo a la izquierda (F9)."),
+    Option("Editor", "editor_side", "choice", "Pestaña del panel al abrir", "Lo que se ve a la derecha: original, EPUB, hoja web o PDF de salida."),
+    Option("Editor", "editor_pdf_auto", "check", "Actualizar vista previa PDF al escribir", "Recompone automáticamente el PDF de salida tras una pausa."),
+    Option("Editor", "editor_pdf_debounce", "number", "Espera de vista previa PDF (ms)", "Milisegundos antes de actualizar el PDF (300 a 800 ms)."),
+    Option("Editor", "editor_zoom", "number", "Tamaño de la hoja al abrir (%)", "El de la barra de abajo del editor; se puede cambiar mientras se escribe."),
+    Option("Editor", "editor_changes", "check", "Mostrar cambios al abrir", "Lo editado, marcado en la hoja desde el principio (Vista → Mostrar cambios)."),
+    Option("Editor", "editor_nav", "check", "Panel de navegación al abrir", "Títulos, avisos, comentarios y cambios del capítulo a la izquierda (F9)."),
     Option("Editor", "editor_dark", "check", "Vistas en oscuro",
            "Original, EPUB y hoja web con fondo oscuro y letra clara; las ilustraciones no cambian. Con el tema "
            "oscuro, la hoja web ya lo está."),
@@ -224,7 +222,7 @@ BOOK_KEYS = tuple(o.key for o in OPTIONS if o.category in CATEGORIES[BOOK] and o
 
 FILE_TYPES = {"logo": ("Imagen", "*.png *.jpg *.jpeg"), "heading_font_file": ("Fuente", "*.ttf *.otf"),
               "spell_dict": ("Diccionario Hunspell", "*.dic")}
-NUMBERS = {"shrink_size": (400, 4000, 100), "size_budget": (0, 500, 1), "editor_zoom": (50, 200, 10), "recent_max": (3, 30, 1)}  # mín, máx, paso
+NUMBERS = {"shrink_size": (400, 4000, 100), "size_budget": (0, 500, 1), "editor_zoom": (50, 200, 10), "recent_max": (3, 30, 1), "editor_pdf_debounce": (300, 800, 50)}  # mín, máx, paso
 # Opciones y subfilas con etiqueta a la izquierda: comparten un único ancho para no saltar al cambiar de página
 LABELLED_KINDS = ("choice", "editable_choice", "language", "number", "folder", "file", "grammar", "color", "secret")
 EXTRA_LABELS = ("Motor:", "Modelo:", "URL:", "Clave:", "Traducir de:", "Servidor:", "Usuario:")

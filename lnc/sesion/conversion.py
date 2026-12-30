@@ -209,9 +209,28 @@ def _write_pdf(book, chapters, out, removed, options, size, progress=None):
 
 def _pdf_options(state):
     """Lo que solo es del PDF, de los campos de la revisión a convert.write_pdf."""
-    return {"whole_words": bool(state.get("whole_words")), "running_headers": bool(state.get("pdf_headers")),
-            "mirror_margins": bool(state.get("pdf_mirror")), "chapter_start": "recto" if state.get("pdf_recto") else "any",
-            "footnote_mode": convert.PDF_NOTES.get(state.get("pdf_notes"), "")}
+    from lnc.motor.typeset import FOLIO_LABELS
+    return {
+        "whole_words": bool(state.get("whole_words")),
+        "running_headers": bool(state.get("pdf_headers")),
+        "mirror_margins": bool(state.get("pdf_mirror")),
+        "chapter_start": "recto" if state.get("pdf_recto") else "any",
+        "footnote_mode": convert.PDF_NOTES.get(state.get("pdf_notes"), ""),
+        "orientation": str(state.get("pdf_orientation") or "Vertical"),
+        "custom_width_mm": float(state.get("pdf_width_mm") or 0.0),
+        "custom_height_mm": float(state.get("pdf_height_mm") or 0.0),
+        "margin_top_mm": float(state.get("pdf_margin_top_mm") or 0.0),
+        "margin_bottom_mm": float(state.get("pdf_margin_bottom_mm") or 0.0),
+        "margin_inner_mm": float(state.get("pdf_margin_inner_mm") or 0.0),
+        "margin_outer_mm": float(state.get("pdf_margin_outer_mm") or 0.0),
+        "binding_mm": float(state.get("pdf_binding_mm") or 0.0),
+        "font_size_pt": float(state.get("pdf_font_size") or 0.0),
+        "line_height": float(state.get("pdf_line_height") or 0.0),
+        "folio_position": FOLIO_LABELS.get(state.get("pdf_folio"), ""),
+        "header_even": str(state.get("pdf_header_even") or ""),
+        "header_odd": str(state.get("pdf_header_odd") or ""),
+        "footer_text": str(state.get("pdf_footer") or ""),
+    }
 
 
 def _export_options(options, *more):

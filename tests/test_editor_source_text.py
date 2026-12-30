@@ -42,8 +42,8 @@ def test_source_text_tab_hidden_without_originals():
     finally:
         window.close()
 
-    assert without_file == (None, None, 1, "Original"), without_file
-    assert without_source == (None, None, 1), without_source
+    assert without_file == (None, None, 2, "Original"), without_file
+    assert without_source == (None, None, 2), without_source
 
 
 def test_source_text_tab_shows_originals_syncs_cursor_and_clicks():

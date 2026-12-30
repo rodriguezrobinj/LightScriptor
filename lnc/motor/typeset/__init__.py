@@ -15,20 +15,26 @@ from .pdf_compat import write_pdf
 from .reference import unusable_fonts
 from .spec import (
     CHAPTER_STARTS,
+    CUSTOM_SIZE,
+    FOLIO_LABELS,
     FOLIO_POSITIONS,
     FOOTNOTE_MODES,
+    MM_TO_PT,
     MODEL_SIZE,
+    ORIENTATIONS,
     PDF_NOTES,
     PDF_SIZES,
     PageGeometry,
     RunningHeaderSpec,
     TypesetOptions,
     has_paper,
+    validate_geometry,
 )
 
 __all__ = [
-    "CHAPTER_STARTS", "FOLIO_POSITIONS", "FOOTNOTE_MODES", "Flow", "ILLUSTRATION_SHARE", "MODEL_SIZE", "PAGE_GRAY", "PDF_CSS",
-    "PDF_NOTES", "PDF_SIZES", "PageGeometry", "PageMap", "PageMeta", "Picture", "RunningHeaderSpec", "Section", "Segment",
-    "TypesetDocument", "TypesetOptions", "allot", "build_pdf", "compose", "extract_notes", "full_page_images", "has_paper", "lay_out",
-    "picture_page", "unusable_fonts", "write_pdf",
+    "CHAPTER_STARTS", "CUSTOM_SIZE", "FOLIO_LABELS", "FOLIO_POSITIONS", "FOOTNOTE_MODES", "Flow", "ILLUSTRATION_SHARE",
+    "MM_TO_PT", "MODEL_SIZE", "ORIENTATIONS", "PAGE_GRAY", "PDF_CSS", "PDF_NOTES", "PDF_SIZES", "PageGeometry", "PageMap",
+    "PageMeta", "Picture", "RunningHeaderSpec", "Section", "Segment", "TypesetDocument", "TypesetOptions", "allot",
+    "build_pdf", "compose", "extract_notes", "full_page_images", "has_paper", "lay_out", "picture_page",
+    "unusable_fonts", "validate_geometry", "write_pdf",
 ]

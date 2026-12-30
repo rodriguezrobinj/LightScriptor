@@ -465,9 +465,23 @@ class CodeViewMixin:
             self.sheet.setTextCursor(QTextCursor(block))
 
     def show_view(self, index):
-        """Pestañas sobre la hoja: la hoja o «Código HTML», una sola a la vista. El código sale de la hoja: lo escrito
-        en la web pasa antes a ella; al volver, la web enseña lo cambiado."""
-        self.view_wanted = index  # otra pestaña antes de que conteste la web: manda la última
+        """Pestañas sobre la hoja: «Hoja» (0), «Código HTML» (1) o «Diseño de impresión» (2)."""
+        self.view_wanted = index
+        in_print = bool((fn := getattr(self, "print_layout_visible", None)) and fn())
+        if index == 2:
+            if in_print:
+                return
+            if self.web_on:
+                self.flush_web(lambda: (self.web_done(), self.view_wanted == 2
+                                        and not bool((f := getattr(self, "print_layout_visible", None)) and f())
+                                        and self._enter_print_layout()))
+                return
+            self._enter_print_layout()
+            return
+        if in_print:
+            self._leave_print_layout()
+            if index == 0:
+                return
         if (index == 1) == self.code.isVisible():
             return
         if index == 1 and self.web_on:
@@ -479,8 +493,9 @@ class CodeViewMixin:
 
     def sync_view(self):
         """La pestaña elegida sobre la hoja, la de lo que se ve (sin volver a pedir el cambio)."""
+        in_print = bool((fn := getattr(self, "print_layout_visible", None)) and fn())
         self.view_tabs.blockSignals(True)
-        self.view_tabs.setCurrentIndex(1 if self.code.isVisible() else 0)
+        self.view_tabs.setCurrentIndex(2 if in_print else 1 if self.code.isVisible() else 0)
         self.view_tabs.blockSignals(False)
         if self.web is not None:
             self.later("webview", 0, self.refresh_web)

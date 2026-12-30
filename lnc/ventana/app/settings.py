@@ -8,7 +8,7 @@ from lnc.editor.texteditor import EDITOR_DEFAULTS, EDITOR_SIDES, UNDO_SCOPES
 from lnc.motor import convert, translate
 from lnc.qt import theme
 from lnc.qt.qtk import filedialog, messagebox
-from lnc.sesion.fields import EPUB_DEFAULTS, book_options, switch_epub_style
+from lnc.sesion.fields import EPUB_DEFAULTS, FOLIO_LABELS, ORIENTATIONS, book_options, switch_epub_style
 from lnc.util import sidefiles
 from lnc.ventana import devices, options, template_designer, toc_config
 from lnc.ventana.pages import DEVICES
@@ -109,6 +109,7 @@ class SettingsMixin:
         return {"editor_undo": list(UNDO_SCOPES), "editor_side": list(EDITOR_SIDES),
                 "profile": list(PROFILES), "lang": LANGUAGES, "pdf_size": list(convert.PDF_SIZES),
                 "pdf_notes": list(convert.PDF_NOTES),
+                "pdf_orientation": list(ORIENTATIONS), "pdf_folio": list(FOLIO_LABELS),
                 "theme": theme.CHOICES, "device": list(DEVICES), "note_style": list(convert.NOTE_STYLES),
                 "title_style": convert.TITLE_STYLE_CHOICES, "toc_style": convert.TOC_STYLE_CHOICES,
                 "toc_title": convert.TOC_TITLE_CHOICES, "toc_nav_subtitles": convert.TOC_NAV_CHOICES,
