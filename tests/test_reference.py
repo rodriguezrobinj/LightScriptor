@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import zipfile
 from dataclasses import replace
+from functools import lru_cache
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -220,7 +221,7 @@ def test_reference_reads_a_scan():
             bold.extend(s["text"].split() for page in out for b in page.get_text("dict")["blocks"] for line in b.get("lines", ())
                         for s in line["spans"] if "Bold" in s["font"])
         return done
-    with patch.object(reference_fonts, "_candidates", lambda: known), patch.object(reference_pdf, "as_text", read):  # con todas, cuatro segundos más
+    with patch.object(reference_fonts, "_candidates", lru_cache(lambda: known)), patch.object(reference_pdf, "as_text", read):  # con todas, cuatro segundos más
         ref, real = import_reference(path), import_reference(clean)
     assert sorted(sum(bold, [])) == sorted(["La", "puerta", "del", "faro", "contestaba."] * 2), bold
     body, wanted = ref["p"], real["p"]

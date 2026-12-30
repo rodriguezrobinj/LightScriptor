@@ -789,7 +789,7 @@ def test_runner_fingerprint_changes_only_for_the_modules_of_the_area():
     assert changed("README.md") == set()
     assert changed("lnc/qt/theme.py") == set(MODULES)
     assert changed("lnc/motor/translate/jobs.py") == {
-        "test_architecture", "test_editor_assistant", "test_editor_source_text", *(m for m in MODULES if m.startswith("test_translation"))}
+        "test_architecture", "test_editor_assistant", "test_editor_source_text", "test_publication", *(m for m in MODULES if m.startswith("test_translation"))}
     used = changed("tests/test_pdf_title_art.py")
     assert {"test_pdf_title_art", "test_pdf_structure_megavolume"} <= used and "test_translation" not in used, used
 
