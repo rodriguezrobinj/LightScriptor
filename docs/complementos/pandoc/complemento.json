@@ -1,0 +1,17 @@
+{
+  "id": "pandoc",
+  "name": "Pandoc",
+  "version": "1.0",
+  "kind": "export",
+  "contract": 1,
+  "run": "main.py",
+  "description": "Exporta a OpenDocument (LibreOffice) y FictionBook con Pandoc, que se instala aparte: winget install JohnMacFarlane.Pandoc",
+  "author": "LightScriptor",
+  "license": "MIT; Pandoc es GPL 2 o posterior",
+  "timeout": 300,
+  "source": "docx",
+  "formats": [
+    {"ext": ".odt", "name": "OpenDocument"},
+    {"ext": ".fb2", "name": "FictionBook"}
+  ]
+}
