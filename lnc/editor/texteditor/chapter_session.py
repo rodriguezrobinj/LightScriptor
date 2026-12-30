@@ -544,13 +544,13 @@ class ChapterSessionMixin:
         return ((self.web_on and self.web_dirty) or bool(self.shells) or (self.code.isVisible() and self.shell_changed())
                 or self.code_pending() or any(self.page_dirty(page) for page in self.pages.values()))
 
-    def changes(self):
+    def changes(self, *, include_sections=False):
         """Lo que cambió en las secciones visitadas, línea a línea frente a lo cargado: [[inicio, fin, texto]]
         de atrás adelante para edit_section, y {fila: título} de los títulos solo renombrados (conservan su
         tipo y su ✓)."""
         edits, titles, kinds, retype = [], {}, {}, {}
         self.toc_ignored = False  # líneas añadidas o quitadas en «Contenido»: no tocan el libro (save lo dice)
-        for (start, _), page in self.pages.items():
+        for (start, end), page in self.pages.items():
             old = [line for _, line in page["lines"]]
             source = [k for k, _ in page["lines"]]  # bloque de cada línea cargada (en «Contenido», salteados)
             pairs = editor.dump_levels(page["doc"], self.sheet.all_lines(page["doc"]))  # [(línea, tipo o None)]
@@ -593,6 +593,8 @@ class ChapterSessionMixin:
                         seen.add(key)
                         moved.append(line)
                     edits.append([start + i1, start + i2, "\n\n".join(moved)])
+                    if include_sections:
+                        edits[-1].append((start, end))
                     kinds[start + i1] = [level for line, level in pairs[j1:j2] if editor.is_heading_line(line)]
         self.leave_titles()
         for k, title in self.renamed.items():  # en dos hojas con nombres distintos: el último escrito
@@ -709,6 +711,7 @@ class ChapterSessionMixin:
         self.sync_navigation_history()
         self.open_section(*self.app.section_bounds(int(item)), int(item))
         self.update_writing_status()
+        self.schedule_pdf_preview(options_changed=True)
 
     def keep_history(self):
         """Al aceptar: el deshacer y el rehacer de cada capítulo tocado van a la revisión (replay_history)."""

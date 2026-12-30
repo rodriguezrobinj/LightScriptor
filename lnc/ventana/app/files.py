@@ -14,6 +14,7 @@ from lnc.motor import convert
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import StatusLabel, filedialog, messagebox, row as _row
 from lnc.sesion.fields import epub_look
+from lnc.sesion.pdf_snapshot import prepare_pdf_options
 from lnc.util import sidefiles
 from lnc.util.sidefiles import APP_NAME
 from lnc.ventana import projects, recipes
@@ -408,7 +409,8 @@ class FilesMixin:
         chapters, removed, breaks = self.prepare_output()
         self.status.setText(f"Generando PDF {size}…")
         state = {name: var.get() for name, var in self.fields().items()}
-        options = {**self.write_options(breaks), **_pdf_options(state)}
+        state["replacements"], state["alts"], state["template"] = self.replacements, self.alts, self.template
+        options = prepare_pdf_options(state, breaks)
         self.run(_write_pdf, (self.book, chapters, out, removed, options, size),
                  lambda problems: self.saved(out, problems), report=True, busy="Maquetando el PDF…",
                  partial=[convert.partial_path(out)])

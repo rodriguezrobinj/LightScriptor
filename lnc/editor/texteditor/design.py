@@ -467,8 +467,9 @@ class DesignMixin:
         if self.side_web is not None:
             if not self.side_shown():
                 self.toggle_side()
-            if self.side_tabs.currentIndex() != 1:
-                self.side_tabs.setCurrentIndex(1)
+            epub_idx = self.side_tab_index("epub")
+            if epub_idx is not None and self.side_tabs.currentIndex() != epub_idx:
+                self.side_tabs.setCurrentIndex(epub_idx)
             else:
                 self.draw_web()
         self.tell("«Contenido»: renombra capítulos a la izquierda y ajusta su estilo en «Diseño»")

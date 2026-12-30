@@ -7,23 +7,71 @@ import pymupdf
 from lnc.motor.design.template import clean_template
 
 FOOTNOTE_MODES = ("page", "chapter", "end")
-FOLIO_POSITIONS = ("bottom-center", "bottom-outer", "top-outer")
+FOLIO_POSITIONS = ("bottom-center", "bottom-outer", "top-outer", "none")
+FOLIO_LABELS = {
+    "Automático": "",
+    "Abajo al centro": "bottom-center",
+    "Abajo al exterior": "bottom-outer",
+    "Arriba al exterior": "top-outer",
+    "Sin numeración": "none",
+}
+ORIENTATIONS = ("Vertical", "Horizontal")
 CHAPTER_STARTS = ("any", "recto")
 # Dónde van las notas, en la ventana -> footnote_mode
 PDF_NOTES = {"Como en el EPUB": "", "Al pie de la página": "page", "Al final del capítulo": "chapter",
              "Al final del libro": "end"}
 
+MM_TO_PT = 72.0 / 25.4
 MODEL_SIZE = "Como el modelo"  # el papel del PDF o el Word importado en la plantilla; sin él, A5
+CUSTOM_SIZE = "Personalizado"
 # Nombre en la ventana -> (ancho, alto, letra) en puntos
 PDF_SIZES = {
     "A5": (420, 595, 10.5),
+    "A6": (298, 420, 8.5),
+    "B5": (499, 709, 11.0),
     "B6 (novela ligera)": (363, 516, 9.5),  # 128 × 182 mm
     "Bunkobon": (298, 420, 8.5),            # 105 × 148 mm
     "5×8″": (360, 576, 10),
     "e-reader 6″": (300, 400, 9),
     "A4": (595, 842, 12),
+    CUSTOM_SIZE: (420, 595, 10.5),
     MODEL_SIZE: (420, 595, 10.5),
 }
+
+
+def validate_geometry(width_pt, height_pt, margins, binding_pt=0.0):
+    """Valida dimensiones y márgenes (arriba, abajo, interior, exterior) en puntos.
+
+    Devuelve (ok, mensaje_en_español, corrección_sugerida_en_mm).
+    """
+    top, bottom, inner, outer = margins
+    eff_inner = inner + max(0.0, float(binding_pt))
+    if width_pt < 100 or height_pt < 120 or width_pt > 2000 or height_pt > 3000:
+        return (False,
+                "El tamaño de papel está fuera del rango admitido (entre 36×43 mm y 700×1050 mm).",
+                {"pdf_width_mm": max(50, min(500, round(width_pt / MM_TO_PT))),
+                 "pdf_height_mm": max(70, min(700, round(height_pt / MM_TO_PT)))})
+    if any(m < 0 for m in (top, bottom, inner, outer)) or binding_pt < 0:
+        return (False, "Los márgenes y la encuadernación no pueden ser negativos.",
+                {"pdf_margin_top_mm": max(0.0, round(top / MM_TO_PT, 1)),
+                 "pdf_margin_bottom_mm": max(0.0, round(bottom / MM_TO_PT, 1)),
+                 "pdf_margin_inner_mm": max(0.0, round(inner / MM_TO_PT, 1)),
+                 "pdf_margin_outer_mm": max(0.0, round(outer / MM_TO_PT, 1)),
+                 "pdf_binding_mm": max(0.0, round(binding_pt / MM_TO_PT, 1))})
+    usable_w = width_pt - eff_inner - outer
+    usable_h = height_pt - top - bottom
+    if usable_w < 72.0 or usable_h < 72.0:
+        max_h_mm = round(max(5.0, (width_pt - 90.0) / 2.2 / MM_TO_PT), 1)
+        max_v_mm = round(max(5.0, (height_pt - 90.0) / 2.2 / MM_TO_PT), 1)
+        return (False,
+                f"Los márgenes y la encuadernación eliminan el área útil de texto ({usable_w / MM_TO_PT:.0f} × "
+                f"{usable_h / MM_TO_PT:.0f} mm disponibles; se requieren al menos 25 × 25 mm).",
+                {"pdf_margin_top_mm": min(round(top / MM_TO_PT, 1), max_v_mm),
+                 "pdf_margin_bottom_mm": min(round(bottom / MM_TO_PT, 1), max_v_mm),
+                 "pdf_margin_inner_mm": min(round(inner / MM_TO_PT, 1), max_h_mm),
+                 "pdf_margin_outer_mm": min(round(outer / MM_TO_PT, 1), max_h_mm),
+                 "pdf_binding_mm": 0.0})
+    return True, "", {}
 
 
 def has_paper(template):
@@ -60,7 +108,7 @@ class PageGeometry:
 
 @dataclass(frozen=True)
 class RunningHeaderSpec:
-    """Cabecera corriente y número de página. En las plantillas valen {title}, {chapter}, {author} y {series}."""
+    """Cabecera corriente, pie de página y número de página. Valen {title}, {chapter}, {author} y {series}."""
     enabled: bool = False
     even_template: str = "{title}"
     odd_template: str = "{chapter}"
@@ -68,6 +116,7 @@ class RunningHeaderSpec:
     suppress_on_images: bool = True
     rule: bool = False
     folio_position: str = "bottom-center"
+    footer_template: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,16 +147,31 @@ class TypesetOptions:
 
     @classmethod
     def from_options(cls, size="A5", running_headers=False, mirror_margins=False, chapter_start="any",
-                     footnote_mode="", geometry=None, header=None, keep_subtitles_lines=3, **options):
+                     footnote_mode="", geometry=None, header=None, keep_subtitles_lines=3,
+                     orientation="Vertical", custom_width_mm=0.0, custom_height_mm=0.0,
+                     margin_top_mm=0.0, margin_bottom_mm=0.0, margin_inner_mm=0.0, margin_outer_mm=0.0,
+                     binding_mm=0.0, font_size_pt=0.0, line_height=0.0,
+                     folio_position="", header_even="", header_odd="", footer_text="", **options):
         """Las opciones de write_pdf: las suyas y, en options, las de write_epub. Sin footnote_mode, las notas van
         como en el EPUB (endnotes). En un libro para imprimir el número va en la esquina de fuera."""
-        header = header or RunningHeaderSpec(enabled=bool(running_headers),
-                                             folio_position="bottom-outer" if mirror_margins else "bottom-center")
+        resolved_folio = (folio_position if folio_position in FOLIO_POSITIONS
+                          else ("bottom-outer" if mirror_margins else "bottom-center"))
+        header = header or RunningHeaderSpec(
+            enabled=bool(running_headers),
+            even_template=str(header_even).strip() or "{title}",
+            odd_template=str(header_odd).strip() or "{chapter}",
+            folio_position=resolved_folio,
+            footer_template=str(footer_text or "").strip(),
+        )
         if geometry is None:
+            size_key = size if size in PDF_SIZES else "A5"
             reference = clean_template(options.get("template")).get("reference", {})
-            geometry = PageGeometry.for_size(size, bool(mirror_margins), header.enabled
+            geometry = PageGeometry.for_size(size_key, bool(mirror_margins), header.enabled
                                              or header.folio_position == "top-outer" or "header" in reference
                                              or "even_header" in reference)
+            if size_key == CUSTOM_SIZE and (custom_width_mm or custom_height_mm):
+                geometry = replace(geometry, width=float(custom_width_mm) * MM_TO_PT,
+                                   height=float(custom_height_mm) * MM_TO_PT)
             body_size = reference.get("p", {}).get("size")
             if body_size and 6 <= body_size <= 24:
                 geometry = replace(geometry, fontsize=body_size)
@@ -115,7 +179,8 @@ class TypesetOptions:
             if "left" in body and "right" in body:
                 w, h = geometry.width, geometry.height
                 original_w, original_h = body.get("paper_width", w), body.get("paper_height", h)
-                if size == MODEL_SIZE or abs(original_w / w - 1) < .025 and abs(original_h / h - 1) < .025:
+                if size_key == MODEL_SIZE or (size_key != CUSTOM_SIZE
+                                              and abs(original_w / w - 1) < .025 and abs(original_h / h - 1) < .025):
                     w, h = original_w, original_h
                     geometry = replace(geometry, width=w, height=h)
                 top, bottom, *_ = geometry.margins
@@ -128,6 +193,27 @@ class TypesetOptions:
                 mirror = abs(body.get("even_left", body["left"]) - body["left"]) > .02
                 geometry = replace(geometry, margins=(top, bottom, body["left"] * w, body["right"] * w),
                                    mirror_margins=mirror or geometry.mirror_margins)
+            if str(orientation).lower().startswith("horiz") and geometry.width < geometry.height:
+                geometry = replace(geometry, width=geometry.height, height=geometry.width)
+            top, bottom, inner, outer = geometry.margins
+            if margin_top_mm and margin_top_mm > 0:
+                top = float(margin_top_mm) * MM_TO_PT
+            if margin_bottom_mm and margin_bottom_mm > 0:
+                bottom = float(margin_bottom_mm) * MM_TO_PT
+            if margin_inner_mm and margin_inner_mm > 0:
+                inner = float(margin_inner_mm) * MM_TO_PT
+            if margin_outer_mm and margin_outer_mm > 0:
+                outer = float(margin_outer_mm) * MM_TO_PT
+            bind_pt = max(0.0, float(binding_mm or 0.0)) * MM_TO_PT
+            eff_margins = (top, bottom, inner + bind_pt, outer)
+            ok, msg, _ = validate_geometry(geometry.width, geometry.height, (top, bottom, inner, outer), bind_pt)
+            if not ok:
+                raise ValueError(msg)
+            geometry = replace(geometry, margins=eff_margins)
+            if font_size_pt and 6.0 <= float(font_size_pt) <= 24.0:
+                geometry = replace(geometry, fontsize=float(font_size_pt))
+            if line_height and 1.0 <= float(line_height) <= 3.0:
+                geometry = replace(geometry, line_height=float(line_height))
         own = {f.name for f in fields(cls)} - {"book"}
         named = {k: options.pop(k) for k in list(options) if k in own}
         return cls(geometry=geometry, header=header, chapter_start=chapter_start,

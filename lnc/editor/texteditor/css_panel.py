@@ -512,6 +512,7 @@ class CssPanelMixin:
         if self.web_shown():
             self.draw_web()
         self.reload_web_for_css()
+        self.schedule_pdf_preview(options_changed=True)
         if indents:
             self.apply_indent_rule()  # «p { text-indent: … }» escrito a mano: la hoja lo dibuja
         # títulos en «Hoja» fieles al estilo, letra, plantilla y CSS del EPUB

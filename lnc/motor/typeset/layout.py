@@ -20,6 +20,7 @@ ROW_SHARE = 0.6  # una fila de tabla más alta que esto de la página se puede p
 _VOID = {"br", "img", "hr", "wbr", "image", "meta", "link", "col", "area", "source", "input"}
 _TAG = re.compile(r"""<([A-Za-z][\w:.-]*)((?:[^<>"']|"[^"]*"|'[^']*')*?)(/?)>""")
 _ID = re.compile(r"""(?:^|\s)id\s*=\s*["']([^"']+)["']""")
+_DATA_LNC = re.compile(r"""(?:^|\s)data-lnc\s*=\s*["'](\d+)["']""")
 _CLASS = re.compile(r"""(?:^|\s)class\s*=\s*["']([^"']*)["']""")
 _RUBY = re.compile(r"<ruby\b[^>]*>(.*?)</ruby>", re.S)
 _RT = re.compile(r"(.*?)<rt\b[^>]*>(.*?)</rt>", re.S)
@@ -39,8 +40,9 @@ def _kind(tag, classes):
     return {"p": "p", "li": "p", "tr": "row", "td": "cell", "th": "cell", "img": "img"}.get(tag, "")
 
 
-def mark(html, start=0):
-    """(html, {id: papel}, {id: lectura}) con un id en cada elemento que el paginado debe localizar. Las etiquetas
+def mark(html, start=0, block_ids=None):
+    """(html, {id: papel}, {id: lectura}) con un id en cada elemento que el paginado debe localizar. Si se pasa
+    block_ids (dict), apunta además {id: bloque_instantánea} de cada elemento sellado con data-lnc. Las etiquetas
     vacías de XHTML (<a id="x"/>) se cierran: Story lee HTML 5 y las dejaría abiertas. La lectura de un <ruby> sale
     del texto y se pinta encima (MuPDF la escribe al lado); si es mucho más ancha que su base, se queda al lado. Lo de
     dentro de una celda va en un <div>: MuPDF aplica el vertical-align de la celda también a su texto suelto, pero no
@@ -68,10 +70,14 @@ def mark(html, start=0):
     def tag(m):
         name, attrs, empty = m[1].split(":")[-1].lower(), m[2], m[3]
         kind = _kind(name, (_CLASS.search(attrs) or ("", ""))[1].split())
-        if kind:
+        lnc_match = _DATA_LNC.search(attrs) if block_ids is not None else None
+        if kind or lnc_match:
             own = _ID.search(attrs)
             ident = own[1] if own else new_id()
-            kinds[ident] = kind
+            if kind:
+                kinds[ident] = kind
+            if lnc_match:
+                block_ids[ident] = (int(lnc_match[1]), kind or ("table" if name == "table" else name))
             if not own:
                 attrs = f' id="{ident}"{attrs}'
         if empty and name not in _VOID:
@@ -252,6 +258,7 @@ class Segment:
     readings: list  # (lectura, Rect de su base, color)
     sizes: dict    # id de imagen -> (ancho, alto)
     cells: list    # la caja de cada celda de tabla
+    block_boxes: list = field(default_factory=list)  # [(block_id, Rect en tira, kind)] para mapa bidireccional
 
     def cut(self, first, last):
         """El Cut de la franja de esos átomos, o None si no parte ninguna celda entre dos líneas que se pisan."""
@@ -304,7 +311,7 @@ class Segment:
         mupdf.fz_pop_clip(device.this)
 
 
-def lay_out(html, css, archive, width, em, room, kinds=None, readings=None):
+def lay_out(html, css, archive, width, em, room, kinds=None, readings=None, block_ids=None):
     """[Segment] del cuerpo html (con sus <html> y <body>) en una caja de width puntos. room: alto de la página."""
     # Story recorta lo que pasa de su caja, y MuPDF dibuja fuera de ella el borde derecho de un recuadro: con holgura
     story = pymupdf.Story(html, f"{css}\nhtml {{ margin: 0 {SLACK}pt 0 0; }}", em, archive)
@@ -318,11 +325,11 @@ def lay_out(html, css, archive, width, em, room, kinds=None, readings=None):
         device = mupdf.fz_new_list_device(drawing)
         mupdf.fz_draw_story(story.this, device, mupdf.FzMatrix())
         mupdf.fz_close_device(device)
-        segments.append(_segment(drawing, events, width, em, room, kinds or {}, readings or {}))
+        segments.append(_segment(drawing, events, width, em, room, kinds or {}, readings or {}, block_ids or {}))
     return segments
 
 
-def _segment(drawing, events, width, em, room, kinds, readings):
+def _segment(drawing, events, width, em, room, kinds, readings, block_ids=None):
     lines, spans = [], []
     page = pymupdf.TextPage(mupdf.FzStextPage(drawing, mupdf.FzStextOptions()))
     for block in page.extractDICT()["blocks"]:
@@ -370,7 +377,17 @@ def _segment(drawing, events, width, em, room, kinds, readings):
         shown.append((readings[ident], rect, next((color for box, color in spans if middle in box), 0)))
     atoms = _atoms(lines, images, boxes, paths, shown, kinds, em, room)
     cells = [box for ident, box in boxes.items() if kinds.get(ident) == "cell"]
-    return Segment(drawing, width, atoms, lines, anchors, links, shown, sizes, cells)
+    block_boxes = []
+    if block_ids:
+        for ident, (blk_id, blk_kind) in block_ids.items():
+            if ident in boxes and boxes[ident].height > 0:
+                block_boxes.append((blk_id, boxes[ident], blk_kind))
+            elif ident in anchors and ident in sizes:
+                y = anchors[ident]
+                sw, sh = sizes[ident]
+                block_boxes.append((blk_id, pymupdf.Rect(0, y, sw, y + sh), blk_kind))
+        block_boxes.sort(key=lambda item: (item[1].y0, item[1].x0))
+    return Segment(drawing, width, atoms, lines, anchors, links, shown, sizes, cells, block_boxes)
 
 
 def _atoms(lines, images, boxes, paths, readings, kinds, em, room):

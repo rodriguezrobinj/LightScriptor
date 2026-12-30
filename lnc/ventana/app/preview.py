@@ -286,6 +286,8 @@ class PreviewMixin:
 
     def update_preview(self, _=None):
         """Al seleccionar (o cambiar) un título: su página del PDF y su sección en el EPUB."""
+        if getattr(self, "text_editor", None) is not None and not self.text_editor.closed:
+            self.text_editor.schedule_pdf_preview(options_changed=True)
         if self.book and self.tree.current() == COVER:
             self.show_cover()
             return

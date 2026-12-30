@@ -120,6 +120,8 @@ class ReviewMixin:
             self.book.blocks, self.book.candidates = change["blocks"], change["candidates"]
             if "named_styles" in change:
                 self.book.named_styles = change["named_styles"]
+            if "template" in change:
+                self.template = change["template"]
             for name, value in change.get("fields", {}).items():
                 self.fields()[name].set(value)
             del self.edits[change["edits"]:]

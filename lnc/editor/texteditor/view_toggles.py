@@ -25,6 +25,8 @@ class ViewTogglesMixin:
         """F11: modo concentración, solo la hoja a pantalla completa, sin cinta, barras ni paneles. Se cambia de
         capítulo con dos flechas a los lados de la hoja, y el capítulo y Revisado pasan a la barra de abajo (sin
         ellos no había cómo cambiar de capítulo). F11 o Esc vuelven como estaba."""
+        if not self.focused and self.print_layout_visible():
+            self._leave_print_layout()
         if not self.focused and self.code.isVisible():  # pantalla completa: solo la hoja, sin el código
             self.toggle_code()
             if self.code.isVisible():  # el código tiene un error: se arregla antes
@@ -89,6 +91,7 @@ class ViewTogglesMixin:
         with QSignalBlocker(self.view_tabs), QSignalBlocker(self.side_tabs):
             self.view_tabs.setCurrentIndex(0)
             self.side_tabs.setCurrentIndex(0)
+        self.desk.show()
         self.sheet.show()
         self.code.hide()
         self.code.setReadOnly(False)  # cerrada en el código de «Contenido»: el del capítulo no se abría
@@ -116,6 +119,7 @@ class ViewTogglesMixin:
         self.sync_nav_tab()
         self.show_files(bool(self.app.settings.get("editor_files")))
         self.source_note.hide()
+        self._reset_pdf_preview()
         with QSignalBlocker(self.text_zoom):
             self.text_zoom.setValue(self.option("editor_zoom"))
 

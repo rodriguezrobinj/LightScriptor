@@ -48,7 +48,9 @@ SHORTCUT_GROUPS = [
         ("Ctrl+F2", "Marcar o desmarcar para revisar"), ("F2", "Marcador siguiente"),
         ("F7", "Cambio siguiente"), ("F8", "Aviso siguiente"), ("F9", "Panel de navegación"),
         ("F11", "Modo concentración"), ("Ctrl+Intro", "Revisado y al capítulo siguiente sin revisar"),
-        ("Ctrl+RePág / Ctrl+AvPág", "Capítulo anterior o siguiente")]),
+        ("Ctrl+RePág / Ctrl+AvPág", "Capítulo anterior o siguiente"),
+        ("RePág / AvPág / Inicio / Fin", "Navegar por páginas en el visor PDF de salida"),
+        ("Ctrl++ / Ctrl+-", "Aumentar o reducir el zoom en el visor PDF")]),
     ("General", [
         ("Ctrl+Mayús+P", "Paleta de comandos"), ("Ctrl+O", "Abrir libro (PDF, EPUB o Word)"), ("Ctrl+Z", "Deshacer"),
         ("Ctrl+Y", "Rehacer (en el editor)"), ("Ctrl+F", "Buscar en el libro"), ("Ctrl+,", "Opciones"),

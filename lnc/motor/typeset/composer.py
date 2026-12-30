@@ -63,6 +63,8 @@ _SVG_IMAGE = re.compile(r"""<svg\b(?:(?!</svg>).)*?<(?:\w+:)?image\b[^>]*?\bhref
 _IMG_SRC = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*)["']([^"']*)["']""", re.I)
 _LOOSE_MARK = re.compile(r"(<span\b[^>]*\bpagebreak\b[^>]*></span>)\s*(<h[1-6]\b[^>]*>)", re.I)
 _ID_ATTR = re.compile(r"""(\s)id\s*=\s*["']([^"']+)["']""")
+_DATA_LNC_ATTR = re.compile(r"""\bdata-lnc\s*=\s*["'](\d+)["']""")
+_HREF_ATTR = re.compile(r"""\bhref\s*=\s*["']([^"']+)["']""")
 
 
 @dataclass
@@ -72,6 +74,7 @@ class Flow:
     css: str
     kinds: dict
     readings: dict
+    block_ids: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -81,6 +84,7 @@ class Picture:
     data: bytes
     before: str = ""
     anchors: tuple = ()
+    block_index: int | None = None
 
 
 @dataclass
@@ -106,6 +110,7 @@ class TypesetDocument:
     fonts: list = field(default_factory=list)  # [EmbeddedFont] del equipo que lleva el libro
     source: io.BytesIO = None  # el EPUB de paso: el archivo lee de él
     absent: dict = field(default_factory=dict)  # {hoja de estilos que no está en el libro: archivo que la pide}
+    note_owners: dict = field(default_factory=dict)  # (archivo, id_nota) -> bloque de instantánea que la llama
 
 
 def _contents_of(z, items, ncx_id):
@@ -283,8 +288,8 @@ def _caps_css(css, z, styles):
 
 
 def _lift(text, images):
-    """El XHTML sin sus ilustraciones, y [(imagen, su sitio en el texto que queda, anclas del libro que se van con ella)].
-    images: [(imagen, sus ancestros)]. Lo que solo la envuelve se va también, con sus márgenes."""
+    """El XHTML sin sus ilustraciones, y [(imagen, su sitio en el texto que queda, anclas del libro que se van con ella,
+    bloque_id o None)]. images: [(imagen, sus ancestros)]. Lo que solo la envuelve se va también, con sus márgenes."""
     lifted, out, pieces, done = {image for image, _ in images}, [], [], 0
     for image, parents in images:
         hull = next((p for p in parents if p.tag not in KEPT and not p.has_text() and set(p.images()) <= lifted
@@ -292,9 +297,30 @@ def _lift(text, images):
         if hull.start >= done:
             pieces.append(text[done:hull.start])
             done = hull.end
-        ids = _ID_ATTR.findall(text, hull.start, hull.end)
-        out.append((image, sum(map(len, pieces)), tuple(ident for _, ident in ids if not ident.startswith(OWN_ID))))
+        chunk = text[hull.start:hull.end]
+        ids = _ID_ATTR.findall(chunk)
+        blk = _DATA_LNC_ATTR.search(chunk)
+        blk_idx = int(blk[1]) if blk else None
+        out.append((image, sum(map(len, pieces)), tuple(ident for _, ident in ids if not ident.startswith(OWN_ID)), blk_idx))
     return "".join(pieces) + text[done:], out
+
+
+def _collect_note_owners(file, body, note_owners):
+    """Registra qué bloque sellado (data-lnc="k") llama a cada nota (#id o archivo#id)."""
+    # Cada bloque de primer nivel lleva data-lnc="k"; localizamos sus enlaces internos hacia notas
+    starts = [(m.start(), int(m[1])) for m in _DATA_LNC_ATTR.finditer(body)]
+    if not starts:
+        return
+    for i, (pos, blk_id) in enumerate(starts):
+        end = starts[i + 1][0] if i + 1 < len(starts) else len(body)
+        chunk = body[pos:end]
+        for hm in _HREF_ATTR.finditer(chunk):
+            href = hm[1]
+            if "#" not in href:
+                continue
+            target = resolve(file, html_lib.unescape(href))
+            if target and target[1]:
+                note_owners.setdefault(target, blk_id)
 
 
 def _images(root):
@@ -449,6 +475,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
             chapter = title
         document.sections.append(section)
         if file in bodies:
+            _collect_note_owners(file, body, document.note_owners)
             whole = f"<body>{body}</body>"
             for key, (start, end, note) in sorted(bodies[file].items(), key=lambda item: item[1][0], reverse=True):
                 if (file, key) in called:
@@ -456,6 +483,8 @@ def _split(z, book, chapters, firsts, options, styles, progress):
                     marked, kinds, readings = mark(note)
                     notes[file, key] = Flow(f'<html lang="{lang}">{opening}{marked}</body></html>', css, kinds, readings)
             body = whole[len("<body>"):-len("</body>")]
+        else:
+            _collect_note_owners(file, body, document.note_owners)
         fall = (lambda letter, rest: drop_cap(letter, rest, cap, main, geometry.fontsize, box.width)) if (
             cap.get("lines", 1) > 1 and "family" in main and not options.hyphenate) else (lambda letter, rest: "")
         body = _uppercase(_with_initial(body, css, fall), ref)
@@ -464,7 +493,8 @@ def _split(z, book, chapters, firsts, options, styles, progress):
         if main.get("shrink") and "family" in main and not options.hyphenate:
             body = tighten(body, main["family"], geometry.fontsize, box.width, main.get("indent", 0), main["shrink"],
                            main.get("tracking", 0), main.get("first_indent"))
-        marked, kinds, readings = mark(body)
+        block_ids = {}
+        marked, kinds, readings = mark(body, block_ids=block_ids)
         wrap = lambda part: f'<html lang="{lang}">{opening}{part}</body></html>'
         whole = f"<body>{marked}</body>"
         images = _images(parse(whole)) if "<img" in marked else []
@@ -483,11 +513,11 @@ def _split(z, book, chapters, firsts, options, styles, progress):
             if alone:
                 section.kind = "cover"
             text, lifted = _lift(whole, images)
-            for image, place, anchors in lifted:
+            for image, place, anchors, blk_idx in lifted:
                 src = html_lib.unescape(_IMG_SRC.search(whole, image.start)[2])
                 following = (m[2] for m in _ID_ATTR.finditer(text, place) if m[2] in placed)
                 before = next((ident for ident in following if kinds.get(ident, "img") != "img"), "")
-                section.pictures.append(Picture(z.read(src), before, anchors))
+                section.pictures.append(Picture(z.read(src), before, anchors, blk_idx))
             whole = text
-        section.flow = Flow(wrap(whole[6:-7]), css, kinds, readings)
+        section.flow = Flow(wrap(whole[6:-7]), css, kinds, readings, block_ids)
     return document

@@ -153,7 +153,7 @@ class SideSourceMixin:
     def original_shown(self):
         """¿«Original» está a la vista en Chromium? Con un EPUB de entrada, con los lectores de la pestaña «EPUB»; sin
         Chromium, un PDF o un Word, lo dibuja MuPDF."""
-        return bool(self.original_epub) and self.side_web is not None and self.side_tabs.currentIndex() == 0
+        return bool(self.original_epub) and self.side_web is not None and self.side_tab_key() == "original"
 
     def reader_shown(self):
         """¿Está a la vista una pestaña con lector: «EPUB», u «Original» con un EPUB de entrada?"""

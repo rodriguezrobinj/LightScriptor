@@ -91,8 +91,7 @@ class SourceTextMixin:
 
     def text_tab_shown(self):
         """¿Está abierta la pestaña «Texto original» del panel lateral?"""
-        return (self.text_tab is not None and shiboken6.isValid(self.side_tabs)
-                and self.side_tabs.currentIndex() == self.text_tab)
+        return self.text_tab is not None and self.side_tab_key() == "source_text"
 
     def source_text_stamp(self):
         """Identifica el archivo que determina si existe la pestaña de texto original."""
