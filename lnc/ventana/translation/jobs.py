@@ -92,7 +92,7 @@ def bind_jobs(ui):
     def launch(job, title):
         ui.remember()
         work.update(thread=job, title=title, count=0, total=len(job.wanted), closing=False, late=0, failed={}, lots=set(), back=0,
-                    unread=0, tokens=[0, 0], usd=0.0, began=time.monotonic())
+                    unread=0, tokens=[0, 0], usd=0.0 if job.order.price is not None else None, began=time.monotonic())
         ui.resume_btn.hide()
         job.start()
         busy(True)
@@ -238,7 +238,8 @@ def bind_jobs(ui):
             parts.append(f"{len(work['failed'])} sin traducir")
         if work["late"]:
             parts.append(convert.counted(work["late"], "llegó tarde", "llegaron tarde"))
-        spent = translate.format_usage(*usage, work["thread"].order.model) if sum(usage) else ""
+        spent = translate.format_usage(*usage, "" if work["usd"] is None else work["thread"].order.model,
+                                       usd=work["usd"]) if sum(usage) else ""
         if spent:
             parts.append(spent)
         took = time.monotonic() - work["began"]
@@ -277,7 +278,10 @@ def bind_jobs(ui):
             elif kind == "usage":
                 work["tokens"][0] += data[0]
                 work["tokens"][1] += data[1]
-                work["usd"] += data[2] or 0
+                if data[2] is None:
+                    work["usd"] = None
+                elif work["usd"] is not None:
+                    work["usd"] += data[2]
             elif kind == "say":
                 work["said"] = data[0]
             elif kind == "trouble":

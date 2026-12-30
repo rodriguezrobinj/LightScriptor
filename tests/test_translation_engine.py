@@ -482,6 +482,53 @@ def test_local_model_gets_small_batches():
     assert plan.estimate()["usd"] == 0 and planning.summary_line(plan.estimate()).endswith("sin coste")
 
 
+def test_default_models_have_capabilities_and_cache_reduces_spent_usd():
+    """Todos los modelos IA por defecto tienen ventana y precio conocidos (incluidos Gemini, Claude y OpenRouter), y lo
+    leído de la caché del proveedor se descuenta del gasto real y del presupuesto en USD."""
+    for name in ("OpenAI (ChatGPT)", "DeepSeek", "Claude", "Gemini", "OpenRouter"):
+        wanted = order(engine=name, model="")
+        caps = wanted.capabilities
+        assert caps.price is not None and caps.window >= 128_000, (name, wanted.model, caps)
+    assert order(engine="Claude", model="").capabilities.window == 1_000_000
+    assert order(engine="OpenRouter", model="").capabilities.price == order(engine="DeepSeek", model="deepseek-flash").capabilities.price
+
+    book = [("Chapter 1", ["First line.", "Second line."])]
+
+    def claude_cached(n, texts, body):
+        return {"content": [{"type": "text", "text": json.dumps({k: spanish(t) for k, t in texts.items()})}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 100, "cache_read_input_tokens": 900_000,
+                          "cache_creation_input_tokens": 0, "output_tokens": 100}}
+
+    wanted = order(engine="Claude", model="claude-sonnet-5-6", profile="economico")
+    budget = translate.Budget(usd=0.50)
+    state, sink, _ = run(chapters_of(book), FakeTransport(claude_cached), wanted=wanted, budget=budget, polish=False)
+    assert state == "terminado", (state, sink.errors)
+    # 100*2 + 900_000*0.10 + 100*10 = 91_200 / 1_000_000 = 0.0912 USD (sin caché habría costado 1.8012 USD)
+    assert abs(budget.used["usd"] - 0.0912) < 1e-6, budget.used
+    assert "0,09" in translate.format_usage(900_100, 100, "claude-sonnet-5-6", usd=budget.used["usd"])
+
+    # Escritura en caché efímera de Claude (1,25×) y caché de DeepSeek (prompt_cache_hit_tokens)
+    write_msg = {"usage": {"input_tokens": 100, "cache_read_input_tokens": 0,
+                           "cache_creation_input_tokens": 400_000, "output_tokens": 100}}
+    assert translate.extract_cache(write_msg) == (0, 400_000)
+    assert abs(translate.budget.cost((2.0, 10.0), 400_100, 100, 0.10, 0, 400_000) - 1.0012) < 1e-6
+    ds_msg = {"usage": {"prompt_tokens": 1_000_000, "prompt_cache_hit_tokens": 800_000, "completion_tokens": 0}}
+    assert translate.extract_cache(ds_msg) == (800_000, 0)
+
+    def openai_cached(n, texts, body):
+        return reply({k: spanish(t) for k, t in texts.items()}) | {
+            "usage": {"prompt_tokens": 1_000_000, "completion_tokens": 100,
+                      "prompt_tokens_details": {"cached_tokens": 800_000}}}
+
+    wanted_oai = order(engine="OpenAI (ChatGPT)", model="gpt-4.1-mini", profile="economico")
+    budget_oai = translate.Budget(usd=0.30)
+    state, sink, _ = run(chapters_of(book), FakeTransport(openai_cached), wanted=wanted_oai, budget=budget_oai, polish=False)
+    assert state == "terminado", (state, sink.errors)
+    # 200_000*0.40 + 800_000*0.10 + 100*1.60 = 160_160 / 1_000_000 = 0.16016 USD
+    assert abs(budget_oai.used["usd"] - 0.16016) < 1e-6, budget_oai.used
+
+
 def test_seeded_errors_are_found_without_false_alarms():
     """Sobre un corpus sano con errores sembrados: ninguna traducción con las marcas rotas se deja aplicar, las señales claras se
     encuentran casi todas y ninguna traducción buena se manda repetir (cada falsa alarma se paga)."""

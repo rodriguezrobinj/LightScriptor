@@ -11,10 +11,11 @@ ENGINES = {
     # (api-docs.deepseek.com/guides/thinking_mode, 27-12-2026; medido: 600 tokens sin empezar a traducir cinco frases)
     "DeepSeek": {"kind": "openai", "base": "https://api.deepseek.com", "model": "deepseek-flash", "key": True,
                  "calm": {"thinking": {"type": "disabled"}}},
-    "Claude": {"kind": "anthropic", "base": "https://api.anthropic.com/v1", "model": "claude-sonnet-5-5", "key": True},
+    "Claude": {"kind": "anthropic", "base": "https://api.anthropic.com/v1", "model": "claude-sonnet-5-6", "key": True},
+    # «gemini-2.5-flash» quedó obsoleto y redirige a gemini-3.5-flash-lite (ai.google.dev/gemini-api/docs/models, dic. 2026)
     "Gemini": {"kind": "openai", "base": "https://generativelanguage.googleapis.com/v1beta/openai",
-               "model": "gemini-2.5-flash", "key": True},
-    "OpenRouter": {"kind": "openai", "base": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-chat",
+               "model": "gemini-3.5-flash-lite", "key": True},
+    "OpenRouter": {"kind": "openai", "base": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-v4.1-flash",
                    "key": True},
     # Ollama y LM Studio hablan la API de OpenAI en local: la clave sobra, la URL y el modelo los pone el usuario
     "Compatible con OpenAI (Ollama, LM Studio…)": {"kind": "openai", "base": "http://localhost:11434/v1", "model": "",

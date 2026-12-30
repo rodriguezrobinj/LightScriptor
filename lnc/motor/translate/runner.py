@@ -136,7 +136,7 @@ class Runner:
         output = min(order.capabilities.output, max(1024, int(lot.output * 2) + 512) + room) if order.ai else 0
         return Gate(self.budget, self.limiter, order.price, output, self.stop, count,
                     lambda what, info: None if self.closed and what == "sent" else self.sink.note(lot, what, info), self.retries,
-                    self.halt, not order.thinks)
+                    self.halt, not order.thinks, cached_price=order.capabilities.cached if order.ai else None)
 
     def _lane(self, lane):
         summary = None
