@@ -171,6 +171,10 @@ class ReviewMixin:
             state["epub_output"] = output_entry(self.pdf, self.epub_output)
         if self.unused_removed:
             state["unused_removed"] = self.unused_removed
+        if self.timeline:
+            state["timeline"] = self.timeline
+        if self.stage != "Importado":
+            state["stage"] = self.stage
         if self.word_goal:
             state["word_goal"] = self.word_goal
         if source_id := getattr(self.book, "source_id", None):
@@ -234,6 +238,11 @@ class ReviewMixin:
             self.epub_output = output_path(self.pdf, (state or restored.stale or {}).get("epub_output"))
         self.unused_removed = unused_entries((state or {}).get("unused_removed"))
         goal = (state or {}).get("word_goal")
+        from lnc.sesion.projects import STAGES
+        from lnc.motor.series.bible import clean
+        self.timeline = clean((state or {}).get("timeline"))
+        stage = (state or {}).get("stage")
+        self.stage = stage if stage in STAGES else STAGES[0]
         self.word_goal = goal if type(goal) is int and goal > 0 else 0
         if not state:
             return False

@@ -224,6 +224,9 @@ class DeliveryMixin:
         rows = QVBoxLayout(checks)
         rows.setContentsMargins(theme.SPACE["section"], theme.SPACE["pad"], theme.SPACE["pad"], theme.SPACE["pad"])
         rows.setSpacing(theme.SPACE["gap"])
+        if is_file and of_book and str(out).lower().endswith(".pdf"):
+            from lnc.ventana import fidelity
+            rows.addWidget(_button("Comparar con el original…", lambda: fidelity.choose(self, out)))
         if is_file and is_epub and not problems and of_book and self.book:
             # Lo pendiente del libro, con el texto de la barra de abajo y una vía directa al informe
             quality = _quality_summary([i for i in self.quality_report() if _issue_key(i) not in self.ignored])

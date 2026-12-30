@@ -19,7 +19,7 @@ from .files import epub_state, exported_volume, in_cloud, path_key, review_match
 from .model import DESIGN, SeriesRecord, VolumeRef, volume_number
 
 LOG = logging.getLogger("series")
-FORMAT = 3  # de digest: al cambiarlo, lo guardado por otra versión se vuelve a leer
+FORMAT = 4  # de digest: al cambiarlo, lo guardado por otra versión se vuelve a leer
 CHAPTER = "Capítulo"  # tipo de las filas que son capítulo en la revisión (sesion.rows.ON)
 META = ("author", "illustrator", "translator", "lang")  # lo que debe coincidir en toda la colección
 RESERVED = re.compile(r"(?:con|prn|aux|nul|com\d|lpt\d)", re.I)  # Windows no deja llamar así a un archivo
@@ -97,6 +97,7 @@ def _pairs(value):
 
 def digest(state):
     """Lo que el índice y los avisos necesitan de una revisión, validado (el .json se puede editar a mano)."""
+    from .bible import clean
     state = state if isinstance(state, dict) else {}
     rows = state.get("rows") if isinstance(state.get("rows"), dict) else {}
     chapters = [r for r in rows.values() if isinstance(r, list) and r and r[0] == CHAPTER]
@@ -108,6 +109,8 @@ def digest(state):
     text = [pdf[0], pdf[2:]] if isinstance(pdf, list) and pdf else None
     return {"format": FORMAT, "series": str(state.get("series") or "").strip(), "volume": str(state.get("volume") or "").strip(),
             "title": str(state.get("title") or "").strip(),
+            "stage": str(state.get("stage") or "Importado")[:30],
+            "timeline": clean(state.get("timeline")),
             "done": sum(len(r) > 2 and bool(r[2]) for r in chapters), "total": len(chapters),
             "score": score if isinstance(score, int) and not isinstance(score, bool) else None,
             "blocks": blocks if isinstance(blocks, int) else 0,
