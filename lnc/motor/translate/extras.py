@@ -117,10 +117,30 @@ def extract_usage(data):
         n = usage.get(name)
         return max(0, int(n)) if isinstance(n, int | float) and n < 1e12 else 0
 
-    # shortcut: lo guardado en la memoria de Claude se cuenta al precio normal (leerlo cuesta la décima parte; guardarlo, un
-    # cuarto más); con el precio de cada parte, el coste sería exacto
     return (many("prompt_tokens") or many("input_tokens") + many("cache_read_input_tokens") + many("cache_creation_input_tokens"),
             many("completion_tokens") or many("output_tokens"))
+
+
+def extract_cache(data):
+    """(leídos de caché, escritos en caché) de la respuesta JSON de Claude, OpenAI, DeepSeek o Gemini, o (0, 0).
+    Estos tokens ya forman parte del total de entrada que devuelve extract_usage(data)."""
+    if not isinstance(data, dict):
+        return 0, 0
+    usage = data.get("usage")
+    meta = data.get("usageMetadata")
+    if not isinstance(usage, dict):
+        if not isinstance(meta, dict):
+            return 0, 0
+        usage = {"cached_tokens": meta.get("cachedContentTokenCount")}
+
+    def many(source, name):
+        n = source.get(name) if isinstance(source, dict) else None
+        return max(0, int(n)) if isinstance(n, int | float) and n < 1e12 else 0
+
+    details = usage.get("prompt_tokens_details")
+    read = (many(usage, "cache_read_input_tokens") or many(usage, "prompt_cache_hit_tokens")
+            or many(details, "cached_tokens") or many(usage, "cached_tokens"))
+    return read, many(usage, "cache_creation_input_tokens")
 
 
 def model_price(model):
@@ -158,16 +178,18 @@ def estimate_cost(texts, model="", overhead_per_batch=450, batch_size=30):
     return {"input": in_tok, "output": out_tok, "cost_usd": cost, "summary": summary}
 
 
-def format_usage(in_tok, out_tok, model=""):
+def format_usage(in_tok, out_tok, model="", usd=None):
     """Texto corto del consumo acumulado en la sesión de traducción."""
     total = in_tok + out_tok
     if not total:
         return ""
     total_str = f"{total:,}".replace(",", ".")
-    prices = model_price(model)
-    if prices:
-        cost = (in_tok * prices[0] + out_tok * prices[1]) / 1_000_000.0
-        cost_str = f"{cost:.2f}".replace(".", ",") if cost >= 0.01 else "<0,01"
+    if usd is None:
+        prices = model_price(model)
+        if prices:
+            usd = (in_tok * prices[0] + out_tok * prices[1]) / 1_000_000.0
+    if usd is not None:
+        cost_str = f"{usd:.2f}".replace(".", ",") if usd >= 0.01 else "<0,01"
         return f"{total_str} tokens (~${cost_str} USD, precios de {PRICES_DATE})"
     return f"{total_str} tokens"
 

@@ -19,6 +19,7 @@ from .extras import (
     estimate_cost,
     export_glossary_csv,
     export_memory_tmx,
+    extract_cache,
     extract_usage,
     format_usage,
     import_glossary_csv,

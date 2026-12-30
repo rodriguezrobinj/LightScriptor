@@ -206,7 +206,7 @@ OPTIONS = (
            "responder «demasiadas peticiones». La clave es gratis en console.cloud.google.com (API «Books»); se "
            "guarda cifrada en este equipo."),
     Option("Carpeta vigilada", "watch", "folder", "Carpeta vigilada",
-           "Mientras la ventana esté abierta, cada PDF nuevo que llegue a ella se convierte solo."),
+           "Mientras la ventana esté abierta, cada libro nuevo que llegue a ella se convierte solo."),
     Option("Informe de calidad", "quality_language", "check",
            "Avisos de lengua (gramática, tildes, concordancia, restos de traducción)",
            "Busca erratas de español, tildes, concordancia y restos de traducción; los avisos esenciales "

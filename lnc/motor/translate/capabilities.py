@@ -1,7 +1,7 @@
-"""Lo que cabe en cada modelo y lo que cuesta. Verificado en la documentación oficial el 27-12-2026:
-platform.claude.com/docs (about-claude/models/overview y pricing), api-docs.deepseek.com/quick_start/pricing y
-developers.openai.com/api/docs/models. Un modelo que no está aquí se trata con valores prudentes y su coste se da por
-desconocido: es mejor que un precio viejo.
+"""Lo que cabe en cada modelo y lo que cuesta. Verificado en la documentación oficial el 29-12-2026:
+platform.claude.com/docs (about-claude/models/overview y pricing), api-docs.deepseek.com/quick_start/pricing,
+ai.google.dev/gemini-api/docs/pricing y developers.openai.com/api/docs/models. Un modelo que no está aquí se trata con
+valores prudentes y su coste se da por desconocido: es mejor que un precio viejo.
 shortcut: tabla fija en el código; cuando un proveedor cambie precios o modelos, actualizarla aquí con su fecha."""
 import dataclasses
 import ipaddress
@@ -27,13 +27,21 @@ class Model:
 MODELS = (
     ("claude-opus-5-6", Model(1_000_000, 128_000, (4.00, 20.00), 0.20, True)),
     ("claude-sonnet-5-6", Model(1_000_000, 128_000, (2.00, 10.00), 0.10, True)),
+    ("claude-sonnet-5-5", Model(1_000_000, 128_000, (2.00, 10.00), 0.10, True)),
     ("claude-haiku-5-5", Model(1_000_000, 128_000, (0.10, 0.50), 0.01, True)),  # hasta 100.000 tokens de entrada: un lote no llega
     ("claude-sonnet", Model(200_000, 8_192, (3.00, 15.00), 0.30, True)),
     ("claude-haiku", Model(200_000, 8_192, (0.80, 4.00), 0.08, True)),
     ("claude-opus", Model(200_000, 8_192, (15.00, 75.00), 1.50, True)),
     # Precio de hora punta (01-04 y 06-10 UTC entre semana); el resto del día es la mitad
+    ("deepseek-v4.1-flash", Model(1_000_000, 384_000, (0.30, 1.20), 0.006)),
+    ("deepseek-v4-flash", Model(1_000_000, 384_000, (0.30, 1.20), 0.006)),
     ("deepseek-flash", Model(1_000_000, 384_000, (0.30, 1.20), 0.006)),
     ("deepseek-v4", Model(1_000_000, 384_000, (1.32, 3.96), 0.044)),
+    ("gemini-3.5-flash-lite", Model(1_048_576, 65_536, (0.30, 2.50), 0.03, True)),
+    ("gemini-3.5-flash", Model(1_048_576, 65_536, (1.50, 9.00), 0.15, True)),
+    ("gemini-3.1-flash-lite", Model(1_048_576, 65_536, (0.25, 1.50), 0.025, True)),
+    ("gemini-3-flash", Model(1_048_576, 65_536, (0.50, 3.00), 0.05, True)),
+    ("gemini-2.5-flash", Model(1_048_576, 65_536, (0.30, 2.50), 0.03, True)),
     ("gpt-4.1-mini", Model(1_047_576, 32_768, (0.40, 1.60), 0.10, True)),
     ("gpt-4.1", Model(1_047_576, 32_768, (2.00, 8.00), 0.50, True)),
     ("gpt-4o-mini", Model(128_000, 16_384, (0.15, 0.60), 0.075, True)),

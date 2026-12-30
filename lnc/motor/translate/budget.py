@@ -4,7 +4,7 @@ import dataclasses
 import math
 import threading
 
-from .extras import count_tokens, extract_usage
+from .extras import count_tokens, extract_cache, extract_usage
 from .transport import RETRIES, TranslateCancelled, failure
 
 FREE = (0.0, 0.0)
@@ -18,9 +18,17 @@ class Hold:
     open: bool = True
 
 
-def cost(price, tokens_in, tokens_out):
-    """USD de ese uso, o None si no se sabe el precio. price: (entrada, salida) por millón."""
-    return None if price is None else (tokens_in * price[0] + tokens_out * price[1]) / 1_000_000
+def cost(price, tokens_in, tokens_out, cached_price=None, cache_read=0, cache_write=0):
+    """USD de ese uso, o None si no se sabe el precio. price: (entrada, salida) por millón; cached_price: entrada leída
+    de la caché del proveedor por millón; cache_write: entrada guardada en caché efímera (1,25×)."""
+    if price is None:
+        return None
+    if cached_price is None or not (cache_read or cache_write):
+        return (tokens_in * price[0] + tokens_out * price[1]) / 1_000_000
+    read = min(tokens_in, max(0, cache_read))
+    write = min(tokens_in - read, max(0, cache_write))
+    fresh = tokens_in - read - write
+    return (fresh * price[0] + read * cached_price + write * price[0] * 1.25 + tokens_out * price[1]) / 1_000_000
 
 
 class Budget:
@@ -116,9 +124,10 @@ class Gate:
     soltar el turno: si no, otro hilo enviaría en ese hueco. calm: se le pide al modelo que no razone."""
 
     def __init__(self, budget=None, limiter=None, price=None, output=8192, stop=None, count=count_tokens, note=None,
-                 retries=RETRIES, halt=None, calm=False):
+                 retries=RETRIES, halt=None, calm=False, cached_price=None):
         self.budget, self.limiter, self.price, self.stop = budget or Budget(), limiter, price, stop
         self.output, self.count, self.note, self.retries, self.halt, self.calm = output, count, note, retries, halt, calm
+        self.cached_price = cached_price
         self.most_output = output if self.budget.strict and count is count_tokens else None
 
     def enter(self, name, model, sent):
@@ -161,7 +170,9 @@ class Gate:
         if data is not None:
             known = extract_usage(data)
             used = known if any(known) else (tokens, self._reply_tokens(data))
-            spent = {"input": used[0], "output": used[1], "usd": cost(self.price, *used), "known": any(known)}
+            read_tok, write_tok = extract_cache(data) if any(known) else (0, 0)
+            spent = {"input": used[0], "output": used[1],
+                     "usd": cost(self.price, *used, self.cached_price, read_tok, write_tok), "known": any(known)}
             self.budget.settle(hold, sum(used), spent["usd"])
         elif free:
             self.budget.free(hold)

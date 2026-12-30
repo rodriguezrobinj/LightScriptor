@@ -5,7 +5,7 @@ import collections
 import dataclasses
 import types
 
-from lnc.motor.translate import Budget, Order, Unit, extract_usage, failure, key
+from lnc.motor.translate import Budget, Order, Unit, extract_cache, extract_usage, failure, key
 from lnc.motor.translate import remote as service
 from lnc.motor.translate.budget import cost
 from lnc.motor.translate.context import digest
@@ -165,8 +165,11 @@ def _deliver(book, job, order, lot, message, ref, price, failed):
     texts, problems = service.read([u.text for u in units], message, order.engine)
     for why in problems.values():
         failed[why] += 1
-    used = extract_usage(message if isinstance(message, dict) else {})
-    answer = _answer(ref, ok=True, used=used, usd=cost(price, *used), known=any(used))
+    raw = message if isinstance(message, dict) else {}
+    used = extract_usage(raw)
+    read_tok, write_tok = extract_cache(raw)
+    cached_price = order.capabilities.cached * service.DISCOUNT if order.capabilities.cached is not None else None
+    answer = _answer(ref, ok=True, used=used, usd=cost(price, *used, cached_price, read_tok, write_tok), known=any(used))
     return book.deliver(types.SimpleNamespace(id=job["id"], order=order, expected={k: v for k, v, *_ in lot["units"]}),
                         types.SimpleNamespace(id=lot["n"], units=units),
                         {u.id: text for u, text in zip(units, texts) if text},
