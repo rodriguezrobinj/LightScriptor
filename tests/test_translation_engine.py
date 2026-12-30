@@ -539,3 +539,6 @@ def test_seeded_errors_are_found_without_false_alarms():
              "frase repetida": .9, "a medio traducir": .8, "frase que falta": .5, "frase de más": .5}
     found = {what: rates[what][0] / rates[what][1] for what in least}
     assert all(found[what] >= wanted for what, wanted in least.items()), found
+    # A la persona, además, casi todo lo que falta o sobra
+    seen, alarms = bench.measure(people=True)
+    assert not alarms and all(seen[w][0] >= .85 * seen[w][1] for w in ("frase que falta", "frase de más", "frase repetida")), (seen, alarms)

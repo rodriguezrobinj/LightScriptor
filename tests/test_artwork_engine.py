@@ -304,8 +304,13 @@ def test_artwork_trim_removes_paper_and_scanner_edges_only():
     lonely.paste("navy", (350, 500, 450, 600))
     night = Image.new("RGB", (800, 1100), (4, 4, 8))
     night.paste("white", (300, 300, 500, 500))
-    for data in (_bytes(lonely), _bytes(night), _bytes(art)):
+    framed = art.copy()  # el marco fino del propio dibujo, igual por los cuatro lados, no es el filo del escáner
+    ImageDraw.Draw(framed).rectangle((0, 0, 699, 999), outline="black", width=5)
+    for data in (_bytes(lonely), _bytes(night), _bytes(art), _bytes(framed)):
         assert artwork.auto_trim(data) == data
+    page = Image.new("RGB", (760, 1040), "white")
+    page.paste(framed, (30, 40))  # el marco llega abajo al borde de la hoja: ese lado también es suyo
+    assert _open(artwork.auto_trim(_bytes(page, "PNG"))).size == (700, 1000)
 
 
 def test_artwork_gray_eink_and_recipes():

@@ -20,8 +20,10 @@ from tests import REPO_ROOT
 
 MODULES = [
     "test_architecture",
+    "test_benchmarks",
     "test_sesion",
     "test_pdf_structure",
+    "test_pdf_lines",
     "test_pdf_structure_engine",
     "test_pdf_title_art",
     "test_pdf_structure_stress",
@@ -148,6 +150,7 @@ AREAS = [
     ("lnc/ventana/app/epubcheck.py", "test_epub_unused,test_export_and_delivery"),
     ("lnc/ventana/", "test_window_*,test_ebook_input,test_export_and_delivery,test_logging_and_workers,test_reference,test_publication"),
     ("tests/datos/visual", "test_visual"),
+    ("benchmarks/", "test_benchmarks"),
     ("tests/datos/", "test_ebook_input"),
     ("lnc/util/registro", "test_logging_and_workers"),
     ("fonts/", "test_epub_output,test_visual"),

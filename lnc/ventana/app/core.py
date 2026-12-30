@@ -299,7 +299,7 @@ class App(
         self.batch_btn = _button("Convertir carpeta…", self.convert_folder)
         self.recent_menu = QMenu(root)
         tools = QMenu(root)
-        from lnc.ventana import audiobook, bible_panel, bilingual, catalog, compare, fidelity, grammar_panel, narrative, plugins, projects, publication as publishing, recipes, scan_editor, sync
+        from lnc.ventana import audiobook, bible_panel, bilingual, catalog, compare, fidelity, grammar_panel, learning, narrative, plugins, projects, publication as publishing, recipes, scan_editor, sync
         publication = tools.addMenu("Publicación y proyectos")
         publication.addAction("Comparar ediciones…", lambda: compare.choose(self))
         publication.addAction("Comparar dos PDF…", lambda: fidelity.choose(self))
@@ -308,6 +308,7 @@ class App(
         publication.addAction("Copias automáticas…", lambda: projects.copies(self))
         publication.addAction("Sincronización (WebDAV)…", lambda: sync.show(self))
         publication.addAction("Compartir biblioteca (OPDS)…", lambda: catalog.show(self))
+        publication.addAction("Lo aprendido de tus correcciones…", lambda: learning.show(self))
         if projects.association.available():
             linked = publication.addAction("Abrir los .lncproj con doble clic")
             linked.setCheckable(True)

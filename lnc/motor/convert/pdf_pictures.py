@@ -7,6 +7,7 @@ import pymupdf
 
 from .images import _jpeg, _rgb
 from .pdf_headings import BAND, KEYWORDS
+from .pdf_lines import laid
 
 
 class _ReadingSpace:
@@ -382,4 +383,6 @@ def _render(page, crop=False, clip=None, images=None):
                 for picture in images:
                     visible |= picture.box
                 clip &= visible  # Strange Grief 8: el margen de 1 pt ya quita el recorte del borde
+    if page.number in laid(page):  # texto en vertical: la hoja está acostada, y la ilustración con ella
+        return _jpeg(page.get_pixmap(matrix=pymupdf.Matrix(150 / 72, 150 / 72).prerotate(90), clip=clip), 85)
     return _jpeg(page.get_pixmap(dpi=150, clip=clip), 85)

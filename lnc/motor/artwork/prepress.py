@@ -22,10 +22,12 @@ def auto_trim(data, *, trim_dark=True, max_loss=0.35, quality=90):
     for _ in range(4):  # el filo puede ir por fuera del margen o por dentro
         x0, y0, x1, y1 = box
         inner = tone.crop(box)
-        if trim_dark and any(cut := dark_edges(inner)):
-            box = x0 + cut[0], y0 + cut[1], x1 - cut[2], y1 - cut[3]
-        elif (ink := ink_box(inner)) and ink != (0, 0, *inner.size):
+        # primero el blanco: un marco dibujado con un lado al borde de la hoja perdía ese lado, como si fuera un filo
+        if (ink := ink_box(inner)) and ink != (0, 0, *inner.size):
             box = x0 + ink[0], y0 + ink[1], x0 + ink[2], y0 + ink[3]
+        # por los cuatro lados y con el mismo grosor no es el filo del escáner: es el marco del dibujo
+        elif trim_dark and any(cut := dark_edges(inner)) and not (0 < min(cut) and max(cut) <= min(cut) + 2):
+            box = x0 + cut[0], y0 + cut[1], x1 - cut[2], y1 - cut[3]
         else:
             break
     x0, y0, x1, y1 = box

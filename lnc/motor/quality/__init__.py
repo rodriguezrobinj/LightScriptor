@@ -130,6 +130,8 @@ from .typos import (
     _unpaired,
     _words,
 )
+from .chapters import chapter_signals, check_doubtful_chapters
+from .confusions import check_confusions
 from .usage import (
     ACTION_VERBS,
     CJK_LETTERS,
@@ -278,6 +280,9 @@ __all__ = [
     "check_scene_text",
     "check_spelling",
     "check_style_book",
+    "chapter_signals",
+    "check_confusions",
+    "check_doubtful_chapters",
     "check_usage",
     "dict_sha1",
     "expand_lexicon",

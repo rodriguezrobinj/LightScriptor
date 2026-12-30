@@ -1,5 +1,6 @@
 """Límites de lectura, codificación XML y rutas para la escritura parcial."""
 
+import html
 import re
 
 from lnc.motor.artwork import MAX_IMAGE_PIXELS  # el límite de píxeles es uno para todo el motor
@@ -8,9 +9,21 @@ MAX_ZIP_ENTRY_BYTES = 300 * 1024 * 1024   # 300 MB límite por entrada de zip
 MAX_ZIP_TOTAL_BYTES = 1024 * 1024 * 1024  # 1 GB límite total descomprimido
 
 
+CDATA = re.compile(r"<(style|script)\b.*?</\1\s*>|<!--.*?-->|<!\[CDATA\[(.*?)\]\]>", re.S)
+
+
 def decode_xml(raw):
-    """Decodifica texto XML (XHTML, OPF, NCX): respeta el BOM (utf-8/utf-16), la declaración
-    XML de encoding si existe, utf-8 si no, y cp1252 como último recurso."""
+    """Texto XML (XHTML, OPF, NCX) de sus bytes. Un CDATA sale como el texto que es, salvo en <style> y <script>:
+    quien quita las etiquetas para quedarse con el texto se lo llevaba entero."""
+    text = _decoded(raw)
+    if "<![CDATA[" not in text:
+        return text
+    return CDATA.sub(lambda m: m[0] if m[2] is None else html.escape(m[2], quote=False), text)
+
+
+def _decoded(raw):
+    """Decodifica texto XML: respeta el BOM (utf-8/utf-16), la declaración XML de encoding si existe, utf-8 si no, y
+    cp1252 como último recurso."""
     if not raw:
         return ""
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):

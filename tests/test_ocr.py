@@ -176,6 +176,7 @@ def test_ocr_rereads_only_pages_without_text():
         work.save()
         text = " ".join(convert._plain(b) for b in convert.analyze(pdf).blocks)
         assert seen == [0, 1] and "ya venía" not in text  # la 0 ya estaba leída
+        assert text.count("guardián") == 2, text  # la 1 se lee de su foto, aunque ya trajera texto
 
 
 def test_ocr_languages_download_checked_and_whole():

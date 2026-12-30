@@ -1,0 +1,643 @@
+{
+ "nota": "Pares escritos a mano el 2026-12-29 antes de medir meaning.py con ellos. La primera medida dio 12 falsas alarmas de 99; después se ajustaron reglas mirándolos: ya son datos de diseño, no reserva.",
+ "pairs": [
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "She had never seen the sea.",
+   "good": [
+    "Nunca había visto el mar.",
+    "No había visto el mar en su vida."
+   ],
+   "bad": [
+    "Había visto el mar."
+   ]
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "Nobody answered the door.",
+   "good": [
+    "Nadie abrió la puerta.",
+    "Nadie contestó a la puerta."
+   ],
+   "bad": [
+    "Alguien abrió la puerta."
+   ]
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "“Don't touch that lever!” he shouted.",
+   "good": [
+    "—¡No toques esa palanca! —gritó."
+   ],
+   "bad": [
+    "—¡Toca esa palanca! —gritó."
+   ]
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "I can't say I dislike it.",
+   "good": [
+    "No puedo decir que me desagrade.",
+    "Reconozco que no me disgusta."
+   ],
+   "bad": []
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The room was anything but quiet.",
+   "good": [
+    "La sala no tenía nada de silenciosa.",
+    "En la sala había de todo menos silencio."
+   ],
+   "bad": [
+    "La sala estaba en silencio."
+   ]
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "He left without saying goodbye.",
+   "good": [
+    "Se marchó sin despedirse.",
+    "Se fue y no se despidió."
+   ],
+   "bad": [
+    "Se marchó después de despedirse."
+   ]
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "She was no ordinary mage.",
+   "good": [
+    "No era una maga cualquiera.",
+    "Era una maga fuera de lo común."
+   ],
+   "bad": [
+    "Era una maga cualquiera."
+   ]
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "It wasn't long before the rain stopped.",
+   "good": [
+    "Al poco rato dejó de llover.",
+    "No tardó en escampar."
+   ],
+   "bad": []
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The seal remained intact.",
+   "good": [
+    "El sello no se había roto.",
+    "El sello seguía intacto."
+   ],
+   "bad": [
+    "El sello no seguía intacto."
+   ]
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "You should have stayed home.",
+   "good": [
+    "Deberías haberte quedado en casa.",
+    "No tendrías que haber salido de casa."
+   ],
+   "bad": [
+    "No deberías haberte quedado en casa."
+   ]
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "He kept his mouth shut the whole way.",
+   "good": [
+    "No abrió la boca en todo el camino.",
+    "Fue callado todo el camino."
+   ],
+   "bad": []
+  },
+  {
+   "category": "negación",
+   "split": "fresca",
+   "lang": "en",
+   "source": "There was nothing left of the village.",
+   "good": [
+    "De la aldea no quedaba nada.",
+    "No quedaba ni rastro de la aldea."
+   ],
+   "bad": [
+    "De la aldea quedaba todo."
+   ]
+  },
+  {
+   "category": "incertidumbre",
+   "split": "fresca",
+   "lang": "en",
+   "source": "He might have been lying.",
+   "good": [
+    "Quizá mentía.",
+    "Puede que estuviera mintiendo."
+   ],
+   "bad": [
+    "Estaba mintiendo."
+   ]
+  },
+  {
+   "category": "incertidumbre",
+   "split": "fresca",
+   "lang": "en",
+   "source": "Perhaps the key is still inside.",
+   "good": [
+    "Tal vez la llave siga dentro.",
+    "La llave quizá siga ahí dentro."
+   ],
+   "bad": [
+    "La llave sigue dentro."
+   ]
+  },
+  {
+   "category": "incertidumbre",
+   "split": "fresca",
+   "lang": "en",
+   "source": "She nearly dropped the vase.",
+   "good": [
+    "Casi se le cae el jarrón.",
+    "Estuvo a punto de tirar el jarrón."
+   ],
+   "bad": [
+    "Se le cayó el jarrón."
+   ]
+  },
+  {
+   "category": "incertidumbre",
+   "split": "fresca",
+   "lang": "en",
+   "source": "It was probably just the wind.",
+   "good": [
+    "Seguramente era solo el viento.",
+    "Sería el viento."
+   ],
+   "bad": [
+    "Era solo el viento."
+   ]
+  },
+  {
+   "category": "incertidumbre",
+   "split": "fresca",
+   "lang": "en",
+   "source": "Maybe we should turn back.",
+   "good": [
+    "Igual deberíamos dar media vuelta.",
+    "¿Y si volvemos?"
+   ],
+   "bad": [
+    "Debemos dar media vuelta."
+   ]
+  },
+  {
+   "category": "cantidad",
+   "split": "fresca",
+   "lang": "en",
+   "source": "Twelve arrows stuck in the shield.",
+   "good": [
+    "En el escudo se clavaron doce flechas.",
+    "Doce flechas se clavaron en el escudo."
+   ],
+   "bad": [
+    "Dos flechas se clavaron en el escudo."
+   ]
+  },
+  {
+   "category": "cantidad",
+   "split": "fresca",
+   "lang": "en",
+   "source": "I've told you a hundred times.",
+   "good": [
+    "Te lo he dicho cien veces.",
+    "Te lo he dicho mil veces."
+   ],
+   "bad": []
+  },
+  {
+   "category": "cantidad",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The inn had twenty-four rooms.",
+   "good": [
+    "La posada tenía veinticuatro habitaciones.",
+    "La posada contaba con 24 habitaciones."
+   ],
+   "bad": [
+    "La posada tenía cuarenta y dos habitaciones."
+   ]
+  },
+  {
+   "category": "cantidad",
+   "split": "fresca",
+   "lang": "en",
+   "source": "One by one, the lights went out.",
+   "good": [
+    "Una a una, las luces se apagaron.",
+    "Las luces se fueron apagando de una en una."
+   ],
+   "bad": []
+  },
+  {
+   "category": "cantidad",
+   "split": "fresca",
+   "lang": "en",
+   "source": "It cost 1,500 gold coins.",
+   "good": [
+    "Costaba 1500 monedas de oro.",
+    "Valía mil quinientas monedas de oro."
+   ],
+   "bad": [
+    "Costaba 150 monedas de oro."
+   ]
+  },
+  {
+   "category": "cantidad",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The tower was three hundred feet tall.",
+   "good": [
+    "La torre medía noventa metros de altura.",
+    "La torre tenía trescientos pies de alto."
+   ],
+   "bad": [
+    "La torre tenía trescientos metros de alto."
+   ]
+  },
+  {
+   "category": "tiempo",
+   "split": "fresca",
+   "lang": "en",
+   "source": "We leave in half an hour.",
+   "good": [
+    "Salimos dentro de media hora.",
+    "Nos vamos en treinta minutos."
+   ],
+   "bad": [
+    "Salimos dentro de tres horas."
+   ]
+  },
+  {
+   "category": "tiempo",
+   "split": "fresca",
+   "lang": "en",
+   "source": "A fortnight later, the letter arrived.",
+   "good": [
+    "La carta llegó dos semanas después.",
+    "A los quince días llegó la carta."
+   ],
+   "bad": [
+    "La carta llegó dos días después."
+   ]
+  },
+  {
+   "category": "parentesco",
+   "split": "fresca",
+   "lang": "en",
+   "source": "My mother-in-law hates me.",
+   "good": [
+    "Mi suegra me odia.",
+    "La madre de mi mujer me odia."
+   ],
+   "bad": [
+    "Mi hermana me odia."
+   ]
+  },
+  {
+   "category": "parentesco",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The twins ran to their father.",
+   "good": [
+    "Los gemelos corrieron hacia su padre.",
+    "Los mellizos fueron corriendo con papá."
+   ],
+   "bad": [
+    "Los gemelos corrieron hacia su madre."
+   ]
+  },
+  {
+   "category": "parentesco",
+   "split": "fresca",
+   "lang": "en",
+   "source": "She has two brothers and a sister.",
+   "good": [
+    "Tiene dos hermanos y una hermana.",
+    "Son cuatro hermanos: ella, otra chica y dos chicos."
+   ],
+   "bad": [
+    "Tiene dos hermanas."
+   ]
+  },
+  {
+   "category": "enlace",
+   "split": "fresca",
+   "lang": "en",
+   "source": "He went on, although his leg was bleeding.",
+   "good": [
+    "Siguió adelante, aunque le sangraba la pierna.",
+    "Le sangraba la pierna, pero siguió."
+   ],
+   "bad": [
+    "Siguió adelante porque le sangraba la pierna."
+   ]
+  },
+  {
+   "category": "enlace",
+   "split": "fresca",
+   "lang": "en",
+   "source": "She smiled because she had understood.",
+   "good": [
+    "Sonrió porque lo había entendido.",
+    "Sonrió: lo había entendido."
+   ],
+   "bad": [
+    "Sonrió aunque lo había entendido."
+   ]
+  },
+  {
+   "category": "enlace",
+   "split": "fresca",
+   "lang": "en",
+   "source": "Eat something before you go.",
+   "good": [
+    "Come algo antes de irte.",
+    "No te vayas sin comer algo."
+   ],
+   "bad": [
+    "Come algo después de irte."
+   ]
+  },
+  {
+   "category": "lado",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The scar ran down his left cheek.",
+   "good": [
+    "La cicatriz le bajaba por la mejilla izquierda.",
+    "Tenía una cicatriz en el carrillo izquierdo."
+   ],
+   "bad": [
+    "La cicatriz le bajaba por la mejilla derecha."
+   ]
+  },
+  {
+   "category": "lado",
+   "split": "fresca",
+   "lang": "en",
+   "source": "Turn right at the fountain.",
+   "good": [
+    "En la fuente, gira a la derecha.",
+    "Al llegar a la fuente, tuerce a la derecha."
+   ],
+   "bad": [
+    "En la fuente, gira a la izquierda."
+   ]
+  },
+  {
+   "category": "personaje",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The witch bowed to the king.",
+   "good": [
+    "La bruja se inclinó ante el rey.",
+    "La hechicera hizo una reverencia al rey."
+   ],
+   "bad": [
+    "La bruja se inclinó ante la reina."
+   ]
+  },
+  {
+   "category": "omisión",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The dog barked twice. Then it lay down by the hearth and closed its eyes.",
+   "good": [
+    "El perro ladró dos veces. Luego se echó junto a la chimenea y cerró los ojos.",
+    "El perro ladró un par de veces, se tumbó al calor de la lumbre y cerró los ojos."
+   ],
+   "bad": [
+    "El perro ladró dos veces."
+   ]
+  },
+  {
+   "category": "omisión",
+   "split": "fresca",
+   "lang": "en",
+   "source": "“I'll be back,” he said, putting on his coat. She did not look up from her book.",
+   "good": [
+    "—Volveré —dijo mientras se ponía el abrigo. Ella no levantó la vista del libro."
+   ],
+   "bad": [
+    "—Volveré —dijo mientras se ponía el abrigo."
+   ]
+  },
+  {
+   "category": "omisión",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The road climbed through the pines, narrow and slick with ice, until it reached the pass. There they stopped to rest the horses.",
+   "good": [
+    "El camino, estrecho y resbaladizo por el hielo, subía entre los pinos hasta el puerto. Allí pararon para que descansaran los caballos."
+   ],
+   "bad": [
+    "El camino subía entre los pinos. Allí pararon para que descansaran los caballos.",
+    "El camino, estrecho y resbaladizo por el hielo, subía entre los pinos hasta el puerto."
+   ]
+  },
+  {
+   "category": "omisión",
+   "split": "fresca",
+   "lang": "en",
+   "source": "Rain. Mud. More rain. That was all he remembered of the war.",
+   "good": [
+    "Lluvia. Barro. Más lluvia. Eso era todo lo que recordaba de la guerra."
+   ],
+   "bad": [
+    "Lluvia. Barro. Más lluvia."
+   ]
+  },
+  {
+   "category": "adición",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The cook wiped her hands and sat down.",
+   "good": [
+    "La cocinera se limpió las manos y se sentó."
+   ],
+   "bad": [
+    "La cocinera se limpió las manos y se sentó. Después miró por la ventana y suspiró con tristeza."
+   ]
+  },
+  {
+   "category": "adición",
+   "split": "fresca",
+   "lang": "en",
+   "source": "He read the note again.",
+   "good": [
+    "Volvió a leer la nota.",
+    "Releyó la nota."
+   ],
+   "bad": [
+    "Volvió a leer la nota, y luego la quemó en la chimenea para que nadie la encontrara."
+   ]
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "“Are you serious?” “Dead serious.”",
+   "good": [
+    "—¿Lo dices en serio? —Totalmente en serio.",
+    "—¿Va en serio? —Muy en serio."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "You bet I am!",
+   "good": [
+    "¡Por supuesto que sí!",
+    "¡Ya lo creo!"
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "Rumor had it that the baron was broke.",
+   "good": [
+    "Se rumoreaba que el barón estaba arruinado.",
+    "Corría el rumor de que el barón no tenía ni un céntimo."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "She turned red as a tomato.",
+   "good": [
+    "Se puso roja como un tomate.",
+    "Se le subieron los colores."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "He slammed the door on his way out.",
+   "good": [
+    "Salió dando un portazo.",
+    "Al salir, cerró de un portazo."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "It's now or never.",
+   "good": [
+    "Es ahora o nunca.",
+    "O ahora o nunca."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "“Long time no see,” said the old man.",
+   "good": [
+    "—Cuánto tiempo sin verte —dijo el anciano.",
+    "—¡Cuánto tiempo! —dijo el viejo."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "The sooner we start, the sooner we finish.",
+   "good": [
+    "Cuanto antes empecemos, antes acabaremos.",
+    "Cuanto antes nos pongamos, antes terminamos."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "He had been waiting since dawn, his cloak soaked through, his fingers numb.",
+   "good": [
+    "Esperaba desde el alba, con la capa empapada y los dedos entumecidos.",
+    "Llevaba esperando desde el amanecer. Tenía la capa calada y no se sentía los dedos."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "What on earth are you doing here?",
+   "good": [
+    "¿Se puede saber qué haces aquí?",
+    "¿Qué demonios haces aquí?"
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "She couldn't stop laughing.",
+   "good": [
+    "No podía parar de reír.",
+    "Le entró la risa floja."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "fresca",
+   "lang": "en",
+   "source": "If only I had listened to you!",
+   "good": [
+    "¡Ojalá te hubiera hecho caso!",
+    "¡Tenía que haberte hecho caso!"
+   ],
+   "bad": []
+  }
+ ]
+}

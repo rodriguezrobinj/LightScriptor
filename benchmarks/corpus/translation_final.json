@@ -1,0 +1,511 @@
+{
+ "nota": "Escritos el 2026-12-29 con las reglas cerradas. Primera y única medida limpia: 4 falsas alarmas firmes de 81 y 23 errores vistos de 24. Después se corrigieron dos fallos que enseñó (redondeo al convertir unidades y acotación inglesa con el nombre delante): para otra medida limpia, escribe otros.",
+ "pairs": [
+  {
+   "category": "cantidad",
+   "split": "final",
+   "lang": "en",
+   "source": "There were fifty-two steps to the top.",
+   "good": [
+    "Había cincuenta y dos escalones hasta arriba.",
+    "Hasta la cima había 52 peldaños."
+   ],
+   "bad": [
+    "Había veinticinco escalones hasta arriba."
+   ]
+  },
+  {
+   "category": "cantidad",
+   "split": "final",
+   "lang": "en",
+   "source": "He drank three cups of tea and still felt cold.",
+   "good": [
+    "Se bebió tres tazas de té y seguía teniendo frío."
+   ],
+   "bad": [
+    "Se bebió dos tazas de té y seguía teniendo frío."
+   ]
+  },
+  {
+   "category": "cantidad",
+   "split": "final",
+   "lang": "en",
+   "source": "A dozen guards blocked the road.",
+   "good": [
+    "Una docena de guardias cortaba el camino.",
+    "Doce guardias cerraban el paso."
+   ],
+   "bad": [
+    "Dos guardias cortaban el camino."
+   ]
+  },
+  {
+   "category": "cantidad",
+   "split": "final",
+   "lang": "en",
+   "source": "The two of them walked in silence.",
+   "good": [
+    "Los dos caminaron en silencio.",
+    "Ambos caminaban callados."
+   ],
+   "bad": []
+  },
+  {
+   "category": "unidad",
+   "split": "final",
+   "lang": "en",
+   "source": "The sword weighed almost six pounds.",
+   "good": [
+    "La espada pesaba casi tres kilos.",
+    "La espada pesaba cerca de seis libras."
+   ],
+   "bad": [
+    "La espada pesaba casi seis kilos."
+   ]
+  },
+  {
+   "category": "unidad",
+   "split": "final",
+   "lang": "en",
+   "source": "They had been on the road for eleven days.",
+   "good": [
+    "Llevaban once días de camino.",
+    "Hacía once días que viajaban."
+   ],
+   "bad": [
+    "Llevaban once meses de camino."
+   ]
+  },
+  {
+   "category": "parentesco",
+   "split": "final",
+   "lang": "en",
+   "source": "“My aunt raised me,” Sora said.",
+   "good": [
+    "—A mí me crio mi tía —dijo Sora.",
+    "—Me crio mi tía —contó Sora."
+   ],
+   "bad": [
+    "—A mí me crio mi abuela —dijo Sora."
+   ]
+  },
+  {
+   "category": "parentesco",
+   "split": "final",
+   "lang": "en",
+   "source": "His son did not recognize him.",
+   "good": [
+    "Su hijo no lo reconoció.",
+    "El hijo no supo quién era."
+   ],
+   "bad": [
+    "Su hermano no lo reconoció."
+   ]
+  },
+  {
+   "category": "parentesco",
+   "split": "final",
+   "lang": "en",
+   "source": "The queen's daughter waited at the gate.",
+   "good": [
+    "La hija de la reina esperaba en la puerta.",
+    "La princesa aguardaba junto al portón."
+   ],
+   "bad": [
+    "El hijo de la reina esperaba en la puerta."
+   ]
+  },
+  {
+   "category": "personaje",
+   "split": "final",
+   "lang": "en",
+   "source": "A knight in rusted armor blocked the bridge.",
+   "good": [
+    "Un caballero de armadura oxidada cerraba el puente."
+   ],
+   "bad": [
+    "Un guardia de armadura oxidada cerraba el puente."
+   ]
+  },
+  {
+   "category": "personaje",
+   "split": "final",
+   "lang": "en",
+   "source": "The old wizard shut the book.",
+   "good": [
+    "El viejo mago cerró el libro.",
+    "El anciano hechicero cerró el libro."
+   ],
+   "bad": [
+    "La vieja bruja cerró el libro."
+   ]
+  },
+  {
+   "category": "enlace",
+   "split": "final",
+   "lang": "en",
+   "source": "We lost because we arrived late.",
+   "good": [
+    "Perdimos porque llegamos tarde.",
+    "Llegamos tarde y por eso perdimos.",
+    "Perdimos por llegar tarde."
+   ],
+   "bad": [
+    "Perdimos aunque llegamos pronto."
+   ]
+  },
+  {
+   "category": "enlace",
+   "split": "final",
+   "lang": "en",
+   "source": "Even though it was raining, she went out.",
+   "good": [
+    "Salió aunque llovía.",
+    "Llovía, pero salió igual.",
+    "Salió a pesar de la lluvia."
+   ],
+   "bad": [
+    "Salió porque llovía."
+   ]
+  },
+  {
+   "category": "enlace",
+   "split": "final",
+   "lang": "en",
+   "source": "Close the window before you leave.",
+   "good": [
+    "Cierra la ventana antes de salir.",
+    "Antes de irte, cierra la ventana."
+   ],
+   "bad": [
+    "Cierra la ventana después de salir."
+   ]
+  },
+  {
+   "category": "lado",
+   "split": "final",
+   "lang": "en",
+   "source": "He carried the lantern in his right hand.",
+   "good": [
+    "Llevaba el farol en la mano derecha.",
+    "Llevaba el farol en la derecha."
+   ],
+   "bad": [
+    "Llevaba el farol en la mano izquierda."
+   ]
+  },
+  {
+   "category": "color",
+   "split": "final",
+   "lang": "en",
+   "source": "Her blue cloak was torn.",
+   "good": [
+    "Su capa azul estaba rota.",
+    "Tenía desgarrada la capa azul."
+   ],
+   "bad": [
+    "Su capa roja estaba rota."
+   ]
+  },
+  {
+   "category": "moneda",
+   "split": "final",
+   "lang": "en",
+   "source": "It will cost you ten silver coins.",
+   "good": [
+    "Te costará diez monedas de plata.",
+    "Son diez piezas de plata."
+   ],
+   "bad": [
+    "Te costará diez monedas de oro."
+   ]
+  },
+  {
+   "category": "omisión",
+   "split": "final",
+   "lang": "en",
+   "source": "She lit the lamp and sat by the bed. The boy was still asleep, breathing in short gasps. Outside, the bells began to ring.",
+   "good": [
+    "Encendió la lámpara y se sentó junto a la cama. El niño seguía dormido, con la respiración entrecortada. Fuera empezaron a sonar las campanas.",
+    "Encendió la lámpara y se sentó al lado de la cama, donde el niño dormía respirando a trompicones. Fuera, empezaron a repicar las campanas."
+   ],
+   "bad": [
+    "Encendió la lámpara y se sentó junto a la cama. Fuera empezaron a sonar las campanas.",
+    "Encendió la lámpara y se sentó junto a la cama. El niño seguía dormido, con la respiración entrecortada."
+   ]
+  },
+  {
+   "category": "omisión",
+   "split": "final",
+   "lang": "en",
+   "source": "“Run!” Kaito yelled. The ceiling was already coming down.",
+   "good": [
+    "—¡Corre! —gritó Kaito. El techo ya se venía abajo.",
+    "—¡Corre! —chilló Kaito cuando el techo ya caía."
+   ],
+   "bad": [
+    "—¡Corre! —gritó Kaito."
+   ]
+  },
+  {
+   "category": "omisión",
+   "split": "final",
+   "lang": "en",
+   "source": "The letter was short, written in a hurry, with ink stains on both margins and no signature at the bottom.",
+   "good": [
+    "La carta era corta, escrita con prisas, con manchas de tinta en los dos márgenes y sin firma al pie."
+   ],
+   "bad": [
+    "La carta era corta, sin firma al pie."
+   ]
+  },
+  {
+   "category": "omisión",
+   "split": "final",
+   "lang": "en",
+   "source": "I counted the coins twice. There was one missing. I counted them again.",
+   "good": [
+    "Conté las monedas dos veces. Faltaba una. Volví a contarlas."
+   ],
+   "bad": [
+    "Conté las monedas dos veces. Volví a contarlas."
+   ]
+  },
+  {
+   "category": "adición",
+   "split": "final",
+   "lang": "en",
+   "source": "The boat reached the shore at dawn.",
+   "good": [
+    "La barca llegó a la orilla al amanecer.",
+    "Al alba, la barca tocó la orilla."
+   ],
+   "bad": [
+    "La barca llegó a la orilla al amanecer. Todos los pasajeros lloraban de alegría y se abrazaban."
+   ]
+  },
+  {
+   "category": "adición",
+   "split": "final",
+   "lang": "en",
+   "source": "She folded the map. It was time to go.",
+   "good": [
+    "Dobló el mapa. Era hora de irse.",
+    "Plegó el mapa: había que irse."
+   ],
+   "bad": [
+    "Dobló el mapa. Miró por última vez el retrato de su padre. Era hora de irse."
+   ]
+  },
+  {
+   "category": "adición",
+   "split": "final",
+   "lang": "en",
+   "source": "“I know,” he said.",
+   "good": [
+    "—Lo sé —dijo él.",
+    "—Ya lo sé —respondió."
+   ],
+   "bad": [
+    "—Lo sé —dijo él, y le puso la mano en el hombro mientras contenía las lágrimas."
+   ]
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "It dawned on him that he had been tricked.",
+   "good": [
+    "Se dio cuenta de que lo habían engañado.",
+    "Entonces cayó en la cuenta: se la habían jugado."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "He was second to none with a bow.",
+   "good": [
+    "Con el arco no tenía rival.",
+    "Nadie lo superaba con el arco."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "She gave him the cold shoulder.",
+   "good": [
+    "Le hizo el vacío.",
+    "Lo trató con frialdad."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "A few seconds later the door opened.",
+   "good": [
+    "Al cabo de unos segundos se abrió la puerta.",
+    "La puerta se abrió unos instantes después."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "My heart skipped a beat.",
+   "good": [
+    "Me dio un vuelco el corazón.",
+    "El corazón se me paró un instante."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "“After you.” “No, after you.”",
+   "good": [
+    "—Usted primero. —No, usted primero.",
+    "—Pase. —No, pase usted."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "He closed his eyes and counted to ten.",
+   "good": [
+    "Cerró los ojos y contó hasta diez.",
+    "Con los ojos cerrados, contó hasta diez."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "They were brothers in arms, not by blood.",
+   "good": [
+    "Eran hermanos de armas, no de sangre."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "The clock struck twelve.",
+   "good": [
+    "El reloj dio las doce.",
+    "Sonaron las doce."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "It was as black as pitch down there.",
+   "good": [
+    "Allí abajo estaba oscuro como boca de lobo.",
+    "Allá abajo no se veía nada."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "I left my keys on the left side of the table.",
+   "good": [
+    "Dejé las llaves en el lado izquierdo de la mesa.",
+    "Me dejé las llaves a la izquierda de la mesa."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "“Oh, brother,” she sighed.",
+   "good": [
+    "—Ay, madre —suspiró.",
+    "—Qué cruz —suspiró ella."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "The green recruits were scared to death.",
+   "good": [
+    "Los reclutas novatos estaban muertos de miedo.",
+    "Los novatos se morían de miedo."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "He bought it for a song.",
+   "good": [
+    "Lo compró por cuatro perras.",
+    "Le salió tirado de precio."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "Snow fell. No one spoke. The fire had gone out hours ago, and with it the last of their hope.",
+   "good": [
+    "Nevaba. Nadie hablaba. El fuego se había apagado hacía horas y, con él, la poca esperanza que les quedaba.",
+    "Caía la nieve y nadie decía nada. Hacía horas que el fuego se había apagado, y con él su última esperanza."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "“Good morning!” said the innkeeper, far too cheerfully. “Sleep well?”",
+   "good": [
+    "—¡Buenos días! —dijo el posadero, con demasiada alegría—. ¿Ha dormido bien?",
+    "—¡Buenas! —saludó el posadero, demasiado contento—. ¿Qué tal ha dormido?"
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "He had one foot in the grave.",
+   "good": [
+    "Tenía un pie en la tumba.",
+    "Estaba con un pie en el otro barrio."
+   ],
+   "bad": []
+  },
+  {
+   "category": "sano",
+   "split": "final",
+   "lang": "en",
+   "source": "The first of May came and went.",
+   "good": [
+    "El uno de mayo pasó sin pena ni gloria.",
+    "Llegó el 1 de mayo, y se fue."
+   ],
+   "bad": []
+  }
+ ]
+}

@@ -2510,3 +2510,68 @@ def test_window_code_view_of_a_new_chapter_in_an_epub():
     assert whole[1].split("\n\n")[1:] == ["Primero.", "Dos."], whole
     assert "Mapa" in new[0] and "Dos." in new[0], new
     assert new[1] == f"{convert.HIDDEN_TITLE}Plano\n\nDos.", new
+
+
+def said(book):
+    return [convert._plain(b) for b in book.blocks if b.kind in ("p", "heading") and b.src[3:4] != (-1,)]
+
+
+def test_epub_text_outside_a_paragraph_is_not_lost():
+    """El laboratorio encontró párrafos que desaparecían sin aviso al abrir: sin cerrar, sueltos junto a una lista, sueltos
+    en la página y en un CDATA."""
+    cases = {
+        "sin-cerrar": ("<h1>Uno</h1><p>Primero.<p>Segundo.<div><p>Tercero.</div>",
+                       ["Uno", "Primero.", "Segundo.", "Tercero."]),
+        "lista": ("<ul><li>Uno <b>más</b><ul><li>Dos</li></ul>Tres</li></ul>", ["Uno más", "Dos", "Tres"]),
+        "suelto": ("Antes.<br/>Sigue.<p>Dentro.</p>Después.", ["Antes. Sigue.", "Dentro.", "Después."]),
+        "cdata": ("<p>Uno.</p><p><![CDATA[Dos & tres.]]></p>", ["Uno.", "Dos & tres."]),
+    }
+    for name, (body, expected) in cases.items():
+        src = minimal_faithful_epub(TMP / f"{name}.epub", body)
+        book = convert.analyze(src)
+        assert said(book) == expected, (name, said(book))
+        same = write_minimal_faithful(book, TMP / f"{name}-igual.epub")
+        assert epub_file(same, "c.xhtml") == epub_file(src, "c.xhtml"), name
+        block = next(b for b in book.blocks if convert._plain(b) == expected[-1])
+        block.html = "Cambiado."
+        again = convert.analyze(write_minimal_faithful(book, TMP / f"{name}-otro.epub"))
+        assert said(again) == [*expected[:-1], "Cambiado."], (name, said(again))
+        rebuilt = TMP / f"{name}-rehecho.epub"
+        convert.write_epub(book, faithful_chapters(book), rebuilt, rebuild_epub=True, title_cover=False, contents=False)
+        text = " ".join(said(convert.analyze(rebuilt)))
+        assert all(line in text for line in expected[:-1]), (name, text)
+
+
+def test_faithful_edit_keeps_the_class_of_an_emphasis():
+    src = minimal_faithful_epub(TMP / "énfasis.epub", '<p>Dijo <em class="voz">adiós</em> y <strong>calló</strong>.</p>')
+    book = convert.analyze(src)
+    book.blocks[-1].html = book.blocks[-1].html.replace("Dijo", "Gritó")
+    page = str(epub_file(write_minimal_faithful(book, TMP / "énfasis-2.epub"), "c.xhtml"))
+    assert '<em class="voz">adiós</em> y <strong>calló</strong>' in page, page
+
+
+def test_faithful_spine_with_a_repeated_file_can_be_saved():
+    src = minimal_faithful_epub(TMP / "repetido.epub", "<h1>Uno</h1><p>Texto.</p>")
+    twice = TMP / "repetido-2.epub"
+    with zipfile.ZipFile(src) as z, zipfile.ZipFile(twice, "w") as out:
+        for info in z.infolist():
+            data = z.read(info)
+            if info.filename == "book.opf":
+                data = data.replace(b'<itemref idref="c"/>', b'<itemref idref="c"/><itemref idref="c"/>')
+            out.writestr(info, data)
+    book = convert.analyze(twice)
+    assert said(book) == ["Uno", "Texto."], said(book)
+    book.blocks[-1].html = "Otro."
+    assert said(convert.analyze(write_minimal_faithful(book, TMP / "repetido-3.epub")))[-1] == "Otro."
+
+
+def test_rebuilt_epub_does_not_stack_the_pages_of_the_app():
+    book = convert.Book("Libro", "", b"", [convert.Block("heading", 1, "Uno", title="Uno"), convert.Block("p", 1, "Texto.")],
+                        [0], description="Una sinopsis.")
+    for n in range(3):
+        out = TMP / f"vuelta-{n}.epub"
+        convert.write_epub(book, faithful_chapters(book) if n else [(0, "Uno")], out, contents=True, synopsis=True,
+                           credits=True, rebuild_epub=True)
+        book = convert.analyze(out)
+        titles = [convert._plain(b) for b in book.blocks if b.kind == "heading"]
+        assert titles == ["Cubierta", "Sinopsis", "Página de título", "Libro", "Contenido", "Uno"], (n, titles)

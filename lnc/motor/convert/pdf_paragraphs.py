@@ -22,10 +22,11 @@ CLOSING_WEIGHT = 3     # segunda pasada: en justificado, acabar la frase lejos d
 
 DIALOGUE_OPEN = ('—', '―', '─', '–', '«', '“', '"', '「')
 DASHES = "—―─–"
+CLOSING_SIGNS = frozenset("。、，．」』）")  # en japonés y chino, a veces solos en su renglón: nunca abren párrafo
 DIALOGUE_CLOSE = ('»', '”', '"', '’', '」')
 # tras ellos el aire separa aunque la línea llegue al margen («…adecuado"», Strange Grief 1; «conjeturo:», «cráneo—»)
 STOPS = DIALOGUE_CLOSE + (":", ";") + tuple(DASHES)
-SENTENCE_END = re.compile(r'[.!?…]["”»’」)\]]*$')
+SENTENCE_END = re.compile(r'[.!?…。！？]["”»’」』)\]]*$')
 SPEECH_TAG = re.compile(r'[!?,…]["”»’」)]*$')  # acotación tras «…a todos,"» o «…ocultarlo…”» (Kage 7)
 LINE_HYPHEN = re.compile(r'\w-$')
 DOUBTFUL_OPEN = "¡¿—–-«\"“'(["  # signos que pueden abrir la frase delante de su mayúscula
@@ -43,23 +44,44 @@ def _sentence_end(text):
     return bool(SENTENCE_END.search(text))
 
 
-def dialogue_indent(pages, profiles, body, inside_pages, skip=()):
+def dialogue_indent(pages, profiles, body, inside_pages, skip=(), indents=False):
     """¿Sangra el libro sus diálogos? Bell T, Mitsuha, Eminence: casi todas las líneas que abren con «“» o «—» llevan
     sangría, y la que va pegada al margen sigue el párrafo («…desconcertadas. “Señor Van…”»). Devuelve el margen
-    izquierdo del libro en páginas pares e impares, o None si no los sangra. Es el del libro y no el de cada página:
-    en Harem 1, una página solo de réplicas toma la sangría por margen. skip: páginas que no cuentan (índice, dos
-    columnas: la columna derecha parecería sangrada), como en _document_profile."""
+    izquierdo del libro en páginas pares e impares, con «aire» detrás si los separa con él, o None si no los marca. Es el
+    del libro y no el de cada página: en Harem 1, una página solo de réplicas toma la sangría por margen. skip: páginas
+    que no cuentan (índice, dos columnas: la columna derecha parecería sangrada), como en _document_profile. indents: el
+    libro sangra sus párrafos."""
     lefts = [Counter(round(p.left) for i, p in enumerate(profiles) if i % 2 == side and i not in skip).most_common(1)
              for side in (0, 1)]
     lefts = [found[0][0] if found else None for found in lefts]
     lefts = [lefts[0] if lefts[0] is not None else lefts[1], lefts[1] if lefts[1] is not None else lefts[0]]
     rows = [(r, i) for i, (page, inside) in enumerate(zip(pages, inside_pages)) if i not in skip for r in page
             if not r.heading and abs(r.size - body) < 0.5 and id(r) not in inside and r.text.startswith(DIALOGUE_OPEN)]
-    if len(rows) < DIALOGUE_INDENT_MIN or None in lefts:
+    if None in lefts:
         return None
     # la sangría pequeña del perfil (0,4 em) también cuenta, como al abrir párrafo
-    indented = sum(r.x0 > lefts[i % 2] + (profiles[i].indent or body * 0.8) for r, i in rows)
-    return tuple(lefts) if indented >= DIALOGUE_INDENT_SHARE * len(rows) else None
+    inner = {id(r) for r, i in rows if r.x0 > lefts[i % 2] + (profiles[i].indent or body * 0.8)}
+    if len(rows) >= DIALOGUE_INDENT_MIN and len(inner) >= DIALOGUE_INDENT_SHARE * len(rows):
+        return tuple(lefts)
+    # Pocos diálogos, o muchas citas a mitad de párrafo que caen a principio de línea: basta con que ninguna línea sin
+    # sangría ni aire siga a una corta, que es lo que haría un libro que no marca sus diálogos
+    airy, plain = 0, 0
+    wanted = {id(r) for r, _ in rows}
+    for i, page in enumerate(pages):
+        if i in skip:
+            continue
+        for before, r in zip(page, page[1:]):
+            if id(r) not in wanted or id(r) in inner:
+                continue
+            if r.y - before.y > profiles[i].split:
+                airy += 1
+            elif before.heading or profiles[i].right - before.x1 > max(2 * r.size, r.lead + 0.3 * r.size):
+                return None
+            else:
+                plain += 1
+    if len(inner) >= max(2, airy) or indents and plain and not airy:
+        return tuple(lefts)
+    return (*lefts, "aire") if airy >= 2 and not inner else None
 
 
 def decide(previous, row, room, *, indented, centered=False, spaced=False, style=False, across=False,
@@ -78,6 +100,8 @@ def decide(previous, row, room, *, indented, centered=False, spaced=False, style
     if tag or row.text[:1].islower() and (not ended or SPEECH_TAG.search(previous)):
         # «extraor-» y «dinario»: el guion queda en los motivos, la línea siguiente empieza a media palabra
         return Decision(False, float("-inf"), ("minúscula",) + (("guion",) if LINE_HYPHEN.search(previous) else ()))
+    if row.text[:1] in CLOSING_SIGNS:
+        return Decision(False, float("-inf"), ("signo de cierre",))
     if centered:
         return Decision(True, float("inf"), ("centrada",))
     hyphen = bool(LINE_HYPHEN.search(previous))
@@ -98,7 +122,7 @@ def decide(previous, row, room, *, indented, centered=False, spaced=False, style
     dialogue = (opens and (ended or previous.endswith(':') and (not across or row.text[:1] in DASHES))
                 # «¿Qué…?» y «¡No…!» tras cerrar un diálogo abren párrafo como una mayúscula
                 or closes and (room > 0.3 * row.size or opens or row.text.lstrip('¡¿')[:1].isupper())
-                ) and not (flush and room <= row.size)
+                ) and not (flush and (room <= row.size or row.lead > 0 and not fits))
     signals = (("sangría", INDENT_WEIGHT, indented), ("cabía", WORD_FIT_WEIGHT, fits), ("aire", SPACING_WEIGHT, spaced),
                ("diálogo", DIALOGUE_WEIGHT, dialogue), ("cursiva", STYLE_WEIGHT, style),
                ("página", PAGE_WEIGHT, page_start), ("capitular", DROP_CAP_WEIGHT, row.drop_cap),
@@ -247,10 +271,23 @@ def edit_samples(old, new):
     return samples
 
 
-def learned_threshold(samples, default=PARAGRAPH_SCORE):
+def learned_threshold(samples, default=PARAGRAPH_SCORE, books=()):
     """El umbral con menos errores en las muestras (corte con menos puntos, o unión con los suficientes), si el de
-    siempre falla al menos LEARN_MIN veces y el nuevo falla menos; si no, el de siempre."""
+    siempre falla al menos LEARN_MIN veces y el nuevo falla menos; si no, el de siempre. Además tiene que fallar menos en
+    correcciones que no ha visto: las de cada libro (books: las muestras por libro) o, con uno solo, las de cada mitad."""
     default = default if default in LEARN_RANGE else PARAGRAPH_SCORE
-    errors = lambda t: sum((score < t) == cut for score, cut in samples)
-    best = min(LEARN_RANGE, key=lambda t: (errors(t), abs(t - default)))
-    return best if errors(default) >= LEARN_MIN and errors(best) < errors(default) else default
+
+    def errors(t, rows):
+        return sum((score < t) == cut for score, cut in rows)
+
+    def best(rows):
+        return min(LEARN_RANGE, key=lambda t: (errors(t, rows), abs(t - default)))
+
+    found, usual = best(samples), errors(default, samples)
+    if usual < LEARN_MIN or errors(found, samples) >= usual:
+        return default
+    parts = [rows for rows in books if rows]
+    if len(parts) < 2:
+        parts = [samples[::2], samples[1::2]]
+    unseen = sum(errors(best([s for other in parts if other is not rows for s in other]), rows) for rows in parts)
+    return found if unseen < usual else default

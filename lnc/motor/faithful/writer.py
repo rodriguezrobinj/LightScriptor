@@ -12,8 +12,9 @@ from lnc.motor.design.compile_css import degrade, faithful_css
 from lnc.util import registro
 
 from .markup import (
-    HEADINGS, OPENING_TAG, TOKEN, _add_class, _anchor_ids, _attr, _descendants, _fragment, _rel, _resolve, _set_attr,
-    _start_tag, _with_css, _without_attr, _without_ids, parse, read_tree, shell_span,
+    HEADINGS, LOOSE, OPENING_TAG, TOKEN, _add_class, _anchor_ids, _attr, _descendants, _fragment, _rel, _resolve, _set_attr,
+    _start_tag, _with_css, _without_attr, _without_ids, parse, read_tree,
+    restore_emphasis, shell_span,
 )
 from .opf import _own_opf, _patch_opf
 from .reader import (
@@ -211,13 +212,14 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             return originals[name]
 
         # Archivos con bloques en el original: los que read_epub convirtió en secciones
-        spans, trees, starts = {}, {}, {}
+        spans, trees, starts, loose = {}, {}, {}, {}
         for b in book.blocks:
             if b.src:
                 starts.setdefault(b.src[0], set()).add(b.src[3])
         for name in spine:
             if "html" in kinds.get(name, "") and name in names and name != nav_path:
                 _, found = trees[name] = read_tree(source(name), starts.get(name, ()))
+                loose[name] = {node.start for node in found if node.tag == LOOSE}
                 # Los SVG que el lector no puede representar quedan entre los bloques editables.
                 editable = [node for node in found if node.tag != "svg" or _image_ref(name, node) in names]
                 if editable:
@@ -371,12 +373,22 @@ def write_faithful(book, chapters, out_path, lang="es", removed=(), typography=F
             new = fix(b.html)
             if b.kind == "heading" and k in titles and b.title and titles[k] != b.title:
                 new = _retitle(new, titles[k])
+            if b.src and b.src[3] >= 0 and new != b.orig:
+                new = restore_emphasis(new, source(b.src[0])[b.src[1]:b.src[2]])
             if duplicate:
                 new = _without_ids(new)
             new = notes_in(new, base, notes)
             if b.src and b.src[3] >= 0:
                 text = source(b.src[0])
                 name, i0, i1, o0, o1 = b.src
+                if o0 in loose[name]:  # texto suelto junto a una lista: sin etiqueta; lo puesto en la cinta va dentro
+                    if new == b.orig and not b.opening and not b.align:
+                        return _without_ids(text[o0:o1]) if duplicate else text[o0:o1]
+                    if b.opening or b.align:
+                        first = b.opening or "<p>"
+                        first, last, before, after = shape(b, first, f"</{OPENING_TAG.match(first)[1]}>")
+                        new = before + first + new + last + after
+                    return text[o0:i0] + new + text[i1:o1]
                 start = TOKEN.match(text, o0)[0]
                 retag = b.opening and _start_tag(b.opening) != _start_tag(start)  # estilo cambiado en el editor
                 shaped = b.kind == "p" and bool(b.align)  # lista, recuadro o alineación puestos con la cinta

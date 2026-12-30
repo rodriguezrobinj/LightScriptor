@@ -1,8 +1,10 @@
 """La capa de sesión (lnc/sesion): el libro abierto sin interfaz, sin importar Qt."""
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 TMP = None
 REPO = Path(__file__).resolve().parent.parent
@@ -446,3 +448,91 @@ def test_cover_from_a_network_folder_is_never_opened():
             else:
                 raise AssertionError(f"{path} se aceptó como portada")
         assert not opened.called, path
+
+
+def test_paragraph_profiles_survive_a_busy_or_damaged_file():
+    """Con el archivo de perfiles ocupado, aprender de un libro borraba lo aprendido de todos los demás grupos."""
+    from lnc.sesion import profiles
+    from lnc.util import sidefiles
+
+    saved = sidefiles.SETTINGS
+    sidefiles.SETTINGS = TMP / "perfiles" / "ajustes.json"
+    path = sidefiles.SETTINGS.parent / profiles.PROFILES_FILE
+    samples = [(4, False)] * 6 + [(8, True)] * 6
+    try:
+        profiles._learn("Uno [Alfa].pdf", samples)
+        profiles._learn("Dos [Beta].pdf", samples)
+        before = path.read_bytes()
+        read = Path.read_text
+
+        def busy(self, *args, **kwargs):
+            if self == path:
+                raise PermissionError(13, "ocupado")
+            return read(self, *args, **kwargs)
+
+        Path.read_text = busy
+        try:
+            assert profiles._learn("Tres [Gamma].pdf", samples)[0] == "Gamma"
+        finally:
+            Path.read_text = read
+        assert path.read_bytes() == before
+        path.write_text(before.decode("utf-8")[:-40], encoding="utf-8")
+        profiles._learn("Tres [Gamma].pdf", samples)
+        assert list(profiles._read_profiles()) == ["Gamma"]
+        assert path.with_name(path.name + ".bak").is_file(), "lo dañado se aparta, no se pierde"
+    finally:
+        sidefiles.SETTINGS = saved
+
+
+def test_learned_paragraphs_can_be_undone_disabled_forgotten_and_recovered():
+    """Deshacer las correcciones de un libro no quitaba lo aprendido de ellas, y nada dejaba verlo, apagarlo ni olvidarlo.
+    Cinco correcciones que solo casan con ellas mismas tampoco mueven el umbral."""
+    from lnc.motor import convert
+    from lnc.sesion import profiles
+    from lnc.util import sidefiles
+
+    saved, sidefiles.SETTINGS = sidefiles.SETTINGS, TMP / "aprendido" / "ajustes.json"
+    usual, new = convert.PARAGRAPH_SCORE, "Tomo 9 [Alfa].pdf"
+    splits = [(2, True)] * 6 + [(5, True)] * 20 + [(-2, False)] * 40
+    try:
+        profiles._learn("Tomo 1 [Alfa].pdf", splits)
+        profiles._learn("Tomo 1 [Alfa].pdf", splits)  # abrirlo otra vez no cuenta doble
+        assert profiles._threshold(new) < usual and profiles.learned()[0]["fixes"] == 6, profiles.learned()
+        profiles.change("Alfa", "off")
+        assert profiles._threshold(new) == usual
+        profiles.change("Alfa", "on")
+        profiles.change("Alfa", "forget")
+        assert profiles._threshold(new) == usual and profiles.learned()[0]["books"] == 0
+        profiles._learn("Tomo 1 [Alfa].pdf", splits)
+        assert profiles._threshold(new) == usual, "abrir el libro no trae lo que se olvidó"
+        profiles.change("Alfa", "recover")
+        assert profiles._threshold(new) < usual
+        profiles._learn("Tomo 1 [Alfa].pdf", [])  # sus correcciones se deshicieron
+        assert profiles._threshold(new) == usual and profiles.learned()[0]["books"] == 0
+        lucky = [[(2, True)] * 5 + [(2, False)] * 1, [(2, False)] * 3 + [(5, True)] * 9]
+        assert convert.learned_threshold(sum(lucky, []), books=lucky) == usual
+        real = profiles._load_profiles
+
+        def slow():  # entre leer y escribir, otra ventana guarda lo de su grupo
+            data = real()
+            if "Beta" not in data:
+                with patch.object(profiles, "_load_profiles", real):
+                    profiles._learn("Tomo 1 [Beta].pdf", splits)
+            return data
+        with patch.object(profiles, "_load_profiles", slow):
+            profiles._learn("Tomo 1 [Gamma].pdf", splits)
+        assert {"Beta", "Gamma"} <= set(real()), "lo de la otra ventana se borraba"
+    finally:
+        sidefiles.SETTINGS = saved
+
+
+def test_review_with_damaged_edits_still_opens_the_book():
+    from lnc.motor import convert
+    from lnc.sesion import review
+
+    book = convert.Book("", "", b"", [convert.Block("p", 1, "Uno.")], [])
+    pdf = TMP / "Dañada.pdf"
+    for edits in (7, "x", {"a": 1}, None, [3]):
+        state = {"edits": edits, "rows": {}}
+        review._review_path(pdf).write_text(json.dumps(state), "utf-8")
+        assert review.replay_saved(pdf, book, state, False) == [], edits

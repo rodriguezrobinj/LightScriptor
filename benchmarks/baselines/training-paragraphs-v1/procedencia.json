@@ -1,0 +1,48 @@
+{
+ "version": 1,
+ "seed": 42017,
+ "hash": "4c685117c6392854169599df60f34cc25501cd54f72076ee921545bcee0f0abc",
+ "origin": "sintético: benchmarks/generators",
+ "license": "texto escrito para el laboratorio; ninguna novela",
+ "split": "por diseño de grupo; el vocabulario de las frases es común",
+ "features": [
+  "sangría",
+  "aire",
+  "aire amplio",
+  "cursiva",
+  "cambio de página",
+  "principio marcado",
+  "capitular",
+  "pegada al margen",
+  "acaba frase",
+  "cierra diálogo",
+  "abre diálogo",
+  "abre con raya",
+  "mayúscula",
+  "cifra",
+  "guion",
+  "dos puntos",
+  "gritada",
+  "hueco",
+  "primera palabra",
+  "cabía por",
+  "largo de la anterior"
+ ],
+ "classes": [
+  "sigue",
+  "abre"
+ ],
+ "rows": {
+  "train": 5176,
+  "validation": 1546,
+  "test": 2591,
+  "unknown": 2629
+ },
+ "opens": {
+  "train": 1800,
+  "validation": 600,
+  "test": 1000,
+  "unknown": 800
+ },
+ "unplaced": 0
+}

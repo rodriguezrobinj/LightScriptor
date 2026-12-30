@@ -50,8 +50,9 @@ from .pdf_layout import (
     _note_rule,
     _rows,
 )
-from .pdf_ocr import OCR_DIR, OCR_FAILED, SCAN_DPI, SCAN_TEXT, is_comic, ocr_document
-from .pdf_paragraphs import PARAGRAPH_SCORE, _sentence_end, decide, resplit
+from .pdf_ocr import OCR_DIR, OCR_FAILED, SCAN_DPI, SCAN_TEXT, is_comic, ocr_document, uncover
+from .pdf_lines import Hyphens, Stamps, lay_columns, unreadable, verses
+from .pdf_paragraphs import PARAGRAPH_SCORE, Decision, _sentence_end, decide, resplit
 from .pdf_pictures import (
     _ReadingSpace,
     _caption,
@@ -122,7 +123,7 @@ def _ocr_store(pdf_path, settings=""):
         model = (Path(OCR_DIR) / "spa.traineddata").stat().st_size
     except OSError:
         return None
-    return UnitStore("ocr", 1, source, model, pymupdf.__version__, SCAN_DPI, SCAN_TEXT, *filter(None, [settings]))
+    return UnitStore("ocr", 3, source, model, pymupdf.__version__, SCAN_DPI, SCAN_TEXT, *filter(None, [settings]))
 
 
 def _read_book(pdf_path, progress, threshold, scanned=False):
@@ -159,10 +160,19 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
         n = doc.page_count
         pages, page_infos, cap_spans = [], [], {}  # page_infos evita pedir dos veces los datos de imagen
         fragments, tables, drawings, heights, widths = [], [], [], [], []
+        stamps, broken = Stamps(), []
+        from lnc.motor.ocr import Corrections, settings_key  # aquí: ese paquete usa módulos de este
+        work = None if scanned else Corrections.load(pdf_path)
         for i, page in enumerate(doc):
+            pymupdf.TOOLS.reset_mupdf_warnings()
             page_infos.append(page.get_image_info())
+            # las dos siempre; con «Escaneo y texto…», ninguna: esa lectura necesita la foto de la hoja como estaba
+            if not work and uncover(page, page_infos[-1]) | lay_columns(page):
+                page_infos[-1] = page.get_image_info()
             fragments.append({})
-            rows = _rows(page, page_infos[-1], cap_spans, fragments[-1])
+            rows = _rows(page, page_infos[-1], cap_spans, fragments[-1], stamps=stamps)
+            if doc.is_repaired and re.search(r"premature end|may not be correct|cannot load", pymupdf.TOOLS.mupdf_warnings()):
+                broken.append((i + 1, 0, DAMAGED))
             drawings.append(page.get_drawings())
             bounds = _ReadingSpace(page).rect
             heights.append(bounds.height)
@@ -176,9 +186,15 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             pages.append(rows)
             if progress:
                 progress(i + 1, 2 * n)
+        for i in stamps.find():  # marca de agua: la página se lee otra vez sin ella
+            for r in pages[i]:
+                cap_spans.pop(id(r), None)
+            fragments[i].clear()
+            pages[i] = _rows(doc[i], page_infos[i], cap_spans, fragments[i],
+                             exclude=[t.box for t in tables[i]], stamps=stamps)
+        if not scanned and unreadable(pages):
+            pages, tables = [[] for _ in pages], [[] for _ in tables]
         pages = _strip_margins(pages, heights)
-        from lnc.motor.ocr import Corrections, settings_key  # aquí: ese paquete usa módulos de este
-        work = None if scanned else Corrections.load(pdf_path)
         if work or not any(pages) and not any(tables):
             # Escaneado: se lee con OCR en una copia temporal (nunca junto al PDF del usuario) y se analiza esa
             # Una sola barra sin retrocesos: lectura 0-50 %, OCR (lo lento) 50-90 %, análisis de la copia 90-100 %
@@ -215,7 +231,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
         inside_pages, profiles, indent_style = plan.inside_pages, plan.profiles, plan.indent_style
         dialogue_left, apart, borders = plan.dialogue_left, plan.apart, plan.borders
 
-        uses = _image_uses(doc)
+        uses, hyphens = _image_uses(doc), Hyphens(pages)
         blocks, skipped = [], []
         heading_size = {}  # id del bloque de título -> tamaño de su letra: los subtítulos van menores
         inferred_subtitles = {}
@@ -317,6 +333,9 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                 if abs(art) >= 0.15 * abs(page.rect):  # Witch 1: la portadilla con el logo ocupa el 45 %
                     blocks.append(Block("image", num, image=_jpeg(page.get_pixmap(dpi=150, clip=art), 85)))
                     para = None
+                else:  # pequeña y sola en su página: descartada, pero a la vista para recuperarla
+                    blocks += [Block("image", num, image=_picture_image(doc, page, picture), keep=False)
+                               for picture in images if picture.share >= 0.005 and picture.xrefs and not picture.repeated]
                 continue
             opens = _is_toc(rows)
             toc = opens or (toc and _links_only(page, rows))
@@ -365,6 +384,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             if heading_only:  # lo que va debajo de la letra es el fondo del título, y lo pequeño, un logo
                 figures, overlay = [p for p in figures if p.share >= 0.25], None
             prev = None
+            verse = set() if groups else verses([r for r in rows if id(r) not in inside], profile.right, body)
             column = None
             # Las piezas del borde discontinuo de una tabla (el Archivista de Lunaria) no separan escenas
             ornaments = _ornaments(page, rows, [x for x in infos + drawn if not any(
@@ -459,7 +479,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                     if (prev is not None and prev.heading and abs(prev.size - r.size) < 0.5
                             and r.y - prev.y < 2 * r.size
                             and not (r.starts or r.subtitle or starts_numbered_chapter(r.text))):
-                        blocks[-1].html += " " + html.escape(r.text)
+                        blocks[-1].html = _join(blocks[-1].html, html.escape(r.text), hyphens)
                         blocks[-1].rect = _rect([blocks[-1], r])  # el rectángulo abarca todas sus líneas
                         if r.from_ocr:
                             plan.ocr_blocks[id(blocks[-1])] = blocks[-1]
@@ -503,12 +523,14 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                                       or marked and not headings)
                         choice = decide(last_text, r, last_room, indented=indented, centered=centered, across=True,
                                         page_start=page_start, threshold=threshold,
-                                        flush=flush)
+                                        flush=flush and len(dialogue_left) == 2)  # el aire no se ve entre páginas
                     else:
                         spaced = r.y - prev.y > profile.split and id(r) not in profile.wide_spacing
                         choice = decide(prev.text, r, last_room, indented=indented, centered=centered, spaced=spaced,
                                         style=prev.italic != r.italic, threshold=threshold,
                                         flush=flush, wide=r.y - prev.y > 1.5 * profile.split)
+                    if choice is not None and not choice.new and id(r) in verse:
+                        choice = Decision(True, float("inf"), ("verso",))
                     item = None if framed else _list_item(fragments[i].get(id(r)))
                     if choice is None or choice.new or item:
                         text, align = item or (r.html, "frame" if framed else "center" if centered else "")
@@ -516,7 +538,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                                      why=(choice.score, choice.reasons) if choice else ())
                         blocks.append(para)
                     else:
-                        para.html = _join(para.html, r.html)
+                        para.html = _join(para.html, r.html, hyphens)
                         para.lines += (_line_box(num, r),)
                         para.joins += ((choice.score, choice.reasons),)
                         joins.append((para, last_room, r.size, _sentence_end(last_text), r.text, num,
@@ -524,7 +546,8 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                         if para.page == num:  # el recuadro, solo en la página donde empieza el párrafo
                             para.rect = _rect([para, r])
                     # Se conserva el hueco al cambiar de página para probar la primera palabra real de la siguiente.
-                    last_room = hi - r.x1
+                    # la fecha o la firma de una carta, a la derecha: su hueco queda delante
+                    last_room = max(hi - r.x1, r.x0 - lo if r.x0 > lo + 0.35 * width else 0)
                     last_text = r.text
                 prev = r
             if groups and column != 2:  # acabó en la columna derecha: el párrafo puede seguir en la página siguiente
@@ -541,7 +564,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             discarded = set()
             for picture in images:
                 background = heading_only and short and picture is images[0] and picture.share >= 0.5
-                if (picture is not overlay and picture not in figures and picture.share >= 0.02
+                if (picture is not overlay and picture not in figures and picture.share >= 0.01
                         and picture.xrefs - discarded and (not picture.repeated or background)):
                     blocks.append(Block("image", num, image=_picture_image(doc, page, picture), keep=False))
                     discarded.update(picture.xrefs)
@@ -582,12 +605,13 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                     proofreader=credits.get("proofreader", ""), editor=credits.get("editor", ""), skipped=skipped,
                     toc=contents)
         _credit_pages_as_images(book, doc)
-        book.skipped += _unused_text(book, doc)
+        book.skipped += _unused_text(book, doc) + broken
         book.threshold = threshold
         book.dropped_titles = dropped_titles(book, untitled)
         return book
 
 
+DAMAGED = "la página está dañada en el PDF"  # motivo en Book.skipped: descarga cortada que MuPDF recompone como puede
 UNUSED_LETTERS = 20  # una línea del PDF fuera de todo párrafo con menos letras es un número, una firma o un adorno
 UNUSED_PAGES = 3     # la que sale igual en tantas páginas es una cabecera o un pie
 UNUSED_MARGIN = 0.1  # la que cae en esta franja de arriba o de abajo de la página, también (Nageki 10: grupo y tomo)

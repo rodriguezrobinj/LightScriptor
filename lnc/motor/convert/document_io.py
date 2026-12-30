@@ -91,6 +91,24 @@ def _open_docx_preview(preview):
     return doc
 
 
+def _straighten(doc):
+    """Quita el giro (/Rotate) de las páginas cuyo texto solo se lee girado: se dibujaron tumbadas o boca abajo y el PDF
+    las endereza al enseñarlas. Sin esto salían al revés, o sin letras y con OCR. Una lámina apaisada con su encabezado
+    de lado (Re Zero 6) lleva poco texto: se queda como está."""
+    for page in doc:
+        if not page.rotation:
+            continue
+        turn, shown, sheet = page.rotation_matrix, 0, 0
+        for block in page.get_text("dict", flags=0)["blocks"]:
+            for line in block.get("lines", ()):
+                dx, dy = line["dir"]
+                letters = sum(len(span["text"].strip()) for span in line["spans"])
+                shown += letters * (dx * turn.a + dy * turn.c > 0.9)
+                sheet += letters * (dx > 0.9)
+        if shown >= 200 and shown > sheet:
+            page.remove_rotation()
+
+
 def open_pdf(path, jpx=None, memory=False, preview=None):
     """Abre el PDF, EPUB o Word (.docx) para leerlo o dibujarlo. Para .doc heredado, o si la vista previa del Word
     falla, devuelve None. preview: la vista previa del Word ya hecha en el proceso de trabajo (docx_preview).
@@ -159,6 +177,7 @@ def open_pdf(path, jpx=None, memory=False, preview=None):
                 doc.jpx.append(xref)
             except Exception:  # Re Zero 3: una entrada de la tabla sin objeto detrás; el libro abre igual
                 continue
+        _straighten(doc)
     return doc
 
 

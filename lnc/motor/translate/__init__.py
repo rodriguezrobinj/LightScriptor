@@ -8,6 +8,7 @@ Lo que las pruebas cambian se lee en su submódulo: transport._post, _get, _form
 from .canon import SeriesTerms, from_series
 from .capabilities import PRICES_DATE, capabilities, character_price
 from .checks import ARTICLES, STRUCTURE, _stem, damage, doubts, faults, quality
+from .meaning import converted, hints, meaning
 from .budget import Budget, Gate
 from .chat import Reply, _json, _Mismatch, _parse
 from .context import PROFILES, digest, profile_name, relevant_notes, relevant_terms, short_line

@@ -2,7 +2,9 @@
 import collections
 import re
 import threading
+import time
 
+import shiboken6
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QMenu
 
@@ -25,6 +27,7 @@ def bind_rows(ui):
     box, sections, warnings = ui.translation_box, ui.sections, ui.warnings
     states, pending, pairs_now = collections.Counter(), collections.Counter(), collections.Counter()
     state, spoken, blocks = {}, {}, {}  # fila -> estado; fila -> idiomas; bloque -> id
+    sense, unread = {}, {}  # (original, traducción, idiomas) -> ¿avisa su sentido?; las que faltan por mirar -> sus párrafos
 
     # Estado de cada fila
     def reviewed(k):
@@ -33,6 +36,35 @@ def bind_rows(ui):
         entry = done.get(k) or {}
         found = entry.get("review")
         return found if found and found.get("for") == translate.key(entry["text"]) else None
+
+    def pair_of(k, text):
+        entry = done[k]
+        return text, entry["text"], entry.get("src", "auto"), entry.get("dst", ui.dst.currentData())
+
+    def strange(k, text):
+        """¿Avisa algo del sentido de esta traducción? Mirarlo cuesta milisegundos y un libro tiene miles: por tandas, y la
+        fila cambia de estado cuando le toca."""
+        pair = pair_of(k, text)
+        if pair not in sense:
+            if not unread:
+                qtk.after(30, look)
+            unread.setdefault(pair, set()).add(k)
+        return sense.get(pair, False)
+
+    def look():
+        if not shiboken6.isValid(win):
+            return
+        until, found = time.perf_counter() + 0.02, set()
+        while unread and time.perf_counter() < until:
+            pair = next(iter(unread))
+            sense[pair] = bool(translate.meaning(*pair))
+            ids = unread.pop(pair)
+            if sense[pair]:
+                found |= ids
+        if unread:
+            qtk.after(5, look)
+        if found:
+            refresh(found)
 
     def state_of(k, text, glossary):
         entry = done.get(k)
@@ -46,7 +78,7 @@ def bind_rows(ui):
         found = reviewed(k)
         if found and not found.get("ok"):
             return "Con fallos"
-        if translate.doubts(text, entry["text"], entry.get("dst", ui.dst.currentData()), glossary):
+        if translate.doubts(text, entry["text"], entry.get("dst", ui.dst.currentData()), glossary) or strange(k, text):
             return "Dudoso"
         return "Revisado" if found else "De la serie" if entry.get("memory") else "Traducido"
 
@@ -294,10 +326,12 @@ def bind_rows(ui):
                          + (" Su corrección está bajo la traducción." if fix else " No propuso una corrección."))
             ui.fix_box.setPlainText(found.get("fix", ""))
         if now == "Dudoso":  # la IA ya lo repasó una vez y sigue así
-            lines.append("Dudoso: " + "; ".join(translate.doubts(
-                rows[iid][2], done[k]["text"], ui.dst.currentData(), ui.terms())) + ".")
+            lines.append("Dudoso: " + "; ".join(translate.doubts(rows[iid][2], done[k]["text"], ui.dst.currentData(), ui.terms())
+                                                + translate.meaning(*pair_of(k, rows[iid][2]))) + ".")
         elif now == "A mano" and translate.damage(rows[iid][2], done[k]["text"]):
             lines.append("Comprueba lo escrito: " + "; ".join(translate.damage(rows[iid][2], done[k]["text"])) + ".")
+        if now in DONE_STATES and now != "A mano" and (hints := translate.hints(*pair_of(k, rows[iid][2]))):
+            lines.append("Compáralo con el original: " + "; ".join(hints) + ".")
         if k in work["failed"]:
             lines.append("Sin traducir: " + work["failed"][k])
         if k in ui.places and ui.places[k].doubt and undecided(k):

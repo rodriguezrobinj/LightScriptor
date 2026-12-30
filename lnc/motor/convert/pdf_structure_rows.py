@@ -99,6 +99,10 @@ def mark_headings(i, rows, hits, body, bookmarks, frames, widths, heights, toc_p
     for j, r in enumerate(rows):
         if r.drop_cap or _initial(r.text):
             run = ""
+            # «Al otro lado del espe-» / «jo»: no es una capitular, sino el final de una palabra del título
+            above = rows[j - 1] if j else r
+            r.heading = (above.heading and above.text.endswith("-") and r.text[:1].islower() and above.typeface == r.typeface
+                         and abs(above.size - r.size) < 0.5 and r.y - above.y < 2 * r.size)
             continue
         key = _key(r.text) if page_marks else ""
         marked = key in page_marks or (r.bold and len(key) >= 4 and any(
@@ -129,7 +133,10 @@ def mark_headings(i, rows, hits, body, bookmarks, frames, widths, heights, toc_p
         # The World's Strongest Witch: la cabecera de una ventana de estado pertenece al marco.
         if (heading or r.subtitle) and not (marked or toc_hit) and (
                 any(f.x0 <= (r.x0 + r.x1) / 2 <= f.x1 and f.y0 <= r.y - r.size * 0.35 <= f.y1
-                    for f in local_frames) or SHOUT.fullmatch(r.text)):
+                    for f in local_frames) or SHOUT.fullmatch(r.text)
+                # «¡A CUBIERTO!» centrado y grande entre dos párrafos es un grito, no un capítulo
+                or 0 < j < len(rows) - 1 and r.text[:1] in "¡«“\"—" and r.text.rstrip("»”\"")[-1:] == "!"
+                and r.text.isupper() and all(abs(rows[k].size - body) < 0.5 for k in (j - 1, j + 1))):
             heading = r.subtitle = False
         r.heading = marked or toc_hit or heading or r.subtitle
         # Nia Liston 4, pág. 183: un título del índice en dos líneas con letra solo algo mayor que la del texto
@@ -355,7 +362,7 @@ def prepare_structure(doc, pages, page_infos, fragments, tables, drawings, heigh
     # Las dos columnas intercalan líneas y márgenes: cada columna lleva su perfil (_column_profile)
     apart = toc_pages | columns.keys()  # índice y dos columnas: fuera de márgenes y sangría de diálogos
     profiles, indent_style = _document_profile(pages, body, inside_pages, apart)
-    dialogue_left = dialogue_indent(pages, profiles, body, inside_pages, apart)
+    dialogue_left = dialogue_indent(pages, profiles, body, inside_pages, apart, indent_style)
     # Devidan 2: dos filas iguales de símbolos al margen izquierdo y a pocas líneas enmarcan una ficha de estado;
     # un corte de escena va centrado o lejos del siguiente. Dos fichas seguidas comparten la fila del medio
     flat = [(i, r) for i, rows in enumerate(pages) if i not in apart for r in rows]
