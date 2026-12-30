@@ -9,7 +9,7 @@ from lnc.motor.convert.fonts import FONT_DIR
 from .layout import PICTURE, TEXT, TITLE
 
 BODY, HEADING = 10, 16  # tamaño de la letra: lo único que el conversor mira para separar títulos y texto
-CJK_RUN = re.compile("([　-ヿ㐀-鿿豈-﫿＀-￯가-힣]+)")
+CJK_RUN = re.compile("([　-ヿ㐀-鿿\uf900-\ufaff＀-￯가-힣]+)")
 _FONTS = {}
 
 
