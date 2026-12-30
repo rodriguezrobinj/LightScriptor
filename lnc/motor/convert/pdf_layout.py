@@ -3,6 +3,8 @@
 import collections
 import html
 import re
+import statistics
+import unicodedata
 from dataclasses import replace
 
 import pymupdf
@@ -13,6 +15,7 @@ from .markup_tables import align_options, rowspans_options, spans_options
 from .model import Row
 from .pdf_glyphs import _inline_glyphs
 from .pdf_headings import _initial, _is_toc, _rect
+from .pdf_lines import close_tracked, furigana
 from .pdf_tables import (
     _Table,
     _TableRow,
@@ -199,9 +202,11 @@ def _row(spans, ink=None, light=False):
             offset += len(t)
             if offset >= word.end():
                 break
+    # La sangría japonesa es un espacio ancho escrito: «　彼は…»
+    inset = (len(raw) - len(raw.lstrip("\u3000"))) * spans[0]["size"]
     # Tramos seguidos con la misma raya: un solo <u> o <s>
     return Row(" ".join(raw.split()), re.sub(r"</([us])><\1>", "", "".join(parts).strip()),
-               spans[0]["bbox"][0], spans[-1]["bbox"][2], spans[0]["origin"][1],
+               spans[0]["bbox"][0] + inset, spans[-1]["bbox"][2], spans[0]["origin"][1],
                round(main["size"], 1), all(_bold(s) for s in spans), lead=lead, italic=bool(raw) and italic,
                typeface=(main["font"], main.get("color", 0), main["flags"] & 18))
 
@@ -228,27 +233,36 @@ def _append_rows(rows, group, cap_spans, fragments, ink=None, light=False):
             cap_spans[id(row)] = group
 
 
-def _rows(page, infos, cap_spans=None, fragments=None, *, clip=None, exclude=(), ink=None, light=False):
+def _rows(page, infos, cap_spans=None, fragments=None, *, clip=None, exclude=(), ink=None, light=False,
+          stamps=None):
     """Agrupa los spans por línea base: el texto justificado parte una línea en varios spans.
     Las líneas que no van en horizontal se saltan: son el encabezado y el pie de una página girada
     para una ilustración apaisada (Re Zero 6), que quedarían en mitad de la página como títulos.
     Sin TEXT_PRESERVE_IMAGES: el dict copiaba los bytes de cada imagen y aquí solo cuenta el texto (Maryoku 1: 1,5 s).
     TEXT_COLLECT_STYLES marca el subrayado, el tachado y el resaltado que el PDF dibuja aparte del texto.
+    stamps: quita las marcas de agua o apunta lo que puede serlo (pdf_lines.Stamps).
     ink: color del texto normal (por defecto, el que más letras pinta); light: hay fondo, el blanco se ve."""
-    flags = (pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES) | pymupdf.TEXT_COLLECT_STYLES
+    # sin TEXT_PRESERVE_LIGATURES: «ﬁn» no casa con «fin» al buscar, corregir ni partir palabras
+    flags = (pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES & ~pymupdf.TEXT_PRESERVE_LIGATURES
+             ) | pymupdf.TEXT_COLLECT_STYLES
     textpage = page.get_textpage(flags=flags, clip=clip)
     first_words = {(w[5], w[6]): w for w in textpage.extractWORDS() if w[7] == 0}
-    spans = []
-    for block in textpage.extractDICT()["blocks"]:
+    spans, page_blocks = [], textpage.extractDICT()["blocks"]
+    close_tracked(page, page_blocks, flags, clip)
+    for block in page_blocks:
         for i, line in enumerate(block.get("lines", [])):
             if abs(line["dir"][0]) <= 0.9:
                 continue
             line_spans = [s for s in line["spans"] if BAD_XML.sub("", s["text"]).strip()]
             for k, s in enumerate(line_spans):
+                s["text"] = unicodedata.normalize("NFC", s["text"])  # «é» en dos piezas: la letra y su tilde
                 s["seq"] = len(spans) + k  # orden de lectura de MuPDF, para los empates de _row
             if line_spans:
                 line_spans[0]["lead_word"] = first_words.get((block["number"], i))
                 spans.extend(line_spans)
+    spans = furigana(spans)
+    if stamps is not None:
+        spans = stamps.prose(page.number, spans, page.rect.height)
     if exclude:
         outside = []
         for span in spans:
@@ -311,7 +325,9 @@ def _column_layout(rows, fragments, width, height, previous=None):
                     right.append(_merge_fragments(hi))
                     continue
             (left if r.x1 <= gutter else right if r.x0 >= gutter else crossing).append(r)
-        if len(left) < 5 or len(right) < 5:
+        # El último folio conserva el canal y acaba donde sea: tres líneas bastan
+        continuing = previous is not None and abs(x - previous) <= COLUMN_TOLERANCE
+        if len(left) < 5 or len(right) < (3 if continuing else 5):
             continue
         top, bottom = min(left[0].y, right[0].y), max(left[-1].y, right[-1].y)
         if any(top <= r.y <= bottom for r in crossing):
@@ -322,10 +338,11 @@ def _column_layout(rows, fragments, width, height, previous=None):
         step = max(left[0].size, right[0].size)
         gap = min(r.x0 for r in right) - max(r.x1 for r in left)
         overlap = min(left[-1].y, right[-1].y) - max(left[0].y, right[0].y)
-        # Las fichas suelen compartir casi toda la altura. El último folio conserva el canal y arranca a la par.
-        continuing = previous is not None and abs(x - previous) <= COLUMN_TOLERANCE
+        # Las fichas suelen compartir casi toda la altura. La última hoja de una novela, no: la derecha se queda a medias,
+        # pero sus renglones son tan largos como los de la izquierda
+        long = all(statistics.median(r.x1 - r.x0 for r in col) >= 0.3 * width for col in (left, right))
         if (gap < step or bottom - top < 0.45 * height
-                or overlap < (0.12 if continuing else 0.40) * height
+                or overlap < (0 if continuing else 0.12 if long else 0.40) * height
                 or abs(left[0].y - right[0].y) > 2 * step):
             continue
         return x, [[r for r in crossing if r.y < top], left, right,
@@ -745,7 +762,10 @@ def _word_tables(page, rows, body, frames):
     return tables, consumed
 
 
-def _join(a, b):
+UNSPACED = re.compile("[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
+
+
+def _join(a, b, hyphens=None):
     """Une dos líneas de un párrafo; una palabra partida con guion se junta aunque haya etiquetas.
     Un honorífico tras el guion ("Gilbert-" / "kun") no es una palabra partida: conserva el guion."""
     if re.search(r"\w-$", TAGS.sub("", a)) and TAGS.sub("", b)[:1].islower():
@@ -753,11 +773,16 @@ def _join(a, b):
             return f"{a} {b}"
         if re.match(r"[^\W\d_]*", TAGS.sub("", b)).group().lower() in HONORIFICS:
             return a + b
+        if hyphens and hyphens.between(a, b):  # «medio-» / «elfo»
+            return a + b
         i = a.rindex("-")  # el guion final; detrás solo puede haber etiquetas de cierre
         return a[:i] + a[i + 1:] + b
     # «Adobe-» / «InDesign», «Jean-» / «Pierre»: compuesto partido por su guion, que se queda sin espacio
     if (re.search(r"\w-$", TAGS.sub("", a)) and TAGS.sub("", b)[:1].isupper()
             and not re.search(r"(?:^|\s)-[^\s-][^-]*\w-$", TAGS.sub("", a))):
+        return a + b
+    ends, starts = TAGS.sub("", a)[-1:], TAGS.sub("", b)[:1]
+    if ends and starts and UNSPACED.match(ends) and UNSPACED.match(starts):  # japonés y chino no separan palabras
         return a + b
     return f"{a} {b}"
 

@@ -33,6 +33,7 @@ HEADINGS = {f"h{n}" for n in range(1, 7)}
 EMPTY_MARK = re.compile(r"\s*<(span|a)\b[^>]*?(?:/>|>\s*</\1>)")  # <span epub:type="pagebreak" …></span>, <a id=…/>
 # Lo que no se ve: con el U+FFFC que Google Docs deja junto a cada imagen, una lámina parecía un párrafo con dibujo
 BLANK = " \t\r\n\xa0\u200b\ufeff\ufffc"
+CLOSES_P = re.compile(r"(?:(?!<p[\s>]).)*?</p\s*>", re.S)  # el </p> llega antes que otro <p>
 TRAILING_MARKS = re.compile(r"(?:<(span|a)\b[^>]*?(?:/>|>\s*</\1>)\s*)+$")
 
 
@@ -43,6 +44,7 @@ class Node:
         self.tag, self.attrs, self.start, self.inner = tag, attrs, start, inner
         self.inner_end = self.end = inner
         self.children, self.text = [], False  # text: lleva texto directo (no solo espacios)
+        self.loose = []  # (inicio, fin) de cada trozo de ese texto directo
 
     def has_text(self):
         return self.text or any(c.has_text() for c in self.children)
@@ -70,9 +72,16 @@ def parse(text, container="body"):
     stack, pos = [root], body.end()
     void = () if container == "metadata" else ("br", "img", "hr", "wbr", "image", "meta", "link", "col", "area", "source")
     end = len(text)
-    for m in tags:
-        if text[pos:m.start()].strip() and html.unescape(text[pos:m.start()]).strip(BLANK):
+
+    def loose(start, stop):
+        """Apunta en el elemento abierto su texto directo de text[start:stop]."""
+        if text[start:stop].strip() and html.unescape(text[start:stop]).strip(BLANK):
             stack[-1].text = True
+            piece = text[start:stop]
+            stack[-1].loose.append((start + len(piece) - len(piece.lstrip()), start + len(piece.rstrip())))
+
+    for m in tags:
+        loose(pos, m.start())
         pos = m.end()
         if not m.group(2):  # comentario, CDATA
             if m.group(0).startswith("<![CDATA[") and m.group(0)[9:-3].strip():
@@ -83,7 +92,8 @@ def parse(text, container="body"):
             for depth in range(len(stack) - 1, 0, -1):
                 if stack[depth].tag == tag:
                     for node in stack[depth:]:
-                        node.inner_end, node.end = m.start(), m.end()
+                        node.inner_end = node.end = m.start()  # los de dentro, sin cerrar: hasta aquí
+                    stack[depth].end = m.end()
                     del stack[depth:]
                     break
             else:
@@ -91,13 +101,21 @@ def parse(text, container="body"):
                     end = m.start()
                     break
             continue
+        # <p>uno<p>dos, sin cerrar (HTML pasado a EPUB a mano): un párrafo no lleva otro dentro. Sin cortarlo ahí, el
+        # capítulo entero quedaba en un párrafo sin fin y se abría vacío, sin aviso
+        if tag not in INLINE_TAGS and tag != "svg" and (
+                opened := next((d for d in range(len(stack) - 1, 0, -1) if stack[d].tag not in INLINE_TAGS), 0)) and (
+                stack[opened].tag == "p") and (tag in TEXT_LEAVES or not CLOSES_P.match(text, m.end())):
+            for node in stack[opened:]:
+                node.inner_end = node.end = m.start()
+            del stack[opened:]
         node = Node(tag, m.group(3), m.start(), m.end())
         stack[-1].children.append(node)
         if not m.group(4) and tag not in void:
             stack.append(node)
-    if text[pos:end].strip() and html.unescape(text[pos:end]).strip(BLANK):
-        stack[-1].text = True
-    root.inner_end = root.end = end
+    loose(pos, end)
+    for node in stack:  # lo que nadie cerró acaba con su contenedor
+        node.inner_end = node.end = end
     return root
 
 
@@ -135,11 +153,37 @@ def _whole_table(node):
             and all(id(n) in held or n.tag in TABLE_FRAME and not n.text for n in _descendants(node)))
 
 
+LOOSE = "#text"  # etiqueta del texto que va suelto junto a otros bloques: no tiene elemento propio
+
+
+def _with_loose(node):
+    """Los hijos de node y, en su sitio, un nodo LOOSE por cada trozo de texto suelto con lo que lleva en línea: el
+    «Uno» de <li>Uno<ul>…</ul></li> no era de ningún bloque y se perdía al rehacer el libro."""
+    if not node.loose:
+        return node.children
+    parts = sorted([(c.start, c.end, c) for c in node.children] + [(a, b, None) for a, b in node.loose],
+                   key=lambda part: part[:2])
+    out = []
+    for inline, run in itertools.groupby(parts, lambda part: part[2] is None or (
+            part[2].tag in INLINE_TAGS and part[2].tag not in IMAGES and not part[2].blocky() and not part[2].images())):
+        run = list(run)
+        if not inline or all(child is not None for _, _, child in run):
+            out += [child for _, _, child in run]
+            continue
+        while run[-1][2] is not None and not run[-1][2].has_text():  # el <br/> de antes de una lista
+            run.pop()
+        piece = Node(LOOSE, None, run[0][0], run[0][0])
+        piece.inner_end = piece.end = run[-1][1]
+        piece.children, piece.text = [child for _, _, child in run if child is not None], True
+        out.append(piece)
+    return out
+
+
 def leaves(node, tables=True):
     """(kind, nodo) de los bloques del árbol en orden: "text" (párrafo, título o tabla entera), "image" o "break" (hr).
     tables: False, cada celda con texto es un bloque."""
     out = []
-    for child in node.children:
+    for child in _with_loose(node):
         if child.tag == "hr":
             out.append(("break", child))
         elif child.tag in IMAGES:
@@ -148,7 +192,7 @@ def leaves(node, tables=True):
             # <p class="brk"><svg …/></p>, el icono de separador que escribe la app: sin imagen que leer no era bloque
             # y al guardar el EPUB otra vez se quitaba (el separador salía vacío)
             out.append(("break", child))
-        elif child.tag in TEXT_LEAVES or (child.tag not in INLINE_TAGS and not child.blocky()) or (
+        elif child.tag in TEXT_LEAVES or child.tag == LOOSE or (child.tag not in INLINE_TAGS and not child.blocky()) or (
                 child.tag in INLINE_TAGS and child.has_text()) or tables and _whole_table(child):
             if child.has_text():
                 out.append(("text", child))
@@ -199,6 +243,20 @@ def _normal(inner):
     inner = re.sub(r"<(/?)em\b[^>]*>", r"<\1i>", inner)
     inner = re.sub(r"<(/?)strong\b[^>]*>", r"<\1b>", inner)
     return convert.double_quoted(" ".join(inner.split()))  # una línea: el editor trabaja con un párrafo por línea
+
+
+EMPHASIS = re.compile(r"<(/?)(em|strong|i|b)\b[^>]*>")
+
+
+def restore_emphasis(new, original):
+    """new, el texto cambiado de un bloque, con sus <i> y <b> como estaban en original: <em class="…">, que _normal
+    simplificó para el editor. Tal cual si ya no son los mismos y en el mismo orden."""
+    theirs = [m[0] for m in EMPHASIS.finditer(original)]
+    ours = EMPHASIS.findall(new)
+    if ours != EMPHASIS.findall(_normal(original)):
+        return new
+    left = iter(theirs)
+    return EMPHASIS.sub(lambda m: next(left), new)
 
 
 def _plain(inner):
@@ -527,6 +585,32 @@ def cover_page(book):
         return 0
     with zipfile.ZipFile(book.origin) as z:
         return len(page) if pictures[0].image == z.read(book.cover_src) else 0
+
+
+# Páginas que añade la app: opción -> lo que lleva dentro la suya
+APP_PAGES = {"contents": '<h1 class="toc" id="titulo">', "synopsis": '<h1 id="titulo">Sinopsis</h1>',
+             "credits": 'class="tp-credits"'}
+APP_NAMES = {"contents.xhtml": "contents", "contenido.xhtml": "contents", "sinopsis.xhtml": "synopsis",
+             "credits.xhtml": "credits", "titulo.xhtml": "credits"}
+
+
+def app_pages(book, **written):
+    """Bloques de las páginas que escribió la app en el original y va a escribir otra vez (written: opción -> bool): al
+    rehacerlo quedaban como un capítulo más, otro en cada vuelta. «Contenido», siempre; una editada a mano se queda."""
+    files = {}
+    for k, b in enumerate(book.blocks):
+        if b.src and posixpath.basename(b.src[0]) in APP_NAMES:
+            files.setdefault(b.src[0], []).append(k)
+    if not files or not Path(book.origin).is_file():
+        return set()
+    out = set()
+    with zipfile.ZipFile(book.origin) as z:
+        for name, blocks in files.items():
+            page = APP_NAMES[posixpath.basename(name)]
+            same = all(book.blocks[k].src[3] < 0 or book.blocks[k].html == book.blocks[k].orig for k in blocks)
+            if (page == "contents" or written.get(page) and same) and APP_PAGES[page] in convert.decode_xml(z.read(name)):
+                out.update(blocks)
+    return out
 
 
 def _flat(inner, br=" ", link=lambda href: "", keep_ruby=False, orig="", table=False):

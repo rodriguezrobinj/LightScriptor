@@ -1,6 +1,7 @@
 """Casos límite de títulos, portadillas y geometría del motor de PDF."""
 
-from time import perf_counter, process_time
+import sys
+from time import process_time
 from timeit import repeat
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -203,9 +204,25 @@ def test_pdf_frames_many_separate_strokes_are_fast():
         shape.commit()
         drawings = page.get_drawings()
         assert len(drawings) == 2000
-        start = perf_counter()
-        assert pdf_layout._frames(page, drawings) == []
-        elapsed = perf_counter() - start
+
+        def steps(some):
+            """Líneas que ejecuta el algoritmo: el trabajo de verdad, igual con el equipo libre que cargado."""
+            done = 0
+
+            def count(frame, event, arg):
+                nonlocal done
+                done += event == "line"
+                return count
+            before = sys.gettrace()
+            sys.settrace(count)
+            try:
+                assert pdf_layout._frames(page, some) == []
+            finally:
+                sys.settrace(before)
+            return done
+        half, whole = steps(drawings[:1000]), steps(drawings)
+        assert whole < 2.6 * half, (half, whole)  # el doble de trazos, el doble de trabajo; no el cuádruple
+        elapsed = min(repeat(lambda: pdf_layout._frames(page, drawings), number=1, repeat=3, timer=process_time))
         assert elapsed < 0.3, elapsed
         # Una trama de 600 rayas cruzadas es un solo recuadro; cada raya larga miraba mil veces a la misma vecina
         drawings = [{"items": [], "rect": pymupdf.Rect(*((100, 100 + k, 700, 100.6 + k) if k % 2 else
@@ -265,7 +282,7 @@ def test_pdf_chapter_label_glued_to_its_number_joins_its_name():
     expected = ["Prólogo", "Capítulo 1: LOTO SANGRIENTO", "Capítulo 2: LOTO SANGRIENTO", "Capítulo 3: LOTO SANGRIENTO"]
     for toc in ([[1, "Prólogo", 1]], []):
         assert _titles(_read(_pdf(*pages, toc=toc), f"etiqueta-pegada-{len(toc)}")) == expected
-    assert convert.KEYWORDS.match("Capítulo4") and not convert.KEYWORDS.match("Partido")
+    assert convert.KEYWORDS.match("Capítulo4") and convert.KEYWORDS.match("Historia corta") and not convert.KEYWORDS.match("Partido")
     assert convert.numbered("Capitulo4") == "Capítulo4"
 
 

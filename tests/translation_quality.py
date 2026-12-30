@@ -6,9 +6,13 @@ import re
 from lnc.motor.translate.checks import damage, faults
 
 
-def told(pairs):
-    """Lo que la aplicación dice de cada par: las marcas rotas, que no se dejan aplicar, o el motivo para pedirlo otra vez."""
-    return [damage(*pair) or found for pair, found in zip(pairs, faults(pairs, "es", GLOSSARY))]
+def told(pairs, people=False):
+    """Lo que la aplicación dice de cada par: las marcas rotas, que no se dejan aplicar, o el motivo para pedirlo otra vez.
+    people: también las dudas de sentido, que solo se enseñan a la persona."""
+    if people:  # aquí dentro: el laboratorio mide también motores anteriores, que no lo tienen
+        from lnc.motor.translate import meaning
+    return [damage(*pair) or found or (meaning(*pair, "auto") if people else [])
+            for pair, found in zip(pairs, faults(pairs, "es", GLOSSARY))]
 
 
 GLOSSARY = [["Witch Cult", "Culto de la Bruja"], ["silver key", "llave de plata"], ["Guild", "Gremio"], ["mana", "maná"]]
@@ -129,13 +133,13 @@ def seeded():
     return {what: [(s, bad) for s, t in SOUND if (bad := spoil(s, t)) is not None and bad != t] for what, spoil in SEEDS.items()}
 
 
-def measure():
+def measure(people=False):
     """({error: (encontrados, sembrados)}, [(original, traducción sana, falsa alarma)])"""
-    found = {what: (sum(map(bool, told(pairs))), len(pairs)) for what, pairs in seeded().items()}
+    found = {what: (sum(map(bool, told(pairs, people))), len(pairs)) for what, pairs in seeded().items()}
     for what in dict.fromkeys(kind for kind, _, _ in SUBTLE):
         pairs = [(s, t) for kind, s, t in SUBTLE if kind == what]
-        found[what] = sum(map(bool, told(pairs))), len(pairs)
-    return found, [(*pair, why) for pair, why in zip(SOUND, told(SOUND)) if why]
+        found[what] = sum(map(bool, told(pairs, people))), len(pairs)
+    return found, [(*pair, why) for pair, why in zip(SOUND, told(SOUND, people)) if why]
 
 
 def blocked():
@@ -144,9 +148,10 @@ def blocked():
 
 
 if __name__ == "__main__":
-    rates, alarms = measure()
+    (rates, _), (seen, alarms) = measure(), measure(people=True)
+    print(f"{'':24} {'se repite solo':>14} {'avisa a la persona':>20}")
     for what, (hit, total) in rates.items():
-        print(f"{what:24} {hit:3} de {total:3}  {hit / max(1, total):4.0%}")
-    print(f"{'falsas alarmas':24} {len(alarms):3} de {len(SOUND):3}  {len(alarms) / len(SOUND):4.0%}")
+        print(f"{what:24} {hit:7} de {total:3} {seen[what][0]:13} de {total:3}  {seen[what][0] / max(1, total):4.0%}")
+    print(f"{'falsas alarmas':24} {'':14} {len(alarms):13} de {len(SOUND):3}  {len(alarms) / len(SOUND):4.0%}")
     for source, text, why in alarms:
         print("   ", text[:70], why)

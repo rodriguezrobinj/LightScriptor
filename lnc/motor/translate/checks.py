@@ -90,7 +90,9 @@ def doubts(source, text, dst, glossary=()):
             out += _sentence_doubts(source, text)
     out += damage(source, text) if plain else []
     there, here = _numbers(source), _numbers(text)
-    if there - here and here - there:  # «12» por «doce» vale; «12» por «21», no
+    from .meaning import converted  # meaning importa este módulo
+    # «12» por «doce» vale, y «20 miles» por «32 kilómetros»; «12» por «21», no
+    if there - here and here - there and not (dst == "es" and converted(source, text)):
         out.append(f"cambia un número: {', '.join(sorted(there - here))} por {', '.join(sorted(here - there))}")
     if dst == "es":
         if plain[:1] in ('"', "“", "«"):  # Making Magic: con el original en «», un capítulo entero salió con comillas

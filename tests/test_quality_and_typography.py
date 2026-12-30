@@ -53,6 +53,8 @@ def test_replacements_change_whole_words_outside_tags():
     text = epub_file(out, "OEBPS/sec001.xhtml")
     assert "<p><i>Hana</i> y Anabel: Onii-san &amp; &lt;x&gt;.</p>" in text, text
     assert "Cap Hana" in text and "Cap Hana" in epub_file(out, "OEBPS/nav.xhtml")
+    rules = convert._rules([("amp", "voltio"), ("lt", "x"), ("39", "40")])  # dentro de una entidad no hay palabras
+    assert convert._replace("Un amp &amp; 39 &lt; &#39;", rules) == "Un voltio &amp; 40 &lt; &#39;"
 
 
 def test_dashes_for_dialogue_and_asides():
@@ -484,6 +486,20 @@ def test_quality_report_japanese_epub_has_no_pdf_or_spanish_warnings():
     page = [convert.Block("p", 1, "体の中の血が全て溢れてしまったような錯覚に陥る。" * 10)] * 100  # 24 000 letras
     assert 44 <= convert.reading_minutes(page) <= 52, convert.reading_minutes(page)  # a unas 500 por minuto
     assert convert.word_count("Hola, ¿qué tal?") == 3
+
+
+def test_quality_report_sees_right_words_in_the_wrong_place():
+    """«vamos haber», «si no» por «sino» y un plural con su nombre en singular: todas las palabras existen y no avisaba nadie.
+    Las buenas que se les parecen, sin aviso."""
+    bad = {"Vamos haber qué hay dentro.": "a-ver", "Puede a ver alguien en la torre.": "a-ver",
+           "No era un lobo, si no un perro.": "sino", "Las puerta estaban cerradas.": "plural", "Guardó sus carta en el cajón.": "plural"}
+    good = ["Vamos a ver qué hay dentro.", "Va a haber que esperar.", "No vengas, si no quieres.", "No grites, si no el guardia nos oirá.",
+            "No era un lobo, sino un perro.", "Los miraba sin decir nada.", "Las detenía el miedo.", "Mis diecisiete anillos.",
+            "Ninguno de los nuestros notaría nada.", "Los once estaban listos.", "Sus siempre fieles amigos."]
+    blocks = [convert.Block("heading", 1, "Capítulo 1")] + [convert.Block("p", 1, t) for t in [*bad, *good]]
+    report = convert.quality_report(convert.Book("Libro", "", b"", blocks, [0]))
+    found = {convert._plain(blocks[i.block]): i.kind for i in report if i.kind in ("a-ver", "sino", "plural")}
+    assert found == bad, found
 
 
 def test_quality_report_fixes_fansub_typos():
@@ -2535,3 +2551,19 @@ def test_window_quality_thread_survives_closing_and_edits():
     finally:
         quality.QUALITY_THREAD, app.convert.quality_report, sys.excepthook = False, original, hook
     assert copied and closed and not window.quality_busy and not errors, (copied, closed, errors)
+
+
+def test_quality_report_says_why_a_title_may_not_be_a_chapter():
+    """Una frase suelta en letra grande salía como capítulo sin ningún aviso. Un capítulo sin número, con su página y su texto,
+    no es sospechoso."""
+    long = "La niebla cubría el puerto y nadie quería ser el primero en hablar de lo que había pasado. " * 30
+    blocks, heads = [], []
+    for n, title in enumerate(["Capítulo 1: Niebla", "Capítulo 2: Puerto", "Capítulo 3: Faro", "La hermana del dragón", "Capítulo 4: Sal",
+                               "Y entonces calló.", "Capítulo 5: Vuelta"]):
+        page = 10 * n + 1 if title[0] != "Y" else blocks[-1].page
+        heads.append(len(blocks))
+        blocks += [convert.Block("heading", page, title), convert.Block("p", page, long if title[0] != "Y" else "Nadie respondió.")]
+    book = convert.Book("Libro", "", b"", blocks, heads)
+    found = [i for i in convert.quality_report(book) if i.kind == "chapter-doubt"]
+    assert [i.block for i in found] == [heads[5]], found
+    assert "a media página" in found[0].problem and "como una frase" in found[0].problem, found[0].problem

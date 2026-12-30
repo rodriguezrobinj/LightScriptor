@@ -64,8 +64,8 @@ ART_SECTION = re.compile(
 # («Presentación de Personajes» de 86)
 ART_SHEET = re.compile(r"\W*(?:personajes|characters?|mapas?|maps?)\b|.*\b(?:personajes|characters?|mapas?|maps?)\W*$", re.I)
 KEYWORDS = re.compile(
-    r"(cap[ií]tulo|pr[oó]logo|ep[ií]logo|interludio|historia paralela|palabras (?:de cierre|del autor)"
-    r"|extra|parte|chapter|prologue|epilogue|afterword|interlude)(?:\b|(?=\d+\b))",  # «Capítulo4» sin espacio
+    r"(cap[ií]tulo|pr[oó]logo|ep[ií]logo|interludio|historia (?:paralela|corta|adicional)|palabras (?:de cierre|del autor)"
+    r"|extra|parte|intermedio|chapter|prologue|epilogue|afterword|interlude|intermission)(?:\b|(?=\d+\b))",  # «Capítulo4» sin espacio
     re.I,
 )
 

@@ -379,6 +379,26 @@ def test_translate_batches_and_dpapi():
     assert translate.unprotect("YWJjZGVm") == ""
 
 
+def test_meaning_warns_of_what_reads_well_but_says_another_thing():
+    """Una traducción bien escrita que cambia un número, un pariente o se come una frase se daba por buena. Y una traducción
+    libre no puede llenar la lista de avisos."""
+    from lnc.motor import translate
+    warns = lambda source, text, src="en": " / ".join(translate.meaning(source, text, src))
+    long = "The dog barked twice. Then it lay down by the hearth and closed its eyes. Nobody came that night."
+    assert "puede faltar" in warns(long, "El perro ladró dos veces. Nadie vino aquella noche.")
+    assert "puede sobrar" in warns("He read the note again.", "Volvió a leer la nota. Después la quemó en la chimenea sin decir nada.")
+    assert "7 por 5" in warns("Seven soldiers waited.", "Esperaban cinco soldados.")
+    assert "«hermano» donde el original dice «hermana»" in warns("Her sister smiled.", "Su hermano sonrió.")
+    assert "kilómetro" in warns("The town was 20 miles away.", "El pueblo estaba a 20 kilómetros.")
+    assert warns("彼女の妹が笑った。", "Su madre sonrió.", "auto")
+    for source, text in ((long, "El perro ladró dos veces, se echó junto a la chimenea y cerró los ojos. Aquella noche no vino nadie."),
+                         ("The town was 20 miles away.", "El pueblo estaba a 32 kilómetros."), ("Twenty-four rooms.", "24 habitaciones."),
+                         ("My mother-in-law hates me.", "Mi suegra me odia."), ("He kept his mouth shut.", "No abrió la boca.")):
+        assert not warns(source, text), warns(source, text)
+        assert not translate.doubts(source, text, "es"), translate.doubts(source, text, "es")
+    assert translate.hints("I did not see him.", "Lo vi.") and not translate.meaning("I did not see him.", "Lo vi.")
+
+
 def test_translate_doubts_and_second_pass():
     """Una traducción dudosa (sin ¿, con comillas en vez de raya, sin traducir, cortada, sin el término del glosario,
     sin las cursivas) se nota; la IA la repasa una vez con el motivo y solo se cambia si queda mejor."""
@@ -1047,6 +1067,41 @@ def test_window_translate_chapters_style_and_doubts():
         parts["close"]()
     finally:
         translate.transport._post = original
+        window.close()
+
+
+def test_window_translate_marks_what_changes_the_meaning():
+    """La lista marca «Dudoso» lo que se come una frase, un momento después de llenarse, y dice por qué al elegirlo. Lo que una
+    traducción libre también hace, como callar una negación, solo se comenta: no lo marca."""
+    import time
+    from lnc.ventana import translation
+
+    root, window = versioned_window()
+    translation.path(window.pdf).unlink(missing_ok=True)
+    try:
+        texts = ["The dog barked twice. Then it lay down by the hearth and closed its eyes.", "I did not see him that night."]
+        blocks = [b for b in window.book.blocks if b.kind == "p" and b.keep][:2]
+        for b, text in zip(blocks, texts):
+            b.html = text
+        win = window.translate_book()
+        parts = win.parts
+        table = parts["table"]
+        rows = [next(i for i in table.get_children() if table.set(i, "orig") == text) for text in texts]
+        keys = [next(k for k, p in win.ui.places.items() if p.text == text) for text in texts]
+        parts["merge"](dict(zip(keys, ["El perro ladró dos veces.", "Lo vi aquella noche."])))
+        end = time.time() + 5
+        while table.set(rows[0], "state") != "Dudoso" and time.time() < end:
+            root.update()
+            time.sleep(0.01)
+        assert [table.set(i, "state") for i in rows] == ["Dudoso", "Traducido"], [table.set(i, "state") for i in rows]
+        table.selection_set(rows[0])
+        root.update()
+        assert "puede faltar" in parts["doubt"].text(), parts["doubt"].text()
+        table.selection_set(rows[1])
+        root.update()
+        assert "Compáralo con el original: el original niega" in parts["doubt"].text(), parts["doubt"].text()
+        parts["close"]()
+    finally:
         window.close()
 
 

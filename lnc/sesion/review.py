@@ -316,7 +316,8 @@ def _replay(book, state, samples=None):
     if extra is not None:
         book.extra_files = extra
     done = []
-    for edit in state.get("edits", []):
+    edits = state.get("edits")
+    for edit in edits if isinstance(edits, list) else []:  # el .json dañado no impide abrir el libro
         try:
             if edit[0] == "image":
                 k, path = int(edit[1]), str(edit[2])
@@ -477,9 +478,10 @@ def replay_saved(pdf, book, state, moved):
     ya no encaja, la lista se corta y la revisión entera queda en .bak (una vez)."""
     samples = []
     edits = _replay(book, state, samples)
-    if samples and not book.origin:
+    if not book.origin:  # también sin muestras: si las correcciones se deshicieron, dejan de contar
         _learn(pdf, samples)
-    if not moved and len(edits) < len(state.get("edits") or []):
+    saved = state.get("edits") or []
+    if not moved and (not isinstance(saved, list) or len(edits) < len(saved)):
         review = _review_path(pdf)
         with contextlib.suppress(OSError):
             data = review.read_bytes()

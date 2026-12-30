@@ -207,7 +207,8 @@ def rule_pattern(find):
     "Tom &amp; Jerry"). Lanza re.error si la expresión regular no es válida."""
     if find.startswith("re:"):
         return re.compile(find[3:])
-    return re.compile(rf"(?<!\w){re.escape(html.escape(find, quote=False))}(?!\w)")
+    # tampoco dentro de una entidad: «amp» por «voltio» dejaba «A &voltio; B», que no abre ningún lector
+    return re.compile(rf"(?<!\w)(?<!&)(?<!&#){re.escape(html.escape(find, quote=False))}(?!\w)")
 
 
 def _rules(replacements):

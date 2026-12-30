@@ -15,6 +15,7 @@ from dataclasses import replace
 from lnc.motor import artwork, convert, design
 from lnc.util import sidefiles
 from pathlib import Path
+from lnc.motor.convert.pdf_input import DAMAGED
 from lnc.motor.convert.pdf_ocr import OCR_FAILED
 from lnc.motor.ocr.corrections import TAIL
 from lnc.motor.series.files import fingerprint, identity, volume_epub
@@ -465,10 +466,13 @@ def stale_notes(state, out, source=None):
 
 
 def unread_notes(book, source=None):
-    """El aviso de un escaneado con páginas que el OCR no pudo leer: el libro sale, pero le falta ese texto."""
-    pages = [str(page) for page, _, why in book.skipped if why == OCR_FAILED]
-    return [(f"{Path(source).name}: " if source else "") + f"El OCR no pudo leer {convert.counted(len(pages), 'página')} "
-            f"({', '.join(pages)}): están como ilustración. Repite para volver a intentarlo."] if pages else []
+    """Los avisos de páginas que el OCR no pudo leer o que el PDF trae dañadas: el libro sale, pero le falta ese texto."""
+    name = f"{Path(source).name}: " if source else ""
+    pages, damaged = ([str(page) for page, _, why in book.skipped if why == reason] for reason in (OCR_FAILED, DAMAGED))
+    notes = [f"{name}El OCR no pudo leer {convert.counted(len(pages), 'página')} "
+             f"({', '.join(pages)}): están como ilustración. Repite para volver a intentarlo."] if pages else []
+    return notes + ([f"{name}El PDF tiene {convert.counted(len(damaged), 'página')} con daños ({', '.join(damaged)}) y falta "
+                     "texto. Vuelve a descargarlo."] if damaged else [])
 
 
 def _batch_out(pdf, kepub, saved=()):

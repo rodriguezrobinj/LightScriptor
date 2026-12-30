@@ -204,11 +204,13 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             options.update(dict.fromkeys(restricted_font_options(font, heading_font), ""))
             return faithful.write_faithful(book, chapters, out_path, **options)
         own_cover = faithful.cover_page(book) if rebuild_epub else 0
+        own_pages = faithful.app_pages(
+            book, synopsis=synopsis and bool(_rich(book.description)), credits=credits) if rebuild_epub else set()
         book = faithful.flattened(book, keep_ruby=not epub2)
         if not rebuild_epub:  # lo editado a mano era de los archivos del original: su «OEBPS/style.css» no es el de la app
             book.css_overrides = {}
     else:
-        own_cover = 0
+        own_cover, own_pages = 0, set()
     if style == ORIGINAL:  # solo lo tiene un EPUB que sale con su CSS
         style = "Clásico"
     rules = _rules(replacements)
@@ -220,6 +222,8 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
     skip = skipped(book, chapters, removed)
     if own_cover < len(book.blocks):  # en la vista previa de esa página sola, se enseña
         skip.update(range(own_cover))
+    if len(skip | own_pages) < len(book.blocks):
+        skip |= own_pages
     sections = []  # [título, es_capítulo, [(índice, bloque)]]
     drawn = {}  # número de sección -> (bloque, imagen) de su título dibujado (Witch 1)
     veiled = set()  # números de sección con el título oculto del editor

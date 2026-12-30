@@ -37,6 +37,7 @@ def package(z):
              for i in opf.iter() if i.tag.split("}")[-1] == "item" and i.get("id")}
     spine = next((e for e in opf.iter() if e.tag.split("}")[-1] == "spine"), None)
     order = [r.get("idref") for r in spine.iter() if r.tag.split("}")[-1] == "itemref" and r.get("idref") in items] if spine is not None else []
+    order = list(dict.fromkeys(order))  # un archivo repetido en el spine se leía dos veces y el libro no se podía guardar
     return path, opf, items, order, (spine.get("toc", "") if spine is not None else "")
 
 

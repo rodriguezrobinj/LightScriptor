@@ -10,6 +10,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import statistics
 import sys
 import threading
 import unicodedata
@@ -20,6 +21,7 @@ from PIL import Image, ImageChops, ImageOps
 from lnc import ROOT
 
 from .fonts import FONT_DIR
+from . import pdf_scan
 from .images import _rgb
 from .language import _EN_COMPOUND_TOKEN
 from .model import BookError
@@ -484,15 +486,139 @@ def is_comic(doc):
 OCR_FAILED = "la página es una imagen y el OCR falló al leerla"  # motivo en Book.skipped
 
 
+def _ink(image, page, least=60):
+    """Lo que se ve en la imagen de la página además de sus palabras: 255 donde hay algo, 0 donde es papel. least: cuánto se
+    aparta del tono del papel."""
+    image = image.convert("L").reduce(max(1, round(image.width / page.rect.width * 72 / 62)))  # a unos 62 ppp, sin las motas
+    paper = max(enumerate(image.histogram()), key=lambda tone: tone[1])[0]
+    ink = image.point(lambda v: 255 if abs(v - paper) > least else 0)
+    scale = image.width / page.rect.width
+    words = page.get_text("words")
+    tall = 4 * statistics.median([w[3] - w[1] for w in words if len(w[4]) > 2] or [page.rect.height])
+    for x0, y0, x1, y1, *_ in words:
+        if y1 - y0 > tall:  # un dibujo entero leído como «9»
+            continue
+        pad = (y1 - y0) / 2
+        ink.paste(0, [round(side * scale) for side in (x0 - pad, y0 - pad, x1 + pad, y1 + pad)])
+    return ink
+
+
+def _only_text(ink, page):
+    """¿Es prosa todo lo que se ve en la página? Algún renglón de novela o un par de réplicas, y fuera de sus palabras, papel:
+    la última de un capítulo, con cuatro líneas, una réplica o el final de una frase, no llega a SCAN_TEXT."""
+    letters = lambda line: sum(map(str.isalpha, line))
+    lines = [line.strip() for line in page.get_text().splitlines() if line.strip()]
+    prose = any(letters(line) >= 25 for line in lines) or sum(line.startswith(("—", "–", "-")) for line in lines) > 1
+    tail = any((line[0].islower() or line[0] in "—–") and line.endswith((".", "!", "?", "…", "»", "”")) and letters(line) >= 10 for line in lines)
+    return (prose or tail) and ink.histogram()[255] < 0.003 * ink.width * ink.height
+
+
+def _spots(cells):
+    """Las manchas de esas casillas (x, y) que se tocan: [(casillas, su rectángulo)]."""
+    left, spots = set(cells), []
+    while left:
+        spot, todo = set(), [left.pop()]
+        while todo:
+            x, y = todo.pop()
+            spot.add((x, y))
+            near = {(x + a, y + b) for a in (-1, 0, 1) for b in (-1, 0, 1)} & left
+            left -= near
+            todo += near
+        spots.append((spot, pymupdf.Rect(min(x for x, _ in spot), min(y for _, y in spot),
+                                         max(x for x, _ in spot) + 1, max(y for _, y in spot) + 1)))
+    return spots
+
+
+def _drawings(ink, faint, page):
+    """Los rectángulos con dibujo de una página de texto escaneada: manchas de tinta de buen tamaño fuera de las palabras.
+    Ni la sombra del borde (estrecha) ni una textura en toda la hoja. faint: la tinta con sus tonos claros; un dibujo de
+    fondo pálido salía en trozos."""
+    side = max(1, ink.width // 40)
+    tones = [mask.reduce(side).tobytes() for mask in (ink, faint)]
+    width, height = ink.reduce(side).size
+    dark, pale = ({(n % width, n // width) for n, v in enumerate(grid) if v > 30} for grid in tones)
+
+    def drawing(spot, box):
+        return (box.width >= 0.2 * width and box.height >= 0.1 * height and abs(box) < 0.7 * width * height
+                and len(spot) >= 0.35 * abs(box))
+
+    def solid(spot, box):  # los bordes de unas palabras mal tapadas son tonos claros, con huecos y casi sin tinta
+        return (len(spot & dark) >= 0.1 * abs(box)
+                and (len(spot) >= 0.7 * abs(box) or sum(tones[0][y * width + x] for x, y in spot) >= 0.2 * 255 * abs(box)))
+    found = [(spot, box) for spot, box in _spots(pale) if drawing(spot, box) and solid(spot, box)]
+    found += [(spot, box) for spot, box in _spots(dark.difference(*(spot for spot, _ in found))) if drawing(spot, box)]
+    return [box * (side * page.rect.width / ink.width) & page.rect for _, box in found]
+
+
+def _keep_text(page, image, original):
+    """Quita la imagen de una página escaneada de texto: ya no hace falta. Los dibujos que tuviera se quedan, cada uno en su
+    sitio, recortados de original. En una de poca letra (portada, ilustración) no toca nada. ¿La quitó?"""
+    ink = _ink(image, page)
+    if sum(c.isalpha() for c in page.get_text()) < SCAN_TEXT and not _only_text(ink, page):
+        return False
+    drawn, scale = _drawings(ink, _ink(image, page, 20), page), original.width / page.rect.width
+    for box in drawn:  # lo que el OCR creyó leer en el dibujo
+        page.add_redact_annot(box)
+    if drawn:
+        page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    page.add_redact_annot(page.rect)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, text=pymupdf.PDF_REDACT_TEXT_NONE,
+                          graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    for box in drawn:
+        photo = io.BytesIO()
+        original.crop([round(side * scale) for side in box]).save(photo, "JPEG", quality=90)
+        page.insert_image(box, stream=photo.getvalue())
+    return True
+
+
+def uncover(page, infos):
+    """Un escaneado que ya trae su texto, invisible sobre la imagen o tapado por ella, no es un libro de ilustraciones: se
+    queda el texto. infos: page.get_image_info(). ¿Cambió la página?"""
+    if page.rotation or not any(abs(pymupdf.Rect(info["bbox"]) & page.rect) >= 0.85 * abs(page.rect) for info in infos):
+        return False
+    unseen = seen = 0
+    for kind, box in page.get_bboxlog():
+        if kind == "ignore-text":
+            unseen += 1
+        elif "text" in kind:
+            seen += 1
+        elif kind == "fill-image" and abs(pymupdf.Rect(box) & page.rect) >= 0.85 * abs(page.rect):
+            unseen, seen = unseen + seen, 0
+    if unseen <= seen:
+        return False
+    image = _picture(page.get_pixmap(dpi=150, alpha=False))
+    gray, scale, words = image.convert("L"), image.width / page.rect.width, page.get_text("words")
+    # si su texto no se ve en ella, no es su foto: es la lámina que tapa un título
+    tones = [gray.crop([round(side * scale) for side in w[:4]]).getextrema() or (0, 0) for w in words]
+    if 2 * sum(high - low >= 60 for low, high in tones) < len(words):
+        return False
+    return _keep_text(page, image, image)
+
+
+def _picture(pix):
+    return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+
+
 def _ocr_page(page):
-    """El PDF de una página escaneada con su texto. En una de texto se quita la imagen; una de poca letra (portada,
-    ilustración) la conserva."""
-    with ocr_scan(page.get_pixmap(dpi=SCAN_DPI, alpha=False)) as scan:
-        new = scan[0]
-        if sum(c.isalpha() for c in new.get_text()) >= SCAN_TEXT:
-            new.add_redact_annot(new.rect)
-            new.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, text=pymupdf.PDF_REDACT_TEXT_NONE,
-                                 graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    """El PDF de una página escaneada con su texto. Con sombra del lomo o torcida se lee arreglada; una ilustración se queda
+    como estaba."""
+    pix = page.get_pixmap(dpi=SCAN_DPI, alpha=False)
+    image = _picture(pix)
+    gray = image.convert("L")
+    flat = pdf_scan.even(gray)
+    angle = pdf_scan.skew(flat)
+    if flat is not gray or angle:
+        ready = flat.rotate(angle, Image.Resampling.BICUBIC, fillcolor=pdf_scan.edge(flat)).convert("RGB")
+        fixed = pymupdf.Pixmap(pymupdf.csRGB, *ready.size, ready.tobytes(), False)
+        fixed.set_dpi(SCAN_DPI, SCAN_DPI)
+        with ocr_scan(fixed) as scan:
+            if _keep_text(scan[0], ready, image.rotate(angle, Image.Resampling.BICUBIC, fillcolor=pdf_scan.edge(image))):
+                return scan.tobytes(garbage=3, deflate=True)
+            if not angle:  # poca letra: lo que se leyó, con la imagen sin tocar
+                scan[0].replace_image(scan[0].get_images()[0][0], pixmap=pix)
+                return scan.tobytes(garbage=3, deflate=True)
+    with ocr_scan(pix) as scan:
+        _keep_text(scan[0], image, image)
         return scan.tobytes(garbage=3, deflate=True)
 
 

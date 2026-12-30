@@ -1377,6 +1377,23 @@ def test_paragraph_profile_learns_from_corrections_of_a_group():
         assert threshold == 2 and app._threshold(TMP / "Libro - Volumen 03 [BtoomT].pdf") == 2, threshold
         assert app._threshold(TMP / "Otro [Ajeno].pdf") == convert.PARAGRAPH_SCORE
         assert app._threshold(pdf, {"threshold": 3}) == 3 and app._threshold(pdf, {}) == convert.PARAGRAPH_SCORE
+        # «Lo aprendido de tus correcciones»: se ve y se apaga desde la ventana
+        root, window = visible_window(sidefiles.SETTINGS)
+        try:
+            from PySide6.QtWidgets import QPushButton, QTreeWidget
+            from lnc.ventana import learning
+            learning.show(window)
+            listing = window.learning_window.findChild(QTreeWidget)
+            press = {b.text(): b for b in window.learning_window.findChildren(QPushButton)}
+            assert [listing.topLevelItem(0).text(n) for n in range(4)] == [
+                "BtoomT", "1", "6", "Parte más los párrafos"], [listing.topLevelItem(0).text(n) for n in range(4)]
+            press["Desactivar"].click()
+            assert app._threshold(TMP / "Libro - Volumen 03 [BtoomT].pdf") == convert.PARAGRAPH_SCORE
+            assert listing.topLevelItem(0).text(3).startswith("Desactivado") and press["Desactivar"].text() == "Volver a usar"
+            press["Olvidar"].click()
+            assert listing.topLevelItem(0).text(1) == "0" and press["Recuperar lo olvidado"].isEnabled()
+        finally:
+            window.close()
     finally:
         sidefiles.SETTINGS = old
 

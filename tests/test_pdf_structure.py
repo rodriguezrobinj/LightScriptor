@@ -47,6 +47,13 @@ def test_pdf_reads_left_column_before_right():
     book = _two_column_book("dos-columnas")
     text = " ".join(plain(b.html) for b in book.blocks if b.page == 1)
     assert re.findall(r"(Izquierda|Derecha) \d+", text) == ["Izquierda"] * 20 + ["Derecha"] * 20, text
+    # la última hoja: la derecha se queda a medias
+    doc = pymupdf.open()
+    add_page(doc, 1, [(65, 110, "Empieza el libro con este parrafo.", 11, "cour")])
+    add_page(doc, 2, [(x, y, line(f"{side} {i:02d} ", 32), 11, "cour") for x, side, count in ((65, "Izquierda", 36), (330, "Derecha", 16))
+                      for i, y in enumerate(range(110, 110 + 16 * count, 16))])
+    text = " ".join(plain(b.html) for b in _save_layout(doc, "columna-corta").blocks)
+    assert re.findall(r"(Izquierda|Derecha) \d+", text) == ["Izquierda"] * 36 + ["Derecha"] * 16, text
 
 
 def test_pdf_keeps_spanning_title_above_both_columns():
@@ -3213,3 +3220,22 @@ def test_uneven_line_steps_inside_a_sentence_do_not_split_the_paragraph():
     paras = [convert._plain(b) for b in _save_layout(doc, "interlineado-irregular").blocks if b.kind == "p"
              and "partida" in b.html]
     assert len(paras) == 4 and all(p.endswith("llegaron.") for p in paras), [p[:30] for p in paras]
+
+
+def test_scanned_page_with_a_few_lines_is_text_and_a_captioned_picture_is_not():
+    """La última página de un capítulo escaneado, con cuatro líneas, salía como ilustración y su párrafo quedaba cortado."""
+    lines = ["El viajero cerró la puerta con cuidado y miró", "por última vez la casa donde había nacido.", "No volvería."]
+    text = pymupdf.open()
+    add_page(text, 1, [(72, 100 + 18 * n, one, 12, "helv") for n, one in enumerate(lines)])
+    drawn = add_page(text, 2, [(72, 600, lines[0], 12, "helv")]) or text[1]
+    drawn.draw_circle((300, 300), 150, color=(0, 0, 0), fill=(0.3, 0.3, 0.3))
+    add_page(text, 3, [(72, 100, "-¿Vienes? -preguntó.", 12, "helv"), (72, 118, "-No puedo.", 12, "helv")])
+    scan = pymupdf.open()
+    for page in text:
+        new = scan.new_page()
+        new.insert_image(new.rect, pixmap=page.get_pixmap(dpi=150))
+    kept = []
+    for page in scan:
+        with pymupdf.open("pdf", convert.pdf_ocr._ocr_page(page)) as read:
+            kept.append((bool(read[0].get_images()), "cerró la puerta" in read[0].get_text()))
+    assert kept == [(False, True), (True, True), (False, False)], kept  # dos réplicas también son prosa

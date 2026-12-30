@@ -12,6 +12,7 @@ from lnc.motor.convert.markup import (
     ICON, NOTE, _inline, _letters, _line, _plain, _unhtml, cut_before, line_text, split_html, split_prefix,
 )
 from lnc.motor.convert.pdf_headings import TOC_TITLE
+from lnc.motor.convert.pdf_input import DAMAGED
 from lnc.motor.convert.pdf_ocr import OCR_FAILED
 from lnc.motor.convert.pdf_paragraphs import PARAGRAPH_SCORE
 from lnc.motor.convert.sections import CARD_TITLE, CREDIT, END_PUNCT, PART_TITLE, TOC_SKIPPED
@@ -177,6 +178,10 @@ def check_skipped(ctx):
                     "Cierra el libro y vuelve a abrirlo: solo se intenta otra vez con las páginas que faltan. Si sigue igual, "
                     "escribe su texto con «Editar texto…» (tecla E).")
               for page, _, why in ctx.book.skipped if why == OCR_FAILED]
+    unread += [Issue("skipped", None, page, "Grave", "Página dañada",
+                     f"La página {page} está dañada en el PDF: en el libro falta su texto o una parte.",
+                     "Vuelve a descargar el PDF y ábrelo de nuevo: suele ser una descarga cortada.")
+               for page, _, why in ctx.book.skipped if why == DAMAGED]
     return unread + [Issue("skipped", None, page, "Grave", f"Texto no incluido ({letters} letras)",
                   f"La página {page} tiene texto que no entró en el libro: {why}.",
                   "Mira la página en la vista previa del PDF. Si era texto de la novela, cópialo en su "

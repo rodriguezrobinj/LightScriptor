@@ -15,6 +15,8 @@ from .structure import HEADING_DECOR, KEYWORDS, LABEL_DECOR, SUBPART, _chapter_p
 BAND = 0.12     # franja superior/inferior (fracción de la altura) donde viven encabezados y pies
 REPEAT = 0.30   # fracción de páginas en que una línea debe repetirse para ser encabezado o pie
 NUMBERED_CHAPTER = re.compile(r"(?:cap[ií]tulo|chapter)\s*\d+\b", re.I)
+NUMBERED_OPENING = re.compile(r"(?:cap[ií]tulo|chapter|parte|part|episodio|acto)\s*\d+\b", re.I)
+FOLIO = re.compile(r"^\s*\d+\s*[|·•\-–—]?\s+(?=\D)|\s+[|·•\-–—]?\s*\d+\s*$")  # «12 | Título», «Título  12»
 TOC_TITLE = re.compile(r"(contenidos?|[ií]ndice|tabla de contenidos?|contents|table of contents):?", re.I)
 # "..... 12", "---- Pág. 54", "..... - 20 -" (Mitsuha 7 y 11, Bell T), ". . . . 219" (el «Contenido» de write_pdf, Maryoku 1 A5)
 DOT_LEADER = re.compile(r"(?:[.\-_·…]{4,}|…{2,}|(?:\. ){3,}\.?)\s*(?:p[áa]g\.?\s*)?(?:[-–—]\s*)?(\d+)\s*[-–—|]?$",
@@ -25,7 +27,8 @@ CAP_DECOR = ' \t«»“”‘’"\'「」—–-'
 
 def _initial(text):
     letters = text.strip(CAP_DECOR)
-    return 1 <= len(letters) <= 2 and letters.isalpha()
+    # «幕間» (interludio) son dos letras y un título entero
+    return 1 <= len(letters) <= 2 and letters.isalpha() and not (len(letters) == 2 and letters[0] >= "\u3000")
 
 
 def _norm(text):
@@ -53,7 +56,7 @@ def _strip_margins(pages, heights):
         for r in rows:
             if not in_band(r, h):
                 body_sizes[r.size] += len(r.text)
-        chapters.update(_key(m[0]) for r in band if r.y < h / 2 and (m := NUMBERED_CHAPTER.match(r.text)))
+        chapters.update(_key(m[0]) for r in band if r.y < h / 2 and (m := NUMBERED_OPENING.match(r.text)))
         counts.update({_norm(r.text) for r in band})
         numbers.update({r.y < h / 2 for r in band if _norm(r.text) == "#"})
         loose_counts.update({loose(r.text) for r in band})
@@ -71,6 +74,24 @@ def _strip_margins(pages, heights):
     # ("Einherjar Project Palabras del autor | 230") sale en pocas páginas, pero empieza igual.
     loose_repeated = tuple(k for k, n in loose_counts.items() if n >= least and len(k) >= 6)
 
+    grand = collections.defaultdict(float)  # título -> la letra más grande con que sale
+    for rows in pages:
+        for r in rows:
+            if r.size >= 1.3 * body - 0.05 and len(r.text) <= 120:
+                grand[_key(r.text)] = max(grand[_key(r.text)], r.size)
+
+    def _running_title(r):
+        if r.text.rstrip().endswith((".", ",", "”", '"', "»")):  # la última línea de un párrafo: «…tuyas, Lady / Mitsuha.”»
+            return False
+        key = _key(FOLIO.sub("", r.text))
+        return len(key) >= 4 and r.size <= 1.05 * body and grand.get(key, 0) >= 1.3 * r.size and id(r) not in listed
+
+    listed = set()  # filas del índice impreso: también repiten los títulos en letra pequeña
+    for rows in pages:
+        same = [r for r in rows if r.size <= 1.05 * body and _key(FOLIO.sub("", r.text)) in grand]
+        if len(same) > 2:
+            listed.update(map(id, same))
+
     def page_number(r, h):
         # Oukoku 1, págs. 26 y 146: el apartado «3» cae arriba, en la franja, y la página se numera abajo
         top = r.y < h / 2
@@ -80,8 +101,12 @@ def _strip_margins(pages, heights):
         if not in_band(r, h):
             return False
         # _norm iguala todos los números. Conserva solo aperturas grandes y de número único arriba.
-        if (r.y < h / 2 and r.size >= 1.3 * body and (m := NUMBERED_CHAPTER.match(r.text))
-                and chapters[_key(m[0])] == 1):
+        if _running_title(r):  # en letra pequeña, el mismo título que abre el capítulo
+            return True
+        # El redondeo: 1,3 veces 11 puntos son 14,3, que el PDF guarda como 14,299999. En negrita del tamaño del
+        # texto, dos capítulos con el mismo nombre también eran un encabezado repetido
+        if (r.y < h / 2 and (r.bold or r.size >= 1.3 * body - 0.05) and (m := NUMBERED_OPENING.match(r.text))
+                and (chapters[_key(m[0])] == 1 or r.size >= 1.3 * min(sizes[_norm(r.text)]))):
             return False
         # La clave suelta solo para líneas con número de página que no abren con "Capítulo…": un título
         # de capítulo en la franja superior también se queda en pocas palabras repetidas

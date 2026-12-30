@@ -18,6 +18,8 @@ from .coherence import (
     check_scene_breaks,
     check_scene_text,
 )
+from .chapters import check_doubtful_chapters
+from .confusions import check_confusions
 from .lemma import _verb_root
 from .links import broken_links
 from .model import KIND_LAYER
@@ -205,6 +207,8 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
                 report.extend(check_typos(ctx, k, b, line, text, link, japanese))
                 report.extend(check_usage(ctx, k, b, line, text, link=link, broken=broken,
                                           english=english, japanese=japanese))
+                if prose and ctx.spanish and not (link or broken or english):
+                    report.extend(check_confusions(ctx, k, b, line, text))
                 report.extend(check_spelling(ctx, k, b, text, link=link, broken=broken,
                                              english=english, japanese=japanese, line=line))
                 bare = ICON.sub("\ufffc", line)  # honoríficos y nombres, no en las letras del PNG de un icono
@@ -232,6 +236,7 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
                 report.extend(check_short_chapter(ctx, k, nxt, title))
                 report.extend(check_chapter_confidence(ctx, k, nxt, title, whole))
         report.extend(check_chapter_gaps(ctx, titles, chapters))
+        report.extend(check_doubtful_chapters(ctx, titles, chapters))
         report.extend(check_duplicate_far(ctx, chapters))
         report.extend(check_orphan_notes(ctx, chapters))
         report.extend(check_scene_breaks(ctx, chapters))
