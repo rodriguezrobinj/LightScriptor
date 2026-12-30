@@ -1,16 +1,27 @@
+import base64
 import io
+import re
+import shutil
+import subprocess
 import zipfile
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pymupdf
 from PIL import Image, ImageChops
 
 from lnc.motor import convert, design
-from lnc.motor.convert.docx_styles import W_NS, R_NS, REL_NS
-from lnc.motor.convert.fonts import line_metrics
-from lnc.motor.design import reference_fonts
+from lnc.motor.convert.docx_styles import W_NS, R_NS, REL_NS, STRICT_NS
+from lnc.motor.convert import fonts
+from lnc.motor.convert.fonts import FONT_DIR, font_data, line_metrics, model_font_dir
+from lnc.motor.design import model_fonts, reference_fonts, reference_pdf, reference_scan, word_pages
 from lnc.motor.design.import_reference import import_reference
 from lnc.motor.design.reference import reference_css
+from lnc.motor.design.reference_pdf import page_lines
+from lnc.motor.typeset.glyphs import adapted
+from lnc.motor.typeset.reference import unusable_fonts
+from lnc.motor.typeset.tight import tighten
 
 TMP = None
 V = 'xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w10="urn:schemas-microsoft-com:office:word"'
@@ -182,7 +193,7 @@ def test_reference_copies_decorated_titles_and_initials():
 
 
 def test_reference_reads_a_scan():
-    """Un escaneo torcido y con papel amarillento: las hojas son fotos y el OCR dice dónde está cada palabra."""
+    """Un escaneo torcido y con papel amarillento: las hojas son fotos y el OCR dice dónde está cada palabra, y cuál va en negrita."""
     clean, path = TMP / "limpio.pdf", TMP / "escaneo.pdf"
     with pymupdf.open() as doc, pymupdf.open() as scan:
         for n in range(2):
@@ -190,6 +201,9 @@ def test_reference_reads_a_scan():
             for k in range(9):
                 page.insert_text((60, 90 + 18 * k), ("El viento empujaba la lluvia contra las ventanas del edificio.",
                                  "Nadie quiso salir hasta bien entrada la noche cuando callaron.")[(n + k) % 2], fontsize=12, fontname="tiro")
+            page.insert_text((60, 252), "La puerta del faro", fontsize=12, fontname="tibo")  # un título del tamaño del texto
+            page.insert_text((200, 252), "y nadie", fontsize=12, fontname="tiro")
+            page.insert_text((250, 252), "contestaba.", fontsize=12, fontname="tibo")
             pix = page.get_pixmap(dpi=200)
             image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples).rotate(.6, Image.Resampling.BICUBIC, fillcolor="white")
             data = io.BytesIO()
@@ -198,8 +212,17 @@ def test_reference_reads_a_scan():
         doc.save(clean)
         scan.save(path)
     known = [face for face in reference_fonts._candidates() if face[0] in ("times new roman", "arial", "mongolian baiti", "georgia")]
-    with patch.object(reference_fonts, "_candidates", lambda: known):  # con todas las del equipo, cuatro segundos más
+    bold, as_text = [], reference_pdf.as_text
+
+    def read(doc, target):
+        done = as_text(doc, target)
+        with pymupdf.open(target) as out:
+            bold.extend(s["text"].split() for page in out for b in page.get_text("dict")["blocks"] for line in b.get("lines", ())
+                        for s in line["spans"] if "Bold" in s["font"])
+        return done
+    with patch.object(reference_fonts, "_candidates", lambda: known), patch.object(reference_pdf, "as_text", read):  # con todas, cuatro segundos más
         ref, real = import_reference(path), import_reference(clean)
+    assert sorted(sum(bold, [])) == sorted(["La", "puerta", "del", "faro", "contestaba."] * 2), bold
     body, wanted = ref["p"], real["p"]
     assert abs(body["size"] - 12) <= .5 and abs(body["leading"] * body["size"] - 18) < .4, body
     assert abs(body["left"] - wanted["left"]) * 440 < 4 and abs(body["top"] - wanted["top"]) * 300 < 5, (body, wanted)
@@ -307,6 +330,13 @@ def test_reference_dialog():
         panel.refresh()
         wait_for(lambda: not panel.busy)
         assert panel.result["odd"] != before
+        asked = []
+        panel.show_missing(["Letra Rara (sale Arial)"])
+        with patch.object(reference_panel.jobs, "download", asked.append):  # la busca y vuelve a leer el modelo
+            panel.get_fonts.click()
+            wait_for(lambda: not panel.busy)
+        assert asked == [["Letra Rara"]] and panel.ref["header"]["text"] == "Editorial", (asked, panel.ref)
+        panel.edit_band("header", "Página {page}")
         dlg.accept()
         sizes = lambda: (window.fill_pdf_menu(), [action.text() for action in window.pdf_menu.actions()])[1]
         assert window.template["reference"]["header"]["text"] == "Página {page}"
@@ -356,7 +386,336 @@ def test_reference_variable_paper_and_multiple_running_elements():
         assert doc[2].get_pixmap().pixel(200, 22)[2] > 150
 
 
+def test_reference_uses_the_letters_of_its_model():
+    """La letra que falta en el equipo se toma del modelo que la trae entera, se busca en Google Fonts si se pide y va dentro del Word
+    exportado. La recortada o sin permiso de instalarse no se guarda."""
+    from fontTools.ttLib import TTFont
+
+    def letter(name, rights=0, chars=None):
+        with TTFont(io.BytesIO(font_data(FONT_DIR / "liberation-400-normal.ttf", 0, chars))) as font:
+            for row in font["name"].names:
+                if row.nameID in (1, 4, 6, 16):
+                    row.string = name if row.nameID != 6 else name.replace(" ", "")
+            font["OS/2"].fsType = rights
+            font.save(data := io.BytesIO())
+        return data.getvalue()
+
+    def model(name, data):
+        path = TMP / f"{name}.pdf"
+        with pymupdf.open() as doc:
+            for _ in range(2):
+                page = doc.new_page(width=440, height=640)
+                page.insert_font("F9", fontbuffer=data)
+                for i in range(24):
+                    page.insert_text((60, 90 + 18 * i), "Un pasillo largo con muchas ventanas y puertas.", fontsize=12, fontname="F9")
+            doc.save(path)
+        return path
+
+    assert reference_pdf.family_name("Letra Rara Bold") == "Letra Rara"  # con su espacio del final, Google no la encontraba
+    kept = lambda: sorted(convert.find_system_font(name) != [] for name in ("Letra Suelta", "Letra Cerrada", "Letra Corta", "EB Prueba"))
+    fonts._SYSTEM_INDEX = None
+    alone = patch.object(fonts, "_system_font_paths", list)  # abrir todas las del equipo, tres segundos
+    alone.start()
+    try:
+        model_fonts.keep_fonts(model("cerrada", letter("Letra Cerrada", 2)))
+        model_fonts.keep_fonts(model("corta", letter("Letra Corta", 0, set("Un pasilorgcmuhvety."))))
+        assert not any(kept()), kept()
+        ref = import_reference(model("suelta", letter("Letra Suelta")))
+        assert ref["p"]["family"] == "Letra Suelta" and "wanted" not in ref["p"] and not unusable_fonts(ref), ref
+        out = TMP / "con letra.docx"
+        convert.write_docx(_book(3), [(0, "Capítulo 1: Inicio")], out, template={"reference": ref})
+        shutil.rmtree(model_font_dir())
+        fonts._SYSTEM_INDEX = None
+        assert not any(kept())
+        assert import_reference(out)["p"]["family"] == "Letra Suelta" and sum(kept()) == 1
+        asked = []
+
+        def get(url):  # dentro del PDF va sin espacios
+            asked.append(url)
+            if "EB+Prueba" in url:
+                return b"src: url(https://fonts.gstatic.com/s/a.ttf) url(https://otro.example/b.ttf)"
+            return letter("EB Prueba")
+        with patch.object(model_fonts, "_get", get):
+            model_fonts.download(["EBPrueba"])
+        model_fonts.keep_fonts(out)
+        assert sum(kept()) == 2 and [url.split("/")[2] for url in asked] == ["fonts.googleapis.com", "fonts.gstatic.com"], asked
+    finally:
+        alone.stop()
+        shutil.rmtree(model_font_dir(), ignore_errors=True)
+        fonts._SYSTEM_INDEX = None
+        model_fonts.keep_fonts("")  # olvida los nombres de las que ya no están
+
+
 def test_reference_spreads():
     from lnc.motor.design.reference_pdf import page_fields
     hits = [(i, f"Libro {i//2*2:03} - {i//2*2+1:03}") for i in range(2, 10)]
     assert page_fields([(i-1, t) for i, t in hits], 20) == "Libro {spread_left} - {spread_right}"
+
+def test_reference_model_without_kerning_keeps_small_caps():
+    """Un modelo que no junta parejas (los de Word): tampoco une «ffi», pero sus versalitas siguen saliendo. Y una letra inclinada
+    declara lo que de verdad ocupa: con las medidas de la recta, un visor puede cortarle la punta."""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+    from fontTools.ttLib import TTFont
+    with TTFont(convert.FONT_DIR / "literata-400-normal.ttf") as font:  # ninguna letra incluida trae versalitas
+        o, f, i, c, e, *big = map(font.getBestCmap().get, map(ord, "oficeOFICE"))
+        addOpenTypeFeaturesFromString(font, f"feature smcp {{ sub [{o} {f} {i} {c} {e}] by [{' '.join(big)}]; }} smcp;"
+                                            f"feature liga {{ sub {f} {f} by {c}; }} liga;", tables=["GSUB"])
+        font.save(out := io.BytesIO())
+    data = out.getvalue()
+
+    def drawn(font, css=""):
+        archive, out = pymupdf.Archive(), io.BytesIO()
+        archive.add(font, "letra.ttf")
+        story = pymupdf.Story("<p>AVATo office</p>", archive=archive, user_css="@font-face { font-family: L; src: url(letra.ttf); }"
+                              f"p {{ font-family: L; font-size: 30pt; {css} }}")
+        writer = pymupdf.DocumentWriter(out)
+        device = writer.begin_page(pymupdf.Rect(0, 0, 400, 100))
+        story.place(pymupdf.Rect(0, 0, 400, 100))
+        story.draw(device)
+        writer.end_page()
+        writer.close()
+        with pymupdf.open("pdf", out.getvalue()) as doc:
+            return [(char[1], char[2][0]) for span in doc[0].get_texttrace() for char in span["chars"]]
+    plain, caps = drawn(adapted(data, kern=False)), drawn(adapted(data, kern=False), "font-variant: small-caps;")
+    assert len(plain) == 12 and plain[1][1] > drawn(data)[1][1] + 1, plain  # cada letra suelta y la V sin arrimar a la A
+    assert [g for g, _ in caps[:3]] == [g for g, _ in plain[:3]] and all(a[0] != b[0] for a, b in zip(caps[7:], plain[7:])), (plain, caps)
+    with TTFont(io.BytesIO(adapted(data, slant=.3)), recalcBBoxes=False) as font:
+        for char in "Hgñ":
+            name = font.getBestCmap()[ord(char)]
+            glyph = font["glyf"][name]
+            xs = [x for x, _ in glyph.getCoordinates(font["glyf"])[0]]
+            assert (glyph.xMin, glyph.xMax) == (min(xs), max(xs)) and font["hmtx"][name][1] == glyph.xMin, char
+    # una de curvas CFF (.otf) también se inclina, sin cambiar lo que avanza
+    build = FontBuilder(1000, isTTF=False)
+    build.setupGlyphOrder([".notdef", "l"])
+    build.setupCharacterMap({ord("l"): "l"})
+    pen = T2CharStringPen(400, None)
+    for step, spot in ((pen.moveTo, (100, 0)), (pen.lineTo, (200, 0)), (pen.lineTo, (200, 700)), (pen.lineTo, (100, 700))):
+        step(spot)
+    pen.closePath()
+    build.setupCFF("Curvas", {}, {".notdef": T2CharStringPen(500, None).getCharString(), "l": pen.getCharString()}, {})
+    build.setupHorizontalMetrics({".notdef": (500, 0), "l": (400, 100)})
+    build.setupHorizontalHeader(ascent=800, descent=-200)
+    build.setupNameTable({"familyName": "Curvas", "styleName": "Regular"})
+    build.setupOS2()
+    build.setupPost()
+    build.save(out := io.BytesIO())
+    leaning = pymupdf.Font(fontbuffer=adapted(out.getvalue(), slant=.3))
+    box = leaning.glyph_bbox(ord("l"))
+    assert abs(box.x0 - .1) < .01 and abs(box.x1 - .41) < .01 and abs(leaning.glyph_advance(ord("l")) - .4) < .001, box
+
+
+def test_reference_first_paragraph_breaks_with_its_own_indent():
+    """El párrafo que sigue a un título puede llevar otra sangría: sus líneas se cortan con la suya."""
+    text = f"<p>{'La lámpara del faro giró despacio mientras el viento empujaba la lluvia contra las ventanas. ' * 4}</p>"
+    fit = lambda body, indent, first=None: tighten(body, "Literata", 11, 300, indent, .25, 0, first)
+    one, other = fit(text, 0), fit(text, 60)
+    assert one != other
+    assert fit(f'<h1>Uno</h1>{text}{text}<p class="brk">*</p>{text}', 60, 0) == f'<h1>Uno</h1>{one}{other}<p class="brk">*</p>{one}'
+
+
+def test_reference_pdf_with_uneven_pages():
+    """Renglones que MuPDF parte en dos, raya sobre el número solo en las hojas impares y un margen enorme: se importa todo."""
+    path = TMP / "desigual.pdf"
+    with pymupdf.open() as doc:
+        for n in range(1, 9):
+            page = doc.new_page(width=440, height=640)
+            for i in range(14):
+                page.insert_text((60, 270 + 18 * i), "Un pasillo largo con muchas", fontsize=12)
+                page.insert_text((222, 270 + 18 * i), "ventanas y puertas.", fontsize=12)
+            page.insert_text((217, 600), str(n), fontsize=10)
+            if n % 2:
+                page.draw_line((210, 588), (230, 588))
+        line = page_lines(doc[0])[0]
+        assert "".join(char for _, _, char, _ in line.chars) == line.text == "Un pasillo largo con muchas ventanas y puertas.", line
+        doc.save(path)
+    ref = import_reference(path)
+    assert ref["folio"]["rule"] and "rule" not in ref["even_folio"], ref
+    assert ref["p"]["top"] == .35 and {"left", "right", "bottom"} <= ref["p"].keys(), ref["p"]  # sin uno, la hoja sale en A4
+
+
+def test_reference_word_opens_only_a_safe_copy():
+    """La copia que abre Word no trae nada de fuera: ni campos que leen archivos o lanzan programas ni recursos enlazados."""
+    def copy(body, rels="", name="word/document.xml", ns=W_NS):
+        path, target = TMP / "sospechoso.docx", TMP / "copia.docx"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr(name, f'<w:document xmlns:w="{ns}" xmlns:x="{ns}" xmlns:sin="usar"><w:body>{body}</w:body></w:document>')
+            z.writestr("word/_rels/document.xml.rels", f'<Relationships xmlns="{REL_NS}">{rels}</Relationships>')
+        assert word_pages._own_copy(path, target)
+        with zipfile.ZipFile(target) as z:
+            return z.read(name).decode(), z.read("word/_rels/document.xml.rels").decode()
+    code = lambda text: f'<w:p><w:r><w:instrText xml:space="preserve">{text}</w:instrText></w:r><w:r><w:t>visto</w:t></w:r></w:p>'
+    for bad in (' INCLUDEPICTURE "http://malo/a.png" ', " DDEAUTO cmd ", "&#68;DEAUTO cmd", "&#xfeff;DDEAUTO cmd", "\u200bDDEAUTO cmd"):  # Word escribe el espacio de delante
+        for field in (code(bad), f'<w:fldSimple w:instr="{bad.replace(chr(34), "&quot;")}"><w:r><w:t>visto</w:t></w:r></w:fldSimple>'):
+            body = copy(field)[0]
+            assert "visto" in body and "malo" not in body and "cmd" not in body, body
+    assert " PAGE " in copy(code(" PAGE "))[0]
+    # una orden partida se lee entera
+    char = lambda kind: f'<w:r><w:fldChar w:fldCharType="{kind}"/></w:r>'
+    run = lambda text, tag="instrText": f'<w:r><w:{tag} xml:space="preserve">{text}</w:{tag}></w:r>'
+    field = lambda *inner: f'{char("begin")}{"".join(inner)}{char("separate")}{run("visto", "t")}{char("end")}'
+    whole = lambda *inner: copy(f"<w:p>{field(*inner)}</w:p>")
+    inner = f'{char("begin")}{run("PAGE")}{char("separate")}{run("7")}{char("end")}'  # así escribe Word lo que dio el campo de dentro
+    for good in ([run("STYLEREF "), run("Heading 1")], [run("= "), inner, run(" - 1")]):
+        assert "".join(good) in whole(*good)[0], good
+    assert "cmd" not in whole(run("DDE"), run("AUTO "), run("cmd"))[0]
+    # Word también lee como orden el texto corriente, y se salta lo borrado y las alternativas que no entiende
+    gone, new = lambda *inner: f'<w:del w:id="1">{"".join(inner)}</w:del>', lambda *inner: f'<w:ins w:id="2">{"".join(inner)}</w:ins>'
+    skipped = (gone(run("PAGE ", "delInstrText"), run("x", "delText")), f'<m:AlternateContent xmlns:m="urn:m"><m:Choice>{run("PAGE ")}</m:Choice></m:AlternateContent>')
+    for bad in ([run("DDEAUTO cmd", "t")], [run("<w:b/>DDEAUTO cmd", "t")], [run('QUOTE "cmd '), inner, run('"')], *([first, run("DDEAUTO cmd")] for first in skipped)):
+        body = whole(*bad)[0]  # se va el campo entero, con los de dentro, y queda lo que enseñaba
+        assert "visto" in body and "cmd" not in body and "fldChar" not in body and 'xmlns:sin="usar"' in body, body
+    # con cambios sin aceptar: un campo editado y uno borrado, como los escribe Word
+    old = run("PAGE", "delInstrText")
+    for good in (field(run(" "), new(run("NUMPAGES")), gone(old), run(" \\* MERGEFORMAT ")), gone(char("begin"), old, char("separate"), run("1", "delText"), char("end"))):
+        assert good in copy(f"<w:p>{good}</w:p>")[0], good
+    assert "cmd" not in whole(gone(old), new(run("DDEAUTO cmd")))[0] and "cmd" not in whole(gone(run("DDEAUTO cmd", "delInstrText")), run("PAGE"))[0]
+    assert "cmd" not in copy(f'<w:p>{gone(char("begin"), old, run("DDEAUTO cmd", "t"), char("end"))}</w:p>')[0]
+    assert "fldChar" not in copy(f'<w:p>{char("begin")}</w:p><w:p>{run("DDEAUTO cmd", "t")}{char("end")}</w:p>')[0]
+    # con otro prefijo, en un Word «estricto», en una parte con otro nombre o incluyendo otro documento
+    assert "cmd" not in copy(code(" DDEAUTO cmd ").replace("w:instrText", "x:instrText"))[0] and "altChunk" not in copy("<x:altChunk/>")[0]
+    assert "cmd" not in copy(f'<w:p>{field(run("DDEAUTO cmd", "t"))}</w:p>', name="word/document.dat", ns=STRICT_NS)[0]
+    rel = lambda kind, target: f"<Relationship Id='r' TargetMode='External' Type='http://o/{kind}' Target='{target}'/>"
+    assert "malo" not in copy("", rel("image", "http://malo/hyperlink"))[1] and "bueno" in copy("", rel("hyperlink", "http://bueno"))[1]
+
+
+def test_reference_word_from_other_programs():
+    """Un Word de otro programa puede dejar vacías o sin escribir las medidas de sus dibujos: se importa lo demás."""
+    path, target = _docx(), TMP / "ajeno.docx"
+    ns = ('xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+          'xmlns:s="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:g="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"')
+    shape = lambda fill: f'<s:wsp><s:spPr><a:xfrm><a:off x="0" y="0"/></a:xfrm>{fill}</s:spPr></s:wsp>'
+    group = '<g:wgp><g:grpSpPr><a:xfrm><a:chOff/><a:chExt cx="10" cy="10"/></a:xfrm></g:grpSpPr>{}</g:wgp>'
+    drawing = lambda place, size, inner: (f'<w:r><w:drawing {ns}><wp:{place}><wp:positionH relativeFrom="page"><wp:posOffset/></wp:positionH>'
+                                          f'<wp:positionV relativeFrom="page"><wp:posOffset>nada</wp:posOffset></wp:positionV>{size}'
+                                          f'<a:graphic><a:graphicData>{inner}</a:graphicData></a:graphic></wp:{place}></w:drawing></w:r>')
+    size = '<wp:extent cx="900000" cy="300000"/>'
+    odd = (drawing("anchor", "", shape("")) + drawing("inline", "", shape("")) + drawing("anchor", size, group.format(shape("")))
+           + drawing("anchor", size, shape("<a:gradFill><a:gsLst/></a:gradFill>"))
+           + drawing("anchor", size, shape('<a:solidFill><a:srgbClr val="auto"/></a:solidFill>'))
+           + "".join(f'<w:r><w:pict><v:group style="width:90pt;height:30pt" coordsize="{units}"><v:rect style="width:9;height:9"/></v:group>'
+                     '<v:line from="0" to="9pt 9pt"/></w:pict></w:r>' for units in ("0,0", "1000 1000", "1000")))
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(target, "w") as copy:
+        for info in source.infolist():
+            copy.writestr(info, source.read(info).replace(b"</w:p></w:hdr>", odd.encode() + b"</w:p></w:hdr>"))
+    ref = import_reference(target)
+    assert ref["header"]["text"] == "Editorial" and ref["header"]["artwork"] and ref["footer"]["text"] == "Hoja {page} de {pages}", ref
+    # y con una hoja o una letra de tamaño imposible
+    for part, was, odd in (("document", b'w:w="10000"', b'w:w="-5"'), ("document", b'w:h="14000"', b'w:h="99999999999"'), ("styles", b'<w:sz w:val="24"/>', b'<w:sz w:val="0"/>')):
+        with zipfile.ZipFile(path) as source, zipfile.ZipFile(target, "w") as copy:
+            for info in source.infolist():
+                data = source.read(info)
+                assert part not in info.filename or info.filename.endswith(".rels") or was in data, info.filename
+                copy.writestr(info, data.replace(was, odd) if part in info.filename else data)
+        assert import_reference(target)["p"]["size"] > 0, odd
+
+
+def test_reference_word_export_after_a_lone_title():
+    """Un título solo en su página: lo que sigue empieza en la siguiente, sea lo que sea, y la letra capital es del párrafo que va
+    justo detrás. Las hojas pares llevan su fondo, y el nombre blanco de una lámina no sale invisible."""
+    data = io.BytesIO()
+    Image.new("RGB", (60, 40), "navy").save(data, "PNG")
+    sheets = [base64.b64encode(data.getvalue()).decode()]
+    Image.new("RGB", (60, 40), "olive").save(data := io.BytesIO(), "PNG")
+    sheets.append(base64.b64encode(data.getvalue()).decode())
+    ref = {"p": {"size": 11}, "h1": {"size": 20, "alone": True}, "name": {"size": 16, "color": "#ffffff"}, "cap": {"size": 40, "lines": 3},
+           "page": {"image": sheets[0]}, "even_page": {"image": sheets[1]}}
+    text, picture = convert.Block("p", 1, "Un pasillo largo."), convert.Block("image", 1, image=data.getvalue())
+    title, path = convert.Block("heading", 1, "Capítulo 1: Inicio"), TMP / "solo.docx"
+
+    def body(*blocks, hidden=False):
+        book = convert.Book("Libro", "", b"", [replace(title, opening=convert.HIDDEN_TITLE if hidden else ""), *blocks], [0])
+        convert.write_docx(book, [(0, "Capítulo 1: Inicio")], path, template={"reference": ref})
+        with zipfile.ZipFile(path) as z:
+            xml = z.read("word/document.xml").decode()
+            pictures = {z.read(name) for name in z.namelist() if name.startswith("word/media/")}
+        return [("pageBreakBefore" in p, "framePr" in p, "<w:drawing>" in p) for p in re.findall(r"<w:p>.*?</w:p>", xml, re.S)[1:]], xml, pictures
+    assert body(text, text)[0] == [(True, True, False), (False, False, False), (False, False, False)]
+    assert body(picture, text)[0] == [(True, False, True), (False, False, False)]
+    assert body(replace(text, align="frame"), text)[0] == [(True, False, False), (False, False, False)]
+    assert body(picture, text, hidden=True)[0] == [(False, False, True), (True, False, False)]  # la lámina es el título
+    # el adorno de encima del título empieza la página, y el título va en ella
+    ref["ornament"] = {"image": sheets[0], "height": 10, "above": True}
+    second = replace(title, html="Capítulo 2: Final")
+    book = convert.Book("Libro", "", b"", [title, second, text], [0, 1])
+    convert.write_docx(book, [(0, "Capítulo 1: Inicio"), (1, "Capítulo 2: Final")], path, template={"reference": ref})
+    with zipfile.ZipFile(path) as z:
+        found = re.findall(r"<w:p>.*?</w:p>", z.read("word/document.xml").decode(), re.S)
+    assert [("<w:drawing>" in p, re.findall(r"<w:pageBreakBefore[^>]*>", p)) for p in found[:4]] == [
+        (True, ["<w:pageBreakBefore/>"]), (False, ['<w:pageBreakBefore w:val="0"/>'])] * 2, found[:4]
+    del ref["ornament"]
+    _, xml, pictures = body(text)
+    assert "FFFFFF" not in xml.upper() and {base64.b64decode(sheet) for sheet in sheets} <= pictures, len(pictures)
+
+
+def test_reference_pdf_after_a_lone_title():
+    """Un título solo en su página: el texto empieza en la siguiente, con la sangría que el modelo da al primer párrafo."""
+    blocks = [convert.Block("heading", 1, "Capítulo 1: Inicio"), convert.Block("p", 1, "Primero."), convert.Block("p", 1, "Segundo.")]
+
+    def starts(**p):
+        ref = {"p": {"size": 11, "indent": 40, **p}, "h1": {"size": 20, "alone": True}}
+        convert.write_pdf(convert.Book("Libro", "", b"", blocks, [0]), [(0, "Capítulo 1: Inicio")], TMP / "solo.pdf", contents=False,
+                          template={"reference": ref})
+        with pymupdf.open(TMP / "solo.pdf") as pdf:
+            return {word[4]: (page.number, word[0]) for page in pdf for word in page.get_text("words")}
+    words = starts(first_indent=5)
+    assert words["Inicio"][0] < words["Primero."][0] == words["Segundo."][0], words
+    assert abs(words["Segundo."][1] - words["Primero."][1] - 35) < 1, words
+
+
+def test_reference_scan_with_text_only_far_away():
+    """Un escaneo largo con texto de verdad solo al final (los créditos de la editorial): se lee como escaneo, no como un libro vacío."""
+    data = io.BytesIO()
+    Image.new("RGB", (20, 30), "white").save(data, "PNG")
+    path = TMP / "largo.pdf"
+    with pymupdf.open() as doc:
+        for n in range(reference_pdf.SAMPLE + 1):
+            doc.new_page(width=300, height=450).insert_image((0, 0, 300, 450), stream=data.getvalue())
+        doc[-1].insert_textbox((20, 20, 280, 430), "Créditos de la editorial. " * 20)
+        doc.save(path)
+    with patch.object(reference_pdf, "as_text", return_value=False) as as_text, patch.object(reference_pdf, "_read"):
+        reference_pdf.read_pdf(path)
+    assert as_text.called
+
+
+def test_reference_cancel_survives_a_stuck_taskkill():
+    """Al cancelar, si Windows no responde al cerrar el Word oculto, la app sigue."""
+    def stuck(order, **options):
+        raise subprocess.TimeoutExpired(order, options["timeout"])  # sin límite, KeyError
+    note = word_pages._note("prueba")
+    note.write_text("1")
+    with patch.object(word_pages.subprocess, "run", stuck):
+        word_pages.close_word("prueba")
+    assert not note.exists()
+
+
+def test_reference_strict_word():
+    """Un Word guardado como «Documento Open XML estricto» se importa y se convierte igual que el corriente."""
+    path, target = _docx(), TMP / "estricto" / "estilos.docx"
+    target.parent.mkdir()
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(target, "w") as copy:
+        for info in source.infolist():
+            text = source.read(info).decode("latin-1").replace(W_NS, STRICT_NS).replace(R_NS, "http://purl.oclc.org/ooxml/officeDocument/relationships")
+            copy.writestr(info, re.sub(r' (w:(?:w|h|top|right|bottom|left|header|footer|before|after|firstLine))="(\d+)"',
+                                       lambda m: f' {m[1]}="{int(m[2]) / 20:.2f}pt"', text).encode("latin-1"))
+    assert import_reference(target) == import_reference(path)
+    assert [b.html for b in convert.analyze(target).blocks] == [b.html for b in convert.analyze(path).blocks]
+
+
+def test_reference_scan_whose_first_chapter_starts_late():
+    """Un escaneo con muchas láminas y créditos delante: se sigue leyendo hasta tener hojas de su primer capítulo, sin pasar de 40."""
+    def read(*titles):
+        seen = []
+
+        def rows(number, *_):
+            seen.append(number)
+            return [SimpleNamespace(text=f"Capítulo {n}") for n in range(titles.count(number))]
+        with pymupdf.open() as doc, patch.multiple(
+                reference_scan, _rows=rows, _draw=lambda *_: None, _straight=lambda im: im, _paper=lambda im: (255, 255, 255)):
+            for _ in range(45):
+                doc.new_page(width=60, height=90)
+            assert not reference_scan.as_text(doc, TMP / "nada.pdf")
+        return len(seen)
+    assert (read(3), read(3, 3, 25), read()) == (20, 35, 40)  # en la 3, dos: es el índice

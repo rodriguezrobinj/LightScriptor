@@ -35,8 +35,26 @@ def _rgb(color):
 
 
 def _length(value, default=None):
-    m = re.fullmatch(r"\s*(-?[\d.]+)\s*(pt|in|cm|mm|px|)\s*", value or "")
+    m = re.fullmatch(r"\s*(-?(?:\d+\.?\d*|\.\d+))\s*(pt|in|cm|mm|px|)\s*", value or "")
     return float(m[1]) * UNITS[m[2]] if m else default
+
+
+def _number(el, key, default=0):
+    """Un número de un atributo. Los Word de otros programas lo omiten o lo dejan vacío."""
+    try:
+        value = float(el.get(key))
+    except (AttributeError, TypeError, ValueError):
+        return default
+    return value if abs(value) < 1e10 else default  # «nan» e «inf» también son float
+
+
+def _pair(value, default, read=float):
+    """«1000,1000» o «1000 1000»."""
+    found = re.split(r"[\s,]+", (value or "").strip())
+    try:
+        return [read(found[0]), read(found[1])]
+    except (IndexError, ValueError):
+        return [default, default]
 
 
 def _vml_color(value):
@@ -180,7 +198,7 @@ class _Sheet:
                 zones.append(["", None, []])
             elif inline := value.find(f"{WP}inline"):
                 extent = inline.find(WP + "extent")
-                w, h = int(extent.get("cx")) / EMU, int(extent.get("cy")) / EMU
+                w, h = _number(extent, "cx") / EMU, _number(extent, "cy") / EMU
                 zone[2].append((inline, w, h, bool(zone[0].strip())))
                 tall = max(tall, h)
             else:
@@ -303,7 +321,7 @@ class _Sheet:
         anchor = element.find(f"{WP}anchor")
         if anchor is not None:
             extent = anchor.find(WP + "extent")
-            w, h = int(extent.get("cx")) / EMU, int(extent.get("cy")) / EMU
+            w, h = _number(extent, "cx") / EMU, _number(extent, "cy") / EMU
             rect = pymupdf.Rect(0, 0, w, h) + (self.place(anchor, w, h, x0, y) * 2)
             self.graphic(anchor.find(f"{A}graphic/{A}graphicData"), rect)
         elif element.tag != W + "drawing":
@@ -328,8 +346,8 @@ class _Sheet:
                 continue
             spans = self.spans(node.get("relativeFrom", ""), x0, y)
             low, high = spans[:2] if axis == "H" else spans[2:]
-            align, offset = node.findtext(WP + "align", "").strip(), node.findtext(WP + "posOffset", "0").strip()
-            out.append(low + int(offset) / EMU if not align else
+            align, offset = node.findtext(WP + "align", "").strip(), _length(node.findtext(WP + "posOffset"), 0)
+            out.append(low + offset / EMU if not align else
                        {"center": (low + high - size) / 2, "right": high - size, "outside": high - size,
                         "bottom": high - size}.get(align, low))
         return tuple(out)
@@ -344,15 +362,15 @@ class _Sheet:
             inner = [frame.find(A + name) if frame is not None else None for name in ("chOff", "chExt")]
             if None in inner:
                 return
-            ox, oy, cw, ch = (int(el.get(k)) for el, keys in zip(inner, (("x", "y"), ("cx", "cy"))) for k in keys)
+            ox, oy, cw, ch = (_number(el, k) for el, keys in zip(inner, (("x", "y"), ("cx", "cy"))) for k in keys)
             sx, sy = rect.width / (cw or 1), rect.height / (ch or 1)
             for child in node:
                 props = next((el for el in child if el.tag.endswith(("spPr", "grpSpPr"))), None)
                 own = props.find(A + "xfrm") if props is not None else None
-                if own is not None and own.find(A + "off") is not None:
-                    off, ext = own.find(A + "off"), own.find(A + "ext")
-                    x, y = rect.x0 + (int(off.get("x")) - ox) * sx, rect.y0 + (int(off.get("y")) - oy) * sy
-                    self.shape(child, pymupdf.Rect(x, y, x + int(ext.get("cx")) * sx, y + int(ext.get("cy")) * sy))
+                off, ext = (own.find(A + name) if own is not None else None for name in ("off", "ext"))
+                if off is not None and ext is not None:
+                    x, y = rect.x0 + (_number(off, "x") - ox) * sx, rect.y0 + (_number(off, "y") - oy) * sy
+                    self.shape(child, pymupdf.Rect(x, y, x + _number(ext, "cx") * sx, y + _number(ext, "cy") * sy))
         elif node.tag == PIC + "pic":
             if (blip := node.find(f".//{A}blip")) is not None:
                 self.picture(blip.get(R + "embed"), rect)
@@ -368,7 +386,7 @@ class _Sheet:
                     fill = self.color(style.find(A + "fillRef"), own=False)
                 if not stroke and (line is None or line.find(A + "noFill") is None):
                     stroke = self.color(style.find(A + "lnRef"), own=False)
-            width = int(line.get("w", 9525)) / EMU if line is not None else .75
+            width = _number(line, "w", 9525) / EMU
             if "line" in kind.lower() or "connector" in kind.lower():
                 if stroke:
                     self.line((rect.x0, rect.y0), (rect.x1, rect.y1), {"color": stroke, "width": width / .75})
@@ -377,8 +395,7 @@ class _Sheet:
             content = node.find(f"{WPS}txbx/{W}txbxContent")
             if content is not None:
                 body = node.find(WPS + "bodyPr")
-                insets = [int(body.get(k, d)) / EMU if body is not None else d / EMU
-                          for k, d in (("lIns", 91440), ("tIns", 45720), ("rIns", 91440), ("bIns", 45720))]
+                insets = [_number(body, k, d) / EMU for k, d in (("lIns", 91440), ("tIns", 45720), ("rIns", 91440), ("bIns", 45720))]
                 spare = 0
                 if body is not None and (where := body.get("anchor", "t")) != "t":
                     was, self.dry = self.dry, True
@@ -390,13 +407,13 @@ class _Sheet:
         """Color de un relleno, un trazo o una referencia al tema de DrawingML; "" si no lo hay."""
         fill = node.find(A + "solidFill") if node is not None and own else node
         if fill is None and node is not None and (stops := node.find(f"{A}gradFill/{A}gsLst")) is not None:
-            fill = stops[0]  # de un degradado, su primer color
+            fill = next(iter(stops), None)  # de un degradado, su primer color
         if fill is None:
             return ""
         if not own and fill.get("idx", "1") == "0":
             return ""
         if (rgb := fill.find(A + "srgbClr")) is not None:
-            return "#" + rgb.get("val", "000000").lower()
+            return "#" + rgb.get("val").lower() if HEX6.match(rgb.get("val", "")) else ""
         if (scheme := fill.find(A + "schemeClr")) is None:
             return ""
         name = scheme.get("val", "")
@@ -404,7 +421,7 @@ class _Sheet:
         if not HEX6.match(base):
             return ""
         # lumMod oscurece y lumOff aclara; juntos son los tonos claros de la paleta de Word
-        mod, off = (int(el.get("val", d)) / 100000 if (el := scheme.find(A + tag)) is not None else d / 100000
+        mod, off = (_number(scheme.find(A + tag), "val", d) / 100000
                     for tag, d in (("lumMod", 100000), ("lumOff", 0)))
         if off:
             return _tint_shade(base, tint=f"{round(mod * 255):02x}")
@@ -431,9 +448,8 @@ class _Sheet:
                               "top": low}.get(style.get(f"mso-position-{axis}"), low + _length(style.get(key), 0)))
             rect = pymupdf.Rect(0, 0, w, h) + tuple(spots * 2)
         if node.tag == V + "group":
-            origin = [float(v or 0) for v in (node.get("coordorigin") or "0,0").split(",")]
-            extent = [float(v or 1) for v in (node.get("coordsize") or "1000,1000").split(",")]
-            sx, sy = rect.width / extent[0], rect.height / extent[1]
+            origin, extent = _pair(node.get("coordorigin"), 0), _pair(node.get("coordsize"), 1000)
+            sx, sy = rect.width / (extent[0] or 1000), rect.height / (extent[1] or 1000)
             for child in node:
                 self.vml(child, x0, y, (rect.x0 - origin[0] * sx, rect.y0 - origin[1] * sy, sx, sy))
             return
@@ -443,7 +459,7 @@ class _Sheet:
         image = node.find(V + "imagedata")
         content = node.find(f"{V}textbox/{W}txbxContent")
         if node.tag == V + "line":
-            ends = [[_length(v, 0) for v in (node.get(k) or "0,0").split(",")] for k in ("from", "to")]
+            ends = [_pair(node.get(k), 0, lambda v: _length(v, 0)) for k in ("from", "to")]
             shift = (scale[0], scale[1]) if scale else (self.left, y)
             factor = scale[2:] if scale else (1, 1)
             points = [(shift[0] + p[0] * factor[0], shift[1] + p[1] * factor[1]) for p in ends]

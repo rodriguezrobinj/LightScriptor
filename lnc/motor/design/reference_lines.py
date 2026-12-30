@@ -47,7 +47,7 @@ def letter_spacing(lines, family, bold, italic, least=.01):
             # con el hueco de detrás de la última letra, que MuPDF también cuenta para saber si cabe; un tercio de punto menos, o uno
             # que llenaba la columna se parte por el redondeo
             mean = ((chars[-1][3] - chars[0][3] - .3) / chars[0][1] - sum(wide[:-1])) / len(wide)
-            apart = [(b[3] - a[3]) / a[1] - w for a, b, w in zip(chars, chars[1:], wide) if a[2] != " "]
+            apart = [(b[3] - a[3]) / a[1] - w for a, b, w in zip(chars, chars[1:], wide) if a[2] != " "] or [mean]
             # si solo se separan las palabras, la línea está justificada
             means.append(mean if abs(mean - sum(apart) / len(apart)) < .01 else sum(apart) / len(apart))
     mean = means[max(range(len(means)), key=lengths.__getitem__)] if means else 0

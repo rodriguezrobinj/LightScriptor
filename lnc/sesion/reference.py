@@ -8,6 +8,7 @@ import pymupdf
 
 from lnc.motor import convert
 from lnc.motor.design.import_reference import read_model
+from lnc.motor.design.model_fonts import download
 from lnc.motor.typeset import MODEL_SIZE, unusable_fonts
 
 VIEWS = ("start", "even", "odd")  # principio de capítulo, página par y página impar
@@ -46,13 +47,14 @@ def _pictures(doc, pages):
     return out
 
 
-def compare(book, options, path=None, companion=None):
+def compare(book, options, path=None, companion=None, letters=()):
     """book: el de sample. {"model", "result": {vista: PNG}, "fonts": letras del modelo que no se pueden usar, y con path, "reference"}. Con un
-    documento que no sirve de modelo, solo {"error": motivo}."""
+    documento que no sirve de modelo, solo {"error": motivo}. letters: las que antes se buscan en Google Fonts."""
     out = {}
     template = options["template"]
     if path:
         try:
+            download(letters)
             with tempfile.TemporaryDirectory(prefix="lnepub-", ignore_cleanup_errors=True) as folder:
                 ref, pages, shown = read_model(path, companion, folder)
                 out["model"] = {}

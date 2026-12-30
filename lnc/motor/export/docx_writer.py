@@ -16,6 +16,7 @@ from lnc.motor.convert.markup import style_colors
 from lnc.motor.design.reference import on_paper
 
 from . import docx_parts as parts
+from .docx_fonts import font_files
 from .files import atomic, escape
 from .docx_model import page_of, spaced
 from .ir import build_document, image_node
@@ -30,6 +31,12 @@ MAX_IMAGE = 5_040_000, 7_200_000  # 14 × 20 cm
 ICON_HEIGHT, BREAK_HEIGHT = 140_000, 220_000  # como la letra; algo más un adorno de separador
 
 
+def _new_page(xml):
+    """El bloque con su primer párrafo al empezar una página."""
+    return re.sub(r"<w:p>(?:(<w:pPr>(?:<w:pStyle [^>]*/>|<w:keepNext/>)*)|)", lambda m: "<w:p>" + (
+        f"{m[1]}<w:pageBreakBefore/>" if m[1] else "<w:pPr><w:pageBreakBefore/></w:pPr>"), xml, count=1)
+
+
 def _props(tag, body):
     return f"<w:{tag}>{body}</w:{tag}>" if body else ""
 
@@ -42,7 +49,7 @@ class _Writer:
         room = self.page[1] - self.margins["top"] - self.margins["bottom"]
         self.limits = min(MAX_IMAGE[0], self.column * EMU), min(MAX_IMAGE[1], round(room * .9) * EMU)
         self.wide = self.column * EMU, min(8_600_000, round(room * .95) * EMU)  # «justificada»: todo el ancho del texto
-        self.initial = self.alone = False  # el párrafo que viene lleva la letra capital; empieza página
+        self.initial = self.alone = False  # lo que viene lleva la letra capital; empieza página
         self.named = {style.id: style for style in doc.styles}
         self.anchors = {node.anchor: f"{OWN_ANCHOR}{n}" for n, node in enumerate(
             (node for node in doc.nodes if isinstance(node, HeadingNode)), 1)}
@@ -145,9 +152,12 @@ class _Writer:
         text = (name and not node.hidden and self.two_lines(node, head, name)) or self.runs(node.runs, parts.HEADING_SIZES[level], node.hidden)
         out = (f'<w:p><w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr><w:bookmarkStart w:id="{self.bookmarks}" '
                f'w:name="{self.anchors[node.anchor]}"/>{text}<w:bookmarkEnd w:id="{self.bookmarks}"/></w:p>')
-        # shortcut: un adorno encima del título no se copia; tendría que ir en su propia hoja
-        if level == 1 and not node.hidden and "ornament" in self.ref and not self.ref["ornament"].get("above"):
-            out += self.mark(self.ref["ornament"], OWN_ORNAMENT, "<w:keepNext/>")
+        if level == 1 and not node.hidden and "ornament" in self.ref:
+            rule = self.mark(self.ref["ornament"], OWN_ORNAMENT, "<w:keepNext/>")
+            if not self.ref["ornament"].get("above"):
+                return out + rule
+            # la página la empieza él, y el título va en la misma
+            return _new_page(rule) + out.replace('<w:pStyle w:val="Heading1"/>', '<w:pStyle w:val="Heading1"/><w:pageBreakBefore w:val="0"/>', 1)
         return out
 
     def mark(self, row, name, before=""):
@@ -172,7 +182,7 @@ class _Writer:
         if not found:
             return ""
         write = lambda text, row: f'<w:r>{_props("rPr", parts.reference_run(row))}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
-        return write(found[0] + ":" * head.get("colon", False), {}) + "<w:r><w:br/></w:r>" + write(found[2], {"bold": False, "italic": False, "caps": False, "color": "#000000", **name})
+        return write(found[0] + ":" * head.get("colon", False), {}) + "<w:r><w:br/></w:r>" + write(found[2], {"bold": False, "italic": False, "caps": False, "color": "#000000", **on_paper(name)})
 
     def drop_cap(self, node):
         """La inicial de un capítulo en su marco, como la escribe Word, y el párrafo sin ella."""
@@ -189,14 +199,11 @@ class _Writer:
                 f'<w:textAlignment w:val="baseline"/></w:pPr>{letter}</w:p>')
 
     def opening(self, node):
-        """Un párrafo suelto del texto: el primero de su capítulo puede llevar letra capital o empezar página."""
-        first, start, jump = node.runs[0] if node.runs else None, "", "<w:pageBreakBefore/>" * self.alone
+        """Un párrafo suelto del texto: el que sigue al título de su capítulo puede llevar letra capital."""
+        first, start = node.runs[0] if node.runs else None, ""
         if self.initial and "cap" in self.ref and "size" in self.ref["cap"] and first and first.text[:1].isalpha() and not node.style_id:
             start = self.drop_cap(node)
-            if jump:
-                start, jump = start.replace("<w:keepNext/>", "<w:keepNext/>" + jump, 1), ""
-        self.initial = self.alone = False
-        return start + self.paragraph(node, before_spacing=jump)
+        return start + self.paragraph(node)
 
     def paragraph(self, node, style="", before_spacing="", bold=False):
         """before_spacing: lo que el esquema pide antes de la separación (numeración, bordes, fondo)."""
@@ -303,10 +310,20 @@ class _Writer:
     def body(self, include_cover, progress):
         draw = {HeadingNode: self.heading, ParagraphNode: self.opening, FrameNode: self.frame, ListNode: self.list,
                 TableNode: self.table, ImageNode: self.image, BreakNode: self.scene_break}
-        nodes = self.doc.nodes
+        nodes, hidden = self.doc.nodes, False
         out = [self.cover()] if include_cover and self.doc.cover else []
         for n, node in enumerate(nodes, 1):
-            out.append(draw[type(node)](node))
+            jump, self.alone = self.alone, False
+            xml = draw[type(node)](node)
+            if isinstance(node, HeadingNode):
+                hidden = node.hidden
+            else:
+                self.initial = False
+            if jump and hidden and isinstance(node, ImageNode):  # la ilustración que hace de título va en la página del título
+                self.alone = True
+            elif jump and not xml.startswith("<w:p><w:pPr><w:keepNext/><w:pageBreakBefore/>"):  # un título con su adorno encima ya la empieza
+                xml = _new_page(xml)
+            out.append(xml)
             # dos tablas seguidas serían una, y el documento no puede acabar en una tabla
             if isinstance(node, TableNode) and (n == len(nodes) or isinstance(nodes[n], TableNode)):
                 out.append("<w:p/>")
@@ -322,7 +339,7 @@ class _Writer:
             for prefix, variant in (("", "default"), ("even_", "even"))[:1 + even]:
                 keys = (kind, kind + "2", kind + "3") + ("folio",) * (kind == "footer")
                 rows = [row for key in keys if (row := ref.get(prefix + key, ref.get(key)))]
-                sheet = ref.get("page", {}).get("image") if kind == "header" else ""  # el fondo de la hoja cuelga de su cabecera
+                sheet = ref.get(prefix + "page", ref.get("page", {})).get("image") if kind == "header" else ""  # el fondo de la hoja cuelga de su cabecera
                 if not rows and not sheet:
                     continue
                 name = prefix + kind + ".xml"
@@ -390,26 +407,32 @@ class _Writer:
             for side, edge in (("header", "top"), ("footer", "bottom")):
                 edges[edge] = max([edges[edge], *(round((row.get("depth", 0) + .012) * self.page[1])
                                                   for key, row in self.ref.items() if side in key)])
-        settings = parts.settings_xml(self.mirror, any(name.startswith("even_") for name in files))
         notes = parts.footnotes_xml([(note.id, self.runs(note.runs, 18)) for note in self.doc.notes])
         document = (
             f'{parts.XML}<w:document xmlns:w="{W_NS}" xmlns:r="{R_NS}"><w:body>{body}<w:sectPr>{section}'
             f'<w:pgSz w:w="{self.page[0]}" w:h="{self.page[1]}"/><w:pgMar w:top="{edges["top"]}" w:right="{edges["right"]}" '
             f'w:bottom="{edges["bottom"]}" w:left="{edges["left"]}" w:header="{min(709, edges["top"] // 2)}" '
             f'w:footer="{min(709, edges["bottom"] // 2)}" w:gutter="0"/></w:sectPr></w:body></w:document>')
+        styles, shared = parts.styles_xml(self.doc, self.ref), self.rels[4:]
+        embedded = font_files("".join((document, styles, notes, *files.values())))
+        settings = parts.settings_xml(self.mirror, any(name.startswith("even_") for name in files), bool(embedded))
+        if embedded:
+            files |= embedded
+            overrides.append(("fontTable.xml", "fontTable"))
+            self.relation("fontTable", "fontTable.xml")
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr("[Content_Types].xml", parts.content_types(overrides))
             for name, xml in files.items():
                 z.writestr("word/" + name, xml)
             z.writestr("_rels/.rels", parts.root_relationships())
             z.writestr("word/document.xml", document)
-            z.writestr("word/styles.xml", parts.styles_xml(self.doc, self.ref))
+            z.writestr("word/styles.xml", styles)
             z.writestr("word/numbering.xml", parts.numbering_xml(self.lists))
             z.writestr("word/settings.xml", settings)
             z.writestr("word/footnotes.xml", notes)
             z.writestr("word/_rels/document.xml.rels", parts.relationships(self.rels))
             # las notas tienen sus propias relaciones: las mismas direcciones e iconos, con el mismo número
-            z.writestr("word/_rels/footnotes.xml.rels", parts.relationships(self.rels[4:]))
+            z.writestr("word/_rels/footnotes.xml.rels", parts.relationships(shared))
             z.writestr("docProps/core.xml", parts.core_xml(self.doc))
             for data, (_, target) in self.media.items():
                 z.writestr(f"word/{target}", data, compress_type=zipfile.ZIP_STORED)

@@ -1,6 +1,7 @@
 """Importa la apariencia de un PDF o de un Word como modelo, o la de los dos a la vez si son el mismo libro."""
 from pathlib import Path
 
+from .model_fonts import keep_fonts
 from .reference import clean_reference
 from .reference_pdf import read_pdf
 from .reference_word import read_word
@@ -33,6 +34,8 @@ def read_model(path, companion=None, folder=None):
     kind = path.suffix.lower()
     if kind not in (".docx", ".pdf"):
         raise ValueError("Elige un PDF o un DOCX.")
+    for file in filter(None, (path, companion)):  # antes de medir: con su letra a mano no se busca una parecida
+        keep_fonts(file)
     word = path if kind == ".docx" else companion
     ref, labels = read_word(word) if word else ({}, None)
     printed = print_word(path, folder) if folder and kind == ".docx" else None

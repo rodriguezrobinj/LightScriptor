@@ -93,6 +93,7 @@ class ReferencePanel:
     def __init__(self, designer):
         self.designer, self.owner = designer, designer.owner
         self.model, self.result, self.name = {}, {}, ""
+        self.source, self.missing, self.sought = None, [], ()  # (modelo, su Word), sus letras que faltan y las ya buscadas
         self.busy = self.stale = False
         self.tab, self.pages = self._form(), self._comparison()
         self.timer = QTimer(self.tab)  # varios cambios seguidos, una sola página
@@ -122,6 +123,10 @@ class ReferencePanel:
             label.setTextFormat(Qt.TextFormat.PlainText)
             layout.addRow(label)
         self.fonts.hide()
+        self.get_fonts = qtk.button("Buscar en Google Fonts", self.fetch)
+        self.get_fonts.setToolTip("Descarga la letra gratuita que se llame igual y vuelve a leer el modelo. Solo se envía su nombre.")
+        layout.addRow(self.get_fonts)
+        layout.setRowVisible(self.get_fonts, False)
         self.band_boxes = {}
         for key in sorted(BANDS, key=lambda k: k.startswith("even_")):
             box = self.band_boxes[key] = QLineEdit()
@@ -168,25 +173,31 @@ class ReferencePanel:
                                           filetypes=types[:1] if paired else [("PDF y Word", "*.pdf *.docx"), *types])
         companion = path and paired and filedialog.askopenfilename(
             title="Word del mismo libro", filetypes=types[1:], parent=self.designer.win)
-        if not path or paired and not companion:
-            return
+        if path and (companion or not paired):
+            self.load(path, companion or None)
 
+    def fetch(self):
+        self.load(*self.source, letters=[name.split(" (sale ")[0] for name in self.missing])
+
+    def load(self, path, companion, letters=()):
         def done(found):
             if "error" in found:
-                messagebox.showerror("Importar estilos", f"No se pudo usar «{Path(path).name}» como modelo.\n\n"
-                                     f"{found['error']}", parent=self.designer.win)
+                failed = f"No se pudo usar «{Path(path).name}» como modelo.\n\n" if not letters else ""
+                messagebox.showerror("Importar estilos", failed + found["error"], parent=self.designer.win)
                 return
             self.designer.use_reference(found["reference"])
             self.timer.stop()  # su página ya viene hecha
             self.name, self.model = Path(path).name, found["model"]
+            self.source, self.sought = (path, companion), letters
             self.show_result(found)
 
-        self._run(done, f"Leyendo «{Path(path).name}»…", path, companion or None)
+        self._run(done, f"Leyendo «{Path(path).name}»…", path, companion, letters)
 
     def forget(self):
         """Otra plantilla: ni el modelo ni el resultado de antes son suyos."""
         self.model, self.result, self.name = {}, {}, ""
-        self.fonts.hide()
+        self.source = None
+        self.show_missing([])
         self.timer.start()
 
     def refresh(self):
@@ -207,7 +218,7 @@ class ReferencePanel:
             self.stale = False
             self.refresh()
 
-    def _run(self, done, busy, path=None, companion=None):
+    def _run(self, done, busy, path=None, companion=None, letters=()):
         if self.busy or self.owner.done:
             self.note.setText("Espera a que termine el trabajo en curso.")
             return
@@ -220,7 +231,7 @@ class ReferencePanel:
                 self.show_pages()
                 done(result)
 
-        if self.owner.run(jobs.compare, (jobs.sample(self.owner.book), options, path, companion), finished, busy=busy):
+        if self.owner.run(jobs.compare, (jobs.sample(self.owner.book), options, path, companion, letters), finished, busy=busy):
             self._enable(False)
             self.note.setText(busy)
             qtk.after(300, self._watch)
@@ -237,7 +248,7 @@ class ReferencePanel:
 
     def _enable(self, on):
         self.busy = not on
-        for button in self.buttons:
+        for button in (*self.buttons, self.get_fonts):
             button.setEnabled(on)
 
     def stop(self):
@@ -261,11 +272,15 @@ class ReferencePanel:
 
     def show_result(self, found):
         self.result = found["result"]
-        missing = found["fonts"]
-        self.fonts.setText("Este equipo no tiene o no puede incrustar: " + ", ".join(missing) + ". El PDF lleva otra letra en "
-                           "su lugar; instálala y vuelve a importar." if missing else "")
-        self.fonts.setVisible(bool(missing))
+        self.show_missing(found["fonts"])
         self.show_pages()
+
+    def show_missing(self, missing):
+        self.missing = missing
+        self.fonts.setText("Este equipo no tiene o no puede incrustar: " + ", ".join(missing) + ". El PDF lleva otra letra en "
+                           "su lugar; " + "no está en Google Fonts: " * bool(self.sought) + "instálala y vuelve a importar." if missing else "")
+        self.fonts.setVisible(bool(missing))
+        self.form.setRowVisible(self.get_fonts, bool(missing and self.source and not self.sought))
 
     def show_pages(self):
         view = jobs.VIEWS[self.view_box.currentIndex()]

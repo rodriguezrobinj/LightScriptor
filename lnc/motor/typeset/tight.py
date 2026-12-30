@@ -11,6 +11,7 @@ _TOKEN = re.compile(r"<[^>]*>|[^<]+")
 _NAME = re.compile(r"</?\s*([\w:.-]+)")
 _PIECE = re.compile(r"\s+|[^\s\u2014\u2013/-]*[\u2014\u2013/-]+|[^\s\u2014\u2013/-]+")
 _PLAIN = {"html", "body", "section", "div", "main", "article"}
+_OPENER = re.compile(r'class="[^"]*\b(?:brk|adorno)\b')  # como en design.reference.reference_css
 _INLINE = {"i": (0, 1), "em": (0, 1), "b": (1, 0), "strong": (1, 0), "a": (0, 0), "span": (0, 0)}
 
 
@@ -36,7 +37,7 @@ def faces_of(family, tracking=0):
     """{(negrita, cursiva): _Face} de una letra del equipo."""
     out = {}
     for weight, slant, path, index in find_system_font(family):
-        face = out[int((weight or "400") >= "600"), int(slant == "italic")] = _Face(path, index)
+        face = out[int(int(weight or 400) >= 600), int(slant == "italic")] = _Face(path, index)
         face.tracking = tracking
     return out
 
@@ -131,12 +132,14 @@ def drop_cap(letter, rest, cap, main, size, width):
                      f'<img src="lnc-reader/blank.png" style="width:{after + indent:.4g}pt;height:1pt"/>{body}')
 
 
-def tighten(body, family, size, width, indent, shrink, tracking=0):
-    """El cuerpo del XHTML con las líneas de sus párrafos corrientes partidas como en Word. Medidas en puntos."""
+def tighten(body, family, size, width, indent, shrink, tracking=0, first=None):
+    """El cuerpo del XHTML con las líneas de sus párrafos corrientes partidas como en Word. Medidas en puntos. first: la sangría
+    del que va detrás de un título o un separador, si es otra."""
     faces = faces_of(family, tracking)
     if not faces or not shrink:
         return body
-    out, stack, start = [], [], None  # start: dónde empezó, en out, el párrafo abierto
+    first = indent if first is None else first
+    out, stack, start, opens = [], [], None, False  # start: dónde empezó, en out, el párrafo abierto; opens: es el primero de su escena
     for token in _TOKEN.findall(body):
         name = _NAME.match(token)[1] if token[0] == "<" and _NAME.match(token) else ""
         if name == "p":
@@ -145,13 +148,15 @@ def tighten(body, family, size, width, indent, shrink, tracking=0):
                 start = len(out) + 1 if plain else None
             elif start is not None:
                 content = "".join(out[start:])
-                out[start:] = [_paragraph(content, faces, width / size, indent / size, shrink)]
-                start = None
+                out[start:] = [_paragraph(content, faces, width / size, (first if opens else indent) / size, shrink)]
+                start, opens = None, False
         elif name in _PLAIN or name in ("blockquote", "li", "td", "th"):
             if token[1] == "/":
                 if stack:
                     stack.pop()
             elif not token.endswith("/>"):
                 stack.append((name, "class=" in token or "style=" in token))
+        if name and token[1] != "/" and name not in _INLINE and name not in ("img", "br"):
+            opens = name in ("h1", "h2") or bool(_OPENER.search(token)) or opens and start is not None
         out.append(token)
     return "".join(out)

@@ -2,13 +2,25 @@
 import io
 
 
+_JOINED = b"kern", b"liga", b"clig", b"calt"  # lo que Word no hace si no se le pide
+
+
 def _unkerned(data):
-    """La letra sin sus tablas de parejas: con otro nombre en el índice del archivo, nadie las encuentra."""
-    head = bytearray(data[:12 + 16 * int.from_bytes(data[4:6], "big")])
-    for at in range(12, len(head), 16):
-        if head[at:at + 4] in (b"GPOS", b"kern"):
-            head[at:at + 4] = b"x" + head[at + 1:at + 4]
-    return bytes(head) + data[len(head):]
+    """La letra sin juntar parejas ni ligaduras. Pierde el nombre de esas funciones, no sus tablas enteras: las versalitas y las
+    tildes sueltas también están en ellas."""
+    out, number = bytearray(data), lambda at, size=2: int.from_bytes(data[at:at + size], "big")
+    end = 12 + 16 * number(4)
+    records = [data[at:at + 16] for at in range(12, end, 16)]
+    for record in records:
+        if record[:4] in (b"GPOS", b"GSUB"):
+            start = int.from_bytes(record[8:12], "big")
+            features = start + number(start + 6)
+            for at in range(features + 2, features + 2 + 6 * number(features), 6):
+                if data[at:at + 4] in _JOINED:
+                    out[at:at + 1] = b"x"
+    # el índice va por orden alfabético: desordenado, MuPDF no encuentra las tablas que siguen
+    out[12:end] = b"".join(sorted(b"x" + r[1:] if r[:4] == b"kern" else r for r in records))
+    return bytes(out)
 
 
 def _tracked(data, extra):
@@ -28,10 +40,10 @@ def _slanted(data, ratio):
     """La letra inclinada, como hace Word con la que no trae cursiva. ratio: lo que avanza por cada punto que sube."""
     from fontTools.ttLib import TTFont
     with TTFont(io.BytesIO(data), recalcBBoxes=False, recalcTimestamp=False) as font:
-        if "glyf" not in font:  # shortcut: las de curvas CFF salen rectas; inclinarlas pide volver a escribir sus trazos
-            return data
         # solo las que puede llevar un título (hasta el cirílico, y la puntuación): Arial entera son 4.500 y seis segundos
         wanted, done = [name for code, name in font.getBestCmap().items() if code < 0x530 or 0x2000 <= code < 0x2070], set()
+        if "glyf" not in font:
+            return _slanted_curves(font, wanted, ratio) if "CFF " in font else data
         while wanted:
             if (name := wanted.pop()) in done:
                 continue
@@ -44,11 +56,38 @@ def _slanted(data, ratio):
             elif glyph.numberOfContours > 0:
                 glyph.coordinates.transform(((1, 0), (ratio, 1)))
                 glyph.coordinates.toInt()
+        for name in done:  # sus medidas, y el hueco de su izquierda: si no casan, la letra se corre
+            if (glyph := font["glyf"][name]).numberOfContours:
+                glyph.recalcBounds(font["glyf"])
+                font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
+                font["head"].xMin, font["head"].xMax = min(font["head"].xMin, glyph.xMin), max(font["head"].xMax, glyph.xMax)
         for hints in ("fpgm", "prep", "cvt ", "hdmx", "gasp"):  # las instrucciones eran para la letra recta
             if hints in font:
                 del font[hints]
         out = io.BytesIO()
         font.save(out)
+    return out.getvalue()
+
+
+def _slanted_curves(font, names, ratio):
+    """Lo mismo en una letra de curvas CFF (.otf): sus trazos se vuelven a escribir, inclinados y sin instrucciones."""
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+    from fontTools.pens.transformPen import TransformPen
+    glyphs, top = font.getGlyphSet(), font["CFF "].cff.topDictIndex[0]
+    fresh = {}
+    for name in set(names):
+        pen = T2CharStringPen(None, glyphs)
+        glyphs[name].draw(TransformPen(pen, (1, 0, ratio, 1, 0, 0)))
+        fresh[name] = pen.getCharString()
+    for name, new in fresh.items():
+        old = top.CharStrings[name]
+        # el ancho va delante, contado desde el de su diccionario
+        old.setProgram([font["hmtx"][name][0] - old.private.nominalWidthX, *new.program])
+    low, high = font["head"].yMin, font["head"].yMax
+    font["head"].xMin, font["head"].xMax = font["head"].xMin + round(min(0, ratio * low)), font["head"].xMax + round(max(0, ratio * high))
+    top.FontBBox = [font["head"].xMin, low, font["head"].xMax, high]
+    out = io.BytesIO()
+    font.save(out)
     return out.getvalue()
 
 

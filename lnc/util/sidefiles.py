@@ -135,7 +135,7 @@ def store_extra(data, suffix):
 
 
 def store_image(data, suffix, folder=None):
-    """Guarda una imagen hecha o pegada en la app en folder (images() si no se da), con su contenido por nombre.
+    """Guarda una imagen hecha o pegada en la app (o una letra) en folder (images() si no se da), con su contenido por nombre.
     Devuelve la ruta. Se escribe aparte y se renombra: un corte a medias dejaba un archivo truncado que, por existir
     ya, nunca se volvía a escribir."""
     import hashlib
