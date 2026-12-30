@@ -2150,6 +2150,35 @@ def test_editor_sheet_has_no_empty_paragraphs_after_style_change():
     assert empty == 0, empty
 
 
+def test_deleting_paragraphs_up_to_a_final_separator_keeps_the_app_alive():
+    """Seleccionar varios párrafos hasta el separador del final y pulsar Supr cerraba la aplicación: Qt borraba con la
+    maquetación de antes dentro de un paso de deshacer abierto. También Cortar y escribir encima; cada uno, un solo paso."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtTest import QTest
+    B = convert.Block
+    root, window, editor = editor_on([B("heading", 1, "Capítulo 1"), *(B("p", 1, f"Párrafo {n} de la prueba.") for n in range(6)),
+                                      B("break", 1)], [0])
+    try:
+        sheet, control = editor.sheet, Qt.KeyboardModifier.ControlModifier
+        before, got = sheet.content(), []
+        for key, mods in ((Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier), (Qt.Key.Key_X, control),
+                          (Qt.Key.Key_A, Qt.KeyboardModifier.NoModifier)):
+            sheet.setTextCursor(QTextCursor(sheet.document().findBlockByNumber(3)))
+            for _ in range(4):
+                QTest.keyClick(sheet, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
+            QTest.keyClick(sheet, key, mods)
+            root.update()
+            text = sheet.content()
+            sheet.undo()
+            got.append((text.split("\n\n")[3:], sheet.content() == before))
+    finally:
+        editor.win.reject()
+        window.close()
+    assert [undone for _, undone in got] == [True] * 3, got
+    assert all("Separador" in text[-1] for text, _ in got) and got[2][0][0].startswith("a") and got[0][0] == got[1][0], got
+
+
 def test_editor_sheet_joins_lists_left_together():
     """Borrar el párrafo entre dos listas numeradas del mismo estilo las une, como salen en el EPUB (1, 2, 3, 4 y
     no 1, 2 / 1, 2); Ctrl+Z devuelve el párrafo y las dos listas de una vez. De otro estilo, siguen aparte."""

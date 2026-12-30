@@ -5,12 +5,12 @@ import copy
 import json
 import shiboken6
 from lnc.editor.texteditor import EDITOR_DEFAULTS, EDITOR_SIDES, UNDO_SCOPES
-from lnc.motor import convert
+from lnc.motor import convert, translate
 from lnc.qt import theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion.fields import EPUB_DEFAULTS, book_options, switch_epub_style
 from lnc.util import sidefiles
-from lnc.ventana import options, template_designer, toc_config
+from lnc.ventana import devices, options, template_designer, toc_config
 from lnc.ventana.pages import DEVICES
 from pathlib import Path
 from .constants import (APP_DEFAULTS, EPUB_STYLE_APP, EPUB_STYLE_CHOICES, EPUB_STYLE_ORIGINAL, FONT_CHOICES,
@@ -62,10 +62,12 @@ class SettingsMixin:
             self.settings["device"] = "Móvil"
         if not isinstance(self.settings.get("translate"), dict):
             self.settings["translate"] = {}
+        translate.use_plugins()
         self.settings_base = json.loads(json.dumps(self.settings))  # lo leído: save_settings mezcla con otra ventana
         self.apply_state(self.new_book_options())
         self.echoes_var.set(self.settings.get("echoes") is True)
         self.quality_language_var.set(self.settings.get("quality_language", True) is not False)
+        self.use_devices()
         if self.settings.get("device") in DEVICES:
             self.device_var.set(self.settings["device"])
         self.dark_var.set(self.settings.get("dark") is True)
@@ -73,6 +75,34 @@ class SettingsMixin:
         self.theme_var.set(chosen if chosen in theme.CHOICES else "Sistema")
         convert.set_dictionary(self.settings.get("spell_dict", ""))
         self.fill_recent()
+
+    def use_devices(self):
+        """Los lectores de «Tamaños de lector…» en el desplegable. Si el elegido ya no está, el primero."""
+        devices.use(self.settings.get("devices"))
+        box, chosen = self.device_box, self.device_var.get()
+        if [box.itemText(n) for n in range(box.count())] != list(DEVICES):
+            box.blockSignals(True)
+            box.clear()
+            box.addItems(list(DEVICES))
+            box.blockSignals(False)
+        self.device_var.set(chosen if chosen in DEVICES else next(iter(DEVICES)))
+        box.setCurrentText(self.device_var.get())
+        if self.book:
+            self.device_changed()
+
+    def wanted_look(self):
+        """Tema, color y letra que piden los ajustes."""
+        return self.theme_var.get(), self.settings.get("accent"), self.settings.get("ui_font")
+
+    def follow_settings(self):
+        """Lo que otra pestaña cambió en Opciones mientras esta no se veía."""
+        chosen = self.settings.get("theme")
+        self.theme_var.set(chosen if chosen in theme.CHOICES else "Sistema")
+        self.echoes_var.set(self.settings.get("echoes") is True)
+        self.quality_language_var.set(self.settings.get("quality_language", True) is not False)
+        self.use_devices()
+        if self.look != self.wanted_look():
+            self.apply_theme()
 
     def option_choices(self):
         """Valores de las listas de «Opciones»."""
@@ -291,7 +321,8 @@ class SettingsMixin:
         return book_options(self.factory, self.settings.get("defaults", {}))
 
     def save_settings(self):
-        self.settings["theme"] = self.theme_var.get()
+        if not self.resting:  # detrás de otra pestaña, su tema puede ser el de antes
+            self.settings["theme"] = self.theme_var.get()
         # Con dos ventanas, la que guardaba borraba lo que la otra había cambiado (Recientes, opciones, carpeta
         # vigilada): de lo que hay en disco se toma lo que esta no tocó desde que lo leyó
         base = getattr(self, "settings_base", None)

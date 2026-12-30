@@ -6,12 +6,27 @@ import queue
 import threading
 import traceback
 
-from lnc.motor.translate import Budget, Runner, Sink, abort_requests, build, failure, limiter_for
+from lnc.motor.series import narrative
+from lnc.motor.translate import Budget, Order, Runner, Sink, abort_requests, build, failure, limiter_for, profile_name
 from lnc.motor.translate.budget import KINDS
 from lnc.motor.translate.context import VERSION
 from lnc.motor.translate.engines import ENGINES
 
 from . import store
+
+
+def order_from(prefs, name, model, base, src, dst, mode="translate"):
+    """El pedido a ese motor con lo elegido en «Plan y presupuesto…», sin lo que es de cada libro."""
+    info = ENGINES[name]
+    judge = str(prefs.get("review_model") or "") if prefs.get("review_engine") in (None, "", name) else ""
+    # Google gratis corta con peticiones seguidas y un modelo local va de una en una
+    usual = 1 if info["kind"] == "google" or info.get("custom") else 3
+    return Order(
+        engine=name, src=src, dst=dst, mode=mode, model=judge or model if mode == "review" else model,
+        base=base if info.get("custom") else "", profile=profile_name(prefs),
+        style={"variant": prefs.get("variant", ""), "honorifics": prefs.get("honorifics", True)} if mode == "translate" else {},
+        workers=int(prefs.get("workers") or usual), letters=prefs.get("letters") or None, window=prefs.get("window") or None,
+        reviewer=judge if mode == "translate" else "")
 
 
 def stamp_of(order, chapter):
@@ -37,6 +52,13 @@ def examples(book):
     with book.lock:
         found = [(book.text[k], v["text"]) for k, v in book.entries.items() if v["hand"] and k in book.text]
     return [pair for pair in found if 20 <= len(pair[0]) <= 400][-5:]
+
+
+def dated(book, timeline):
+    """Los hechos de este tomo con el capítulo en el que se saben (narrative.dated): ninguno llega a un capítulo anterior."""
+    with book.lock:
+        sections = [(title, "\n".join(book.text[k] for k in ids)) for title, ids in book.layout]
+    return narrative.dated(timeline, sections)
 
 
 def ids_of(lot):

@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from lnc.editor import editor
-from lnc.motor import convert, grammar, translate
+from lnc.motor import convert, grammar, grammar_rules, translate
+from lnc.motor.series.cards import aliases
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import button as _button, label as _label, lock as _lock, messagebox, row as _row
 from lnc.util import sidefiles
@@ -46,9 +47,12 @@ class GrammarMixin:
         key = (id(self.book), len(blocks), sum(len(b.html) for b in blocks), tuple(sorted(self.words)), personal)
         if getattr(self, "spell_memo", (None,))[0] != key:
             skip = convert.spell_skip((*self.words, *personal))
-            text = " ".join(convert._plain(b) for b in blocks)
-            # cada palabra distinta una vez: con las 78.000 del libro, la primera apertura del editor tardaba 0,2 s
-            self.spell_memo = (key, {w for w in set(convert.spell_words(text)) if convert.spell_candidate(w, skip)})
+            # cada palabra distinta una vez: con las 78.000 del libro, la primera apertura del editor tardaba 0,2 s. Y párrafo a párrafo: de
+            # una vez, la búsqueda no dejaba a la ventana ni un turno
+            words = set().union(*(convert.spell_words(convert._plain(b)) for b in blocks))
+            found = {w for w in words if convert.spell_candidate(w, skip)}
+            self.spell_memo = (key, found)
+            return found
         return self.spell_memo[1]
 
     def spelling(self):
@@ -338,21 +342,31 @@ class GrammarMixin:
             profile += ":picky"
         return path, self.lang_var.get().strip() or "es", profile
 
+    def grammar_rule_set(self):
+        """Las reglas propias, las de la serie y sus excepciones; los nombres del glosario y los personajes no son fallos."""
+        names = [] if self.settings.get("grammar_names") is False else [
+            *self.words, *self.glossary, *(new for _, new in self.tr_glossary),
+            *(form for name, card in self.tr_cards.get("people", {}).items() for form in (name, *aliases(card)))]
+        return grammar_rules.Rules(self.settings.get("grammar_rules"), self.grammar_rules, names=names, context=self.spanish())
+
     def grammar_issues(self):
         """Avisos de LanguageTool de los párrafos ya revisados con «Revisar gramática» (su caché junto al libro).
         Recordados por la caché y los bloques: el informe se pide a menudo."""
         if not self.book or not self.pdf:
             return []
         path, lang, profile = self.grammar_source()
+        rules = self.grammar_rule_set()
         try:
             stamp = path.stat().st_mtime_ns
         except OSError:
-            return []
+            stamp = 0
+            if not rules.own:
+                return []
         memo, issues = self.grammar_memo
-        if memo and memo[:4] == (str(path), stamp, lang, profile) and memo[4] is self.book.blocks:
+        if memo and memo[:5] == (str(path), stamp, lang, profile, rules.key) and memo[5] is self.book.blocks:
             return issues
-        issues = grammar.issues(self.book.blocks, grammar.load(path, lang, profile))
-        self.grammar_memo = ((str(path), stamp, lang, profile, self.book.blocks), issues)
+        issues = grammar.issues(self.book.blocks, grammar.load(path, lang, profile), rules=rules)
+        self.grammar_memo = ((str(path), stamp, lang, profile, rules.key, self.book.blocks), issues)
         return issues
 
     def grammar_engine(self):
@@ -363,6 +377,29 @@ class GrammarMixin:
         premium = engine == "premium"
         return (engine, base.strip(), str(data.get("user") or "").strip() if premium else "",
                 translate.unprotect(str(data.get("key") or "")) if premium else "")
+
+    def local_grammar(self, parent, again):
+        """El LanguageTool de este equipo, en marcha. False si falta Java o hay que descargarlo: entonces again, al acabar."""
+        java = shutil.which("java")
+        if not java:
+            messagebox.showinfo("Gramática", "Revisar la gramática en este equipo necesita Java, que no está "
+                                "instalado.\n\nInstálalo gratis desde java.com y vuelve a pulsar «Revisar "
+                                "gramática», o elige languagetool.org en Opciones → Ortografía.", parent=parent)
+            return False
+        home = sidefiles.SETTINGS.parent
+        if not grammar.installed(home):
+            if messagebox.askyesno("Gramática", "Para revisar la gramática en este equipo hay que descargar "
+                                   f"LanguageTool una vez (unos {grammar.LT_SIZE}, de languagetool.org). "
+                                   "¿Descargarlo ahora?", parent=parent):
+                self.run(grammar.download, (str(home),), lambda _: again(), report=True, busy="Descargando LanguageTool…")
+            return False
+        if not self.lt_server or self.lt_server[0].poll() is not None:
+            try:
+                self.lt_server = grammar.start(home, java)
+            except OSError as e:
+                messagebox.showerror("Gramática", f"No se pudo arrancar LanguageTool.\n{e}", parent=parent)
+                return False
+        return True
 
     def check_grammar(self, parent=None, then=None, bounds=None):
         """«Revisar gramática»: LanguageTool revisa los párrafos sin revisión (nuevos o editados) en el proceso de
@@ -396,26 +433,8 @@ class GrammarMixin:
             return
         wait, log = 0, ""
         if engine == "local":
-            java = shutil.which("java")
-            if not java:
-                messagebox.showinfo("Gramática", "Revisar la gramática en este equipo necesita Java, que no está "
-                                    "instalado.\n\nInstálalo gratis desde java.com y vuelve a pulsar «Revisar "
-                                    "gramática», o elige languagetool.org en Opciones → Ortografía.", parent=parent)
+            if not self.local_grammar(parent, lambda: self.check_grammar(parent, then, bounds)):
                 return
-            home = sidefiles.SETTINGS.parent
-            if not grammar.installed(home):
-                if messagebox.askyesno("Gramática", "Para revisar la gramática en este equipo hay que descargar "
-                                       f"LanguageTool una vez (unos {grammar.LT_SIZE}, de languagetool.org). "
-                                       "¿Descargarlo ahora?", parent=parent):
-                    self.run(grammar.download, (str(home),), lambda _: self.check_grammar(parent, then, bounds), report=True,
-                             busy="Descargando LanguageTool…")
-                return
-            if not self.lt_server or self.lt_server[0].poll() is not None:
-                try:
-                    self.lt_server = grammar.start(home, java)
-                except OSError as e:
-                    messagebox.showerror("Gramática", f"No se pudo arrancar LanguageTool.\n{e}", parent=parent)
-                    return
             _, base, log = self.lt_server
             wait = 90  # al arrancar tarda unos segundos; si ya responde, no espera
 

@@ -54,9 +54,9 @@ class SeriesTerms:
 
     def glossary(self, own, cards=None):
         """El glosario con el que se traduce: el del tomo y, detrás, lo que solo dice la serie; y los otros nombres de cada
-        término, que se traducen igual. cards: las fichas del tomo."""
+        término, que se traducen igual. cards: las fichas del tomo. Lo que en otro tomo es solo una propuesta no entra."""
         decided, known = self._decided(self.pairs, cards, "terms"), merge_cards(cards, self.cards).get("terms", {})
-        out = [[a, decided.get(a.strip().casefold(), b)] for a, b in own] + [[a, b] for a, b, _ in self.new_pairs(own)]
+        out = [[a, decided.get(a.strip().casefold(), b)] for a, b in own] + [[a, b] for a, b, _ in self.new_pairs(own) if a.casefold() not in self.guesses]
         have = {a.strip().casefold() for a, _ in out}
         return out + [[other, b] for a, b in out for other in aliases(known.get(a.strip(), {})) if other.casefold() not in have]
 
@@ -72,10 +72,11 @@ class SeriesTerms:
                 agreed = decided.get(name.casefold(), "")
                 line = f"{name}: {_told(known.pop(name, {}), agreed if agreed not in note else note)}"
             lines.append(line.strip())
-        lines += [f"{a}: {_told(known.pop(a, {}), b)}" for a, b, _ in self.new_people(own)]
-        lines += [f"{name}: {_told(card)}" for name, card in known.items() if set(card) - {"state"}]
+        lines += [f"{a}: {_told(known.pop(a, {}), b)}" for a, b, _ in self.new_people(own) if a.casefold() not in self.guesses]
+        lines += [f"{name}: {_told(card)}" for name, card in known.items() if set(card) - {"state"} and name.casefold() not in self.guesses]
         kinds = merge_cards(cards, self.cards).get("terms", {}).items()
-        return "\n".join(lines + [f"{name}: {card['kind']}" for name, card in kinds if card.get("kind")] + list(self.facts))
+        return "\n".join(lines + [f"{name}: {card['kind']}" for name, card in kinds
+                                  if card.get("kind") and name.casefold() not in self.guesses] + list(self.facts))
 
     def called(self, cards=None):
         """[(otro nombre, personaje)] de las fichas: para saber que un personaje sale aunque lo llamen de otra forma."""
@@ -134,7 +135,7 @@ def from_series(record, path, volume, text, dst):
 
     def here(*forms):
         """Sale en el texto alguna de las formas, o una palabra suya («Natsuki» de «Natsuki Subaru»)."""
-        return any(word in text for form in forms for word in (form, *form.split()) if len(word) > 2 or word == form)
+        return any(bible.appears(word, text) for form in forms for word in (form, *form.split()) if len(word) > 2 or word == form)
 
     known = entries(others)
     shared = known if ready == others else entries(ready)
@@ -162,7 +163,7 @@ def from_series(record, path, volume, text, dst):
               if e.notes and (foreign or here(e.canonical, e.term, *e.variants))]
     # Uno que sale igual en el original no hace falta aquí (la IA ya deja los nombres como están), ni un término del que se
     # sabe el original y en este texto no sale
-    names = [e.canonical for e in shared if e.canonical not in text and e.term not in text
+    names = [e.canonical for e in shared if e.canonical not in text and e.term not in text and e.term.casefold() not in guesses
              and (e.source != "traduccion" or bool(CJK.search(e.term)) != foreign)]
     facts = bible.context(bible.earlier(record, path, volume), text)
     return SeriesTerms(pairs, tuple(people[:MANY]), tuple(names[:MANY]), kept, cards=cards, guesses=guesses, facts=facts)

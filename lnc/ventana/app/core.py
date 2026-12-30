@@ -1,16 +1,12 @@
 """Reúne la ventana principal, su arranque y la composición de sus herramientas."""
 
-import logging
 import multiprocessing
 import os
-import pymupdf
 import shiboken6
 import sys
 import tempfile
-import time
 import traceback
 import webbrowser
-import zipfile
 from PySide6.QtCore import QEvent, QRectF, QSize, QTimer, Qt
 from PySide6.QtGui import QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -47,11 +43,12 @@ from lnc.qt.qtk import (
     row as _row,
 )
 from lnc.sesion.fields import FIELD_DEFAULTS
-from lnc.util import registro, sidefiles, updater
+from lnc.util import registro, sidefiles
 from lnc.util.sidefiles import APP_NAME
-from lnc.ventana import options, translation
+from lnc.ventana import options, tour, translation, workspaces
 from lnc.ventana.pages import DEVICES
 from pathlib import Path
+from .backups import BackupMixin
 from .chapters import ChapterMixin
 from .constants import FONT_CHOICES, ICON, KEYS, KIND_COLOR, LOG, PROFILES, THUMB_HEIGHT
 from .conversion import WATCH_MS
@@ -71,6 +68,9 @@ from .quality import QualityMixin
 from .review import ReviewMixin
 from .search import SearchMixin, _FindHits
 from .settings import SettingsMixin
+from .session import SessionMixin
+from .start import _log_start
+from .word_view import WordViewMixin
 from .workers import WorkerMixin
 
 
@@ -156,10 +156,13 @@ def _skeleton_strip(width, height):
 class App(
     ReviewMixin, PreviewMixin, ChapterMixin, FilesMixin, WorkerMixin, QualityMixin,
     GrammarMixin, ImageMixin, MetadataMixin, EditingMixin, SearchMixin, DeliveryMixin,
-    EpubCheckMixin, SettingsMixin, HelpMixin, HomeMixin,
+    EpubCheckMixin, SettingsMixin, HelpMixin, HomeMixin, BackupMixin, SessionMixin, WordViewMixin,
 ):
-    def __init__(self, root):
+    def __init__(self, root, host=None):
         self.root, self.book, self.pdf = root, None, None
+        self.host = host                       # ventana con pestañas (tabs.Shell) que la lleva, o None
+        # Detrás de otra pestaña: su trabajo acabado (held) y sus ventanas (tucked) esperan a que se vuelva
+        self.resting, self.held, self.tucked = False, None, []
         self.events = multiprocessing.Queue()  # el proceso de trabajo envía aquí progreso y resultado
         self.done = None                       # qué hacer con el resultado del trabajo en curso
         self.latest = None                     # último progreso (hecho, total) pendiente de pintar
@@ -171,7 +174,7 @@ class App(
         self.editor_save = None                # guarda y cierra el cuadro de edición abierto
         self.view = None                       # última posición del scroll de la lista
         self.pdf_doc = None                    # PDF abierto para la vista previa
-        self.preview_path = os.path.join(tempfile.gettempdir(), f"lnepub-vista-{os.getpid()}.epub")
+        self.preview_path = os.path.join(tempfile.gettempdir(), f"lnepub-vista-{os.getpid()}-{id(self)}.epub")
         _sweep_temp()
         # Lo que se escribió en preview_path y ese EPUB ya maquetado ((ancho, alto), documento, páginas): un
         # cambio pedía la vista previa hasta 4 veces y maquetarla cada vez paraba la ventana medio segundo
@@ -209,6 +212,7 @@ class App(
         self.dark = False                      # tema oscuro activo
         self.proc = None
         self.standby = None                    # proceso de trabajo ya arrancado para el siguiente (warm_worker)
+        self.jobs = None  # la cola de encargos del proceso preparado que trabaja
         self.book_lock = self.lock_key = None  # candado del libro abierto (ver lock_book)
         self.closed = False                    # ventana cerrada: lo diferido (miniaturas, repintar) ya no se hace
         self._description = ""                 # sinopsis (propiedad description)
@@ -217,9 +221,14 @@ class App(
         self.word_goal = 0                     # meta de palabras de este libro
         self.stage = "Importado"
         self.timeline = []
+        self.speakers = {}                     # quién habla, corregido a mano: {seña del párrafo (dialogue.spots): personaje}
+        self.backup_timer, self.backup_seen, self.backup_since = None, None, 0.0
+        self.publication_ignored = []         # comprobaciones del «Centro de publicación» ignoradas en este libro
+        self.publish_profile = None           # perfil con que se comprueba lo que se está generando
         self.words = []                        # diccionario de la serie: palabras que la ortografía da por buenas
         self.glossary = []                     # glosario de la serie: los nombres como deben ir
         self.tr_glossary = []                  # glosario de traducción de la serie: [[original, traducción]]
+        self.grammar_rules = []                # reglas y excepciones de gramática de la serie (grammar_rules.clean)
         self.snippets = []                     # fragmentos reutilizables de la serie: [{"name": str, "lines": [str]}]
         self.tr_notes = ""                     # personajes y estilo para la IA que traduce, de la serie
         self.tr_cards = {}                     # y la ficha de cada término y personaje (series.cards)
@@ -240,6 +249,9 @@ class App(
         self.unknown = set()                   # palabras desconocidas de la última revisión ortográfica
         self.spell_server = None               # hilo de ortografía del editor (spell_process)
         self.lt_server = None                  # LanguageTool local: (proceso, dirección, registro), uno por sesión
+        self.recording = None                  # el audiolibro que se está grabando (sesion.audiobook.Recording)
+        self.sync_seen = (None, 0.0)           # (revisión, cuándo) la última vez que se miró si había que subirla
+        self.plugin_found = (None, [])         # (libro, lo que le encontró cada complemento): plugins.issues
         self.grammar_memo = (None, [])         # (lo que mira grammar_issues, sus avisos)
         # ("page", n), ("file", ruta), ("image", su image_key), ("text", "") o None: la que eligió el análisis
         self.cover_choice, self.cover_lost = None, False
@@ -287,10 +299,20 @@ class App(
         self.batch_btn = _button("Convertir carpeta…", self.convert_folder)
         self.recent_menu = QMenu(root)
         tools = QMenu(root)
-        from lnc.ventana import bible_panel, fidelity, grammar_panel, projects, publication as publishing
+        from lnc.ventana import audiobook, bible_panel, bilingual, catalog, compare, fidelity, grammar_panel, narrative, plugins, projects, publication as publishing, recipes, scan_editor, sync
         publication = tools.addMenu("Publicación y proyectos")
+        publication.addAction("Comparar ediciones…", lambda: compare.choose(self))
         publication.addAction("Comparar dos PDF…", lambda: fidelity.choose(self))
+        publication.addAction("Recetas y automatización…", lambda: recipes.show(self))
         publication.addAction("Abrir proyecto portátil…", lambda: projects.restore(self))
+        publication.addAction("Copias automáticas…", lambda: projects.copies(self))
+        publication.addAction("Sincronización (WebDAV)…", lambda: sync.show(self))
+        publication.addAction("Compartir biblioteca (OPDS)…", lambda: catalog.show(self))
+        if projects.association.available():
+            linked = publication.addAction("Abrir los .lncproj con doble clic")
+            linked.setCheckable(True)
+            publication.aboutToShow.connect(lambda: linked.setChecked(projects.association.registered()))
+            linked.triggered.connect(lambda on: projects.associate(self, on))
         # Las que trabajan sobre el libro abierto: ocultas sin libro (update_chrome), no un aviso al pulsarlas
         self.book_actions = [tools.addAction(text, action) for text, action in (
             ("Ir al capítulo…\tCtrl+G", self.goto_chapter), ("Informe de calidad…", self.quality),
@@ -301,6 +323,7 @@ class App(
             ("Configurar índice…", self.configure_toc),
             ("Diseñar plantilla…", self.design_template),
             ("Traducir…", self.translate_book),
+            ("Editor bilingüe…", lambda: bilingual.choose(self)),
             ("Versiones…", self.versions))]
         export_menu = tools.addMenu("Exportar como")
         self.book_actions.append(publication.addAction("Centro de publicación…", lambda: publishing.review(self)))
@@ -308,15 +331,19 @@ class App(
         self.book_actions.append(publication.addAction("Estado editorial…", lambda: projects.stage(self)))
         self.book_actions.append(publication.addAction("Gramática avanzada…", lambda: grammar_panel.show(self)))
         self.book_actions.append(publication.addAction("Biblia de serie…", lambda: bible_panel.show(self)))
+        self.book_actions.append(publication.addAction("Audiolibro…", lambda: audiobook.show(self)))
+        self.book_actions.append(publication.addAction("Historia y personajes…", lambda: narrative.show(self)))
         export_menu.addAction("Word (.docx)…", self.export_docx)
         export_menu.addAction("Markdown (.md)…", lambda: self.export_text(markdown=True))
         export_menu.addAction("Texto plano (.txt)…", lambda: self.export_text(markdown=False))
         export_menu.addAction("Página web (.html)…", self.export_html)
         export_menu.addAction("PDF anotado con las correcciones…", self.export_annotated)
+        plugins.fill_menus(self, publication.addMenu("Complementos"), export_menu)
         self.book_actions.append(export_menu.menuAction())
         self.book_actions.append(tools.addSeparator())
         tools.addAction("Nuevo libro desde cero…", self.new_book)
         tools.addAction("Abrir carpeta de capítulos…", self.open_chapters_folder)
+        tools.addAction("Escaneo y texto…", lambda: scan_editor.show(self))
         tools.addAction("Panel de serie…", self.series_panel)
         tools.addAction("Libros revisados con esta versión…", self.review_summary)
         tools.addAction("Volumen recopilatorio…", self.omnibus)
@@ -327,6 +354,7 @@ class App(
         # Aparte: con libro, Herramientas no cabía en una pantalla de 768 px y su final quedaba tapado
         help_menu = QMenu(root)
         help_menu.addAction("Atajos de teclado…\tF1", self.show_shortcuts)
+        help_menu.addAction("Recorrido inicial…", lambda: tour.show(self))
         help_menu.addAction("Registro de la aplicación", self.open_log)
         help_menu.addAction("Buscar actualizaciones…", self.check_updates)
         help_menu.addSeparator()
@@ -338,10 +366,13 @@ class App(
         self.help_btn = _menu_button("Ayuda", help_menu)
         self.find_btn = _button("Buscar", self.find)
         self.find_btn.setToolTip("Buscar y reemplazar en el libro (Ctrl+F)")
+        self.desk = workspaces.Desk(self)
+        self.desk_btn, self.quick_bar = self.desk.button, self.desk.quick
         self.home_btn = _button("Inicio", lambda: self.show_library(False))  # solo en la biblioteca (show_home_btn)
         self.home_btn.setToolTip("Volver al inicio (Esc)")
         top.setLayout(_row(self.home_btn, self.open_btn, self.batch_btn, self.recent_btn, self.tools_btn,
-                           self.help_btn, 1, self.find_btn, margins=(10, 8, 10, 8)))  # «Opciones…», solo en Herramientas
+                           self.help_btn, self.desk_btn, self.quick_bar, self.find_btn, margins=(10, 8, 10, 8)))
+        top.layout().setStretchFactor(self.quick_bar, 1)  # «Opciones…», solo en Herramientas
         outer.addWidget(top)
         QShortcut(QKeySequence("Ctrl+O"), root, self.open_pdf)
         QShortcut(QKeySequence("Ctrl+F"), root, self.find)
@@ -356,9 +387,10 @@ class App(
         self.stack = QStackedWidget()
         outer.addWidget(self.stack, 1)
         self.stack.addWidget(self.empty_page())
-        page = QWidget()
+        page, content = QMainWindow(), QWidget()  # recibe las herramientas acopladas a sus lados (workspaces.Desk)
+        page.setCentralWidget(content)
         self.stack.addWidget(page)
-        body = QVBoxLayout(page)
+        body = QVBoxLayout(content)
         body.setContentsMargins(10, 8, 10, 8)  # abajo también: la lista y la tira de páginas tocaban el borde
         body.setSpacing(8)
 
@@ -454,12 +486,13 @@ class App(
         self.tabs = QTabBar()
         self.tabs.setUsesScrollButtons(False)
         self.tabs.setExpanding(False)
-        for name in ("PDF", "EPUB", "Ambos"):
+        for name in ("PDF", "EPUB", "Ambos", "Los tres"):
             self.tabs.addTab(name)
+        self.tabs.setTabToolTip(3, "El original, el EPUB y el Word que saldría, a la vez")
         self.tabs.setCurrentIndex(2)
         self.tabs.currentChanged.connect(lambda _: self.show_panes())
         # otro tamaño de página: el EPUB de la vista previa se rehace con sus ilustraciones a la medida
-        device = _combo(self.device_var, list(DEVICES), 10, changed=self.device_changed)
+        device = self.device_box = _combo(self.device_var, list(DEVICES), 10, changed=self.device_changed)
         # «Vistas en oscuro», no «Modo oscuro»: el tema oscuro de la ventana es otra cosa (Opciones → Apariencia)
         dark = qtk.Var.check(self.dark_var, QCheckBox("Vistas en oscuro"))
         dark.setToolTip("Las vistas previas del PDF y del EPUB con fondo oscuro, como el modo noche de los lectores")
@@ -475,6 +508,8 @@ class App(
         panes.setSpacing(theme.SPACE["pad"])
         self.pdf_pane, self.pdf_caption, self.pdf_view = self.preview_pane("PDF", self.pdf_step)
         self.epub_pane, self.epub_caption, self.epub_view = self.preview_pane("EPUB", self.epub_step)
+        self.word_pane, self.word_caption, self.word_view = self.preview_pane("Word", self.word_step)
+        self.word_pane.hide()
         from lnc.editor import webview  # aquí y no arriba: los procesos de trabajo no cargan Chromium
         if webview.available():
             # Oculta y vacía: con ella, la ventana nace preparada para Chromium y Chromium ya está en marcha. Sin
@@ -484,9 +519,11 @@ class App(
             self.epub_pane.layout().addWidget(self.chromium)
         panes.addWidget(self.pdf_pane, 1)
         panes.addWidget(self.epub_pane, 1)
+        panes.addWidget(self.word_pane, 1)
         views.addWidget(self.pages, 1)
         self.strip = qtk.Strip(THUMB_HEIGHT)
         self.strip.clicked.connect(self.jump)
+        self.strip_on = True  # ¿se ve en este espacio de trabajo?
         views.addWidget(self.strip)
         views.addWidget(self.data_panel, 1)
         # Mientras se analiza, lista, hojas y tira muestran su esqueleto: se ve que algo está cargando
@@ -580,6 +617,7 @@ class App(
         # Valores de fábrica: lo que no esté en «Libros nuevos» (o esté mal escrito) sale de aquí
         self.factory = {key: var.get() for key, var in self.fields().items() if key in options.BOOK_KEYS}
         self.load_settings()
+        self.desk.start(page)
         self.update_chrome()
         self.apply_theme()
         # La señal es de la QApplication y sobrevive a la ventana: cerrada, ya no repinta widgets borrados
@@ -599,6 +637,7 @@ class App(
 
     def apply_theme(self):
         """Pone el tema elegido y vuelve a pintar lo que tiene colores propios (lista, vistas previas y diálogos)."""
+        self.look = self.wanted_look()
         self.dark = theme.apply(qtk.app(), self.theme_var.get(), self.settings.get("accent", "Azul"),
                                 theme.UI_SIZES.get(self.settings.get("ui_font"), 9))
         if self.spare_editor is not None and not self.spare_editor.can_reuse():
@@ -640,7 +679,8 @@ class App(
             self.text_editor.sync_side_dark(self.dark_var.get())
 
     def show_panes(self):
-        mode = self.tabs.currentIndex()  # 0 PDF, 1 EPUB, 2 los dos
+        mode = self.tabs.currentIndex()  # 0 PDF, 1 EPUB, 2 los dos, 3 también el Word
+        self.word_pane.setVisible(mode == 3)
         self.pdf_pane.setVisible(mode != 1)
         self.epub_pane.setVisible(mode != 0)
         self.views_size = None
@@ -668,6 +708,8 @@ class App(
                 shimmer.start(colors["line"], colors["shine"]) if loading else shimmer.stop()
         for action in self.book_actions:  # ocultas: en gris, en el tema oscuro parecían activas
             action.setVisible(has)
+        self.desk.apply_level()
+        self.desk.fill_quick()
 
     def on_error(self, kind, value, tb):
         """Fallo dentro de la ventana (un botón, un atajo): se apunta en errores.log y se avisa, en vez
@@ -686,7 +728,13 @@ class App(
                 parent=editor.win):
             editor.win.raise_()
             return False
-        if (self.translations_running() or translation.queues_running()) and not messagebox.askyesno(
+        alone = not self.company()
+        from lnc.ventana import catalog, recipes
+        if alone and recipes.busy() and not messagebox.askyesno(
+                "Cerrar", "La cola de recetas está trabajando: si sales ahora se corta y sigue la próxima vez que la pongas en marcha. "
+                          "¿Salir igual?"):
+            return False
+        if (self.translations_running() or alone and translation.queues_running() and not recipes.busy()) and not messagebox.askyesno(
                 "Cerrar", "Hay una traducción en curso: si sales ahora se corta lo que está en camino, aunque quizá se cobre "
                           "(lo anterior ya está guardado y se puede continuar otro día). ¿Salir igual?"):
             return False
@@ -704,7 +752,15 @@ class App(
             editor.reuse_key = None
             editor.win.done(0)
             self.save_review()  # con dónde quedó el editor (editor_at)
-        translation.close_all()  # la copia junto al libro, al día
+        if alone:
+            recipes.close()
+            catalog.stop()
+            translation.close_all()  # la copia junto al libro, al día
+        else:
+            self.end_translations()
+        if self.recording:
+            self.recording.cancel()  # lo grabado se queda y sigue otro día
+        self.leave_backup()
         self.anchor_cache.clear()  # ya guardado: suelta la copia del libro y sus ilustraciones
         self.discard_spare_editor()
         self.poller.stop()
@@ -713,12 +769,13 @@ class App(
             qtk.cancel(self.lang_timer)
         if self.autosave_timer:  # ya se guardó arriba
             qtk.cancel(self.autosave_timer)
+        self.desk.remember()
         self.save_settings()
         if self.done:
             self.stop_work()
         if self.standby and self.standby[0].is_alive():
             self.standby[0].terminate()
-        if self.lt_server:  # Java con ~1 GB: no se queda tras la ventana
+        if self.lt_server and alone:  # Java con ~1 GB: no se queda tras la ventana
             grammar.stop(self.lt_server[0])
         self.thumb_job += 1  # cancela las miniaturas pendientes
         if self.pdf_doc:
@@ -726,6 +783,7 @@ class App(
             self.pdf_doc = None
         if self.preview_doc:
             self.preview_doc[1].close()
+        self.stop_word()
         Path(self.preview_path).unlink(missing_ok=True)
         self.lock_book(None)
         self.root.on_close, self.closed = None, True
@@ -748,6 +806,8 @@ class App(
         libro solo se cerraba la última; la otra cambiaba el libro nuevo con datos del anterior."""
         win = getattr(self, name, None)
         win = win[0] if isinstance(win, tuple) else win
+        if win and shiboken6.isValid(win) and self.desk.raise_docked(win):
+            return True
         if win and shiboken6.isValid(win) and win.isVisible():
             win.raise_()
             win.activateWindow()
@@ -765,6 +825,8 @@ class App(
         m = theme.SPACE["section"]
         column.setContentsMargins(m, m, m, m)
         column.setSpacing(theme.SPACE["pad"])
+        if not modal and parent is None:
+            self.desk.offer(win)
         return win, column
 
     def show_late(self, win, name):
@@ -772,88 +834,7 @@ class App(
         mientras tanto: Ortografía salía encima de «Página de personajes» y se llevaba lo que se escribía."""
         busy = QApplication.activeWindow()
         win.show()
-        if busy is not None and busy is not self.root and busy is not win and busy.isVisible():
+        if busy is not None and busy is not self.root.window() and busy is not win and busy.isVisible():
             busy.raise_()
             busy.activateWindow()
             self.status.setText(f"{name} lista: está detrás de «{busy.windowTitle()}»")
-
-
-def _log_start():
-    """Primera línea de cada sesión en el registro: versiones y si hay Chromium, lo que explica muchos fallos. Los
-    avisos de Qt y de Chromium, que en el .exe no tenían dónde salir, también van al registro."""
-    import platform
-
-    import PySide6
-    from PySide6.QtCore import QtMsgType, qInstallMessageHandler
-
-    from lnc.editor import webview
-    levels = {QtMsgType.QtDebugMsg: logging.DEBUG, QtMsgType.QtInfoMsg: logging.INFO,
-              QtMsgType.QtWarningMsg: logging.WARNING, QtMsgType.QtCriticalMsg: logging.ERROR,
-              QtMsgType.QtFatalMsg: logging.CRITICAL}
-    qt_log = logging.getLogger("qt")
-    qInstallMessageHandler(lambda kind, context, text: qt_log.log(levels.get(kind, logging.INFO), "%s", text))
-    freezes, beat = registro.Freezes(), QTimer()  # la ventana que no responde: cuánto y dónde (registro.Freezes)
-    beat.timeout.connect(freezes.beat)
-    beat.start(100)
-    _log_start.keep, _log_start.freezes = beat, freezes  # vivos mientras dure la app
-    qtk.log_actions()  # clics, atajos y ventanas: lo que pasó antes de un fallo
-    chromium = (("sí, dibuja el procesador" if webview.software() else "sí") if webview.available()
-                else f"no ({webview.ERROR or 'apagado'})")
-    screen = qtk.app().primaryScreen()
-    LOG.info("=== %s v%s · %s · Python %s · Qt %s · PyMuPDF %s · %s · Chromium: %s · pantalla %s a %d %% · %s",
-             APP_NAME, updater.APP_VERSION, "exe" if getattr(sys, "frozen", False) else "fuente",
-             platform.python_version(),
-             PySide6.__version__, pymupdf.VersionBind, platform.platform(), chromium,
-             f"{screen.size().width()}×{screen.size().height()}" if screen else "?",
-             round(100 * screen.devicePixelRatio()) if screen else 100,
-             f"argumentos {sys.argv[1:]}" if sys.argv[1:] else "sin argumentos")
-    LOG.debug("Preferencias en %s%s", sidefiles.SETTINGS.parent, " (portable)" if sidefiles.SETTINGS.parent.name == "datos" else "")
-
-
-def _check_chromium(report):
-    """Carga una página de prueba en la vista web y escribe en report «ok N» (sus páginas) o el error. 0 si funcionó.
-    Sin esto, un .exe sin alguna DLL de Chromium caía en silencio a la vista de MuPDF."""
-    import io
-
-    from lnc.editor import webview
-    if not webview.available():
-        Path(report).write_text(f"sin Chromium: {webview.ERROR}", encoding="utf-8")
-        return 1
-    data = io.BytesIO()
-    with zipfile.ZipFile(data, "w") as z:
-        z.writestr("p.xhtml", '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head>'
-                   '<title>p</title></head><body><p>Prueba de Chromium.</p></body></html>')
-    view = webview.EpubView()
-    view.resize(300, 400)
-    result = []
-    view.paged.connect(result.append)
-    view.show_file(data.getvalue(), "p.xhtml", (300, 400))
-    qtk.after(30000, lambda: result.append(-1))
-    with registro.waiting():  # la espera es a propósito: no es una congelación (salía en el registro con 9 s)
-        while not result:
-            qtk.app().processEvents()
-            time.sleep(0.02)
-    Path(report).write_text(f"ok {result[0]}" if result[0] > 0 else "Chromium no cargó la página", encoding="utf-8")
-    return 0 if result[0] > 0 else 1
-
-
-def main():
-    """Arranca la ventana; lo llama main.py, en la raíz."""
-    multiprocessing.freeze_support()  # en el .exe, el proceso de trabajo vuelve a lanzar el ejecutable
-    sys.excepthook = lambda kind, value, tb: sidefiles.log_error("".join(traceback.format_exception(kind, value, tb)), tb)
-    registro.setup(sidefiles.SETTINGS.parent)
-    qtk.app()
-    _log_start()
-    if sys.argv[1:2] == ["--comprobar-chromium"]:  # /build-exe: que el .exe trae Chromium entero y dibuja una página
-        sys.exit(_check_chromium(sys.argv[2] if len(sys.argv) > 2 else "chromium.txt"))
-    root = Window()
-    window = App(root)
-    root.show()
-    if len(sys.argv) > 1:  # PDF arrastrado sobre el .exe o "Abrir con…"
-        qtk.after(200, window.open_path, sys.argv[1])
-    elif window.settings.get("reopen_last"):  # Opciones → Inicio
-        last = next((p for p in window.settings.get("recent", []) if isinstance(p, str) and Path(p).exists()), None)
-        if last:
-            qtk.after(200, window.open_path, last)
-    qtk.after(4000, window.maybe_check_updates)  # una vez al día en el .exe; nunca frena el arranque
-    sys.exit(qtk.app().exec())

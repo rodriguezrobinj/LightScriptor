@@ -11,6 +11,7 @@ from .extras import count_tokens
 from .prompts import review_messages, translate_messages
 from .segments import LIMITS, batches, cut_up, weight
 from .tasks import summary_messages
+from lnc.motor.series import narrative
 
 SPAN = 6  # lotes de cada tramo de un capítulo enorme, en los perfiles que lo permiten
 REPLY = 1.25  # tokens de la respuesta por cada uno del original: medida con novelas al español
@@ -203,6 +204,8 @@ def lot_inputs(order, lot, summary="", known=None):
     """(glosario, contexto, style) de un lote. known: {id: traducción}; lo que aún no la tiene va solo en original."""
     lines, known = lot.chapter.texts, known if known is not None else lot.chapter.known
     glossary, style = lot_context(order.rules, order.glossary, order.style, lines, lot.start, lot.end, summary)
+    if now := narrative.until(order.style.get("dated"), int(lot.chapter.id) if lot.chapter.id.isdigit() else 0, "\n".join(lines[lot.start:lot.end])):
+        style["notes"] = "\n".join(filter(None, [style.get("notes"), *now]))
     if not order.ai or order.capabilities.window < 16_000:  # un modelo local suele tener poca memoria: el capítulo no cabe
         style["chapter"] = ""
     near = order.rules.near

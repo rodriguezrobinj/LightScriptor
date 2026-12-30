@@ -13,6 +13,7 @@ from lnc.motor.translate.remote import available as deferrable
 from lnc.qt import qtk
 from lnc.qt.qtk import messagebox
 from lnc.sesion import translation as session
+from lnc.sesion.translation.jobs import order_from
 from lnc.util import sidefiles
 
 WAIT = 200  # ms entre dos vistazos a los sucesos
@@ -39,20 +40,6 @@ def limits_of(prefs):
     return {k: saved[k] for k in ("requests", "tokens", "usd") if isinstance(saved.get(k), int | float) and saved[k] > 0}
 
 
-def order_from(prefs, name, model, base, src, dst, mode="translate"):
-    """El pedido a ese motor con lo elegido en «Plan y presupuesto…», sin lo que es de cada libro."""
-    info = translate.ENGINES[name]
-    judge = str(prefs.get("review_model") or "") if prefs.get("review_engine") in (None, "", name) else ""
-    # Google gratis corta con peticiones seguidas y un modelo local va de una en una
-    usual = 1 if info["kind"] == "google" or info.get("custom") else 3
-    return translate.Order(
-        engine=name, src=src, dst=dst, mode=mode, model=judge or model if mode == "review" else model,
-        base=base if info.get("custom") else "", profile=profile_name(prefs),
-        style={"variant": prefs.get("variant", ""), "honorifics": prefs.get("honorifics", True)} if mode == "translate" else {},
-        workers=int(prefs.get("workers") or usual), letters=prefs.get("letters") or None, window=prefs.get("window") or None,
-        reviewer=judge if mode == "translate" else "")
-
-
 def bind_jobs(ui):
     """Pone en ui: run, review, resume_last, cancel, order_for, key_of, ready, limits, offer_resume, find_models, ask_estimate."""
     win, owner, book, view, done, work, prefs = ui.win, ui.owner, ui.book, ui.view, ui.done, ui.work, ui.prefs
@@ -67,7 +54,7 @@ def bind_jobs(ui):
         info, series = translate.ENGINES[name], work["series"]
         model = ui.model.currentText().strip() if here else prefs["models"].get(name) or info.get("model", "")
         style = {"notes": series.notes(owner.tr_notes, owner.tr_cards), "names": list(series.names),
-                 "called": series.called(owner.tr_cards)}
+                 "called": series.called(owner.tr_cards), "dated": session.dated(book, owner.timeline)}
         if mode == "translate":
             style |= {"kept": list(series.kept), "examples": session.examples(book)}
         order = order_from(prefs | (chosen or {}), name, model, ui.base.text().strip() if here else prefs.get("base") or

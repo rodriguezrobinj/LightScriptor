@@ -176,7 +176,7 @@ class _Builder:
         blocks = [(k, b) for k, b in enumerate(self.book.blocks)
                   if k not in self.skip and not (b.kind == "image" and not (b.keep and b.image))]
         for table, group in group_table_blocks(blocks, self.breaks | set(self.starts)):
-            k, b = group[0]
+            (k, b), first = group[0], len(self.nodes)
             if table:
                 rows = [(self.fix(row.html, True), row.align) for _, row in group]
                 self.nodes.append(native_table(rows, self.inline))
@@ -202,6 +202,8 @@ class _Builder:
                 self.paragraph(b)
             if b.kind == "p" and b.image and not table:  # lámina dentro de un párrafo de un EPUB
                 self.nodes.append(image_node(b.image))
+            for node in self.nodes[first:]:
+                node.origin = (k, b.page)
         for run in self.linked:  # el capítulo puede ir después del enlace, o ya no estar
             anchor = self.chapters.get(run.href.removeprefix("lnc:cap:"))
             run.href = f"#{anchor}" if anchor else ""

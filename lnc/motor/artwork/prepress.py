@@ -3,7 +3,7 @@ electrónica. Cada operación recibe bytes y devuelve bytes; una receta (apply_r
 imagen original, para que limpiar dos veces no degrade dos veces."""
 from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
 
-from . import raster
+from . import lettering, raster
 from .analyze import dark_edges, has_pure_white, ink_box, inspect_image, is_neutral, paper_level
 
 
@@ -192,7 +192,7 @@ def shrink(data, limit, quality=SHRINK_QUALITY):
 
 
 OPERATIONS = {"trim": auto_trim, "clean_bw": clean_bw_illustration, "eink": optimize_for_eink,
-              "gray": auto_color_to_gray}
+              "gray": auto_color_to_gray, "lettering": lettering.apply}
 
 
 def apply_recipe(original, recipe):

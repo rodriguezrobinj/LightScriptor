@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 import pymupdf
-from lnc.motor import convert
+from lnc.motor import convert, epubcheck
 
 from tests.helpers import (
     JPEG,
@@ -762,8 +762,8 @@ def test_epubcheck_reads_a_book_with_a_japanese_name():
         found = [{"severity": "ERROR", "message": "Mal"}] if path.is_file() and path.read_bytes() == b"libro" else []
         report.write_text(json.dumps({"messages": found}), encoding="utf-8")
         return subprocess.CompletedProcess(args, 1, b"No se encuentra el archivo", b"")
-    with patch.object(app.epubcheck.shutil, "which", return_value="java"), \
-            patch.object(app.epubcheck.subprocess, "run", java):
+    with patch.object(epubcheck.shutil, "which", return_value="java"), \
+            patch.object(epubcheck.subprocess, "run", java):
         assert app._epubcheck(str(jar), epub, jar.with_name("copia.epub")) == [("Error", "", "Mal")]
         try:
             app._epubcheck(str(jar), TMP / "no-esta.epub", jar.with_name("copia.epub"))
@@ -817,7 +817,7 @@ def test_epubcheck_download_is_checked_and_replaced_whole():
     folder = TMP / "epubcheck-descarga"
     (folder / inside).mkdir(parents=True, exist_ok=True)
     (folder / inside / "epubcheck.jar").write_bytes(b"a medias")  # un corte anterior: sin lib/
-    saved = app.urllib.request.urlopen, app.epubcheck.EPUBCHECK_SHA256
+    saved = app.urllib.request.urlopen, epubcheck.EPUBCHECK_SHA256
     app.urllib.request.urlopen = lambda url, timeout: io.BytesIO(data.getvalue())
     try:
         try:
@@ -826,10 +826,10 @@ def test_epubcheck_download_is_checked_and_replaced_whole():
         except RuntimeError as e:
             refused = str(e)
         kept = (folder / inside / "epubcheck.jar").read_bytes()
-        app.epubcheck.EPUBCHECK_SHA256 = app._epubcheck_digest(zipfile.ZipFile(io.BytesIO(data.getvalue())))
+        epubcheck.EPUBCHECK_SHA256 = app._epubcheck_digest(zipfile.ZipFile(io.BytesIO(data.getvalue())))
         jar = app._download_epubcheck(folder)
     finally:
-        app.urllib.request.urlopen, app.epubcheck.EPUBCHECK_SHA256 = saved
+        app.urllib.request.urlopen, epubcheck.EPUBCHECK_SHA256 = saved
     assert "no coincide" in refused and kept == b"a medias", (refused, kept)
     assert Path(jar).read_bytes() == b"jar" and (folder / inside / "lib" / "otra.jar").is_file(), jar
     assert sorted(p.name for p in folder.iterdir()) == [inside.rstrip("/")], list(folder.iterdir())  # sin restos

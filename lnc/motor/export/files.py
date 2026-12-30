@@ -14,6 +14,7 @@ from urllib.parse import quote, unquote
 from lnc.motor.convert.markup import BAD_XML
 from lnc.motor.convert.model import BookError
 from lnc.motor.convert.storage import partial_path
+from lnc.util import system
 
 DOCUMENTS = (".html", ".htm", ".xhtml", ".md", ".markdown", ".txt")  # los que pueden citar la carpeta de ilustraciones
 # Una ilustración que no pudo llevar el nombre de siempre: su resumen en el nombre prueba que la escribió la app
@@ -39,7 +40,7 @@ def _only_writer(path):
         return
     try:
         try:
-            _lock(file)
+            system.lock(file)
         except OSError:
             raise BookError(f"Ya se está exportando «{Path(path).name}» en otra ventana. Espera a que acabe.") from None
         yield
@@ -47,16 +48,6 @@ def _only_writer(path):
         file.close()
         with contextlib.suppress(OSError):  # otro lo tiene abierto: lo borra él
             guard.unlink()
-
-
-def _lock(file):
-    if os.name == "nt":
-        import msvcrt
-        file.seek(0)
-        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 @contextlib.contextmanager

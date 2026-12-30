@@ -40,7 +40,7 @@ from lnc.qt.qtk import (
     messagebox,
     row as _row,
 )
-from lnc.ventana import report
+from lnc.ventana import plugins, report
 from lnc.ventana.report import issue_key as _issue_key, mark_block, mark_kind, mark_print
 from lnc.ventana.rows import ON
 from pathlib import Path
@@ -67,13 +67,6 @@ def _comment_block(blocks, texts, comment):
     near = [(difflib.SequenceMatcher(None, t[:len(start)], start).ratio(), k) for k, t in texts if blocks[k].page == page]
     ratio, k = max(near, default=(0, None))
     return k if ratio >= 0.6 else None
-
-
-def _word_count_fast(text):
-    """Palabras de text: sin caracteres CJK (ningún código >= U+2E80) evita la regex de convert.word_count."""
-    if not text:
-        return 0
-    return len(text.split()) if max(text) < "\u2e80" else convert.word_count(text)
 
 
 class QualityMixin:
@@ -138,18 +131,9 @@ class QualityMixin:
             return None
         if issue.block is None or issue.block >= len(self.book.blocks):
             return self.edit_text()  # texto que no entró en el libro: la sección elegida en la lista
-        editor = self.text_editor
-        if editor is None or not shiboken6.isValid(editor.win):
-            rows = self.tree.get_children()
-            if not rows:  # libro sin títulos ni ilustraciones: el editor se abre siempre desde una fila
-                messagebox.showinfo("Abrir en el editor", "El libro no tiene ninguna fila en la lista, y el editor se "
-                                    "abre por capítulos: este libro aún no tiene ninguno.")
-                return None
-            start, end = self.section_bounds(issue.block)
-            item = next((str(j) for j in range(issue.block, -1, -1) if self.tree.exists(str(j))), rows[0])
-            editor = TextEditor(self, item, start, end)
-        editor.win.raise_()
-        editor.goto_issue(issue)
+        editor = self.open_block(issue.block)
+        if editor:
+            editor.goto_issue(issue)
         return editor
 
     def _known_words(self):
@@ -172,7 +156,7 @@ class QualityMixin:
         if key not in self.reports:
             args, kwargs = self.report_args(key)
             self.keep_report(key, convert.quality_report(*args, **kwargs))
-        found = list(self.reports[key]) + self.toc_issues() + self.comment_issues() + self.grammar_issues()
+        found = list(self.reports[key]) + self.toc_issues() + self.comment_issues() + self.grammar_issues() + plugins.issues(self)
         off, levels = set(self.settings.get("quality_off") or ()), self.settings.get("quality_levels") or {}
         # Opciones → Informe de calidad: los apagados no salen; los de otra gravedad cuentan como ella en la nota
         return [dataclasses.replace(i, level=levels[i.kind]) if levels.get(i.kind) in convert.LEVELS else i
@@ -309,7 +293,7 @@ class QualityMixin:
 
     def word_count(self):
         """Palabras de los párrafos del libro: la nota del informe se mide por cada 10 000."""
-        return _word_count_fast("\n".join(_plain_fast(b) for b in self.book.blocks if b.kind == "p"))
+        return sum(convert.block_words(b) for b in self.book.blocks if b.kind == "p")
 
     def export_report(self, report, score, parent):
         """«Exportar…» del informe de calidad: .html para leerlo sin la app o .csv para Excel."""
@@ -623,7 +607,7 @@ class QualityMixin:
                 (ignored if tuple(_issue_key(i)) in ignored_set else reported).append(i)
             parts = sections()
             # Conteo de palabras por capítulo en una sola pasada (también da el total para la nota)
-            chapter_words = [_word_count_fast("\n".join(_plain_fast(b) for b in self.book.blocks[s:e] if b.kind == "p"))
+            chapter_words = [sum(convert.block_words(b) for b in self.book.blocks[s:e] if b.kind == "p")
                              for _, s, e in parts]
             total_words = sum(chapter_words) if parts else self.word_count()
             state["all"], state["score"] = reported, convert.quality_score(reported, total_words)
@@ -842,7 +826,8 @@ class QualityMixin:
             for level, color in theme.level_colors(dark).items():
                 table.tag_configure(level, foreground=color)
             empty_icon.setStyleSheet(f"font-size: 40pt; color: {theme.colors(dark)['ok']};")
-            pick()
+            if self.book:  # al abrir otro libro la ventana ya se cerró, pero sigue viva un momento
+                pick()
 
         win.recolor = recolor
 

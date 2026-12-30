@@ -1,6 +1,7 @@
 """Anclas de contenido y migración resiliente de revisiones .lnepub.json cuando cambia el análisis."""
 
 from collections import defaultdict
+import copy
 import dataclasses
 import difflib
 import hashlib
@@ -195,8 +196,13 @@ def _edit_anchors(book, pristine_blocks, edits, cache, replaced=None):
         work, anchors, stopped = cache["work"], cache["anchors"], cache["stopped"]
         start = len(cache["edits"])
         cache.clear()  # vuelve entera al acabar: con una imagen bloqueada a mitad, el libro y las anclas no casaban
+    elif not edits:  # nada que rehacer: copiar los párrafos de 3000 páginas paraba la ventana 2 s al abrir
+        if cache is not None:
+            cache.clear()
+            cache["work"] = dataclasses.replace(book, blocks=pristine_blocks)
+        return []
     else:
-        work = dataclasses.replace(book, blocks=[dataclasses.replace(b) for b in pristine_blocks],
+        work = dataclasses.replace(book, blocks=[copy.copy(b) for b in pristine_blocks],
                                    candidates=list(book.candidates))
         anchors, stopped, start = [], False, 0
     for edit in () if stopped else edits[start:]:

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lnc.motor import convert
+from lnc.motor.grammar_rules import clean as clean_rules
 from lnc.util import sidefiles
 
 from .canon import NOTE
@@ -104,6 +105,8 @@ def _merge_vocab(source, target):
     snippets = {s["name"]: s for state in (source, target) for s in state.get("snippets") or ()
                 if isinstance(s, dict) and isinstance(s.get("name"), str)}
     out["snippets"] = list(snippets.values())
+    rules = [r for state in (target, source) for r in clean_rules(state.get("grammar_rules"))]
+    out["grammar_rules"] = [r for n, r in enumerate(rules) if r not in rules[:n]]
     # sin claves nuevas vacías: una revisión que ya estaba igual no se reescribe
     return {k: out[k] for k in VOCAB if out[k] or k in target}
 

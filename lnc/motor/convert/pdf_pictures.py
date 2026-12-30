@@ -86,7 +86,7 @@ class _ImageClips(pymupdf.mupdf.FzDevice2):
     def fill_image(self, ctx, image, ctm, alpha, params):
         matrix = pymupdf.Matrix(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f)
         box = pymupdf.Rect(0, 0, 1, 1) * matrix
-        clip = self.fz_device_current_scissor().internal()
+        clip = self.fz_device_current_scissor()  # sin .internal(): apunta dentro de un objeto ya soltado, y en Linux daba cajas vacías
         self.boxes[self.key(box)].append((pymupdf.Rect(clip.x0, clip.y0, clip.x1, clip.y1), bool(self.shapes)))
 
     def fill_image_mask(self, ctx, image, ctm, colorspace, color, alpha, params):

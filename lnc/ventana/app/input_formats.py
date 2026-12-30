@@ -6,7 +6,7 @@ from lnc.sesion.paths import _has_epub
 
 EBOOK_EXTS = convert.MOBI_EXTS + convert.FB2_EXTS
 SOURCE_EXTS = (".pdf", ".epub", ".docx", ".doc") + convert.TEXT_EXTS + EBOOK_EXTS
-DROP_EXTS = tuple(ext for ext in SOURCE_EXTS if ext != ".txt")
+DROP_EXTS = (*(ext for ext in SOURCE_EXTS if ext != ".txt"), ".lncproj")
 
 
 def ready_books(folder, sizes, skip):

@@ -2,10 +2,13 @@
 import json
 import logging
 import os
+import sys
 
 from lnc.util import sidefiles
 
 try:
+    if sys.platform == "linux":  # PySide 6.12 se cae allí si, además, hay un filtro de eventos de Python en toda la aplicación
+        raise ImportError("Chromium no se usa en Linux")
     from PySide6.QtCore import Qt
     from PySide6.QtWebEngineCore import QWebEngineScript, QWebEngineUrlScheme
     from PySide6.QtWebEngineWidgets import QWebEngineView  # noqa: F401  (de las DLL que pueden faltar)

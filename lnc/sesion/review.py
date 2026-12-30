@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lnc.motor import convert
+from lnc.motor.grammar_rules import clean as clean_rules
 from lnc.motor.series.cards import clean_cards
 from lnc.motor.series.files import (fingerprint as _fingerprint, output_path, read_review as _read_review,  # noqa: F401
                                      review_path as _review_path, same_pdf as _same_pdf)
@@ -363,7 +364,7 @@ def _replay(book, state, samples=None):
     return done
 
 
-SERIES_DATA = ("template", "replacements", "words", "glossary", "tr_glossary", "snippets", "tr_notes", "tr_cards")
+SERIES_DATA = ("template", "replacements", "words", "glossary", "tr_glossary", "snippets", "tr_notes", "tr_cards", "grammar_rules")
 
 
 def series_data(state, base):
@@ -386,6 +387,8 @@ def series_data(state, base):
     snippets = _valid_snippets(state.get("snippets"))
     if snippets is not None:
         out["snippets"] = snippets
+    if isinstance(state.get("grammar_rules"), list):
+        out["grammar_rules"] = clean_rules(state["grammar_rules"])
     if isinstance(state.get("tr_notes"), str):
         out["tr_notes"] = state["tr_notes"]
     if isinstance(state.get("tr_cards"), dict):
@@ -487,7 +490,7 @@ def replay_saved(pdf, book, state, moved):
 
 # Lo que la revisión guarda además de los campos, en su orden, con lo que vale si no hay nada
 DATA_KEYS = (("edits", []), ("description", ""), ("cover", None), ("replacements", []), ("rows", {}),
-             ("problems", None), ("words", []), ("glossary", []), ("tr_glossary", []), ("snippets", []),
+             ("problems", None), ("words", []), ("glossary", []), ("tr_glossary", []), ("snippets", []), ("grammar_rules", []),
              ("ignored", []), ("comments", []), ("marks", []), ("alts", {}), ("art_recipes", {}), ("tr_notes", ""), ("tr_cards", {}), ("editor_at", None),
              ("work", {}), ("editor_history", {}), ("css_overrides", {}), ("extra_files", {}), ("epub_looks", {}), ("named_styles", []),
              ("score", None), ("template", {}))
@@ -498,6 +501,7 @@ def build_state(fields, data, book, analyzed, pristine, cache):
     dio el análisis antes de repetir los cambios; pristine: los bloques de ese análisis, para las anclas."""
     state = dict(fields)
     state["blocks"] = analyzed
+    state["texts"] = sum(b.kind in ("p", "heading") and any(c.isalpha() for c in b.html) for b in book.blocks)
     for key, empty in DATA_KEYS:
         state[key] = data.get(key, empty)
     state["faithful"] = bool(getattr(book, "origin", ""))  # revisión del EPUB leído por su HTML

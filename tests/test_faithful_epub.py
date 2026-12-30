@@ -1856,12 +1856,12 @@ def test_epub_of_a_book_without_cover_opens_again():
     picture = jpeg(80, 120)
     for blocks, expected in ((text, titled), ([*text, B("image", 1, image=picture)], picture)):
         convert.write_epub(convert.Book("Sin portada", "", jpeg(60, 80), blocks, [0]), [(0, "Capítulo 1")], out)
-        for bad in (b"", b"no es una imagen", None):
-            if bad is None:  # el CRC mal en el zip: una descarga cortada
+        for bad in (b"", b"no es una imagen", 100, 0):
+            if isinstance(bad, int):  # una descarga cortada: el CRC mal o, con el primer byte cambiado, datos que no se descomprimen
                 data = bytearray(out.read_bytes())
                 with zipfile.ZipFile(out) as z:
                     info = next(i for i in z.infolist() if i.filename.endswith("cover.jpg"))
-                data[info.header_offset + 30 + len(info.filename.encode()) + len(info.extra) + 100] ^= 0xFF
+                data[info.header_offset + 30 + len(info.filename.encode()) + len(info.extra) + bad] = 0xFF
                 broken.write_bytes(bytes(data))
             else:
                 with zipfile.ZipFile(out) as src, zipfile.ZipFile(broken, "w") as dst:

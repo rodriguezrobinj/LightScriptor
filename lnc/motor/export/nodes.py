@@ -54,6 +54,7 @@ class HeadingNode:
     anchor: str
     hidden: bool = False  # en el índice, pero no a la vista (capítulo de solo una ilustración)
     runs: list = field(default_factory=list)
+    origin: tuple = ()  # (bloque del libro, página) de donde sale
 
 
 @dataclass
@@ -65,6 +66,7 @@ class ParagraphNode:
     space_after: float | None = None
     style_id: str = ""
     quote: bool = False
+    origin: tuple = ()  # (bloque del libro, página) de donde sale
 
 
 @dataclass
@@ -73,12 +75,14 @@ class FrameNode:
     border: str     # una de FRAME_BORDERS o "" (el de su tipo)
     style_raw: str  # borde y colores (markup.frame_style)
     paragraphs: list
+    origin: tuple = ()  # (bloque del libro, página) de donde sale
 
 
 @dataclass
 class ListNode:
     style: str  # una de LIST_STYLES
     items: list  # [ParagraphNode]
+    origin: tuple = ()  # (bloque del libro, página) de donde sale
 
     @property
     def ordered(self):
@@ -94,12 +98,14 @@ class ImageNode:
     align: str = ""
     width: int = 0
     height: int = 0
+    origin: tuple = ()  # (bloque del libro, página) de donde sale
 
 
 @dataclass
 class BreakNode:
     text: str = ""  # vacío y sin imagen: una raya
     image: ImageNode | None = None
+    origin: tuple = ()  # (bloque del libro, página) de donde sale
 
 
 @dataclass
@@ -149,3 +155,4 @@ class TableNode:
     position: str = ""  # "center", "right" o "" (a la izquierda)
     background: str = ""
     color: str = ""
+    origin: tuple = ()  # (bloque del libro, página) de donde sale

@@ -22,9 +22,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from lnc.qt.qtk import button as _button, label as _label, messagebox, row as _row
-from lnc.util import registro, sidefiles, updater
+from lnc.util import registro, sidefiles, system, updater
 from lnc.util.sidefiles import APP_NAME
-from lnc.ventana import options, palette, translation
+from lnc.ventana import options, palette, recipes, translation
 from .constants import ICON
 
 
@@ -52,7 +52,8 @@ SHORTCUT_GROUPS = [
     ("General", [
         ("Ctrl+Mayús+P", "Paleta de comandos"), ("Ctrl+O", "Abrir libro (PDF, EPUB o Word)"), ("Ctrl+Z", "Deshacer"),
         ("Ctrl+Y", "Rehacer (en el editor)"), ("Ctrl+F", "Buscar en el libro"), ("Ctrl+,", "Opciones"),
-        ("F1", "Atajos de teclado")]),
+        ("Ctrl+T / Ctrl+W", "Abrir o cerrar una pestaña"), ("Ctrl+Tab / Ctrl+Mayús+Tab", "Pestaña siguiente o anterior"),
+        ("Ctrl+Alt+1 … 8", "Cambiar de espacio de trabajo"), ("F1", "Atajos de teclado")]),
 ]
 SHORTCUTS = ("Clic en Tipo, o teclas C (capítulo), S (subtítulo), X (separador), Q (quitar), I (ilustración),"
              " D/G (doble: dividir o girar)\nDoble clic o F2: editar título · E: editar texto · R: revisado"
@@ -142,7 +143,7 @@ class HelpMixin:
         if not log.is_file():
             messagebox.showinfo("Registro", f"Aún no hay nada apuntado en:\n{log}")
             return
-        os.startfile(log)
+        system.open_file(log)
 
     def maybe_check_updates(self):
         """Comprobación discreta al abrir (solo en .exe, una vez al día y si está activa en Opciones)."""
@@ -287,10 +288,10 @@ class HelpMixin:
                     parent=win,
                 )
                 return
-            if self.translations_running() or translation.queues_running():
+            if self.translations_running() or translation.queues_running() or recipes.busy():
                 messagebox.showinfo(
                     "Actualizaciones",
-                    "Espera a que termine o pausa la traducción en curso antes de actualizar.",
+                    "Espera a que termine o pausa la traducción o la cola de recetas antes de actualizar.",
                     parent=win,
                 )
                 return

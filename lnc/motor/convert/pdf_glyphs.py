@@ -10,9 +10,10 @@ import pymupdf
 
 from .images import _rgb
 
-# Símbolos que algunas novelas meten como imagen diminuta en el texto, y su dibujo en la fuente de símbolos de Windows
+# Símbolos que algunas novelas meten como imagen diminuta en el texto, y su dibujo en la fuente de símbolos del sistema
 GLYPHS = "■□◆◇●○♥♡★☆♪♫➔→▶▲△▼▽✓✗※"
-SYMBOLS_TTF = Path(os.environ.get("WINDIR") or r"C:\Windows") / "Fonts" / "seguisym.ttf"
+SYMBOLS_TTF = (Path(os.environ.get("WINDIR") or r"C:\Windows") / "Fonts" / "seguisym.ttf" if os.name == "nt"
+               else Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"))  # shortcut: solo Debian y Ubuntu; sin ella, esos símbolos se pierden
 
 def _shape(pix):
     """(silueta rellena en cuadrícula de 24x24, tinta/silueta, ancho/alto) del dibujo de pix recortado a su tinta;

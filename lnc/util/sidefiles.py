@@ -9,11 +9,12 @@ import sys
 import time
 import uuid
 
-from lnc.util import registro
+from lnc.util import registro, system
 
 
 APP_NAME = "LightScriptor"
 LEGACY_DATA_DIR_NAME = "PDF a EPUB"
+LOG = logging.getLogger("sidefiles")
 
 
 def _migrate_legacy_data_dir(base):
@@ -36,7 +37,7 @@ def data_dir():
     portable = Path(sys.executable).parent / "datos"
     if getattr(sys, "frozen", False) and portable.is_dir():
         return portable
-    return _migrate_legacy_data_dir(Path(os.environ.get("APPDATA") or Path.home()))
+    return _migrate_legacy_data_dir(system.data_home())
 
 
 # Preferencias de la ventana entre sesiones (opciones, última carpeta y PDF recientes)
@@ -163,3 +164,42 @@ def file_size(size):
 def draft_path(pdf):
     """Borrador del editor: lo cambiado sin aceptar, por si la aplicación se cierra a mitad."""
     return path(pdf, ".lnepub.borrador.json")
+
+
+_MARK = []  # el archivo abierto con lo que hay en esta ventana; Windows no deja borrarlo mientras siga viva
+
+
+def mark_open(paths):
+    """Apunta los libros abiertos, por si la aplicación se cierra sola; sin ninguno, lo quita."""
+    folder = SETTINGS.parent / "sesiones"
+    try:
+        if not _MARK and paths:
+            folder.mkdir(parents=True, exist_ok=True)
+            _MARK.append(open(folder / f"{os.getpid()}.json", "w", encoding="utf-8"))  # noqa: SIM115 (abierto mientras viva)
+        if _MARK:
+            _MARK[0].seek(0)
+            _MARK[0].truncate()
+            json.dump(paths, _MARK[0])
+            _MARK[0].flush()
+        if _MARK and not paths:
+            _MARK[0].close()
+            Path(_MARK.pop().name).unlink()
+    except OSError as e:
+        LOG.info("No se pudo apuntar lo abierto: %s", e)
+
+
+def crashed_books():
+    """Los libros que tenían abiertos las ventanas que no llegaron a cerrarse bien. Se dicen una vez."""
+    out = []
+    for path in sorted((SETTINGS.parent / "sesiones").glob("*.json")):
+        # shortcut: solo en Windows no se puede borrar un archivo abierto; la ventana en otro sistema necesitará un candado
+        try:
+            data = json.loads(path.read_text(encoding="utf-8") or "null")
+        except (OSError, ValueError):
+            data = None
+        try:
+            path.unlink()
+        except OSError:  # otra ventana, viva
+            continue
+        out += [p for p in data if isinstance(p, str) and p not in out and Path(p).exists()] if isinstance(data, list) else []
+    return out

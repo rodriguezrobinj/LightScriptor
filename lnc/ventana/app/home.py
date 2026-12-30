@@ -281,6 +281,12 @@ class HomeMixin:
         self.library_filter = QLineEdit(placeholderText="Serie, título, archivo o estado…")
         self.library_filter.textChanged.connect(self.filter_library)
         column.addWidget(self.library_filter)
+        self.library_chosen = {}  # filtro -> valor (library.FILTERS)
+        self.filters_menu = QMenu(page)
+        self.filters_menu.aboutToShow.connect(self.fill_filters)
+        self.filters_btn = qtk.menu_button("Filtros", self.filters_menu)
+        self.library_count = _label("", "muted")
+        column.addLayout(_row(self.filters_btn, self.library_count, 1))
         self.recent_list.setStyleSheet("QListWidget { border: 0; background: transparent; padding: 0; }")
         self.recent_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)  # tarjetas altas
         self.recent_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -354,18 +360,82 @@ class HomeMixin:
         self.filter_library()
 
     def filter_library(self):
-        query = self.library_filter.text().casefold().strip()
-        matches = []
-        for n, (_, name, volumes, _) in enumerate(self.library_groups):
-            texts = [name]
-            for path, info in volumes:
-                texts.extend((Path(path).name, (info or {}).get("title", ""), (info or {}).get("stage", "Importado")))
-            found = any(query in text.casefold() for text in texts)
-            self.recent_list.item(n).setHidden(not found)
-            if found:
-                matches.append(n)
-        if self.recent_list.currentRow() not in matches:
-            self.recent_list.setCurrentRow(matches[0] if matches else -1)
+        """Deja lo que pasa la búsqueda y los filtros: las series con algún tomo así, y de cada una solo esos tomos."""
+        self.library_visible = library.visible(self.library_groups, self.library_filter.text(), self.library_chosen,
+                                               self.collections(), self.book_kind)
+        for n in range(len(self.library_groups)):
+            self.recent_list.item(n).setHidden(n not in self.library_visible)
+        chosen, row = list(self.library_chosen.values()), self.recent_list.currentRow()
+        self.filters_btn.setText(f"Filtros ({len(chosen)})" if chosen else "Filtros")
+        self.filters_btn.setToolTip(" · ".join(chosen))
+        total = sum(map(len, self.library_visible.values()))
+        self.library_count.setText(convert.counted(total, "tomo") if chosen or self.library_filter.text().strip() else "")
+        if row in self.library_visible:
+            self.show_group(row)
+        else:
+            self.recent_list.setCurrentRow(next(iter(self.library_visible), -1))
+
+    def collections(self):
+        return library.clean_collections(self.settings.get("collections"))
+
+    def fill_filters(self):
+        """El menú «Filtros»: uno por cada cosa que se sabe de un tomo; se suman entre sí."""
+        menu = self.filters_menu
+        menu.clear()
+        choices = {"collection": list(self.collections()), "stage": library.STAGES, "review": library.PROGRESS,
+                   "translation": library.PROGRESS, "epub": library.STATUS,
+                   "kind": sorted({self.book_kind(path) for _, _, volumes, _ in self.library_groups for path, _ in volumes}),
+                   "date": tuple(library.DATES)}
+
+        def pick(name, value):
+            if self.library_chosen.get(name) == value or value is None:
+                self.library_chosen.pop(name, None)
+            else:
+                self.library_chosen[name] = value
+            self.filter_library()
+        for name, title in library.FILTERS.items():
+            chosen = self.library_chosen.get(name)
+            sub = menu.addMenu(f"{title}: {chosen}" if chosen else title)
+            sub.setEnabled(bool(choices[name]))
+            for value in choices[name]:
+                action = sub.addAction(value, lambda n=name, v=value: pick(n, v))
+                action.setCheckable(True)
+                action.setChecked(chosen == value)
+        menu.addSeparator()
+        if name := self.library_chosen.get("collection"):
+            menu.addAction(f"Borrar la colección «{name}»", lambda: self.drop_collection(name))
+        menu.addAction("Quitar filtros", lambda: (self.library_chosen.clear(), self.filter_library())).setEnabled(bool(self.library_chosen))
+
+    def drop_collection(self, name):
+        """Borra la colección; sus libros se quedan donde están."""
+        self.settings["collections"] = {n: p for n, p in self.collections().items() if n != name}
+        self.library_chosen.pop("collection", None)
+        self.save_settings()
+        self.fill_recent()
+
+    def collection_menu(self, menu, paths):
+        """El submenú para poner o quitar paths (un tomo o una serie entera) de cada colección."""
+        sub, keys = menu.addMenu("Colecciones"), {library._key(p) for p in paths}
+
+        def put(name, on):
+            now = self.collections()
+            now[name] = [p for p in now.get(name, []) if library._key(p) not in keys] + (list(map(str, paths)) if on else [])
+            self.settings["collections"] = now
+            self.save_settings()
+            self.fill_recent()
+
+        def new():
+            name = qtk.ask_line(self.root, "Nueva colección", "Nombre:", "")
+            if name and name.strip():
+                put(name.strip()[:60], True)
+        for name, saved in self.collections().items():
+            action = sub.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(keys <= {library._key(p) for p in saved})
+            action.triggered.connect(lambda on, n=name: put(n, on))
+        if self.collections():
+            sub.addSeparator()
+        sub.addAction("Nueva colección…", new)
 
     def show_group(self, n):
         """A la derecha de la biblioteca, el resumen y los tomos del elemento n de la lista."""
@@ -375,8 +445,9 @@ class HomeMixin:
             return
         self.library_shown, name, volumes, odd = self.library_groups[n]
         self.library_info.addWidget(self.series_head(name, [v for _, v in volumes if v], odd))
+        shown = getattr(self, "library_visible", {}).get(n, volumes)
         self.library_shelf.fill([self.volume_tile(path, info, odd.get(path, []) if len(volumes) > 1 else None)
-                                 for path, info in volumes])
+                                 for path, info in shown])
 
     def series_head(self, series, volumes, odd):
         """Resumen de una serie en la biblioteca: cuántos tomos, capítulos revisados, EPUB desfasados y tomos con otro
@@ -439,6 +510,9 @@ class HomeMixin:
             parts.append(info.get("stage", "Importado"))
         if info and info["score"] is not None:
             parts.append(f"nota {info['score']}")
+        if info and info.get("translated"):
+            share = min(99, 100 * info["translated"] // info["texts"]) if info["translated"] < info.get("texts", 0) else 100
+            parts.append(f"traducido {share} %" if info.get("texts") else convert.counted(info["translated"], "párrafo traducido", "párrafos traducidos"))
         if info and _review_path(path).is_file():
             parts.append(f"{datetime.fromtimestamp(_review_path(path).stat().st_mtime):%d/%m/%Y}")
         # Siempre con su línea de diseño: sin ella, unas tarjetas parecían más grandes que otras

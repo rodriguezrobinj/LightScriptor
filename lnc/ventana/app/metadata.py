@@ -417,7 +417,7 @@ class MetadataMixin:
         (antes) dejaban la lista y las vistas en unas pocas filas. «Ocultar datos» vuelve a las vistas."""
         shown = self.data_panel.isHidden()
         for widget in (self.views_head, self.pages, self.strip):
-            widget.setVisible(not shown)
+            widget.setVisible(not shown and (self.strip_on or widget is not self.strip))
         self.data_panel.setVisible(shown)
         self.data_btn.setText("Ocultar datos" if shown else "Editar datos")
         self.data_btn.setIcon(_fold_icon(self.dark, shown))

@@ -130,6 +130,21 @@ class EditingMixin:
         win.show()
         self.glossary_window = win, text, save
 
+    def open_block(self, k):
+        """El editor, abierto en el capítulo del bloque k; None si el libro no tiene ninguno."""
+        editor = self.text_editor
+        if editor is None or not shiboken6.isValid(editor.win):
+            rows = self.tree.get_children()
+            if not rows:  # libro sin títulos ni ilustraciones: el editor se abre siempre desde una fila
+                messagebox.showinfo("Abrir en el editor", "El libro no tiene ninguna fila en la lista, y el editor se "
+                                    "abre por capítulos: este libro aún no tiene ninguno.")
+                return None
+            start, end = self.section_bounds(k)
+            item = next((str(j) for j in range(k, -1, -1) if self.tree.exists(str(j))), rows[0])
+            editor = TextEditor(self, item, start, end)
+        editor.win.raise_()
+        return editor
+
     def edit_text(self):
         """Abre el editor en la sección de la fila seleccionada (la de su título, si es una ilustración o un
         separador), con el cursor en esa fila; con «Portada» o «Contenido», en esa sección del editor."""
@@ -258,22 +273,28 @@ class EditingMixin:
         «Traducir» y el asistente del editor. No se copia en este tomo: si cambia en el suyo, aquí también."""
         return series_jobs.terms(self.pdf, self.series_var.get().strip(), self.volume_var.get().strip(), text, dst)
 
-    def apply_translation(self, texts, dst):
+    def apply_translation(self, texts, dst, extra=(), version="Antes de traducir"):
         """Cambia cada párrafo del libro que tiene traducción en texts ({número de bloque: texto}) de una vez (un Ctrl+Z lo
         deshace), tras guardar lo de antes como versión «Antes de traducir». Los títulos conservan su tipo y el
-        idioma del libro pasa a dst. Devuelve los párrafos cambiados, o None si no se pudo guardar la versión."""
+        idioma del libro pasa a dst. extra: [(bloque, texto)] párrafos nuevos, cada uno detrás de ese bloque (-1, al principio).
+        Devuelve los párrafos cambiados, o None si no se pudo guardar la versión."""
         edits, kinds, changed = [], [], 0
         for start, end, _ in reversed(self.translation_sections()):  # de atrás adelante, como apply_edits pide
             old, new = convert.section_text(self.book, start, end), translate.translated_section(self.book, start, end, texts)
-            if new != old:
-                changed += sum(a != b for a, b in zip(old.split("\n\n"), new.split("\n\n")))
+            added = [(max(k + 1, start), text) for k, text in extra if start <= max(k, 0) < end]
+            if new != old or added:
+                changed += sum(a != b for a, b in zip(old.split("\n\n"), new.split("\n\n"))) + len(added)
+                lines = new.split("\n\n")
+                for k, text in reversed(added):  # de atrás adelante: los sitios de los demás siguen valiendo
+                    lines.insert(k - start, text)
+                new = "\n\n".join(lines)
                 edits.append([start, end, new])
                 # edit_section rehace los bloques de la sección: sus títulos recuperan aquí el tipo de su fila
                 kinds.append([self.tree.set(str(j), "inc") for j in range(start, end)
                               if self.book.blocks[j].kind == "heading" and self.tree.exists(str(j))])
         if not edits:
             return 0
-        if not self.add_version("Antes de traducir", auto=True):
+        if not self.add_version(version, auto=True):
             return None
         selected = self.tree.selection()
         self.apply_edits(edits, selected[0] if selected else next(iter(self.tree.get_children()), None), kinds=kinds)

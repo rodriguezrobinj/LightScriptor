@@ -19,8 +19,8 @@ def test_window_spell_words_of_the_book_once():
     try:
         window.pdf = make_novel()
         window.show_book(convert.analyze(window.pdf))
-        calls, real = [], convert.spell_words
-        convert.spell_words = lambda text: calls.append(1) or real(text)
+        calls, real = [], convert.spell_skip  # una vez por cálculo; spell_words va por párrafo
+        convert.spell_skip = lambda words: calls.append(1) or real(words)
         try:
             first = window.spell_candidates()
             again = window.spell_candidates()
@@ -31,7 +31,7 @@ def test_window_spell_words_of_the_book_once():
             window.words = ["palabrejo"]
             own = window.spell_candidates()
         finally:
-            convert.spell_words = real
+            convert.spell_skip = real
     finally:
         window.close()
     assert once == 1 and again is first, once

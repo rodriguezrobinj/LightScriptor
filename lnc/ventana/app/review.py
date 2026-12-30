@@ -153,7 +153,7 @@ class ReviewMixin:
         data = {"edits": self.edits, "description": self.description, "cover": self.cover_choice,
                 "replacements": self.replacements, "rows": self.rows(), "problems": self.last_problems,
                 "words": self.words, "glossary": self.glossary, "tr_glossary": self.tr_glossary,
-                "snippets": self.snippets, "ignored": self.ignored, "comments": self.comments, "marks": self.marks,
+                "snippets": self.snippets, "grammar_rules": self.grammar_rules, "ignored": self.ignored, "comments": self.comments, "marks": self.marks,
                 "alts": self.alts, "art_recipes": self.art_recipes, "tr_notes": self.tr_notes, "tr_cards": self.tr_cards,
                 "editor_at": self.editor_at, "work": self.work,
                 "editor_history": self.editor_history,
@@ -173,8 +173,12 @@ class ReviewMixin:
             state["unused_removed"] = self.unused_removed
         if self.timeline:
             state["timeline"] = self.timeline
+        if self.speakers:
+            state["speakers"] = self.speakers
         if self.stage != "Importado":
             state["stage"] = self.stage
+        if self.publication_ignored:
+            state["publication_ignored"] = self.publication_ignored
         if self.word_goal:
             state["word_goal"] = self.word_goal
         if source_id := getattr(self.book, "source_id", None):
@@ -241,6 +245,10 @@ class ReviewMixin:
         from lnc.sesion.projects import STAGES
         from lnc.motor.series.bible import clean
         self.timeline = clean((state or {}).get("timeline"))
+        said = (state or {}).get("speakers")
+        self.speakers = {k: v for k, v in said.items() if isinstance(v, str)} if isinstance(said, dict) else {}
+        skipped = (state or {}).get("publication_ignored")
+        self.publication_ignored = [k for k in skipped if isinstance(k, str)] if isinstance(skipped, list) else []
         stage = (state or {}).get("stage")
         self.stage = stage if stage in STAGES else STAGES[0]
         self.word_goal = goal if type(goal) is int and goal > 0 else 0

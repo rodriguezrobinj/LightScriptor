@@ -129,9 +129,9 @@ QPushButton#link:hover {{ color: {acc_hover}; }}
 QPushButton#link:disabled {{ color: {hint}; }}
 QCheckBox:disabled, QRadioButton:disabled, QGroupBox:disabled {{ color: {hint}; }}
 QCheckBox:focus[keyfocus="true"], QRadioButton:focus[keyfocus="true"] {{ color: {acc}; }}
-QLineEdit, QComboBox, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QListWidget {{ border: 1px solid {edge}; border-radius: 5px;
+QLineEdit, QComboBox, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QTimeEdit, QListWidget {{ border: 1px solid {edge}; border-radius: 5px;
     background: {base}; selection-background-color: {acc}; selection-color: {acc_ink}; }}
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ padding: 3px 6px; }}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QTimeEdit {{ padding: 3px 6px; }}
 QLineEdit#inlineEdit {{ padding: 0px 4px; border-radius: 3px; }}
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QAbstractSpinBox:disabled,
 QPlainTextEdit:disabled, QTextEdit:disabled {{ background: {bg}; border-color: {line}; color: {hint}; }}
@@ -272,6 +272,8 @@ QToolButton#tool[drop="big"]::menu-indicator {{ image: url("{chevron}"); subcont
     subcontrol-position: bottom right; width: 10px; height: 10px; right: 2px; bottom: 5px; }}
 QToolButton#tool[drop="big"]::menu-indicator:disabled {{ image: url("{chevron_dim}"); }}
 QFrame#sep {{ background: {line}; border: 0; margin: 4px 0; }}
+QPushButton#tabButton {{ border: 0; background: transparent; border-radius: 4px; padding: 0; font-size: 12pt; color: {muted}; }}
+QPushButton#tabButton:hover {{ background: {hover}; color: {ink}; }}
 QPushButton#edge {{ border: 0; background: transparent; border-radius: 8px; }}
 QPushButton#edge:hover {{ background: {hover}; }}
 QPushButton#edge:disabled {{ color: {hint}; background: transparent; }}

@@ -1,6 +1,5 @@
 """Presenta la salida y ofrece formas de enviar el EPUB a otros lectores."""
 
-import ctypes
 import http.server
 import io
 import json
@@ -9,7 +8,6 @@ import secrets
 import segno
 import shiboken6
 import shutil
-import socket
 import subprocess
 import threading
 import urllib.parse
@@ -23,11 +21,13 @@ from datetime import datetime
 from lnc.motor import convert, design, faithful
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import StatusLabel, button as _button, label as _label, menu_button as _menu_button, messagebox, row as _row
-from lnc.util import sidefiles
+from lnc.sesion.opds import Server, lan_ip as _lan_ip
+from lnc.util import sidefiles, system
 from lnc.util.sidefiles import size_text as _size_text
+from lnc.util.system import drives as _drives
 from lnc.ventana.report import issue_key as _issue_key
 from pathlib import Path
-from .constants import EXPLORER, PROFILE_DEVICES
+from .constants import PROFILE_DEVICES
 from .paths import MAX_PATH
 from .quality import _quality_summary
 
@@ -42,30 +42,6 @@ def _reader_kind(root):
     if (root / "documents").is_dir() and (root / "system").is_dir():
         return "kindle"
     return "kobo" if (root / ".kobo").is_dir() else "usb"
-
-
-def _drives():
-    """Unidades extraíbles con disco: [(raíz, etiqueta)]. Los lectores MTP no tienen letra y no salen;
-    un lector de tarjetas vacío falla en GetVolumeInformationW y se salta."""
-    k32 = ctypes.windll.kernel32
-    mask, found = k32.GetLogicalDrives(), []
-    for n in range(26):
-        root = f"{chr(65 + n)}:\\"
-        if mask >> n & 1 and k32.GetDriveTypeW(root) == 2:  # DRIVE_REMOVABLE
-            label = ctypes.create_unicode_buffer(261)
-            if k32.GetVolumeInformationW(root, label, 261, None, None, None, None, 0):
-                found.append((root, label.value or "USB"))
-    return found
-
-
-def _lan_ip():
-    """IP de este equipo en la red local: la de la ruta por defecto. Conectar un socket UDP no envía nada."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
-            s.connect(("10.255.255.255", 1))
-            return s.getsockname()[0]
-        except OSError:
-            return "127.0.0.1"
 
 
 SEND_MINUTES = 10  # «Enviar al móvil» deja de enviar solo, por si la ventana se queda abierta
@@ -93,7 +69,7 @@ def _serve(path, host):
         def log_message(self, *args):
             pass  # el .exe no tiene consola: escribir en stderr (None) fallaría
 
-    server = http.server.ThreadingHTTPServer((host, 0), Handler)
+    server = Server((host, 0), Handler)
     server.path, server.downloaded = f"/{secrets.token_urlsafe(8)}/{urllib.parse.quote(name)}", False
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
@@ -224,9 +200,12 @@ class DeliveryMixin:
         rows = QVBoxLayout(checks)
         rows.setContentsMargins(theme.SPACE["section"], theme.SPACE["pad"], theme.SPACE["pad"], theme.SPACE["pad"])
         rows.setSpacing(theme.SPACE["gap"])
-        if is_file and of_book and str(out).lower().endswith(".pdf"):
-            from lnc.ventana import fidelity
-            rows.addWidget(_button("Comparar con el original…", lambda: fidelity.choose(self, out)))
+        if is_file and of_book and self.book:
+            from lnc.ventana import compare, fidelity, publication
+            both = is_pdf and str(self.pdf).lower().endswith(".pdf")
+            rows.addLayout(_row(_button("Comprobar para publicar…", lambda: publication.validate(self, out)),
+                                _button("Comparar con el original…", lambda: fidelity.choose(self, out) if both
+                                        else compare.choose(self, out)), 1))
         if is_file and is_epub and not problems and of_book and self.book:
             # Lo pendiente del libro, con el texto de la barra de abajo y una vía directa al informe
             quality = _quality_summary([i for i in self.quality_report() if _issue_key(i) not in self.ignored])
@@ -390,11 +369,9 @@ class DeliveryMixin:
         try:
             if folder:
                 # con ruta larga, «/select» tampoco encuentra el archivo: la carpeta a secas
-                args = ([EXPLORER, str(target.parent)] if long_path and target.is_file()
-                        else [EXPLORER, f"/select,{target}"] if target.is_file() else [EXPLORER, str(target)])
-                subprocess.Popen(args)
+                system.show_in_folder(target, select=not long_path)
             else:
-                os.startfile(path)
+                system.open_file(path)
         except OSError as e:
             if long_path and target.exists():
                 if messagebox.askyesno(
@@ -402,7 +379,7 @@ class DeliveryMixin:
                         f"El archivo se guardó bien, pero su ruta tiene {len(str(path))} caracteres y Windows no "
                         f"abre archivos con rutas de {MAX_PATH} o más: los lectores de PDF y EPUB tampoco lo abren ahí.\n\n"
                         f"{path}\n\nMuévelo a una carpeta más corta o acorta su nombre. ¿Abrir su carpeta?"):
-                    subprocess.Popen([EXPLORER, str(target.parent)])
+                    system.show_in_folder(target, select=False)
             else:
                 messagebox.showerror("Error", f"No se pudo abrir:\n{path}\n\n{e}")
         if win is not None:

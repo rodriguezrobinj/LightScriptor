@@ -492,7 +492,7 @@ def test_a_proposal_never_beats_what_someone_decided():
         notes = found.notes("Tono ligero", {})
         # sin número no se sabe qué tomos van después: de los personajes, nada
         loose = jobs.terms(mine, "Saga", "", text, "es")
-    assert proposed == {"Mountain": "Monte", "Silver Key": "Llave de Plata", "Old Gate": "Puerta Vieja"}, proposed
+    assert proposed == {"Mountain": "Monte", "Silver Key": "Llave de Plata"}, proposed  # Old Gate solo está propuesto
     assert decided["Mountain"] == "Cumbre" and found.conflicts(own) == {"Mountain": ("Monte", "1")}, decided
     assert "old gate" in found.guesses and "silver key" not in found.guesses, found.guesses
     assert notes.startswith("Tono ligero\nMira: mujer; trato: de usted;") and "chica seria" in notes and "SECRETO" not in notes, notes

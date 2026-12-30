@@ -171,8 +171,8 @@ def close_word(worker):
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
-def print_word(path, folder, wait=WAIT):
-    """El PDF de las primeras páginas de un Word, dentro de folder, o None."""
+def print_word(path, folder, wait=WAIT, pages=PAGES):
+    """El PDF de las primeras pages páginas de un Word, dentro de folder, o None."""
     if not has_word():
         return None
     copy, target = Path(folder) / "modelo.docx", Path(folder) / (Path(path).stem + ".pdf")
@@ -184,7 +184,7 @@ def print_word(path, folder, wait=WAIT):
     shell = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", SCRIPT],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, text=True,
                              creationflags=subprocess.CREATE_NO_WINDOW,
-                             env=os.environ | {"LNC_DOCX": str(copy), "LNC_PDF": str(target), "LNC_PAGES": str(PAGES)})
+                             env=os.environ | {"LNC_DOCX": str(copy), "LNC_PDF": str(target), "LNC_PAGES": str(pages)})
 
     def listen():
         for line in shell.stdout:

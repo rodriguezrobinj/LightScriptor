@@ -7,13 +7,16 @@ import logging
 import os
 import pickle
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from dataclasses import replace
 from lnc.motor import artwork, convert, design
 from lnc.util import sidefiles
 from pathlib import Path
 from lnc.motor.convert.pdf_ocr import OCR_FAILED
+from lnc.motor.ocr.corrections import TAIL
 from lnc.motor.series.files import fingerprint, identity, volume_epub
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
 from .fields import (BOOK_FIELDS, EPUB_DEFAULTS, EPUB_STYLE_APP, EPUB_STYLE_ORIGINAL, FIELD_DEFAULTS, HEADING_OWN, LANG,
@@ -61,7 +64,9 @@ def _cached_analysis(pdf, progress, threshold, keep=True):
     if path.suffix.lower() != ".pdf" or not path.is_file():
         return convert.analyze(pdf, progress, threshold=threshold)
     info, source = path.stat(), _identity(path)
-    key = repr((str(path.resolve()).lower(), info.st_size, info.st_mtime_ns, source, threshold, _engine_stamp()))
+    scan = sidefiles.path(path, TAIL)  # lo corregido en «Escaneo y texto…» cambia lo que se lee
+    key = repr((str(path.resolve()).lower(), info.st_size, info.st_mtime_ns, source, threshold, _engine_stamp(),
+                *([scan.read_bytes()] if scan.is_file() else [])))
     folder = sidefiles.data_dir() / "analisis"
     saved = folder / (hashlib.sha256(key.encode()).hexdigest()[:32] + ".pickle")
     try:
@@ -229,6 +234,18 @@ def _write_html(book, chapters, out, removed, options, progress=None):
     return []
 
 
+def _write_plugin(book, chapters, out, removed, options, plugin_id, source, progress=None):
+    """Un formato que pone un complemento: se escribe el libro en el que pide (source) y él lo convierte. Proceso de trabajo."""
+    from lnc.motor import plugins
+    with tempfile.TemporaryDirectory(prefix="lnepub-origen-") as temp:
+        made = Path(temp) / f"libro.{source}"
+        if source == "epub":
+            notes = _write_book_epub(book, chapters, made, removed, options, None, progress)[0]
+        else:
+            notes = (_write_docx if source == "docx" else _write_html)(book, chapters, made, removed, options, progress)
+        return notes + plugins.export(plugin_id, made, out, Path(out).suffix.lower())
+
+
 def _review_summary(pdfs, progress=None):
     """«Libros revisados con esta versión…» en el proceso de trabajo: cada libro con revisión, analizado con esta
     versión y con su revisión encajada como al abrirlo, sin escribir nada. [(nombre, qué pasa)]."""
@@ -284,7 +301,7 @@ def _clean_unused(out, selections):
     return any(convert.remove_unused(out, files, rules))
 
 
-UNUSED_ERRORS = (OSError, zipfile.BadZipFile, ET.ParseError, KeyError, StopIteration, ValueError,
+UNUSED_ERRORS = (OSError, zipfile.BadZipFile, zlib.error, ET.ParseError, KeyError, StopIteration, ValueError,
                  NotImplementedError, RuntimeError)
 
 

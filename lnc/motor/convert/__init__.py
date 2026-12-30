@@ -214,6 +214,7 @@ from .language import (
     name_variants,
     numbered,
     proper_names,
+    block_words,
     reading_minutes,
     set_dictionary,
     source_language,

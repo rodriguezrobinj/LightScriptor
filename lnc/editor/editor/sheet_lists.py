@@ -73,6 +73,17 @@ class ListMixin:
             self.join_lists(self.document(), self.textCursor().position())
             edit.endEditBlock()
 
+    def replace_paragraphs(self, text=""):
+        """Quita los párrafos seleccionados y escribe text en su sitio, en un paso de deshacer. Con el cursor y no con la
+        tecla de Qt: dentro del bloque de edición de lists_joined medía con la maquetación de antes y cerraba la
+        aplicación."""
+        cursor = self.textCursor()
+        with self.lists_joined():
+            cursor.removeSelectedText()
+            if text:
+                cursor.insertText(text)
+        self.ensureCursorVisible()
+
     def joins_blocks(self, key=None):
         """¿Borrar ahora (key: Retroceso o Supr; None: cortar o pegar encima) junta dos párrafos?"""
         cursor, doc = self.textCursor(), self.document()
