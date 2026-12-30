@@ -22,11 +22,12 @@ jobs:
         with:
           python-version: "3.14"
           cache: pip
-      - run: python -m pip install -r requirements.txt ruff pip-audit
+      - run: python -m pip install -r requirements.txt -r requirements-dev.txt
       - name: Análisis estático (Ruff)
         run: ruff check .
       - name: Auditoría de dependencias (pip-audit)
-        run: pip-audit -r requirements.txt
+        # CVE-2026-137940 (Pillow, ImageMath): la app no usa ImageMath y está excluido del .exe; quitar al subir Pillow
+        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
       - name: Suite de pruebas
         run: python test_convert.py
 
@@ -129,11 +130,21 @@ jobs:
           path: |
             LightScriptor-portable.zip
             SHA256SUMS.txt
-      - name: Publicar la pre-release
+      - name: Publicar la release
         if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" "${{ steps.installer.outputs.path }}" LightScriptor-portable.zip SHA256SUMS.txt --title "${{ github.ref_name }} — versión de prueba" --prerelease --generate-notes --verify-tag
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $ghArgs = @("release", "create", $tag, "${{ steps.installer.outputs.path }}", "LightScriptor-portable.zip", "SHA256SUMS.txt", "--generate-notes", "--verify-tag")
+          if ($tag -like "*-*") {
+            $ghArgs += @("--title", "$tag — versión de prueba", "--prerelease")
+          } else {
+            $ghArgs += @("--title", $tag)
+          }
+          & gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   winget:
     needs: release
@@ -149,7 +160,7 @@ jobs:
         uses: vedantmgoyal9/winget-releaser@v2
         with:
           identifier: rodriguezrobinj.LightScriptor
-          # La release es pre-release: sin la etiqueta explícita buscaría la última estable
+          # Etiqueta explícita recién publicada
           release-tag: ${{ github.ref_name }}
           installers-regex: '_x64-setup\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
