@@ -626,6 +626,11 @@ def missing_fonts(theme):
     check(theme.typography.heading_font, theme.typography.heading_font_file)
     for style in theme.named_styles:
         check(style.get("props", {}).get("font_family", ""))
+    for row in (theme.reference or {}).values():
+        if isinstance(row, dict):
+            for look in (row, *(row.get("runs") or ())):
+                if isinstance(look, dict):
+                    check(look.get("family", ""))
     return missing
 
 
