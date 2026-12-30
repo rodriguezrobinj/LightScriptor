@@ -227,7 +227,7 @@ def test_design_never_looks_at_network_fonts():
 
 
 def test_design_missing_fonts_and_no_local_paths_exported():
-    """missing_fonts detecta familias ausentes y export_theme nunca escribe rutas locales en el .lnstyle."""
+    """missing_fonts detecta familias ausentes (también en el modelo importado) y export_theme nunca escribe rutas locales."""
     fake_font = TMP / "mi_fuente_local.ttf"
     fake_font.write_bytes((convert.FONT_DIR / "eaglelake.ttf").read_bytes())
     theme = design.DesignTheme(
@@ -238,6 +238,10 @@ def test_design_missing_fonts_and_no_local_paths_exported():
             heading_font_file=str(fake_font),
         ),
         named_styles=({"id": "est-x", "name": "X", "props": {"font_family": "OtraAusente777"}},),
+        reference={
+            "p": {"family": "ModeloTexto666", "size": 11},
+            "header": {"text": "Título", "family": "Literata", "runs": [{"n": 3, "family": "BandaFantasma555"}, {"n": 3}]},
+        },
     )
     # Sin rutas locales al exportar
     out = TMP / "sin-rutas.lnstyle"
@@ -245,7 +249,50 @@ def test_design_missing_fonts_and_no_local_paths_exported():
     raw_text = out.read_text(encoding="utf-8")
     assert "mi_fuente_local.ttf" not in raw_text and "body_font_file" not in raw_text and "heading_font_file" not in raw_text
     imported = design.import_theme(out)
-    assert imported.missing_fonts == ["FuenteInexistente999", "TituloFantasma888", "OtraAusente777"]
+    assert imported.missing_fonts == ["FuenteInexistente999", "TituloFantasma888", "OtraAusente777", "ModeloTexto666", "BandaFantasma555"]
+
+
+def test_design_reference_images_pack_as_zip_and_stay_compatible():
+    """Las imágenes de un modelo importado van como PNG dentro del ZIP del .lnstyle; un .lnstyle antiguo con base64 sigue
+    abriéndose y los paquetes con entradas no permitidas o dañadas se rechazan."""
+    import base64
+
+    buf = io.BytesIO()
+    Image.new("RGB", (2, 2), "navy").save(buf, "PNG")
+    png_bytes = buf.getvalue()
+    png_b64 = base64.b64encode(png_bytes).decode("ascii")
+    ref = {
+        "page": {"image": png_b64},
+        "header": {"text": "Serie", "image": png_b64, "image_align": "left"},
+        "ornament": {"image": png_b64},
+    }
+    theme = design.DesignTheme(reference=ref)
+    out = TMP / "modelo-con-imagenes.lnstyle"
+    design.export_theme(theme, out)
+    assert zipfile.is_zipfile(out), "con imágenes de referencia debe empaquetarse en ZIP"
+    with zipfile.ZipFile(out) as z:
+        assert set(z.namelist()) == {"tema.json", "ref/page.png", "ref/header.png", "ref/ornament.png"}
+        assert png_b64 not in z.read("tema.json").decode("utf-8")
+    assert design.import_theme(out).theme.reference == ref
+
+    # Compatibilidad con .lnstyle antiguo en JSON plano con base64 incrustado
+    legacy = TMP / "modelo-antiguo.lnstyle"
+    legacy.write_text(json.dumps(design.theme_to_dict(theme)), encoding="utf-8")
+    assert design.import_theme(legacy).theme.reference == ref
+
+    # Entrada ref/ desconocida o que no es PNG: rechazada
+    for bad_name, bad_bytes in (("ref/desconocido.png", png_bytes), ("ref/page.png", b"no-es-png")):
+        bad = TMP / f"malo-{bad_name.replace('/', '_')}.lnstyle"
+        with zipfile.ZipFile(bad, "w") as z:
+            z.writestr("tema.json", json.dumps(design.theme_to_dict(design.DesignTheme(reference={"page": {}}))).encode("utf-8"))
+            z.writestr(bad_name, bad_bytes)
+        _assert_theme_error(design.import_theme, bad)
+
+    # export_theme rechaza paquetes que pasarían del tope en vez de escribir un archivo que no se puede reabrir
+    too_big = TMP / "enorme.lnstyle"
+    big_preview = png_bytes + b"\x00" * (design.packages.MAX_PACKAGE_BYTES - len(png_bytes))
+    _assert_theme_error(design.export_theme, theme, too_big, preview=big_preview)
+    assert not too_big.exists()
 
 
 def test_design_compile_css_matches_write_epub_style_css():
