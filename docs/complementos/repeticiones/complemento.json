@@ -1,0 +1,12 @@
+{
+  "id": "repeticiones",
+  "name": "Principios repetidos",
+  "version": "1.0",
+  "kind": "analyse",
+  "contract": 1,
+  "run": "main.py",
+  "description": "Avisa cuando tres o más párrafos seguidos empiezan por la misma palabra. No necesita instalar nada.",
+  "author": "LightScriptor",
+  "license": "MIT",
+  "timeout": 60
+}

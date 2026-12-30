@@ -88,13 +88,25 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 
 ### Publicación y proyectos
 
-En **Herramientas → Publicación y proyectos** se encuentran las siguientes funciones.
+En **Herramientas → Publicación y proyectos**, salvo donde se dice otra cosa.
 
-- **Comparar dos PDF** ordena las páginas por coincidencia visual y permite alternar entre el original, el resultado, la superposición y las diferencias en rojo. También se puede iniciar desde el resultado de la exportación PDF. La comparación usa el número de página y la diferencia de color relativa a la tinta de ambas hojas. Un cambio de paginación reduce la coincidencia. El recuento de palabras usa el texto extraíble del libro completo y no demuestra por sí solo que se haya perdido contenido.
-- **Centro de publicación** filtra los avisos por gravedad, reúne las advertencias del formato elegido y permite ir al texto con doble clic. La casilla de revisión automática se aplica a las exportaciones individuales de la ventana principal. La comprobación del archivo EPUB generado se mantiene en el resumen de salida.
-- **Estado editorial** asigna una etapa al tomo. En la biblioteca se puede buscar por estado, título, serie o archivo. **Guardar copia portátil** crea un archivo `.lncproj` con la fuente, la revisión actual y las imágenes y archivos añadidos que gestiona la aplicación. Incluye las notas privadas de la revisión. No incluye el historial completo de versiones, los trabajos de traducción, las fuentes externas ni los archivos externos enlazados desde HTML o Markdown. **Abrir proyecto portátil** crea una copia en una subcarpeta nueva. Los cambios posteriores se guardan en esa copia. Para trasladarlos, vuelve a empaquetarla.
-- **Gramática avanzada** muestra los avisos de LanguageTool y permite aplicar una de sus alternativas cuando se conserva el marcado. La revisión intensiva solicita el nivel `picky` y guarda su propia caché. El servidor se elige en Opciones → Ortografía. Los servidores remotos reciben el texto que se revisa.
-- **Biblia de serie** muestra el contexto del capítulo y permite registrar hechos y decisiones. Guarda la serie y el número en los datos de cada tomo. Solo los hechos marcados para traducción se incorporan al contexto de tomos posteriores numerados cuando se menciona el tema. La casilla está desactivada por defecto. Si se utiliza un traductor remoto, ese contexto puede enviarse al proveedor.
+- **Centro de publicación**: reúne lo que falta antes de publicar, con perfiles por formato, lector y exigencia. Distingue errores, avisos, información y lo que no se pudo comprobar. Lleva al problema, lo deja ignorar en el libro, en el perfil o siempre, y guarda un informe en HTML o JSON.
+- **Comparar dos PDF** y **Comparar ediciones**: emparejan las páginas o los párrafos aunque haya hojas intercaladas, y separan lo comprobado de lo estimado. Que la tinta coincida no demuestra que el texto esté entero: por eso también se buscan las palabras que faltan.
+- **Copia portátil (`.lncproj`)**: el libro con su revisión, sus versiones, la traducción pendiente y los recursos que elijas, con comprobación de integridad. Avisa de lo que queda fuera. **Copias automáticas** guarda y recupera las de cada libro. El doble clic en Windows se activa y se quita en el mismo menú.
+- **Biblioteca**: en la pantalla de inicio, colecciones, búsqueda por serie y tomo, y filtros combinables por estado, revisión, traducción y EPUB.
+- **Gramática avanzada**: avisos de LanguageTool, reglas propias o de la serie y revisión al escribir, si la activas. Un servidor remoto recibe el texto que se revisa.
+- **Biblia de serie** e **Historia y personajes**: hechos, relaciones, cronología y quién habla, con la frase que los prueba. Lo propuesto no entra en la memoria de la serie sin tu aprobación, y al traductor solo llega lo que marcas para traducción y no es de un tomo posterior.
+- **Recetas y automatización**: abrir, limpiar, traducir, revisar y exportar a varios formatos en una cola con topes de gasto, horario y carpeta vigilada. Trabaja con la aplicación abierta. Desde la consola, `LightScriptor.exe receta`.
+- **Audiolibro**: voces de Windows o Piper, una por personaje, a M4B con capítulos, MP3, WAV o EPUB 3 con el texto sincronizado. [Más detalles](docs/audiolibro.md).
+- **Compartir biblioteca (OPDS)** y **Sincronización (WebDAV)**: tu lector descarga los libros que elijas, y la revisión viaja entre tus equipos sin que una pise a otra. [Más detalles](docs/biblioteca-y-sincronizacion.md).
+- **Complementos**: programas aparte que añaden formatos o herramientas. Se ejecutan con tus permisos: activa solo los de quien te fíes. [Cómo se hacen](docs/complementos.md).
+
+En **Herramientas** están además **Editor bilingüe** (original y traducción en paralelo, con XLIFF y TMX para OmegaT, Trados o memoQ) y **Escaneo y texto** (corregir el OCR sobre la hoja). En **Ilustraciones**, **Rotular** tapa el texto dibujado y escribe encima su traducción sin tocar la original.
+
+### Espacios de trabajo
+- **Pestañas**: varios libros abiertos a la vez, cada uno con sus trabajos. Tras un cierre inesperado se ofrece recuperarlos.
+- **Espacio ▾**: disposiciones para corregir, traducir o maquetar, y las tuyas. **Los tres** enseña a la vez el original, el EPUB y un Word aproximado.
+- **Recorrido inicial**: enseña las partes de la ventana, desde **Ayuda**.
 
 ### Traducción integrada párrafo a párrafo
 - **Múltiples motores**: **Google Translate** (gratuito, sin clave), **Google Cloud**, **DeepL**, **OpenAI (ChatGPT)**, **DeepSeek**, **Claude**, **Gemini**, **OpenRouter** y servidores locales compatibles con OpenAI (**Ollama**, **LM Studio**, etc.).
@@ -125,7 +137,7 @@ Ve a la sección de [**Releases**](https://github.com/rodriguezrobinj/LightScrip
 1. Descarga **`LightScriptor_<versión>_x64-setup.exe`** y ejecútalo.
 2. Por defecto instala para tu usuario (sin pedir permisos de administrador), crea el acceso directo en el Menú Inicio y registra la app en **«Abrir con…»** para archivos PDF, EPUB y Word (`.docx`).
 3. Tus preferencias, memoria de series y cachés se guardan en `%APPDATA%\LightScriptor` (migrando automáticamente desde `%APPDATA%\PDF a EPUB` si actualizas desde una versión anterior) y se conservan al actualizar.
-4. **Actualizaciones automáticas**: la aplicación comprueba una vez al día si hay una versión nueva en GitHub (configurable en **Opciones › Inicio** y manual en **Ayuda › Buscar actualizaciones…**), verifica su suma `SHA-256` contra `SHA256SUMS.txt` y aplica el instalador automáticamente.
+4. **Actualizaciones automáticas**: la aplicación comprueba una vez al día si hay una versión nueva en GitHub (configurable en **Opciones › Inicio** y manual en **Ayuda › Buscar actualizaciones…**), verifica su suma `SHA-256` contra `SHA256SUMS.txt` y aplica el instalador automáticamente. Si la versión nueva no arranca, el instalador devuelve la anterior.
 
 ### Versión portable (sin instalación)
 1. Descarga **`LightScriptor-portable.zip`** y descomprime la carpeta completa en cualquier ubicación (incluida una memoria USB), manteniendo `LightScriptor.exe` junto a su carpeta `_internal`.
@@ -138,6 +150,35 @@ Ve a la sección de [**Releases**](https://github.com/rodriguezrobinj/LightScrip
 - **Versión instalada**: guarda las preferencias (`ajustes.json`), la memoria de series, las cachés y el registro (`registro.log`) en `%APPDATA%\LightScriptor`.
 - **Versión portable (carpeta `datos` junto al `.exe`)**: guarda toda la configuración dentro de `datos`, así puedes llevar la carpeta completa a otro equipo o USB. Si eliminas `datos`, pasa a usar `%APPDATA%\LightScriptor`.
 - Junto a cada libro abierto, el programa guarda su archivo de revisión (`<archivo>.lnepub.json`) y el EPUB o PDF generado.
+- Las copias automáticas, el audio grabado, la cola de traducción y las recetas van en la carpeta de datos. Las contraseñas y las claves, cifradas por Windows.
+
+### Qué sale del equipo
+
+Nada, salvo que uses una de estas funciones:
+
+| Función | Qué se envía | A dónde |
+| :--- | :--- | :--- |
+| Traducir y la ayuda de la IA | Los párrafos, su contexto y los nombres que tocan | Al proveedor que elijas; con Ollama o LM Studio, a ningún sitio |
+| Gramática avanzada con servidor remoto | El texto que se revisa | Al servidor de Opciones → Ortografía |
+| Sincronización (WebDAV) | La revisión; el libro original, solo si lo marcas | A tu servidor |
+| Compartir biblioteca (OPDS) y «Enviar al móvil» | Los archivos que marques | A tu equipo o, si lo activas, a tu red local, sin cifrar |
+| Datos de la serie, letras de Google Fonts y actualizaciones | El título, el nombre de la letra o la versión | AniList, Google y GitHub |
+
+### Programas opcionales
+
+Ninguno viene incluido. La aplicación dice cuál falta y sigue sin él.
+
+| Programa | Para qué |
+| :--- | :--- |
+| Java | EPUBCheck y LanguageTool en tu equipo |
+| Microsoft Word | Ver las páginas de un Word como las pinta Word |
+| [Piper](https://github.com/rhasspy/piper) y [ffmpeg](https://ffmpeg.org) | Voces neuronales y audiolibro en MP3, M4B o EPUB |
+| Ollama o LM Studio | Traducir e interpretar con modelos en tu equipo |
+| Pandoc | ODT y FB2, con el complemento de ejemplo |
+
+### Pasar de una versión anterior
+
+Las revisiones y los ajustes se abren como están. Los `.lncproj` antiguos se leen; los nuevos piden esta versión o una posterior.
 
 ---
 
@@ -219,6 +260,9 @@ Límites:
 | `Ctrl+Z` / `Ctrl+Y` | Deshacer / Rehacer |
 | `Ctrl+F` | Buscar en todo el libro |
 | `Ctrl+,` | Abrir **Opciones** |
+| `Ctrl+T` / `Ctrl+W` | Abrir o cerrar una pestaña |
+| `Ctrl+Tab` / `Ctrl+Mayús+Tab` | Pestaña siguiente o anterior |
+| `Ctrl+Alt+1` … `8` | Cambiar de espacio de trabajo |
 
 </details>
 
@@ -304,11 +348,11 @@ El código está en el paquete [`lnc/`](lnc/), por áreas; en la raíz quedan el
 | :--- | :--- |
 | [`main.py`](main.py) | Arranque de la app: `python main.py [libro]`. |
 | [`lnc/motor/`](lnc/motor/) | Sin interfaz. `convert/`: análisis de PDF, generación de EPUB 3 / EPUB 2 / KEPUB / PDF, OCR y limpieza tipográfica. `quality/`: ortografía e informe de calidad. `faithful/`: lectura y escritura fiel de EPUB de entrada parcheando solo lo que cambió. `translate/`: traducción por lotes (Google, DeepL, OpenAI, DeepSeek, Claude, Gemini, OpenRouter y APIs locales). `design/`: temas, `.lnstyle` y CSS según el lector. `artwork/`: ilustraciones, portadas y peso del libro. `typeset/`: PDF maquetado. `export/`: Word, Markdown, TXT y página web. `series/`: índice de tomos, canon de nombres y coherencia entre ellos. `grammar.py` (LanguageTool) y `upscale.py` (Real-ESRGAN). |
-| [`lnc/sesion/`](lnc/sesion/) | El libro abierto, sin interfaz: `review.py` (la revisión guardada), `conversion.py` (convertir uno, un lote o un ómnibus), `work.py` (proceso de trabajo), `series.py` y `cli.py` (línea de comandos). |
+| [`lnc/sesion/`](lnc/sesion/) | El libro abierto, sin interfaz: `review.py` (la revisión guardada), `conversion.py` (convertir uno, un lote o un ómnibus), `work.py` (proceso de trabajo), `series.py`, `projects.py` y `backups.py` (proyectos y copias), `recipes/`, `opds.py`, `webdav.py` y `sync.py`, y `cli.py` (línea de comandos). |
 | [`lnc/ventana/`](lnc/ventana/) | `app/`: ventana principal (`core` con la ventana y un *mixin* por tema), series, lotes, ómnibus, QR y EPUBCheck. Sus diálogos: `options.py` (**Opciones**), `versions.py`, `illustrations.py`, `translation/`, `palette.py` (paleta de comandos) y `report.py` (gráficos del informe de calidad); `rows.py` y `pages.py`, piezas compartidas con el editor. |
 | [`lnc/editor/`](lnc/editor/) | **Editar texto…**: `texteditor/` (la ventana), `editor/` (hoja tipo Word y **Código HTML**), `websheet/` (**Hoja web**), `webview/` (Chromium: vista previa del EPUB) y `speech.py` (lectura en voz alta). |
 | [`lnc/qt/`](lnc/qt/) | `qtk/`: widgets Qt reutilizables y registro de acciones. `theme.py`: paletas Fluent claro/oscuro y QSS. |
-| [`lnc/util/`](lnc/util/) | `sidefiles.py` (archivos junto al libro y ajustes), `registro.py` (registro rotativo, congelaciones y resumen por consola) y `updater.py` (actualizaciones desde GitHub Releases). |
+| [`lnc/util/`](lnc/util/) | `sidefiles.py` (archivos junto al libro y ajustes), `registro.py` (registro rotativo, congelaciones y resumen por consola) `updater.py` (actualizaciones desde GitHub Releases), `system.py` y `credentials.py` (lo que cambia de un sistema a otro). [Evaluación de portabilidad](docs/evaluacion-portabilidad.md) · [Rendimiento](docs/rendimiento.md). |
 | [`test_convert.py`](test_convert.py) · [`tests/`](tests/) | Lanzador de la suite y las pruebas por área (`test_pdf_*`, `test_epub_*`, `test_window_*`, `test_editor_*`, `test_web_*`…), con sus ayudas en `tests/helpers.py` y el reparto en procesos en `tests/runner.py`. |
 | [`fonts/`](fonts/) · [`dict/`](dict/) · [`tessdata/`](tessdata/) | Tipografías SIL OFL, diccionario Hunspell `es_ES` + tesauro de sinónimos y modelo OCR `spa` incluidos. |
 
