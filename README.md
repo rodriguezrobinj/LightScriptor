@@ -40,6 +40,16 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 <table>
 <tr>
 <td width="50%"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/capturas/editor-pdf-oscuro.png">
+  <img src="docs/capturas/editor-pdf-claro.png" alt="Editor con la pestaña PDF de salida en tiempo real maquetada con el motor definitivo">
+</picture></td>
+<td width="50%"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/capturas/diseno-impresion-oscuro.png">
+  <img src="docs/capturas/diseno-impresion-claro.png" alt="Edición directa sobre páginas reales en el modo Diseño de impresión">
+</picture></td>
+</tr>
+<tr>
+<td width="50%"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/capturas/calidad-oscuro.png">
   <img src="docs/capturas/calidad-claro.png" alt="Informe de calidad con la nota del libro y un aviso explicado">
 </picture></td>
@@ -74,9 +84,16 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 - **Soporte para EPUB japoneses**: convierte el texto vertical en lectura horizontal de izquierda a derecha y respeta capítulos e ilustraciones del original.
 - **Idioma del texto**: el EPUB declara el idioma en que está escrito el libro, aunque el archivo de origen diga otro; así el lector usa su diccionario y su voz.
 
-### Editor visual tipo Word, Código HTML y Vista previa en Chromium
-- **Tres modos sincronizados**: edita en una hoja visual con cinta de formato (`Normal`, `Capítulo`, `Subtítulo`, `Título 3`, `Título 4`, `Cita`), en la **Hoja web** editable renderizada con el CSS real del libro o directamente en **Código HTML** con cabecera editable.
-- **Panel lateral configurable**: compara en tiempo real con la página **Original**, la vista previa **EPUB** renderizada en Chromium (`QtWebEngine`) o la **Hoja web**, con soporte para modo oscuro y notas emergentes.
+### Editor visual tipo Word, Código HTML, Vista PDF en vivo y Diseño de impresión
+- **Cuatro vistas sincronizadas**: edita en la **Hoja** visual con cinta de formato (`Normal`, `Capítulo`, `Subtítulo`, `Título 3`, `Título 4`, `Cita`), en la **Hoja web** editable renderizada con el CSS real del libro, en **Código HTML** con cabecera editable o directamente sobre las páginas maquetadas en **Diseño de impresión**.
+- **Panel lateral configurable con PDF en tiempo real**: compara mientras escribes con la página **Original**, la vista previa **EPUB** en Chromium (`QtWebEngine`), la **Hoja web**, el **PDF** de salida maquetado con el motor real (`lnc/motor/typeset`) o el **Texto original** (cuando hay traducciones). En pantallas anchas se pueden ver simultáneamente el editor, el EPUB y el PDF mediante paneles ajustables o una segunda ventana sincronizada (`↗`).
+- **Cómo usar la vista previa PDF en vivo**:
+  - **Activarla**: abre el editor (`E`) y pulsa la pestaña **PDF** en el panel derecho (puedes dejarla como predeterminada en *Opciones → Editor → Panel al abrir* y ajustar la espera automática entre 300 y 800 ms, o desactivar **Auto** y refrescar manualmente con **Actualizar**). Funciona con cualquier formato de entrada compatible (PDF, EPUB, Word, TXT, Markdown, HTML), incluso sin Chromium.
+  - **Qué implica «Vista provisional»**: en libros extensos, mientras el motor termina la paginación verificada del libro completo, el visor puede mostrar una muestra rápida del capítulo actual etiquetada como **Vista provisional**. Su numeración no es definitiva y se sustituye automáticamente en cuanto finaliza la composición verificada.
+  - **Cómo se aplican los ajustes de maquetación**: el botón **Opciones…** del visor abre los ajustes en vivo (papel `A4`, `A5`, `A6`, `B5`, `B6`, `Bunkobon`, `5×8″`, `e-reader 6″`, `Personalizado` y `Como el modelo`, orientación, márgenes, encuadernación, páginas enfrentadas, interlineado, fuente, tamaño, guionado, cabeceras, pies, numeración, inicio en página impar y notas). Mientras previsualizas, el libro no cambia y un aviso indica que la exportación usará el perfil confirmado hasta pulsar **Aplicar al libro** (con **Deshacer ajuste**, **Restaurar valores** y **Cancelar**).
+  - **Guías, diagnóstico y comparación**: **Guías** dibuja sobre el visor una capa no destructiva (área segura, caja de texto, márgenes, medianil, líneas base, sangrías, encabezados, pies, imágenes y reserva de notas) junto con incidencias navegables sin alterar jamás el PDF exportado. **Comparar** alinea por contenido el PDF original o un PDF de referencia elegido por el usuario (útil con fuentes EPUB o Word) mediante vista paralela, superposición y diferencias en rojo, permitiendo corregir enlaces dudosos manualmente.
+  - **Edición directa en «Diseño de impresión»**: la pestaña **Diseño de impresión** (junto a *Hoja* y *Código HTML*) muestra páginas reales separadas y aplica la escritura, selección entre páginas, pegado con formato, IME, notas y deshacer/rehacer sobre el mismo documento único de la Hoja. Mientras se recalcula el mapa de la revisión actual, permanece en modo de solo lectura seguro con botón directo **Volver a la Hoja**.
+  - **Si cierras el editor sin guardar**: descartar cambios cierra la vista previa temporal y deja intactos el libro abierto, su revisión guardada y cualquier PDF exportado previamente (salvo ajustes de maquetación que hayas confirmado explícitamente con **Aplicar al libro**).
 - **Herramientas editoriales completas**: explorador de archivos internos del EPUB, notas al pie o al final del libro, tablas, recuadros temáticos (incluyendo estilo *Pantalla de juego*), gestión de ilustraciones (dividir o girar láminas dobles, recortar márgenes blancos, reemplazar y exportar), control de cambios, panel de navegación (`F9`), modo concentración (`F11`) y deshacer/rehacer por capítulo o en todo el libro.
 - **Ortografía y sinónimos en español**: verificación con diccionario Hunspell `es_ES`, subrayado al escribir, diccionario compartido por serie y menú contextual de **Sinónimos** (OpenThesaurus).
 
@@ -185,7 +202,7 @@ Las revisiones y los ajustes se abren como están. Los `.lncproj` antiguos se le
 ## Perfiles y formatos
 
 - **Formatos de entrada**: `PDF`, `EPUB` (EPUB 2, EPUB 3 y EPUB japoneses), `Word (.docx)`, Kindle sin DRM (`.mobi`, `.azw`, `.azw3`), `FB2` (`.fb2`, `.fb2.zip`), `TXT`, `Markdown (.md)`, `HTML` y carpetas de capítulos.
-- **Formatos de salida**: `EPUB 3`, `EPUB 2`, `KEPUB` (`.kepub.epub` para Kobo), `PDF maquetado` (`A5`, `B6`, `Bunkobon`, `5×8″`, `e-reader 6″`, `A4`; con cabeceras, márgenes espejo y notas al pie si se eligen en Opciones → PDF), `Word (.docx)`, `TXT`, `Markdown (.md)` y `Página web (.html)`.
+- **Formatos de salida**: `EPUB 3`, `EPUB 2`, `KEPUB` (`.kepub.epub` para Kobo), `PDF maquetado` (`A4`, `A5`, `A6`, `B5`, `B6`, `Bunkobon`, `5×8″`, `e-reader 6″`, `Personalizado` y `Como el modelo`; con orientación, márgenes, encuadernación, cabeceras, pies, numeración, páginas enfrentadas, apertura en impar y notas al pie configurables en vivo o en Opciones → PDF), `Word (.docx)`, `TXT`, `Markdown (.md)` y `Página web (.html)`.
 
 | Perfil | Formato | Imágenes | Partición silábica (`pyphen`) | Uso recomendado |
 | :--- | :--- | :--- | :---: | :--- |
@@ -253,6 +270,8 @@ Límites:
 | `F9` / `F11` | Panel de navegación / Modo concentración |
 | `Ctrl+Intro` | Marcar capítulo como revisado y pasar al siguiente sin revisar |
 | `Ctrl+RePág` / `Ctrl+AvPág` | Capítulo anterior / siguiente |
+| `RePág` / `AvPág` / `Inicio` / `Fin` (en visor PDF) | Navegar por páginas del PDF de salida |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+rueda` (en visor PDF) | Aumentar o reducir el zoom del PDF (25 % – 400 %) |
 
 #### General
 | Atajo | Acción |
