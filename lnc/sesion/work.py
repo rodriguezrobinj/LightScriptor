@@ -11,6 +11,7 @@ import time
 import traceback
 
 from lnc.motor import artwork, convert
+from lnc.motor.design.word_pages import close_word
 from lnc.util import registro, sidefiles
 
 from .paths import _disk_error
@@ -97,3 +98,4 @@ def _kill_tree(pid):
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, timeout=10,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        close_word(pid)

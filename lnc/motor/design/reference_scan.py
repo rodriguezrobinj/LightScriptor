@@ -8,11 +8,15 @@ from statistics import median
 import pymupdf
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
 
+from lnc.motor.convert.pdf_headings import CHAPTER_LABEL
+
 from .reference_fonts import EM, like_drawing
 
 SCALE = 72 / 200  # puntos por píxel: las hojas se leen a 200 ppp
 REAL = 1200    # puntos: una hoja más alta no es papel, sino una foto a un punto por píxel, y se toma por una A4
-PAGES = 20     # shortcut: ~2 s de OCR por hoja; más, si un modelo no llega a enseñar un capítulo en ellas
+PAGES = 20     # hojas que se leen (~2 s de OCR por hoja)…
+LATE = 40      # …y hasta cuántas se sigue si el primer capítulo empieza tarde, detrás de láminas y créditos
+BODY = 10      # hojas de texto que se leen desde ese principio
 LETTERS = 200  # menos letras que estas en todo el documento: no hay texto que medir
 KINDS = 8      # aspectos distintos de línea a los que se les busca la letra
 INK = 70       # de 255: lo que se aparta del papel algo que está impreso
@@ -21,16 +25,16 @@ FOLIO = re.compile(r"\W{0,3}\d{1,4}\W{0,3}")
 HANGING = set("gjpqyQçÇ,;()[]{}|_/«»¿@$—–-\"'“”‘’·•*")  # no se apoyan en la línea
 
 
-def is_scan(doc):
-    """¿Sus hojas son fotos? Las que traen el texto del OCR invisible encima, también: esa letra no es la que se ve."""
+def is_scan(pages):
+    """¿Estas hojas son fotos? Las que traen el texto del OCR invisible encima, también: esa letra no es la que se ve."""
     seen = hidden = 0
-    for page in doc:
+    for page in pages:
         for span in page.get_texttrace():
             seen += len(span["chars"])
             hidden += len(span["chars"]) * (span["type"] == 3)
         if seen > 20 * LETTERS:
             break
-    return any(page.get_images() for page in doc) and (seen < LETTERS or hidden > .9 * seen)
+    return any(page.get_images() for page in pages) and (seen < LETTERS or hidden > .9 * seen)
 
 
 def _straight(im):
@@ -89,6 +93,10 @@ class _Row:
                 colors.append(ImageStat.Stat(im.crop(area), ink.crop(area).point(lambda v: 255 * (v >= strong))).median)
         self.text = " ".join(text for _, text in self.words)
         self.y = median(floors) if floors else median([box.y1 for box, _ in self.words]) if self.words else 0
+        # la tinta de cada palabra, sin lo que baja de la línea: ahí va el subrayado
+        self.inked = [ImageStat.Stat(ink.crop((round(box.x0) - 2, round(box.y0) - 3, round(box.x1) + 2, max(round(self.y), round(box.y0))))).sum[0]
+                      for box, _ in self.words]
+        self.heavy = [False] * len(self.words)  # las que van en negrita dentro de un texto que no lo es
         color = [median(c[n] for c in colors) for n in range(3)] if colors else [0, 0, 0]
         # la tinta negra de un escáner sale gris oscura
         self.color = (0, 0, 0) if max(color) < 110 and max(color) - min(color) < 28 else tuple(color)
@@ -124,6 +132,34 @@ def _groups(rows, drawn):
             if row.guess:
                 groups.append([row])
     return sorted(groups, key=lambda g: -sum(len(r.text) for r in g))
+
+
+def _find_heavy(group, normal, bold):
+    """Marca las palabras en negrita de unas líneas: las que llevan más tinta de la que gastaría la cara normal, contando con que el
+    escáner aclara u oscurece todas por igual."""
+    def spent(drawn, text):
+        box = drawn.getbbox(text, anchor="ls")
+        canvas = Image.new("L", (max(box[2] - box[0], 1), max(-box[1], 1)))
+        ImageDraw.Draw(canvas).text((-box[0], -box[1]), text, fill=255, font=drawn, anchor="ls")
+        return ImageStat.Stat(canvas).sum[0]
+    seen = []
+    words = {text for row in group for _, text in row.words if sum(map(str.isalnum, text)) > 2}
+    plain, dark = ({text: spent(drawn, text) for text in words} for drawn in (_drawn(normal), _drawn(bold)))
+    for row in group:
+        for n, (_, text) in enumerate(row.words):
+            if plain.get(text) and dark[text] > 1.15 * plain[text]:
+                seen.append((row, n, row.inked[n] / plain[text], (dark[text] / plain[text]) ** .5))
+    if len(seen) < 20:
+        return
+    usual = median(ink for *_, ink, _ in seen)
+    spread = median(abs(ink / usual - 1) for *_, ink, _ in seen)
+    marks = {}
+    for row, n, ink, limit in seen:
+        marks.setdefault(row, {})[n] = ink / usual > max(limit, 1 + 5 * spread)
+    for row, sure in marks.items():
+        for n in range(len(row.words)):  # las cortas, como las de al lado
+            before, after = [k for k in sure if k <= n], [k for k in sure if k >= n]
+            row.heavy[n] = all(sure[k] for k in (before[-1:] + after[:1]))
 
 
 def _face_of(group, sheets, main=""):
@@ -253,11 +289,13 @@ def as_text(doc, target):
     from lnc.motor.typeset.tight import faces_of, pick
     if not has_ocr_data():
         return False
-    known, rows = [], []
+    known, rows, start = [], [], None
     tall = max(max(page.rect.br) for page in doc.pages(0, min(len(doc), PAGES)))
     zoom = (1 if tall <= REAL else 842 / tall) / SCALE
     with pymupdf.open() as sheets, pymupdf.open() as out:
-        for page in doc.pages(0, min(len(doc), PAGES)):
+        for page in doc.pages(0, min(len(doc), LATE)):
+            if page.number >= PAGES and start is not None and page.number >= start + BODY:
+                break
             pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False, colorspace=pymupdf.csRGB)
             im = _straight(Image.frombytes("RGB", (pix.width, pix.height), pix.samples))
             paper = _paper(im)
@@ -270,6 +308,8 @@ def as_text(doc, target):
             new = out.new_page(width=page.rect.width * zoom * SCALE, height=page.rect.height * zoom * SCALE)
             _draw(new, im, ink, paper, read, known)
             rows += read
+            if start is None and sum(CHAPTER_LABEL.match(row.text) is not None for row in read) == 1:  # con varios, es el índice
+                start = page.number
         if sum(len(row.text) for row in rows) < LETTERS:
             return False
         groups = _groups(rows, _drawn(pymupdf.Font("tiro")))
@@ -277,14 +317,26 @@ def as_text(doc, target):
         for n, group in enumerate(groups):
             # de los grupos pequeños del final, casi todos restos mal leídos, no se busca la letra
             face = body if not n or n > KINDS else _face_of(group, sheets, body[0]) or body
-            _write(out, group, pick(faces_of(face[0]), *face[1:]).font)
+            family, bold, italic = face
+            faces = faces_of(family)
+            face, thick = pick(faces, bold, italic), faces.get((1, int(italic)))
+            if thick and thick is not face:
+                _find_heavy(group, face.font, thick.font)
+                # una línea entera en negrita es un título, y puede medir algo más que el texto
+                titles = [row for row in group if all(row.heavy)]
+                group = [row for row in group if not all(row.heavy)]
+                if titles:
+                    _write(out, titles, thick.font)
+            if group:
+                _write(out, group, face.font if face else pymupdf.Font("tiro"), thick and thick.font)  # sin Times New Roman en el equipo
         out.save(target)
     return True
 
 
-def _write(out, group, font):
-    """Las palabras de un grupo de líneas, en su sitio de la hoja, con una letra."""
+def _write(out, group, font, thick=None):
+    """Las palabras de un grupo de líneas, en su sitio de la hoja, con una letra. thick: la de las que van en negrita."""
     drawn = _drawn(font)
+    heavy = thick and _drawn(thick)
     size = median([size for row in group for size in [row.size(drawn)] * len(row.text)]) * SCALE
     if abs(round(size * 2) / 2 / size - 1) < .03:
         size = round(size * 2) / 2
@@ -292,6 +344,8 @@ def _write(out, group, font):
     for number in {row.page for row in group}:
         writer = pymupdf.TextWriter(out[number].rect)
         for row in group:
-            for box, text in row.words if row.page == number else ():
-                writer.append((box.x0 * SCALE - drawn.getbbox(text)[0] / EM * size, row.y * SCALE), text, font, size)
+            for (box, text), bold in zip(row.words, row.heavy) if row.page == number else ():
+                bold = bold and thick
+                left = (heavy if bold else drawn).getbbox(text)[0]
+                writer.append((box.x0 * SCALE - left / EM * size, row.y * SCALE), text, thick if bold else font, size)
         writer.write_text(out[number], color=color)

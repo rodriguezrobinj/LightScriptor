@@ -41,6 +41,7 @@ from .sections import _credits, is_subpart
 from .structure import FRONT_MATTER
 
 from .docx_styles import (
+    DocxZip,
     A,
     A_NS,
     BORDER_CSS_STYLE,
@@ -592,7 +593,7 @@ def _read_core_meta(z):
 def docx_cover(docx_path):
     """Extrae rápido la primera imagen (portada) de un .docx para la miniatura de recientes; b'' si no tiene."""
     try:
-        with zipfile.ZipFile(docx_path) as z:
+        with DocxZip(docx_path) as z:
             if "word/document.xml" not in z.namelist():
                 return b""
             rels = _read_rels(z, "word/_rels/document.xml.rels")
@@ -645,7 +646,7 @@ def read_docx(docx_path, progress=None):
         raise BookError("El archivo es un documento Word antiguo (.doc) o está protegido con contraseña. "
                         "Guárdalo como .docx sin contraseña desde Word o LibreOffice.")
     try:
-        z = zipfile.ZipFile(path)
+        z = DocxZip(path)
     except zipfile.BadZipFile as e:
         raise BookError("No se pudo abrir el documento Word: no es un .docx válido o está dañado.") from e
 

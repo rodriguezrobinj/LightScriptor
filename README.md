@@ -165,9 +165,8 @@ Después de **Aplicar al libro**, **PDF ▾** ofrece primero **Como el modelo**,
 
 Límites:
 
-- Si una letra del modelo no está en el equipo o no permite ir dentro de un PDF, sale otra en su lugar y la ventana lo avisa.
+- Si una letra del modelo no está en el equipo, se usa la que traiga el documento, si viene entera y permite instalarse. Si no, la ventana lo avisa, sale la más parecida y **Buscar en Google Fonts** la descarga si es gratuita (solo se envía su nombre). Al exportar a Word, esa letra va dentro del archivo.
 - Un PDF escaneado se lee con OCR: se miden sus 20 primeras páginas, puede tardar un par de minutos y la letra es la más parecida del equipo. Con su Word sale más exacto.
-- En el Word exportado no sale el adorno que va encima de un título.
 - Las líneas pueden partirse en otro punto que en el original.
 
 ## Atajos de teclado

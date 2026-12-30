@@ -42,7 +42,7 @@ KEPT = {"body", "table", "thead", "tbody", "tfoot", "tr", "td", "th"}  # no se v
 PDF_CSS = """@page { margin: 0; }
 body { margin: 0; padding: 0; }
 div.img, div.tp-img { page-break-before: auto; page-break-after: auto; }
-div.aparte { page-break-after: always; }
+div.aparte { margin: 0; page-break-after: always; }
 hr.brk { width: auto; margin: 1.2em 33%; }
 a.nref, div.lnc-nota a, .nota a, ol.toc a, ol.notes a { color: inherit; text-decoration: none; }
 ol.toc { padding-right: 2.5em; }
@@ -459,11 +459,11 @@ def _split(z, book, chapters, firsts, options, styles, progress):
         fall = (lambda letter, rest: drop_cap(letter, rest, cap, main, geometry.fontsize, box.width)) if (
             cap.get("lines", 1) > 1 and "family" in main and not options.hyphenate) else (lambda letter, rest: "")
         body = _uppercase(_with_initial(body, css, fall), ref)
-        if head.get("alone"):  # el título llena su página y el texto empieza en la siguiente
-            body = re.sub(r"</h1>\s*(?:<div class=\"adorno\">.*?</div>)?(?=\s*<)", r'\g<0><div class="aparte"></div>', body, count=1, flags=re.S)
+        if head.get("alone"):  # el título llena su página y el texto empieza en la siguiente; «adorno»: con la sangría de detrás de un título
+            body = re.sub(r"</h1>\s*(?:<div class=\"adorno\">.*?</div>)?(?=\s*<)", r'\g<0><div class="adorno aparte"></div>', body, count=1, flags=re.S)
         if main.get("shrink") and "family" in main and not options.hyphenate:
             body = tighten(body, main["family"], geometry.fontsize, box.width, main.get("indent", 0), main["shrink"],
-                           main.get("tracking", 0))
+                           main.get("tracking", 0), main.get("first_indent"))
         marked, kinds, readings = mark(body)
         wrap = lambda part: f'<html lang="{lang}">{opening}{part}</body></html>'
         whole = f"<body>{marked}</body>"

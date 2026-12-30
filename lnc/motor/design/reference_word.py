@@ -5,9 +5,21 @@ from collections import Counter, defaultdict
 from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile
 
-from lnc.motor.convert.docx_styles import HEADING_ID, OLE2_MAGIC, R, W, _bool_prop, _media_path, _read_rels, _read_theme, _StyleBook, _wattr
+from lnc.motor.convert.docx_styles import (
+    HEADING_ID,
+    OLE2_MAGIC,
+    DocxZip,
+    R,
+    W,
+    _bool_prop,
+    _media_path,
+    _read_rels,
+    _read_theme,
+    _StyleBook,
+    _wattr,
+)
 from lnc.motor.convert.fonts import line_metrics
 from lnc.motor.convert.pdf_headings import CHAPTER_LABEL
 
@@ -48,6 +60,8 @@ class WordFile:
             self.styles.default_rpr.update(style["rpr"])
         self.document = self.xml("word/document.xml")
         self.body = self.document.find(W + "body")
+        if self.body is None:
+            raise ValueError("El archivo no es un documento de Word (.docx) válido.")
         settings = self.xml("word/settings.xml")
         on = lambda tag: settings is not None and next((_bool_prop(el) for el in settings.iter(W + tag)), False)
         self.background = on("displayBackgroundShape")
@@ -155,7 +169,7 @@ def _page(word, sections):
     for sect, letters, refs in sections:
         size, margin = sect.find(W + "pgSz"), sect.find(W + "pgMar")
         w, h = twips(size, "w"), twips(size, "h")
-        if not w or not h or margin is None:
+        if not w or not h or min(w, h) < 72 or max(w, h) > 1600 or margin is None:  # Word no pasa de 1584
             continue
         if _wattr(size, "orient") == "landscape" and w < h:
             w, h = h, w
@@ -396,7 +410,7 @@ def read_word(path):
         if f.read(8) == OLE2_MAGIC:
             raise ValueError("Es un documento de Word antiguo (.doc) o con contraseña. Guárdalo como .docx y vuelve a elegirlo.")
     try:
-        with ZipFile(path) as z:
+        with DocxZip(path) as z:
             word = WordFile(z)
             sections = _sections(word)
             page, refs = _page(word, sections)

@@ -242,10 +242,10 @@ def numbering_xml(lists):
     return f'{XML}<w:numbering xmlns:w="{W_NS}">{abstract}{nums}</w:numbering>'
 
 
-def settings_xml(mirror=False, even=False):
+def settings_xml(mirror=False, even=False, fonts=False):
     """word/settings.xml: sin el modo de compatibilidad de Word 2007 y con los separadores de las notas. mirror: los
-    márgenes de las páginas pares, al revés; even: tienen su propia cabecera."""
-    pages = "<w:mirrorMargins/>" * mirror + "<w:evenAndOddHeaders/>" * even
+    márgenes de las páginas pares, al revés; even: tienen su propia cabecera; fonts: lleva letras dentro."""
+    pages = "<w:embedTrueTypeFonts/>" * fonts + "<w:mirrorMargins/>" * mirror + "<w:evenAndOddHeaders/>" * even
     return (f'{XML}<w:settings xmlns:w="{W_NS}">{pages}<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>'
             '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" '
             'w:val="15"/></w:compat></w:settings>')
@@ -272,7 +272,8 @@ def relationships(items):
 
 def content_types(bands=()):
     defaults = {"rels": "application/vnd.openxmlformats-package.relationships+xml", "xml": "application/xml",
-                "jpg": "image/jpeg", "png": "image/png", "gif": "image/gif"}
+                "jpg": "image/jpeg", "png": "image/png", "gif": "image/gif",
+                "odttf": "application/vnd.openxmlformats-officedocument.obfuscatedFont"}
     parts = {f"/word/{name}.xml": f"{MAIN}.{kind}+xml" for name, kind in (
         ("document", "document.main"), ("styles", "styles"), ("numbering", "numbering"), ("settings", "settings"),
         ("footnotes", "footnotes"))}

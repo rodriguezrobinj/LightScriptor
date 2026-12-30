@@ -6,6 +6,7 @@ import io
 import posixpath
 import re
 import xml.etree.ElementTree as ET
+import zipfile
 
 from PIL import Image
 
@@ -13,6 +14,7 @@ from .images import _jpeg
 from .pdf_headings import CHAPTER_LABEL
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+STRICT_NS = "http://purl.oclc.org/ooxml/wordprocessingml/main"
 R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 V_NS = "urn:schemas-microsoft-com:vml"
@@ -122,6 +124,23 @@ def _resolve_color(val, theme_color="", tint="", shade="", theme=None):
     if val and val.lower() not in ("auto", "none", "transparent") and HEX6.fullmatch(val):
         return "#" + val.lower()
     return ""
+
+
+class DocxZip(zipfile.ZipFile):
+    """Un .docx. El guardado como «Documento Open XML estricto» se lee como el corriente: cambian sus espacios de nombres, y sus
+    medidas y porcentajes van con unidad."""
+
+    def read(self, name, pwd=None):
+        data = super().read(name, pwd)
+        if b"http://purl.oclc.org/ooxml/" not in data:
+            return data
+        text = re.sub(r"http://purl\.oclc\.org/ooxml/(\w+)/(\w+)", r"http://schemas.openxmlformats.org/\1/2006/\2", data.decode("utf-8", "replace"))
+        number = lambda m, times: f'{m[1]}"{round(float(m[2]) * times)}"'
+        text = re.sub(r'( w:\w+=)"(-?\d+(?:\.\d+)?)pt"', lambda m: number(m, 20), text)
+        text = re.sub(r'( w:w=)"(\d+(?:\.\d+)?)%"', lambda m: number(m, 50), text)
+        text = re.sub(r'( (?:val|pos|lim)=)"(-?\d+(?:\.\d+)?)%"', lambda m: number(m, 1000), text)
+        text = re.sub(r"<w:(start|end)(?= w:w=)", lambda m: "<w:left" if m[1] == "start" else "<w:right", text)  # márgenes de celda
+        return text.encode()
 
 
 def _read_theme(z):
@@ -315,7 +334,8 @@ def _parse_rpr(rpr, theme):
     sz = rpr.find(W + "sz")
     if sz is not None:
         try:
-            out["size"] = int(_wattr(sz, "val")) / 2.0  # medias unidades de punto
+            if (size := int(_wattr(sz, "val")) / 2.0) > 0:  # medias unidades de punto
+                out["size"] = size
         except ValueError:
             pass
     c = rpr.find(W + "color")

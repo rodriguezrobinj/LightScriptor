@@ -8,6 +8,7 @@ import posixpath
 import re
 import struct
 import sys
+import time
 import urllib.parse
 import zipfile
 from functools import lru_cache
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from lnc import ROOT
+from lnc.util import sidefiles
 from lnc.util.sidefiles import file_size as _file_size
 
 
@@ -57,6 +59,8 @@ class EmbeddedFont(NamedTuple):
     files: tuple
 
 _SYSTEM_INDEX = None  # {familia_minúsculas: [(Path, ttc_idx, weight, italic)]}
+_FONT_STAMP = None  # fechas de las carpetas de letras cuando se leyeron: las del equipo y la de los modelos
+_FONT_LOOKED = 0  # cuándo se miraron
 _TTC_EXTRACT_CACHE = {}  # (Path, ttc_idx) -> bytes .ttf suelto (de una colección o de una instancia variable)
 
 
@@ -308,6 +312,14 @@ def _sfnt_family_name(data):
     return min(entries[0][0], key=lambda name: (len(name), name.casefold()))
 
 
+def _font_folders():
+    if sys.platform == "win32":
+        return (Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts",
+                Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts")
+    return (Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), Path.home() / ".local" / "share" / "fonts", Path.home() / ".fonts",
+            Path("/System/Library/Fonts"), Path("/Library/Fonts"), Path.home() / "Library" / "Fonts")
+
+
 def _system_font_paths():
     """Rutas de archivos .ttf/.otf/.ttc instalados en el equipo (Windows, macOS y Linux), sin duplicados."""
     paths, seen = [], set()
@@ -324,8 +336,7 @@ def _system_font_paths():
     if sys.platform == "win32":
         import winreg
 
-        win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
-        user_fonts = Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft" / "Windows" / "Fonts"
+        win_fonts, user_fonts = _font_folders()
         for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
             try:
                 with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") as reg:
@@ -346,29 +357,53 @@ def _system_font_paths():
                 for p in folder.iterdir():
                     add(p)
     else:
-        for folder in (Path("/usr/share/fonts"), Path("/usr/local/share/fonts"),
-                       Path.home() / ".local" / "share" / "fonts", Path.home() / ".fonts",
-                       Path("/System/Library/Fonts"), Path("/Library/Fonts"), Path.home() / "Library" / "Fonts"):
+        for folder in _font_folders():
             if folder.is_dir():
                 for p in folder.rglob("*"):
                     add(p)
     return paths
 
 
-def _system_font_index():
-    """Índice cacheado {familia_casefold: [(Path, ttc_idx, weight, italic)]} de las fuentes del equipo."""
-    global _SYSTEM_INDEX
-    if _SYSTEM_INDEX is None:
+def model_font_dir():
+    """Donde se guardan las letras que traían los modelos importados (design.model_fonts)."""
+    return sidefiles.SETTINGS.parent / "letras"
+
+
+def _add_fonts(index, paths):
+    for path in paths:
+        try:
+            for fams, weight, italic, idx in _read_sfnt_info(path):
+                entry = (path, idx, weight, italic)
+                for fam in fams:
+                    if entry not in (faces := index.setdefault(fam.casefold(), [])):
+                        faces.append(entry)
+        except OSError:
+            continue
+
+
+def _dated(folder):
+    try:
+        return os.stat(folder).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _system_font_index(now=False):
+    """Índice cacheado {familia_casefold: [(Path, ttc_idx, weight, italic)]} de las fuentes del equipo y las de los modelos. Si hay
+    letras nuevas se mira una vez por segundo (cuesta un milisegundo), o now."""
+    global _SYSTEM_INDEX, _FONT_STAMP, _FONT_LOOKED
+    if _SYSTEM_INDEX is not None and not now and time.monotonic() - _FONT_LOOKED < 1:
+        return _SYSTEM_INDEX
+    _FONT_LOOKED = time.monotonic()
+    stamp = [*map(_dated, _font_folders()), _dated(model_font_dir())]
+    if _SYSTEM_INDEX is None or _FONT_STAMP and stamp[:-1] != _FONT_STAMP[:-1]:  # se instaló una con la app abierta
         index = {}
-        for path in _system_font_paths():
-            try:
-                for fams, weight, italic, idx in _read_sfnt_info(path):
-                    entry = (path, idx, weight, italic)
-                    for fam in fams:
-                        index.setdefault(fam.casefold(), []).append(entry)
-            except OSError:
-                continue
-        _SYSTEM_INDEX = index
+        _add_fonts(index, _system_font_paths())
+        _SYSTEM_INDEX, _FONT_STAMP = index, None
+    if stamp != _FONT_STAMP:
+        _add_fonts(_SYSTEM_INDEX, [p for p in model_font_dir().glob("*.?tf") if p.suffix in _FONT_EXTS])
+        line_metrics.cache_clear()
+        _FONT_STAMP = stamp
     return _SYSTEM_INDEX
 
 

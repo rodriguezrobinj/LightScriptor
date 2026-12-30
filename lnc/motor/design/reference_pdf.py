@@ -71,7 +71,7 @@ def family_name(name):
     while True:
         if family := index.get(re.sub("[ -]", "", name.casefold())):  # «CopperplateGothic-Bold» es Copperplate Gothic Bold
             return " ".join(w.upper() if len(w) == 2 else w.capitalize() for w in family.split())
-        short = _STYLE.sub("", name)
+        short = _STYLE.sub("", name).strip()  # «Merienda Bold»
         if not short or short == name:
             if name.casefold() in _BASE or whole.casefold() not in _inner_names():
                 return _BASE.get(name.casefold(), name)
@@ -138,7 +138,9 @@ def page_lines(page):
         # en una cabecera, dos textos vecinos de otra letra o color son dos cosas
         alike = last and all(last[2][-1][k] == spans[0][k] for k in ("font", "color", "size"))
         if -1 <= gap < (1.8 if alike else .9) * size:
-            space = [{**spans[0], "text": " "}] if gap > .1 * size else []
+            # la primera mitad puede traer ya su espacio
+            space = [{**spans[0], "text": " ", "chars": [{"c": " ", "origin": (last[1].x1, y)}]}] if (
+                gap > .1 * size and not last[2][-1]["text"].endswith(" ") and not spans[0]["text"].startswith(" ")) else []
             rows[-1] = last[0], last[1] | rect, last[2] + space + spans
         else:
             rows.append((y, rect, spans))
@@ -631,7 +633,7 @@ class _Reader(Marks):
             self.measure_art(ref)
         for key in [k for k in ref if k.startswith("even_")]:
             odd, even = ref.get(key[5:]), ref[key]
-            if odd and all(abs(odd[k] - even[k]) < .004 if k in ("x", "baseline", "rule") and k in odd else
+            if odd and all(abs(odd[k] - even[k]) < .004 if k in ("x", "baseline", "rule") and k in odd and k in even else
                            odd.get(k) == even.get(k) for k in odd.keys() | even.keys()):
                 del ref[key]
         return ref
@@ -704,6 +706,8 @@ class _Reader(Marks):
         body = self.measure_body()
         ref = {"p": body} if body else {}
         ref.update(self.measure_titles(body))
+        for key in {"left", "right", "even_left", "top", "bottom"} & body.keys():  # clean_reference tira el que se sale, y con él la hoja
+            body[key] = min(max(body[key], .01), .35)
         if body:
             ref.update(self.measure_break())
             ref.update(self.measure_initial())
@@ -776,7 +780,7 @@ def read_pdf(path, labels=None):
             if doc.needs_pass:
                 raise ValueError("El PDF está protegido con contraseña.")
             readable = True
-            if is_scan(doc):
+            if is_scan([*doc.pages(0, min(len(doc), SAMPLE))]):
                 if readable := as_text(doc, Path(scan) / path.name):
                     path = Path(scan) / path.name
         return _read(path, labels, readable)
