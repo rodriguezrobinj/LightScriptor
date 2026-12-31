@@ -110,7 +110,10 @@ def test_assistant_summary_settings_and_file_agree():
 
 def test_assistant_keeps_the_design_of_an_epub_unless_asked():
     """El diseño original se queda salvo elección expresa, y con el de la aplicación el resumen dice también lo que trae consigo."""
-    book = Path(TMP) / "asistente-diseno.epub"
+    # El asistente guarda el estilo de la serie. No debe heredarlo otro EPUB de prueba.
+    folder = Path(TMP) / "serie-asistente"
+    folder.mkdir()
+    book = folder / "asistente-diseno.epub"
     sigil_epub(book)
     root, app = visible_window()
     try:
