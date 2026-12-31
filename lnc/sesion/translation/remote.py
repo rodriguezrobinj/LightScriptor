@@ -10,6 +10,7 @@ from lnc.motor.translate import remote as service
 from lnc.motor.translate.budget import cost
 from lnc.motor.translate.context import digest
 from lnc.motor.translate.extras import count_tokens
+from lnc.util.system import disk_reason
 
 from . import store
 from .jobs import plan_for, stamp_of
@@ -86,7 +87,7 @@ def send(book, order, wanted, api_key, limits=None):
     try:
         book.store.handed_over(job, batch)
     except OSError as error:  # ya está pagado: sin apuntarlo no se podría recoger, y su id es lo único que queda para buscarlo
-        raise failure(f"{order.engine} recibió el envío ({batch}), pero no se pudo apuntar: {error.strerror or error}. No se puede "
+        raise failure(f"{order.engine} recibió el envío ({batch}), pero no se pudo apuntar: {disk_reason(error)}. No se puede "
                       "recoger desde aquí; está en la consola del servicio.", "disco") from error
     return Sent(job, len(lots), sum(len(found) for _, found in units), skipped,
                 None if costs[0][1] is None else sum(usd for _, usd in costs))

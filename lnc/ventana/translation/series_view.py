@@ -11,6 +11,7 @@ from lnc.sesion import series as series_jobs
 from lnc.sesion.translation import series_queue, store
 from lnc.sesion.translation.series_queue import DONE, FAILED, READING, RUNNING
 from lnc.sesion.work import apart
+from lnc.util.system import disk_reason
 
 from .jobs import order_from
 from .plan_view import Limits, destination
@@ -28,7 +29,7 @@ def show_queue(owner, name, paths):
         messagebox.showerror(TITLE, "La cola de esta serie está abierta en otra ventana de LightScriptor.")
         return None
     except OSError as e:
-        messagebox.showerror(TITLE, f"No se pudo leer la cola de la serie: {e.strerror or e}.")
+        messagebox.showerror(TITLE, f"No se pudo leer la cola de la serie: {disk_reason(e)}.")
         return None
     old = getattr(queue, "window", None)
     if old and shiboken6.isValid(old) and old.isVisible():  # dos ventanas de la misma cola: cerrar una soltaría la de la otra

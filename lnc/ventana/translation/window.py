@@ -15,6 +15,7 @@ from lnc.qt import qtk, theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion import translation as session
 from lnc.sesion.translation.exchange import DAMAGED
+from lnc.util.system import disk_reason
 
 from .deferred import bind_deferred
 from .glossary_view import show_glossary
@@ -50,7 +51,7 @@ def show(owner):
     try:
         book = session.open_book(pdf, bool(prefs.get("classic")))
     except OSError as e:  # sin abrirla: lo que se guardara borraría lo que hay en el archivo
-        messagebox.showerror("Traducir", f"No se pudo leer la traducción guardada: {e.strerror or e}.\n\nPuede tenerla "
+        messagebox.showerror("Traducir", f"No se pudo leer la traducción guardada: {disk_reason(e)}.\n\nPuede tenerla "
                              "abierta OneDrive u otro programa. Prueba otra vez en un momento.")
         return None
     except session.Busy:
@@ -414,7 +415,7 @@ def show(owner):
         try:
             book.save_copy(chosen)
         except OSError as e:
-            messagebox.showerror("Guardar copia", f"No se pudo guardar: {e.strerror or e}", parent=win)
+            messagebox.showerror("Guardar copia", f"No se pudo guardar: {disk_reason(e)}", parent=win)
             return
         status.setText(f"Copia guardada en {chosen}")
 

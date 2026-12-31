@@ -16,6 +16,7 @@ from xml.sax.saxutils import escape, quoteattr
 
 from lnc.motor.convert.model import BookError
 from lnc.util.system import HOME, NO_WINDOW
+from lnc.util.system import disk_reason
 
 LOG = logging.getLogger("audio")
 ENGINES = {"windows": "Voces de Windows", "piper": "Piper"}
@@ -128,7 +129,7 @@ class _Reader:
         except OSError as e:
             self.said.close()
             self.temp.cleanup()
-            raise VoiceError(f"No se pudo abrir {ENGINES[self.engine]}: {e.strerror or e}.") from e
+            raise VoiceError(f"No se pudo abrir {ENGINES[self.engine]}: {disk_reason(e)}.") from e
 
     def read(self, text, out):
         made = Path(self.temp.name) / "voz.wav"

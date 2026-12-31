@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 from lnc.util import sidefiles
+from lnc.util.system import disk_reason
 
 from .catalog import load_series, save_series, series_id
 from .files import in_cloud, outdate_epub, review_path, volume_epub
@@ -41,7 +42,7 @@ def _reason(error):
     if isinstance(error, json.JSONDecodeError):
         return "su revisión está dañada"
     if isinstance(error, OSError) and error.strerror:
-        return f"no se pudo leer o escribir su revisión ({error.strerror})"
+        return f"no se pudo leer o escribir su revisión ({disk_reason(error)})"
     return str(error) or type(error).__name__
 
 

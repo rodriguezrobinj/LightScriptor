@@ -12,6 +12,7 @@ from lnc.qt import qtk, theme
 from lnc.qt.qtk import messagebox
 from lnc.sesion import backups, projects
 from lnc.util import association, sidefiles
+from lnc.util.system import disk_reason
 
 FILTER = "Proyecto LightScriptor (*.lncproj)"
 ROLE = Qt.ItemDataRole.UserRole
@@ -114,7 +115,7 @@ def associate(app, on):
     try:
         association.register() if on else association.unregister()
     except OSError as e:
-        messagebox.showerror("Asociar proyectos", f"Windows no dejó cambiarlo: {e.strerror or e}")
+        messagebox.showerror("Asociar proyectos", f"Windows no dejó cambiarlo: {disk_reason(e)}")
     else:
         app.status.setText("Los .lncproj se abren con LightScriptor" if on else "Los .lncproj ya no se abren con LightScriptor")
 

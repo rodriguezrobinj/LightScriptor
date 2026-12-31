@@ -16,6 +16,7 @@ from lnc.qt import qtk, theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion import series as jobs
 from lnc.util import sidefiles
+from lnc.util.system import disk_reason
 
 IDLE = ("Compara los tomos revisados de la serie: nombres y términos escritos distinto, diseño, estilos con nombre y datos "
         "de la colección.")
@@ -361,6 +362,6 @@ class SeriesCheck(QWidget):
         try:
             Path(chosen).write_text(series.build_series_report(self.record, self.issues), encoding="utf-8")
         except OSError as e:
-            messagebox.showerror("Informe de serie", f"No se pudo guardar: {e.strerror or e}", parent=self.win)
+            messagebox.showerror("Informe de serie", f"No se pudo guardar: {disk_reason(e)}", parent=self.win)
             return
         self.note.setText(f"Informe guardado: {Path(chosen).name}")

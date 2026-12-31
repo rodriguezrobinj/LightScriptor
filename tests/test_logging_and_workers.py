@@ -10,6 +10,19 @@ from tests.helpers import make_novel, time_ns, visible_window, wait_for
 TMP = None
 
 
+def test_disk_errors_are_said_in_spanish_with_what_to_do():
+    """«Permission denied» salía tal cual en los avisos de guardar y abrir de toda la ventana."""
+    from lnc.util.system import disk_reason
+    said = []
+    for path, mode in ((TMP, "w"), (TMP / "no-esta" / "libro.txt", "r")):
+        try:
+            open(path, mode)
+        except OSError as e:
+            said.append(disk_reason(e))
+    assert "Cierra ese programa" in said[0] and "movido" in said[1], said
+    assert "espacio" in disk_reason(OSError(28, "No space left on device")) and disk_reason(ValueError("Falta el título")) == "Falta el título"
+
+
 def test_log_records_each_part_of_the_app():
     """registro.log: el motor apunta cuánto tardó cada análisis, la ventana sus fallos (también en errores.log) y lo
     que el proceso de trabajo manda por su cola (ToQueue) se escribe con el nombre de su parte."""

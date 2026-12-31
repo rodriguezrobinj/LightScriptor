@@ -26,6 +26,7 @@ from lnc.util import sidefiles, system
 from lnc.util.sidefiles import size_text as _size_text
 from lnc.util.system import drives as _drives
 from lnc.ventana.report import issue_key as _issue_key
+from lnc.util.system import disk_reason
 from pathlib import Path
 from .constants import PROFILE_DEVICES
 from .paths import MAX_PATH
@@ -322,7 +323,7 @@ class DeliveryMixin:
         try:
             server = _serve(out, ip)
         except OSError as e:
-            messagebox.showerror("Enviar al móvil", f"No se pudo enviar: {e.strerror or e}")
+            messagebox.showerror("Enviar al móvil", f"No se pudo enviar: {disk_reason(e)}")
             return
         url = f"http://{ip}:{server.server_port}{server.path}"
         png = io.BytesIO()
@@ -352,7 +353,7 @@ class DeliveryMixin:
         try:
             subprocess.Popen([_calibre(), str(out)])
         except OSError as e:
-            messagebox.showerror("Añadir a Calibre", f"No se pudo abrir Calibre: {e.strerror or e}")
+            messagebox.showerror("Añadir a Calibre", f"No se pudo abrir Calibre: {disk_reason(e)}")
             return
         _record_send(out, "Calibre")
         self.status.setText("Enviado a Calibre: lo añade a su biblioteca.")
