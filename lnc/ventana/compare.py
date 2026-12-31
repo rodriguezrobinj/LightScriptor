@@ -52,7 +52,7 @@ def choose(app, right=""):
             return
         folder = tempfile.mkdtemp(prefix="lnepub-comparar-")
         args = (*paths, visual.isChecked(), pages.SCREENS[screen.currentText()], size.value(), folder)
-        if app.run(pages.audit, args, lambda data: show(app, paths, folder, *data), report=True, busy="Comparando ediciones…"):
+        if app.run(pages.audit, args, lambda data: show(app, paths, folder, *data), report=True, busy="Comparando ediciones…", partial=[folder]):
             win.close()
 
     column.addLayout(qtk.row(1, qtk.button("Comparar", start, "primary"), qtk.button("Cancelar", win.close)))

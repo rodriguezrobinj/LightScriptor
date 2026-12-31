@@ -17,6 +17,7 @@ from lnc.util import sidefiles, updater
 from .conversion import (_batch_sources, _export_options, _pdf_options, _prepare, _write_book_epub, _write_docx,
                          _write_html, _write_options, _write_pdf, join, stale_notes,
                          unread_notes)
+from .paths import _join_session
 from .fields import EPUB_STYLE_APP, EPUB_STYLE_ORIGINAL
 from .review import _review_path, book_data, issue_key, series_data, unused_entries
 from .series import audit
@@ -356,6 +357,7 @@ def main(argv=None):
     if args.version:
         print(f"LightScriptor {updater.APP_VERSION}")
         return 0
+    _join_session()  # un lote largo: que otra ventana no barra sus temporales
     try:
         if args.cmd == "convertir":
             return _cmd_convertir(args)

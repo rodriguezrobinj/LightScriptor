@@ -501,7 +501,7 @@ def test_window_cancels_work_and_cleans_up():
     import tempfile
     import time
 
-    from lnc.util import sidefiles
+    from lnc.util import sidefiles, system
     from lnc.ventana import app
 
     root, window = visible_window()
@@ -515,7 +515,10 @@ def test_window_cancels_work_and_cleans_up():
         app.messagebox.showerror = original
     partial = TMP / "a medias.epub.tmp"
     partial.write_bytes(b"PK")
-    window.run(time.sleep, (30,), lambda _: None, partial=[partial])
+    folder = TMP / "lnepub-comparar-abc"  # la carpeta de una comparación cancelada, con páginas de los libros
+    folder.mkdir()
+    (folder / "1.png").write_bytes(b"x")
+    window.run(time.sleep, (30,), lambda _: None, partial=[partial, folder])
     named = [TMP / f"a medias.epub.{pid}.tmp" for pid in (window.proc.pid, 999999)]  # el suyo y el de otra ventana
     for path in named:
         path.write_bytes(b"PK")
@@ -526,7 +529,7 @@ def test_window_cancels_work_and_cleans_up():
     root.update()
     window.poll()
     assert [path.exists() for path in named] == [False, True]
-    cancelled = (proc.is_alive(), partial.exists(), Path(args_file).exists(), window.done, window.cancel_btn.isVisible(),
+    cancelled = (proc.is_alive(), partial.exists() or folder.exists(), Path(args_file).exists(), window.done, window.cancel_btn.isVisible(),
                  window.status.text(), window.open_btn.isEnabled())
     window.run(time.sleep, (30,), lambda _: None)
     args_file = window.args_file
@@ -549,6 +552,20 @@ def test_window_cancels_work_and_cleans_up():
         os.utime(copy, (time.time() - 2 * 86400,) * 2)
         app._sweep_temp()
         swept = old.exists(), new.exists(), other.exists(), pdf_tmp.exists() or copy.exists()
+        # Lo de una sesión que lleva días abierta no se toca; cuando se corta de golpe, sí. Los avisos entre procesos, nunca
+        mark, cloud, word = TMP / "lnepub-sesion-1.lock", TMP / "lnepub-nube-abc", TMP / "lnepub-word-1.pid"
+        with open(mark, "wb") as held:
+            system.lock(held)
+            os.utime(mark, (time.time() - 3 * 86400,) * 2)
+            cloud.mkdir()
+            (cloud / "libro.lncproj").write_bytes(b"x")
+            word.write_bytes(b"x")
+            for path in (cloud, word):
+                os.utime(path, (time.time() - 2 * 86400,) * 2)
+            app._sweep_temp()
+            busy = cloud.exists(), mark.exists()
+        app._sweep_temp()
+        crashed = cloud.exists(), mark.exists(), word.exists()
     finally:
         tempfile.tempdir = saved
     assert failed == (False, None, True) and shown and "No se pudo empezar" in shown[0], (failed, shown)
@@ -556,6 +573,7 @@ def test_window_cancels_work_and_cleans_up():
     assert cancelled == (False, False, False, None, False, "Cancelado", True), cancelled
     assert not closed, "quedó el archivo de datos del trabajo"
     assert swept == (False, True, True, False), swept
+    assert busy == (True, True) and crashed == (False, False, True), (busy, crashed)
     assert app._batch_partials([TMP / "Libro.pdf"]) == [f"{TMP / 'Libro.epub'}.tmp", f"{TMP / 'Libro.kepub.epub'}.tmp"]
 
 

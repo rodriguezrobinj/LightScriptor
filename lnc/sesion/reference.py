@@ -55,7 +55,7 @@ def compare(book, options, path=None, companion=None, letters=()):
     if path:
         try:
             download(letters)
-            with tempfile.TemporaryDirectory(prefix="lnepub-", ignore_cleanup_errors=True) as folder:
+            with tempfile.TemporaryDirectory(prefix="lnepub-modelo-", ignore_cleanup_errors=True) as folder:
                 ref, pages, shown = read_model(path, companion, folder)
                 out["model"] = {}
                 if pages:
@@ -69,7 +69,7 @@ def compare(book, options, path=None, companion=None, letters=()):
     out["fonts"] = unusable_fonts(ref)
     if "h2" in ref:  # su estilo también se ve
         book.blocks.insert(len(book.blocks) // 2, convert.Block("heading", 1, "Subtítulo de muestra"))
-    with tempfile.TemporaryDirectory(prefix="lnepub-", ignore_cleanup_errors=True) as folder:
+    with tempfile.TemporaryDirectory(prefix="lnepub-modelo-", ignore_cleanup_errors=True) as folder:
         target = Path(folder) / "muestra.pdf"
         convert.write_pdf(book, [(0, convert._plain(book.blocks[0]))], target, MODEL_SIZE, **options | {"template": template})
         with pymupdf.open(target) as doc:
