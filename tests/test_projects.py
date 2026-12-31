@@ -221,7 +221,7 @@ def test_file_association_is_reversible():
 
 def test_window_backups_and_recovery():
     from lnc.ventana import projects as window_projects
-    from tests.helpers import make_novel, visible_window, wait_for
+    from tests.helpers import alias, make_novel, visible_window, wait_for
     root, app = visible_window()
     try:
         app.pdf = make_novel()
@@ -232,6 +232,9 @@ def test_window_backups_and_recovery():
         app.backup_now().join()
         assert app.backup_now() is None  # sin cambios no hay otra copia
         first = backups.listing(app.pdf)[0]
+        place = Path(TMP) / "copias-ruta"
+        place.mkdir()
+        assert backups.folder(alias(place) / "a.pdf") == backups.folder(place / "a.pdf")  # la carpeta, escrita de otra forma
         app.title_var.set("Segundo")
         app.save_review()
         window_projects.copies(app)

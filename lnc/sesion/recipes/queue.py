@@ -28,6 +28,11 @@ OVER = (DONE, PARTIAL, FAILED, REVIEW)
 LINES, MADE = 200, 5000  # renglones de registro por tomo; archivos propios que se recuerdan
 
 
+def _real(path):
+    """path_key del archivo de verdad: el mismo puede llegar por un nombre corto de Windows o por un acceso a su carpeta."""
+    return path_key(Path(path).resolve())
+
+
 @dataclasses.dataclass
 class Item:
     """Un tomo con su receta. approved: las paradas que ya se dieron por buenas; outputs: {formato: {"path", "stat", "stamp"}}; seen: lo
@@ -225,16 +230,16 @@ class Runs:
     def ours(self, path):
         """¿Lo ha escrito una receta? Una carpeta vigilada no debe volver a convertirlo. Un texto no lleva la marca de la aplicación: si un
         corte dejó uno sin apuntar, se le conoce por llamarse como un tomo de la cola."""
-        here, path = path_key(path), Path(path)
+        here, path = _real(path), Path(path)
         stem, texts = path.stem.removesuffix(" (LNC)"), {fmt for fmt in ("html", "md", "txt") if path.suffix.lower() == "." + fmt}
         with self.lock:
             return here in self.others or here in self.made or any(
-                path_key(i.path) != here and texts & set(i.recipe["formats"]) and Path(i.path).stem == stem
-                and path_key(path.parent) == path_key(i.folder or Path(i.path).parent) for i in self.items)
+                texts & set(i.recipe["formats"]) and Path(i.path).stem == stem and _real(i.path) != here
+                and _real(path.parent) == _real(i.folder or Path(i.path).parent) for i in self.items)
 
     def wrote(self, path):
         """Apunta como de aquí un archivo que no es la salida de un tomo: el informe."""
-        self.made.append(path_key(path))
+        self.made.append(_real(path))
         self.save()
 
     def schedule(self, time_, daily=False, now=None):
@@ -373,7 +378,7 @@ class Runs:
         with self.lock:
             item.title, item.series, item.volume = made["title"], made["series"], made["volume"]
             item.outputs, item.checks, item.fixes = made["outputs"], made["checks"], made["fixes"]
-            self.made = list(dict.fromkeys([*self.made, *(path_key(o["path"]) for o in made["outputs"].values())]))
+            self.made = list(dict.fromkeys([*self.made, *(_real(o["path"]) for o in made["outputs"].values())]))
             for before, after in made["changes"]:
                 item.note(f"«{before}» → «{after}»" if after else f"Quitado: «{before}»")
             for note in made["notes"]:

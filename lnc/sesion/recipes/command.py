@@ -133,7 +133,8 @@ def run(args):
         if args.vigilar and not runs.paused:
             if not Path(args.vigilar).is_dir():
                 raise convert.BookError(f"«{args.vigilar}» no es una carpeta.")
-            watcher = watch.Watcher(Path(args.vigilar).resolve(), name, recipe | {"out": folder}, watch.books(args.vigilar, runs))
+            watched = Path(args.vigilar).resolve()
+            watcher = watch.Watcher(watched, name, recipe | {"out": folder}, watch.books(watched, runs))
             print(f"Vigilando {args.vigilar}. Ctrl+C para acabar.", flush=True)
             try:
                 while True:
