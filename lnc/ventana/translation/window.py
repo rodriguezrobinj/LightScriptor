@@ -125,6 +125,7 @@ def show(owner):
     chips, chip_group = {}, QButtonGroup(win)
     for key, label in (("all", "Todos"), ("Pendiente", "Pendientes"), ("Dudoso", "Dudosos"),
                        ("Con fallos", "Con fallos"), ("decide", "Por decidir"), ("warn", "Con avisos"),
+                       ("sense", "Posibles cambios de sentido"),
                        ("De la serie", "De la serie"),
                        ("A mano", "A mano"), ("done", "Traducidos")):
         chip = QPushButton(label)
@@ -136,6 +137,9 @@ def show(owner):
     chips["all"].setChecked(True)
     chips["decide"].setToolTip("Párrafos con otra traducción que mirar: llegó tarde, viene de otra copia o la frase se repite en "
                                "el libro traducida de otra forma")
+    chips["sense"].setToolTip("Párrafos en los que la traducción puede negar, afirmar o dudar al revés que el original. Son indicios: una "
+                              "traducción libre también los da. Al elegir uno se ve el motivo bajo la traducción. No se corrige ni "
+                              "se vuelve a pedir nada")
     search = QLineEdit()
     search.setPlaceholderText("Buscar en original y traducción")
     search.setClearButtonEnabled(True)

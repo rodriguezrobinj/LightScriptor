@@ -27,7 +27,8 @@ def bind_rows(ui):
     box, sections, warnings = ui.translation_box, ui.sections, ui.warnings
     states, pending, pairs_now = collections.Counter(), collections.Counter(), collections.Counter()
     state, spoken, blocks = {}, {}, {}  # fila -> estado; fila -> idiomas; bloque -> id
-    sense, unread = {}, {}  # (original, traducción, idiomas) -> ¿avisa su sentido?; las que faltan por mirar -> sus párrafos
+    sense, unread = {}, {}  # (original, traducción, idiomas) -> (avisos, indicios); las que faltan por mirar -> sus párrafos
+    shifted = set()  # filas del filtro «Posibles cambios de sentido»
 
     # Estado de cada fila
     def reviewed(k):
@@ -41,15 +42,15 @@ def bind_rows(ui):
         entry = done[k]
         return text, entry["text"], entry.get("src", "auto"), entry.get("dst", ui.dst.currentData())
 
-    def strange(k, text):
-        """¿Avisa algo del sentido de esta traducción? Mirarlo cuesta milisegundos y un libro tiene miles: por tandas, y la
-        fila cambia de estado cuando le toca."""
+    def sensed(k, text):
+        """(avisos, indicios) del sentido de esta traducción. Mirarlo cuesta milisegundos y un libro tiene miles: por tandas, y
+        la fila cambia de estado cuando le toca."""
         pair = pair_of(k, text)
         if pair not in sense:
             if not unread:
                 qtk.after(30, look)
             unread.setdefault(pair, set()).add(k)
-        return sense.get(pair, False)
+        return sense.get(pair, ((), ()))
 
     def look():
         if not shiboken6.isValid(win):
@@ -57,9 +58,9 @@ def bind_rows(ui):
         until, found = time.perf_counter() + 0.02, set()
         while unread and time.perf_counter() < until:
             pair = next(iter(unread))
-            sense[pair] = bool(translate.meaning(*pair))
+            sense[pair] = translate.meaning(*pair), translate.hints(*pair)
             ids = unread.pop(pair)
-            if sense[pair]:
+            if any(sense[pair]):
                 found |= ids
         if unread:
             qtk.after(5, look)
@@ -78,9 +79,17 @@ def bind_rows(ui):
         found = reviewed(k)
         if found and not found.get("ok"):
             return "Con fallos"
-        if translate.doubts(text, entry["text"], entry.get("dst", ui.dst.currentData()), glossary) or strange(k, text):
+        if translate.doubts(text, entry["text"], entry.get("dst", ui.dst.currentData()), glossary) or sensed(k, text)[0]:
             return "Dudoso"
         return "Revisado" if found else "De la serie" if entry.get("memory") else "Traducido"
+
+    def why_shifted(k, text, now):
+        """Por qué está la fila en «Posibles cambios de sentido». Los avisos ya la ponen en «Dudosos», salvo que la traducción
+        sea de la persona o esté en el libro: ahí no hay otro sitio donde verlos."""
+        if k not in done:
+            return []
+        strong, weak = sensed(k, text)
+        return [*(strong if now in ("A mano", "Aplicado") else ()), *weak]
 
     def langs(k):
         """(origen, destino) con que se tradujo k, o None si no tiene traducción."""
@@ -99,6 +108,7 @@ def bind_rows(ui):
         if pair:
             pairs_now[pair] += 1
         state[iid], spoken[iid] = new, pair
+        (shifted.add if why_shifted(rows[iid][0], rows[iid][2], new) else shifted.discard)(iid)
 
     def spoken_mark(pair):
         """«EN → ES» bajo el estado; en color de aviso si el destino no es el elegido arriba."""
@@ -143,7 +153,7 @@ def bind_rows(ui):
         if taken:
             put(taken, quiet=True)
         table.delete(*table.get_children())
-        for each in (rows, index, state, spoken, states, pending, pairs_now):
+        for each in (rows, index, state, spoken, states, pending, pairs_now, shifted):
             each.clear()
         glossary, batch = ui.terms(), []
         for iid, k, prefix in mine:
@@ -180,11 +190,12 @@ def bind_rows(ui):
             ui.ask_estimate()
         ui.apply_btn.setEnabled(bool(done) and work["thread"] is None)
         many = {"all": len(rows), "done": sum(states[s] for s in DONE_STATES), "warn": sum(k in index for k in warnings),
-                "decide": sum(undecided(k) for k in list(book.alternatives) if k in index)}
+                "decide": sum(undecided(k) for k in list(book.alternatives) if k in index), "sense": len(shifted)}
         for key, chip in chips.items():
             label = re.sub(r" \(\d+\)$", "", chip.text())
             chip.setText(f"{label} ({many[key] if key in many else states[key]})")  # como los del informe: «Todos (12)»
-        chips["decide"].setVisible(bool(many["decide"]) or chips["decide"].isChecked())
+        for key in ("decide", "sense"):
+            chips[key].setVisible(bool(many[key]) or chips[key].isChecked())
         pairs = sorted(((pair, n) for pair, n in pairs_now.items() if n > 0), key=lambda p: -p[1])
         if pairs != work.get("pairs"):
             work["pairs"], chosen = pairs, ui.lang_filter.currentData()
@@ -210,7 +221,7 @@ def bind_rows(ui):
         for iid in only if only is not None else table.rows:
             item, k = table.rows[iid], rows[iid][0]
             shown = (want == "all" or state[iid] == want or (want == "done" and state[iid] in DONE_STATES)
-                     or (want == "warn" and k in warnings) or (want == "decide" and undecided(k)))
+                     or (want == "warn" and k in warnings) or (want == "decide" and undecided(k)) or (want == "sense" and iid in shifted))
             shown = shown and (keys is None or k in keys) and (pair is None or ">".join(langs(k) or ()) == pair)
             hidden = not shown or bool(query and query not in item.text(0).lower() and query not in item.text(1).lower())
             if hidden != item.isHidden():
@@ -246,6 +257,8 @@ def bind_rows(ui):
                     show_text(text)
         show_rows(changed)
         count()
+        if work["shown"] in changed:
+            notes()  # el motivo de lo que se acaba de corregir: ni se queda el viejo ni falta el nuevo
 
     # Escribir
     def put(changed, quiet=False, **more):
@@ -330,8 +343,8 @@ def bind_rows(ui):
                                                 + translate.meaning(*pair_of(k, rows[iid][2]))) + ".")
         elif now == "A mano" and translate.damage(rows[iid][2], done[k]["text"]):
             lines.append("Comprueba lo escrito: " + "; ".join(translate.damage(rows[iid][2], done[k]["text"])) + ".")
-        if now in DONE_STATES and now != "A mano" and (hints := translate.hints(*pair_of(k, rows[iid][2]))):
-            lines.append("Compáralo con el original: " + "; ".join(hints) + ".")
+        if k is not None and (found := why_shifted(k, rows[iid][2], now)):
+            lines.append("Compáralo con el original: " + "; ".join(found) + ".")
         if k in work["failed"]:
             lines.append("Sin traducir: " + work["failed"][k])
         if k in ui.places and ui.places[k].doubt and undecided(k):
