@@ -30,7 +30,8 @@ class RibbonMixin(RibbonTabsMixin):
     def ribbon(self):
         """Cinta como la de Word: pestañas Inicio, Insertar, Revisar y Vista con sus grupos separados por una
         línea, botones grandes para lo principal y, a la derecha de las pestañas, siempre a la vista, en qué
-        capítulo se está y a cuál ir. Repartida en pestañas cabe en 1366 px con el nombre de cada botón."""
+        capítulo se está y a cuál ir. Repartida en pestañas cabe en 1366 px con el nombre de cada botón. Generador, por
+        partes (TextEditor.building): devuelve la barra."""
         bar = self.ribbon_bar = QFrame(objectName="ribbon")
         column = QVBoxLayout(bar)
         column.setContentsMargins(10, 2, 10, 4)
@@ -166,13 +167,18 @@ class RibbonMixin(RibbonTabsMixin):
             return label
 
         self.home_tab(page, group, tool, menu_tool)
+        yield
         self.format_tab(page, group, tool, menu_tool)
+        yield
         self.design_tab(page, group, tool, menu_tool)
+        yield
         self.insert_tab(page, group, tool, menu_tool)
         self.review_tab(page, group, tool, menu_tool, big)
+        yield
         self.view_tab(page, group, tool)
         self.table_tools_tab(page, group, tool, menu_tool)
         self.frame_tools_tab(page, group, tool, menu_tool)
+        yield
 
         for n, row in enumerate(self.ribbon_rows):
             if not row.count() and n:  # todos sus grupos quitados

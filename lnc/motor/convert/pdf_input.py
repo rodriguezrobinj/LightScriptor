@@ -72,7 +72,7 @@ from .pdf_pictures import (
 from .pdf_profile import _column_profile
 from .pdf_structure_blocks import dropped_titles, finalize_structure
 from .pdf_structure_rows import prepare_structure
-from .pdf_tables import _Table
+from .pdf_tables import _Table, _table_header
 from .sections import TOC_SKIPPED, _credits
 from .structure import ART_SECTION, ART_SHEET, KEYWORDS, chapter_number
 
@@ -123,7 +123,7 @@ def _ocr_store(pdf_path, settings=""):
         model = (Path(OCR_DIR) / "spa.traineddata").stat().st_size
     except OSError:
         return None
-    return UnitStore("ocr", 3, source, model, pymupdf.__version__, SCAN_DPI, SCAN_TEXT, *filter(None, [settings]))
+    return UnitStore("ocr", 4, source, model, pymupdf.__version__, SCAN_DPI, SCAN_TEXT, *filter(None, [settings]))
 
 
 def _read_book(pdf_path, progress, threshold, scanned=False):
@@ -178,12 +178,31 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
             heights.append(bounds.height)
             widths.append(bounds.width)
             tables.append(_grid_tables(page, drawings[-1], rows, page_infos[-1]) if rows else [])
-            if tables[-1]:
-                for r in rows:
-                    cap_spans.pop(id(r), None)
-                fragments[-1].clear()
-                rows = _rows(page, page_infos[-1], cap_spans, fragments[-1], exclude=[t.box for t in tables[-1]])
+            again = [i] if tables[-1] else []
+            # Una tabla partida puede dejar una sola fila en una de las dos páginas: vale si casa con el resto
+            if rows and i:
+                above, below = tables[-2], tables[-1]
+                if above and above[-1].ends(heights[-2]) and not (below and below[0].follows(above[-1], *heights[-2:])):
+                    tables[-1] = _grid_tables(page, drawings[-1], rows, page_infos[-1],
+                                              lambda t: t.follows(above[-1], *heights[-2:]))
+                    if tables[-1]:
+                        tables[-1][0].match(above[-1])
+                        again = [i]
+                elif below and pages[-1] and below[0].starts(heights[-1]) and not (above and below[0].follows(above[-1], *heights[-2:])):
+                    found = _grid_tables(doc[i - 1], drawings[-2], pages[-1], page_infos[-2],
+                                         lambda t: below[0].follows(t, *heights[-2:]))
+                    if len(found) > len(above):
+                        found[-1].match(below[0])
+                        if len(found[-1].rows) == 1:
+                            found[-1].head = _table_header(found[-1].rows + below[0].rows)
+                        tables[-2] = found
+                        again.insert(0, i - 1)
             pages.append(rows)
+            for k in again:
+                for r in pages[k]:
+                    cap_spans.pop(id(r), None)
+                fragments[k].clear()
+                pages[k] = _rows(doc[k], page_infos[k], cap_spans, fragments[k], exclude=[t.box for t in tables[k]])
             if progress:
                 progress(i + 1, 2 * n)
         for i in stamps.find():  # marca de agua: la página se lee otra vez sin ella

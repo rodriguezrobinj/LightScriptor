@@ -147,7 +147,7 @@ def _issue_span(issue, blocks):
 
 
 @registro.timed
-def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chapters=None, layers=None, known=()):
+def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chapters=None, layers=None, known=(), pace=None):
     """Lo sospechoso del libro, para revisarlo: [Issue], por página. Cada aviso dice el problema, la
     solución y, si se puede arreglar solo, el cambio para edit_section y su vista previa. Con echoes, también
     las palabras repetidas cerca (muchos avisos de estilo); glossary, los nombres de la serie como deben ir.
@@ -156,7 +156,10 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
     chapters: índices activos de capítulo en la lista de la ventana: lo que saldrá en el libro. None, sin lista: todos los
     títulos que encontró el análisis (book.candidates). Una lista vacía es un libro sin capítulos, no lo mismo que None.
     layers: capas activas ("core", "language", "style"); None aplica core+language y style solo con echoes.
-    known: palabras adicionales que la ortografía del informe da por buenas (diccionarios de serie y personal)."""
+    known: palabras adicionales que la ortografía del informe da por buenas (diccionarios de serie y personal).
+    pace: función sin argumentos que se llama a cada párrafo; desde un hilo, sirve para ceder el paso o, con una excepción, dejarlo."""
+    pace = pace or (lambda: None)
+    pace()
     _fresh_memos()
     active = ({"core", "language"} | ({"style"} if echoes else set())) if layers is None else set(layers)
     core, language, style = "core" in active, "language" in active, "style" in active
@@ -166,6 +169,7 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
 
     if core or language or style:
         for k, b in enumerate(blocks):
+            pace()
             if b.kind != "p":
                 ctx.prev_text = None if b.kind in ("heading", "break") else ctx.prev_text
                 ctx.prev_crutch = None
@@ -247,6 +251,7 @@ def quality_report(book, echoes=False, glossary=(), lang="es", titles=None, chap
     if core:
         report += broken_links(book, titles, chapters)
     for issue in report:
+        pace()
         issue.layer = KIND_LAYER[issue.kind]  # la capa sale de KINDS: un detector nuevo no puede olvidarla
         if issue.block is not None:
             issue.span = _issue_span(issue, blocks)

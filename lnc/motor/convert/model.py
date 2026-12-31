@@ -73,6 +73,12 @@ class Block:
     # ventana al abrirlo (pages.number_source) y solo vive en memoria
     at: int = field(default=-1, compare=False, repr=False)
 
+    def __copy__(self):
+        """copy.copy, 4 veces más rápido: el autoguardado copia los 47.000 bloques de un ómnibus y paraba la ventana 1,5 s."""
+        new = object.__new__(type(self))
+        new.__dict__ = self.__dict__.copy()
+        return new
+
 
 @dataclass
 class Book:

@@ -9,6 +9,7 @@ from .structure import (BACK_MATTER as BACK_MATTER, BARE_PART as BARE_PART, KEYW
 
 
 TOC_SKIPPED = "se omitió como índice del PDF"  # motivo en Book.skipped de una página de índice
+WORD_DRAWING = "es un gráfico o un SmartArt de Word"  # motivo en Book.skipped: no lleva imagen, solo sus datos
 
 END_PUNCT = (".", "!", "?", "…", '"', "'", "»", "”", "’", ":", ")", "]")  # "]": notas del traductor
 

@@ -517,7 +517,7 @@ class ReviewsMixin:
         """Botón ✓ de la cinta: marcado si el capítulo de ahora está revisado, con la cuenta («✓ 3/25»)."""
         if not shiboken6.isValid(self.review_btn):
             return
-        done, total = self.app.update_reviewed()
+        done, total = self.app.reviewed_count()  # solo contar: al abrir se pasa por aquí 5 veces
         item = str(self.current[0]) if self.current else ""
         short = self.ribbon_level >= 3 or getattr(self, "focused", False)  # en la barra de abajo, solo la marca
         self.review_btn.setText("✓" if short else f"✓ Revisado · {done}/{total}")

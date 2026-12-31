@@ -17,6 +17,7 @@ from lnc.util import sidefiles
 from pathlib import Path
 from lnc.motor.convert.pdf_input import DAMAGED
 from lnc.motor.convert.pdf_ocr import OCR_FAILED
+from lnc.motor.convert.sections import WORD_DRAWING
 from lnc.motor.ocr.corrections import TAIL
 from lnc.motor.series.files import fingerprint, identity, volume_epub
 from .paths import _epub_name, _font_file, _has_epub, _image_file, _network_path, _out, _sources
@@ -485,11 +486,15 @@ def stale_notes(state, out, source=None):
 
 
 def unread_notes(book, source=None):
-    """Los avisos de páginas que el OCR no pudo leer o que el PDF trae dañadas: el libro sale, pero le falta ese texto."""
+    """Los avisos de páginas que el OCR no pudo leer, que el PDF trae dañadas o con gráficos que Word no guarda como imagen: el
+    libro sale, pero le falta eso."""
     name = f"{Path(source).name}: " if source else ""
-    pages, damaged = ([str(page) for page, _, why in book.skipped if why == reason] for reason in (OCR_FAILED, DAMAGED))
+    pages, damaged, drawings = ([str(page) for page, _, why in book.skipped if why == reason] for reason in (OCR_FAILED, DAMAGED, WORD_DRAWING))
     notes = [f"{name}El OCR no pudo leer {convert.counted(len(pages), 'página')} "
              f"({', '.join(pages)}): están como ilustración. Repite para volver a intentarlo."] if pages else []
+    if drawings:
+        notes.append(f"{name}{convert.counted(len(drawings), 'gráfico')} o SmartArt de Word sin incluir (página "
+                     f"{', '.join(dict.fromkeys(drawings))}). Pégalos en Word como imagen y repite.")
     return notes + ([f"{name}El PDF tiene {convert.counted(len(damaged), 'página')} con daños ({', '.join(damaged)}) y falta "
                      "texto. Vuelve a descargarlo."] if damaged else [])
 

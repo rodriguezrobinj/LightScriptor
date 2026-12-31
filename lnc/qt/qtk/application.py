@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+import time
 
 from PySide6.QtCore import QEvent, QLibraryInfo, QObject, QTimer, QTranslator, Qt
 from PySide6.QtGui import QFont, QPixmap, QTextOption
@@ -109,6 +110,39 @@ def log_actions():
 
 
 _timers = set()  # referencias: un QTimer sin dueño que se recoge no dispara
+
+
+BEAT_MS, LATE = 15, 0.04  # cada cuánto late la ventana mientras trabaja un hilo, y con qué retraso (s) está ocupada
+
+
+class Dropped(Exception):
+    """El trabajo de un hilo ya no hace falta (Pace.dropped)."""
+
+
+class Pace:
+    """El paso de un hilo de cálculo largo, que la llama a menudo: se para mientras la ventana está ocupada. Si no, cada llamada a Qt
+    suelta el GIL, lo toma el hilo, y abrir el editor o deshacer tardaba el doble. Se crea en el hilo de la ventana; done la acaba."""
+    alive = set()  # hasta que la ventana para su reloj: si la suelta el hilo al acabar, Qt lo destruye fuera de su hilo y se cierra la app
+
+    def __init__(self):
+        self.dropped = self.done = False
+        self.last = time.perf_counter()
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.beat)
+        self.timer.start(BEAT_MS)
+        self.alive.add(self)
+
+    def beat(self):
+        self.last = time.perf_counter()
+        if self.done:
+            self.timer.stop()
+            self.alive.discard(self)
+
+    def __call__(self):
+        while not self.dropped and time.perf_counter() - self.last > LATE:
+            time.sleep(0.01)
+        if self.dropped:
+            raise Dropped
 
 
 def after(ms, fn, *args):

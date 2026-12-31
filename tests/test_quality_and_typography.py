@@ -1797,7 +1797,7 @@ def test_window_quality_fix_all_only_counts_high_confidence():
     original = window.quality_report
     try:
         window.show_book(book)
-        window.quality_report = lambda: [high, medium]
+        window.quality_report = lambda *_: [high, medium]
         window.quality()
         root.update()
         parts = window.quality_window.parts

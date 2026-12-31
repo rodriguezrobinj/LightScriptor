@@ -639,7 +639,7 @@ def test_window_result_dialog_mentions_quality():
     opened = window.quality_window.isVisible()
     window.quality_window.close()
     dialog.close()
-    window.quality_report = lambda: []  # sin avisos de calidad: ni la línea ni el botón
+    window.quality_report = lambda *_: []  # sin avisos de calidad: ni la línea ni el botón
     window.result_dialog(str(out))
     clean_labels = [w.text() for w in window.result_window.findChildren(QLabel)]
     clean_buttons = [b.text() for b in window.result_window.findChildren(QPushButton)]

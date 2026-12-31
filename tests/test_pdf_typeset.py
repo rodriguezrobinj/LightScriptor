@@ -456,3 +456,27 @@ def test_epub_input_numbers_its_own_contents_and_frames_keep_their_border():
     assert len(starts) == 2 and numbers and all(found[-2:] == sorted(starts.values()) for found in numbers), (starts, numbers)
     left, right = [x for x in dark if x < 60], [x for x in dark if x > 360]
     assert len(right) >= len(left) > 1, (left, right)  # doble a los dos lados
+
+
+def test_long_book_drops_its_drawings_and_paints_the_same_pages():
+    """Un ómnibus suelta el dibujo de cada sección al paginarla y lo rehace al pintarla: las páginas, con notas, enlaces, ilustración,
+    furigana e índice, salen iguales que las de un libro corto, y no queda ningún dibujo guardado al acabar."""
+    from lnc.motor.typeset import paginate
+    blocks, chapters = _two_chapters()
+    blocks[2] = B("p", 1, TEXT + '<ruby>葵<rt>Aoi</rt></ruby> llamó<span class="nota">Una nota al pie.</span>. ' + TEXT * 9)
+    blocks[4] = B("p", 1, f'Vuelve al <a href="lnc:cap:{ONE}">principio</a>.')
+    kept, maps, real = paginate.KEEP_PAGES, [], paginate.Assembler.__init__
+    shots = []
+    paginate.Assembler.__init__ = lambda self, document, options, page_map: (maps.append(page_map), real(self, document, options, page_map))[1]
+    try:
+        for limit in (10_000, 0):
+            paginate.KEEP_PAGES = limit
+            with _render(f"dibujos-{limit}", blocks, chapters) as pdf:
+                shots.append([(page.get_text(), [str(link.get("from")) for link in page.get_links()], page.get_pixmap(dpi=60).samples)
+                              for page in pdf])
+    finally:
+        paginate.KEEP_PAGES, paginate.Assembler.__init__ = kept, real
+    assert len(shots[0]) > 6 and shots[0] == shots[1]
+    assert not maps[0].redraws and len(maps[1].redraws) > 2
+    held = [segment for again in maps[1].redraws.values() for segment in again.segments if segment.drawing]
+    assert len(held) <= 1, len(held)  # la última sección pintada

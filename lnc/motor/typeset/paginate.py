@@ -11,9 +11,10 @@ from .reference import band_for, chapter_mark, draw_bands, has_number
 from . import chrome
 from .composer import resolve
 from .footnotes import MAX_SHARE, NOTE_GAP, RULE_GAP, RULE_SHARE, allot
-from .layout import OWN_ID, lay_out
+from .layout import OWN_ID, Redraw, lay_out
 
 FOOT_ZONE = 0.85  # un subtítulo más abajo de esta parte de la caja pasa a la página siguiente
+KEEP_PAGES = 400  # desde aquí, el dibujo de cada sección se suelta al paginarla y se rehace al pintarla: un ómnibus pedía 2 GB
 
 
 @dataclass
@@ -48,6 +49,7 @@ class PageMap:
     """Lo que sabe la primera pasada: páginas (la 1 es la primera) y dónde quedó cada ancla del libro."""
     pages: list
     places: dict  # (archivo, ancla) -> (página, altura en la página); el ancla "" es el principio del archivo
+    redraws: dict = field(default_factory=dict)  # id de sección -> Redraw, si se soltaron sus dibujos
 
     def find(self, target):
         """(página, altura) de (archivo, ancla), o la del archivo si el ancla no quedó en ninguna; None sin él."""
@@ -69,13 +71,17 @@ class Paginator:
         self.note_segments = {}
 
     def run(self, progress=lambda share: None):
-        sections = self.document.sections
+        sections, redraws = self.document.sections, {}
         for n, section in enumerate(sections):
             progress(n / len(sections))
-            self.section(section)
-        return PageMap(self.pages, self.places)
+            segments, flow = self.section(section), section.flow
+            if len(self.pages) > KEEP_PAGES:
+                redraws[id(section)] = again = Redraw(segments, flow.html, flow.css, self.document.archive, self.width, self.em)
+                again.release()
+        return PageMap(self.pages, self.places, redraws)
 
     def section(self, section):
+        """Coloca section en sus páginas. Devuelve sus tramos."""
         opens = section.kind == "chapter" and section.starts
         if opens and self.options.chapter_start == "recto" and len(self.pages) % 2:  # tocaría una par
             self.pages.append(PageMeta("blank"))
@@ -95,6 +101,7 @@ class Paginator:
                 sink = fresh = False
         self.flush(section)
         self.show(section, end, fresh)
+        return segments
 
     def show(self, section, place, fresh=False):
         """Las ilustraciones que van antes de place, cada una en su página. El texto no se corta en ellas: llena la suya y
@@ -227,6 +234,7 @@ class Assembler:
         self.reference = clean_template(options.template).get("reference", {})
         self.geometry, self.em = options.geometry, options.geometry.fontsize
         self.painter = chrome.Painter(document.archive, self.em)
+        self.redrawn = None  # el Redraw de la sección que se pinta: las páginas van en orden, y al dejarla se suelta
         self.links = []  # (página desde 0, Rect, destino o dirección)
 
     def run(self, progress=lambda share: None):
@@ -274,9 +282,21 @@ class Assembler:
                           "keywords": words["subjects"], "creator": "LightScriptor", "producer": "LightScriptor"})
         return pdf
 
+    def redraw(self, section):
+        """Los dibujos de section, si se soltaron al paginarla."""
+        now = self.map.redraws.get(id(section))
+        if now is self.redrawn:
+            return
+        if self.redrawn:
+            self.redrawn.release()
+        if now:
+            now.draw()
+        self.redrawn = now
+
     def paint(self, device, page, folio):
         if page.is_blank:
             return
+        self.redraw(page.section)
         first = page.is_chapter_first
         spec, box = self.options.header, self.geometry.box(folio)
         css = page.section.flow.css

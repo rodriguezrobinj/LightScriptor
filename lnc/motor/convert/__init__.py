@@ -215,6 +215,8 @@ from .language import (
     numbered,
     proper_names,
     block_words,
+    minutes_of,
+    total_words,
     reading_minutes,
     set_dictionary,
     source_language,

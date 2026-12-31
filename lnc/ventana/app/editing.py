@@ -1,10 +1,12 @@
 """Conecta la ventana con la edición y la traducción del texto."""
 
 import shiboken6
-from PySide6.QtWidgets import QLabel, QPlainTextEdit
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QLabel, QPlainTextEdit
 from lnc.editor import texteditor
 from lnc.editor.texteditor import EXACT, TextEditor
 from lnc.motor import convert, translate
+from lnc.qt import qtk
 from lnc.qt.qtk import Dialog, button as _button, messagebox, row as _row
 from lnc.sesion import series as series_jobs
 from lnc.util.sidefiles import images as _images
@@ -12,6 +14,9 @@ from lnc.ventana import translation
 from lnc.ventana.rows import OFF, SEP, SEP_SUB
 from .chapters import _block_title
 from .constants import CONTENTS, COVER, NEXT
+
+PREPARE_MS = 2500  # espera tras abrir un libro para hacer la ventana del editor; 0: solo al pedirla (las pruebas)
+PREPARE_REST = 60  # descanso entre parte y parte, para la ventana
 
 
 def _parse_replacements(text):
@@ -160,6 +165,9 @@ class EditingMixin:
         elif pinned == CONTENTS:
             bounds = texteditor.CONTENTS
         spare = self.spare_editor
+        for _ in self.editor_steps or ():  # lo que faltara por hacer
+            pass
+        self.editor_steps = None
         if spare is not None and spare.can_reuse():
             self.spare_editor = None
             spare.begin(item, *bounds)
@@ -172,8 +180,27 @@ class EditingMixin:
 
     def discard_spare_editor(self):
         spare, self.spare_editor = self.spare_editor, None
-        if spare is not None and shiboken6.isValid(spare.win):
+        self.editor_steps = None
+        if spare is not None and spare.win is not None and shiboken6.isValid(spare.win):
             spare.win.deleteLater()
+
+    def prepare_editor(self, book):
+        """Hace la ventana del editor de book por partes y en ratos libres, y la deja oculta para edit_text: hacerla de
+        una vez al pedirla paraba la aplicación unos 2 s, también con un libro corto."""
+        if self.closed or self.book is not book or self.resting or self.text_editor:
+            return
+        busy = (self.done or self.quality_busy or self.quality_due or QApplication.mouseButtons() != Qt.MouseButton.NoButton
+                or QApplication.activeModalWidget() or QApplication.activePopupWidget())
+        if not busy:
+            if self.editor_steps is None:
+                if self.spare_editor is not None:  # ya hay una
+                    return
+                self.editor_steps = TextEditor.prepare(self)
+                self.spare_editor = next(self.editor_steps)
+            if next(self.editor_steps, self) is self:  # acabada
+                self.editor_steps = None
+                return
+        qtk.after(10 * PREPARE_REST if busy else PREPARE_REST, self.prepare_editor, book)
 
     def apply_edit(self, edit, item):
         self.apply_edits([edit], item)

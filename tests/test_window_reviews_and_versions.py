@@ -289,6 +289,46 @@ def test_window_undo_restores_type_and_title():
     assert rows == [app.ON, app.OFF], rows
 
 
+def test_window_list_updated_in_place_is_the_same_as_a_new_one():
+    """Editar o deshacer con las mismas filas cambia solo las distintas (vaciar y llenar miles paraba la ventana): cada fila
+    queda como en una lista recién llena, también lo que no es texto."""
+    from lnc.qt.qtk.views import PIXMAP
+    from lnc.ventana import app
+
+    def shown():
+        rows = []
+        for n in range(window.tree.topLevelItemCount()):
+            item = window.tree.topLevelItem(n)
+            rows.append((window.tree.item(item.data(0, IID))["tags"],
+                         [(item.text(c), item.toolTip(c), item.font(c).toString(), item.foreground(c).color().name(), item.icon(c).isNull(),
+                           item.data(c, PIXMAP) is None) for c in range(item.columnCount())]))
+        return rows, window.tree.selection(), dict(window.tree.branches)
+
+    def same_as_new():
+        now, chosen = shown(), window.tree.selection()
+        window.tree.delete(*window.tree.get_children())
+        window.fill_tree(rows)
+        window.tree.selection_set(chosen[0])
+        return now == shown()
+    from lnc.qt.qtk.views import IID
+    root, window = visible_window()
+    book = sectioned_book()
+    book.blocks[3:3] = [convert.Block("break", 1, "* * *"), convert.Block("heading", 1, "Oculto", opening='<h2 style="display:none">')]
+    book.candidates = [0, 8]
+    window.show_book(book)
+    first = window.tree.rows["0"]
+    window.set_kind("2", app.ON)
+    window.apply_edits([[1, 2, "Otro texto."]], "2")
+    assert window.tree.rows["0"] is first, "se volvió a llenar entera"
+    rows = window.rows()
+    edited = same_as_new()
+    window.apply_edits([[1, 2, "Más."]], "2", retype={"2": app.OFF, "0": app.CUT}, titles={"6": "Lado nuevo"})
+    window.undo()
+    undone = same_as_new()
+    window.close()
+    assert edited and undone, (edited, undone)
+
+
 def test_review_from_before_dropped_illustration_titles_is_carried_over():
     """Witch 1: «Insert» (marcador de una página solo de ilustración) ya no es capítulo, y la revisión guardada
     tenía un bloque más. Se traslada: el texto editado, los títulos renombrados y la posición del editor siguen, y

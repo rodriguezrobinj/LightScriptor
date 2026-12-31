@@ -548,30 +548,33 @@ def _frames(page, drawings):
     return [b for b in boxes if b.height >= 20 and b.width * b.height < 0.85 * area]
 
 
-def _grid_tables(page, drawings, rows, infos=()):
+def _grid_tables(page, drawings, rows, infos=(), joins=None):
     """Solo pide a MuPDF las mallas que pueden encerrar más de una fila y columna. infos: imágenes de la página,
-    por los bordes discontinuos hechos de piezas."""
+    por los bordes discontinuos hechos de piezas. joins(tabla): ¿sigue en la página de al lado? Solo entonces vale una
+    tabla de una fila: suelta, es un recuadro partido en columnas."""
     drawings = [*drawings, *_tile_strokes(infos)]
     if not drawings:
         return []
     horizontal, vertical, fills = _grid_edges(drawings)
     fill_boxes = _cell_grid_boxes(fills)
-    if not (fill_boxes or _has_grid(horizontal, vertical)) or _is_toc(rows):
+    if not (fill_boxes or _has_grid(horizontal, vertical) or joins and len(vertical) >= 3) or _is_toc(rows):
         return []
     lines = [((a, y), (b, y)) for y, a, b in horizontal] + [((x, a), (x, b)) for x, a, b in vertical]
     tables, page_rows = [], rows
     for grid in page.find_tables(paths=[], add_lines=lines, add_boxes=fill_boxes, use_layout=False).tables:
-        if min(grid.row_count, grid.col_count) < 2:
+        if grid.col_count < 2 or grid.row_count < 2 and not joins:
             continue
         box = pymupdf.Rect(grid.bbox)
         rows = _grid_rows(page, grid, fills, box)
         filled = [sum(bool(cell) for cell in row.cells) for row in rows]
         # Strange Grief 5: el pie editorial y su número caen en celdas diagonales de un dibujo.
-        if not rows or max(filled) < 2 or sum(n > 0 for n in filled) < 2:
+        if not rows or max(filled) < 2:
             continue
         columns = tuple(sorted({c[0] for c in grid.cells}))
-        tables.append(_Table(box, columns, rows, _table_header(rows), _table_borders(box, horizontal, vertical),
-                             _table_place(box, page_rows) + _table_outline(box, drawings)))
+        table = _Table(box, columns, rows, _table_header(rows), _table_borders(box, horizontal, vertical),
+                       _table_place(box, page_rows) + _table_outline(box, drawings))
+        if sum(n > 0 for n in filled) >= 2 or joins and joins(table):
+            tables.append(table)
     return sorted(tables, key=lambda t: t.box.y0)
 
 

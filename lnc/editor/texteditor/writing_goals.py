@@ -27,6 +27,8 @@ def _goal(value):
 def _block_words(block):
     if block.kind != "p":
         return 0
+    if not block.opening and not block.align.startswith("table"):  # casi todos: ya contados para la lista
+        return convert.block_words(block)
     if convert.is_raw_table(block):  # cada celda es un párrafo en la hoja
         return sum(convert.word_count(convert._unhtml(cell)) for cell in _CELL_END.split(block.html))
     if block.align.startswith("table"):

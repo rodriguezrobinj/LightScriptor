@@ -116,9 +116,14 @@ def list_rows(book, rows, defaults=None):
     chapters, wide = set(book.candidates), wide_items(book)
     heads = [i for i, b in enumerate(blocks) if b.kind == "heading"]
     on = {k for k in heads if rows.get(str(k), [defaults.get(k, ON if k in chapters else OFF)])[0] == ON}
-    # Un capítulo se lee con sus subtítulos: sus minutos llegan hasta el siguiente capítulo
-    minutes = {k: convert.reading_minutes(blocks[k + 1:next((j for j in heads if j > k and (j in on or k not in on)),
-                                                            len(blocks))]) for k in heads}
+    # Un capítulo se lee con sus subtítulos: sus minutos llegan hasta el siguiente capítulo. De atrás adelante: cada
+    # tramo se cuenta una vez
+    minutes, chapter, end = {}, 0, len(blocks)
+    for k in reversed(heads):
+        words = convert.total_words(blocks[k + 1:end])
+        chapter += words
+        minutes[k] = convert.minutes_of(chapter if k in on else words)
+        chapter, end = 0 if k in on else chapter + convert.block_words(blocks[k]), k
     out = []
     for i, block in enumerate(blocks):
         if block.kind == "heading":

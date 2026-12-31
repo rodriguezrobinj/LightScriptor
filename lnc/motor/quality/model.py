@@ -3,6 +3,7 @@
 import collections
 import csv
 import html
+import operator
 from dataclasses import dataclass
 
 from .typos import TYPOS
@@ -130,7 +131,8 @@ def quality_score(report, words):
     largo y uno corto se comparen igual."""
     if not words:
         return 100
-    penalty = sum(SCORE_WEIGHTS.get(i.level, 0) for i in report) * 10000 / words
+    counts = collections.Counter(map(operator.attrgetter("level"), report))
+    penalty = sum(SCORE_WEIGHTS.get(level, 0) * n for level, n in counts.items()) * 10000 / words
     return max(0, min(100, round(100 - penalty)))
 
 

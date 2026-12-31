@@ -38,10 +38,10 @@ def _diff_spans(before, after):
 class GrammarMixin:
     """Revisa el texto y muestra propuestas de corrección."""
 
-    def spell_candidates(self):
+    def spell_candidates(self, pace=None):
         """Las palabras del libro que revisa la ortografía del editor. Una vez por libro: sacarlas en cada apertura
         del editor tardaba 0,16 s (Strange Grief 1, 8033 palabras). Se rehacen si cambia el texto o el diccionario
-        propio."""
+        propio. pace: qtk.Pace, desde un hilo."""
         blocks = [b for b in self.book.blocks if b.kind in ("p", "heading")]
         personal = tuple(sorted(self.settings.get("spell_personal") or ()))
         key = (id(self.book), len(blocks), sum(len(b.html) for b in blocks), tuple(sorted(self.words)), personal)
@@ -49,7 +49,11 @@ class GrammarMixin:
             skip = convert.spell_skip((*self.words, *personal))
             # cada palabra distinta una vez: con las 78.000 del libro, la primera apertura del editor tardaba 0,2 s. Y párrafo a párrafo: de
             # una vez, la búsqueda no dejaba a la ventana ni un turno
-            words = set().union(*(convert.spell_words(convert._plain(b)) for b in blocks))
+            words = set()
+            for b in blocks:
+                if pace:
+                    pace()
+                words.update(convert.spell_words(convert._plain(b)))
             found = {w for w in words if convert.spell_candidate(w, skip)}
             self.spell_memo = (key, found)
             return found
