@@ -53,6 +53,7 @@ from .docx_styles import (
     HEADING_ID,
     HEX6,
     HIGHLIGHT_COLORS,
+    MC,
     NUM_LIST_STYLE,
     OLE2_MAGIC,
     OWN_ANCHOR,
@@ -75,6 +76,7 @@ from .docx_styles import (
     _bool_prop,
     _decode_image,
     _drawing_name,
+    _free_boxes,
     _image_rids,
     _media_path,
     _one_line,
@@ -205,7 +207,8 @@ def _extract_para_runs(p, base_rpr, styles, theme, rels, footnotes, endnotes, z,
                             pieces.append(_wrap_run("".join(run_buf), props, body_color))
                             run_buf.clear()
                         pieces.append(f'<span class="nota">{note}</span>')
-                elif pt in (W + "drawing", W + "pict", W + "object"):
+                elif pt in (W + "drawing", W + "pict", W + "object", MC + "AlternateContent"):
+                    part = next(iter(part), part) if pt.startswith(MC) else part
                     for rid in _image_rids(part):
                         if rid in rels:
                             mpath = _media_path(rels[rid][0])
@@ -563,7 +566,7 @@ def _is_horizontal_rule(p, ppr, plain):
     if bottom and bottom["style"] != "none" and not any(
             borders.get(s) and borders[s]["style"] != "none" for s in ("top", "left", "right")):
         return True
-    return p.find(f".//{V}rect") is not None
+    return any(rect.find(f".//{W}txbxContent") is None for rect in p.iter(V + "rect"))
 
 
 def _read_core_meta(z):
@@ -661,6 +664,7 @@ def read_docx(docx_path, progress=None):
         body = doc_root.find(W + "body")
         if body is None:
             raise BookError("El documento Word no tiene contenido.")
+        _free_boxes(body)
 
         theme = _read_theme(z)
         styles = _StyleBook(z, theme)

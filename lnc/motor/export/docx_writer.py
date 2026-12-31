@@ -442,7 +442,7 @@ def write_docx(book, chapters, out_path, removed=(), typography=False, replaceme
                alts=None, include_cover=False, template=None):
     """Exporta el libro como documento Word (.docx) editable. alts: {image_key: descripción} de las ilustraciones;
     include_cover: la portada en la primera página."""
-    doc = build_document(book, chapters, removed, breaks, replacements, typography, alts)
+    doc = build_document(book, chapters, removed, breaks, replacements, typography, alts, include_cover)
     with atomic(out_path) as part:
         from lnc.motor.design.template import clean_template
         _Writer(doc, clean_template(template).get("reference")).save(part, include_cover, progress)

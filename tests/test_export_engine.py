@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import re
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -148,6 +149,26 @@ def test_docx_is_rich_and_comes_back_whole():
     assert 'colspan="2"' in raw.html and 'rowspan="2"' in raw.html and "#112233" in raw.html
     kinds = [(b.kind, bool(b.image)) for b in back.blocks if b.kind in ("break", "image")]
     assert kinds == [("break", False), ("break", True), ("image", True), ("break", False)], kinds
+
+
+def test_epub_notes_become_word_footnotes_and_its_cover_is_not_a_chapter():
+    """Un EPUB de la app a Word: la llamada salía pegada, «alba1», con la nota suelta al final, y «Cubierta» era un capítulo con la
+    portada repetida."""
+    blocks = [Block("heading", 1, "Capítulo 1"), Block("p", 1, 'Al alba<span class="nota">Hora del <i>canto</i>.</span> salieron.'), Block("p", 1, "Nadie habló."),
+              Block("p", 1, 'Otra vez<span class="nota">La segunda.</span>')]
+    with tempfile.TemporaryDirectory(prefix="lnepub-") as folder:
+        source, out = Path(folder) / "libro.epub", Path(folder) / "libro.docx"
+        convert.write_epub(Book("Libro", "Autora", COVER, blocks, [0]), [(0, "Capítulo 1")], source)
+        book = convert.analyze(source)
+        rows = [(k, book.blocks[k].title or convert._plain(book.blocks[k])) for k in book.candidates]
+        export.write_docx(book, rows, out, include_cover=True)
+        with zipfile.ZipFile(out) as z:
+            document, notes = z.read("word/document.xml").decode(), z.read("word/footnotes.xml").decode()
+            pictures = [n for n in z.namelist() if n.startswith("word/media/")]
+        plain = lambda xml: re.sub(r"<[^>]+>", "", xml.replace("</w:p>", "\n"))
+        assert document.count("<w:footnoteReference ") == 2 and "Hora del canto." in plain(notes) and "La segunda." in plain(notes), notes
+        text = plain(document)
+        assert "Al alba salieron." in text and "segunda" not in text and "Cubierta" not in text and len(pictures) == 1, (text, pictures)
 
 
 def test_markdown_and_text_keep_structure():

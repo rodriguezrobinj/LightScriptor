@@ -210,13 +210,20 @@ class _Builder:
         return self.nodes
 
 
-def build_document(book, chapters, removed=(), breaks=(), replacements=(), typography=False, alts=None):
+def build_document(book, chapters, removed=(), breaks=(), replacements=(), typography=False, alts=None,
+                   cover=False):
     """ExportDocument del libro con lo que decidió el usuario: capítulos [(bloque, título)], secciones quitadas,
-    títulos que pasan a separador, reemplazos, tipografía y descripciones de las ilustraciones ({image_key: texto})."""
+    títulos que pasan a separador, reemplazos, tipografía y descripciones de las ilustraciones ({image_key: texto}).
+    cover: el archivo lleva ya la portada, así que la página de portada de un EPUB no se repite."""
+    gone = set()
     if book.origin:
         from lnc.motor import faithful
-        book = faithful.with_pictures(faithful.with_css(book))
+        page = range(faithful.cover_page(book))  # su título, «Cubierta», solo está en el índice del EPUB: no es un capítulo
+        gone = {k for k in page if cover or book.blocks[k].kind == "heading"}
+        book, notes = faithful.with_notes(faithful.with_pictures(faithful.with_css(book)))
+        gone |= notes
     builder = _Builder(book, list(chapters or ()), removed or (), breaks or (), replacements or (), typography, alts)
+    builder.skip = set(builder.skip) | gone
     nodes = builder.build()
     return ExportDocument(
         book.title, book.author, book.series, book.volume, book.translator, book.language or "es", book.description,

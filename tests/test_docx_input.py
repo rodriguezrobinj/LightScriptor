@@ -1493,3 +1493,24 @@ def test_word_written_by_the_app_keeps_its_chapters():
     again = convert.analyze(out)
     assert [convert._plain(again.blocks[k]) for k in again.candidates] == ["Prólogo", "Capítulo 1"]
     assert sum(b.kind == "heading" for b in again.blocks) == 2
+
+
+def test_docx_text_boxes_are_read_once_after_their_paragraph():
+    """El texto de un cuadro de texto no se pierde ni sale dos veces, y la imagen de una forma tampoco."""
+    write = lambda text: f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+    box = f"<w:txbxContent>{write('Cartel de la posada.')}</w:txbxContent>"
+    blip = '<w:drawing><a:blip r:embed="rId1"/></w:drawing>'
+    shape = lambda now, old: f"<mc:AlternateContent><mc:Choice Requires='wps'>{now}</mc:Choice><mc:Fallback>{old}</mc:Fallback></mc:AlternateContent>"
+    body = f"""{write('Antes.')}
+      <w:p><w:r><w:t>Llegaron al pueblo.</w:t></w:r>
+        <w:r>{shape(f"<w:drawing>{box}</w:drawing>", f"<w:pict><v:rect><v:textbox>{box}</v:textbox></v:rect></w:pict>")}</w:r></w:p>
+      <w:p><w:r><w:pict><v:rect><v:textbox><w:txbxContent>{write('Nota antigua.')}</w:txbxContent></v:textbox></v:rect></w:pict></w:r></w:p>
+      <w:p><w:r>{shape(blip, '<w:pict><v:shape><v:imagedata r:id="rId1"/></v:shape></w:pict>')}</w:r></w:p>
+      {write('Después.')}"""
+    body = body.replace("<w:p>", '<w:p xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:schemas-microsoft-com:vml">')
+    path = TMP / "cuadros.docx"
+    _make_docx(path, body, rels=[("rId1", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", "media/a.jpg", "")],
+               media=[("word/media/a.jpg", _sample_jpg())])
+    book = convert.read_docx(path)
+    assert [b.html if b.kind == "p" else b.kind for b in book.blocks] == [
+        "Antes.", "Llegaron al pueblo.", "Cartel de la posada.", "Nota antigua.", "image", "Después."]

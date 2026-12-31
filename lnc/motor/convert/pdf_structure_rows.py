@@ -324,12 +324,16 @@ def prepare_structure(doc, pages, page_infos, fragments, tables, drawings, heigh
         ocr_titles.add((i + 1, _key(text)))
         remove_band_drawings(doc[i], drawings[i], b)
 
-    columns, gutter = {}, None
+    columns, gutter, gutters = {}, None, set()
     for i, rows in enumerate(pages):
         layout = None if i in toc_pages else _column_layout(rows, fragments[i], widths[i], heights[i], gutter)
         gutter = None
         if layout:
             gutter, columns[i] = layout
+            gutters.add(gutter)
+    for i, rows in enumerate(pages) if gutters else ():  # la última hoja de un capítulo, con la derecha casi vacía
+        if i not in columns and i not in toc_pages and (layout := _column_layout(rows, fragments[i], widths[i], heights[i], known=sorted(gutters))):
+            columns[i] = layout[1]
 
     for i, rows in enumerate(pages):
         # Eminence 7 repite el índice en inglés: tres coincidencias forman otra lista de capítulos.

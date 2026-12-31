@@ -203,6 +203,29 @@ def test_scan_with_the_shadow_of_the_spine_is_read():
     assert abs(pdf_scan.skew(page.rotate(4, Image.Resampling.BICUBIC, fillcolor=255)) + 4) < 0.5
 
 
+def test_pdf_web_links_stay_on_their_words():
+    """Los enlaces web del PDF se perdían en todas las salidas. Uno cubre su tramo entero; otro, solo tres palabras de su línea."""
+    doc = book([*prose(150, PROSE[:3]), (LEFT, 320, "Encuentra el mapa completo aquí", SIZE, "cour")])
+    wide = pymupdf.get_text_length("a", "cour", SIZE)
+    for y, first, last, uri in ((150, 0, 50, "https://example.org/a?x=1&y=2"), (320, 13, 26, "https://example.org/mapa")):
+        doc[1].insert_link({"kind": pymupdf.LINK_URI, "uri": uri, "from": pymupdf.Rect(LEFT + first * wide - 1, y - 10, LEFT + last * wide + 1, y + 3)})
+    found, texts = read("enlaces", doc)
+    text = " ".join(b.html for b in found.blocks)
+    assert '<a href="https://example.org/a?x=1&amp;y=2">El viajero dejó la mochila junto al fuego y miró</a> hacia' in text, text
+    assert 'Encuentra el <a href="https://example.org/mapa">mapa completo</a> aquí' in text, text
+    assert "Encuentra el mapa completo aquí" in texts
+
+
+def test_pdf_made_by_the_app_gives_back_its_note_calls():
+    """La llamada de los PDF de la app mide el 83 % del texto: se leía como otro renglón, abría un párrafo y quedaba delante."""
+    lines = ["Espera junto al pozo.", "Nadie te ha visto entrar."]
+    page = [row for n, y, text in zip("12", (150, 170), lines) for row in (
+        (LEFT, y, text, SIZE, "helv"), (LEFT + pymupdf.get_text_length(text, "helv", SIZE), y - 4, n, SIZE * 0.83, "helv"))]
+    found, texts = read("llamadas", book([*page, *prose(300)]))
+    got = [b.html for b in found.blocks if b.page == 2][:2]
+    assert got == [f"{lines[0]}<sup>1</sup>", f"{lines[1]}<sup>2</sup>"], got
+
+
 def test_pdf_japanese_in_vertical_columns_is_read_in_order():
     """Con sus letras y todo, una novela japonesa en vertical se leía con OCR en español: salía basura y sin aviso. La lectura
     de un kanji va detrás de él, y la ilustración, derecha."""

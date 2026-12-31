@@ -6,6 +6,8 @@ import functools
 import re
 import unicodedata
 
+import pymupdf
+
 from .markup import TAGS
 from .pdf_paragraphs import DIALOGUE_OPEN
 
@@ -163,6 +165,52 @@ def furigana(spans):
     for s, k, reading in sorted(notes.values(), key=lambda note: -note[1]):  # de atrás adelante: no mueve los de antes
         s["text"] = f"{s['text'][:k + 1]}（{reading}）{s['text'][k + 1:]}"
     return [s for s in spans if id(s) not in gone]
+
+
+WEB_LINK = re.compile(r"(?:https?://|mailto:)[^\s<>\"]+", re.I)
+SAME_LINK = re.compile(r'(<a href="([^"]*)">(?:(?!</a>).)*)</a>(\s*)<a href="\2">')
+
+
+def one_link(text):
+    """El mismo enlace en tramos o líneas seguidas, en uno solo."""
+    while (joined := SAME_LINK.sub(r"\1\3", text)) != text:
+        text = joined
+    return text
+
+
+def web_links(page, spans, flags, clip=None):
+    """Apunta en cada tramo («uri») el enlace web que el PDF le pone encima; uno que solo cubre parte del tramo lo divide."""
+    links = [(link["from"], link["uri"]) for link in page.get_links()
+             if link["kind"] == pymupdf.LINK_URI and WEB_LINK.fullmatch(link.get("uri") or "")]
+    if not links:
+        return spans
+    out, chars = [], None
+    for s in spans:
+        x0, y0, x1, y1 = s["bbox"]
+        over = [(r, uri) for r, uri in links if r.y0 <= (y0 + y1) / 2 <= r.y1 and min(r.x1, x1) - max(r.x0, x0) > 0.5]
+        if not over or s.get("ref") or s.get("icon"):
+            out.append(s)
+            continue
+        if len(over) == 1 and over[0][0].x0 <= x0 + 0.5 * s["size"] and over[0][0].x1 >= x1 - 0.5 * s["size"]:
+            out.append({**s, "uri": over[0][1]})
+            continue
+        if chars is None:
+            chars = {(round(c["bbox"][0], 1), round(t["origin"][1], 1)): t["chars"]
+                     for b in page.get_textpage(flags=flags, clip=clip).extractRAWDICT()["blocks"]
+                     for line in b.get("lines", ()) for t in line["spans"] for c in t["chars"][:1]}
+        letters = chars.get((round(x0, 1), round(s["origin"][1], 1)))
+        if not letters or "".join(c["c"] for c in letters) != s["text"]:  # el tramo ya se retocó: sin enlace, pero entero
+            out.append(s)
+            continue
+        whose = [next((uri for r, uri in over if r.x0 <= (c["bbox"][0] + c["bbox"][2]) / 2 <= r.x1), "") for c in letters]
+        start = 0
+        for n in range(1, len(letters) + 1):
+            if n == len(letters) or whose[n] != whose[start]:
+                a, b = letters[start]["bbox"], letters[n - 1]["bbox"]
+                piece = {**s, "text": s["text"][start:n], "bbox": (a[0], y0, b[2], y1), "origin": (a[0], s["origin"][1])}
+                out.append({**piece, "uri": whose[start]} if whose[start] else piece)
+                start = n
+    return out
 
 
 def close_tracked(page, blocks, flags, clip=None):
