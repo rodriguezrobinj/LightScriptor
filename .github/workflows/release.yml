@@ -11,6 +11,11 @@ permissions:
   id-token: write
   attestations: write
 
+# La firma: docs/firma-y-publicacion.md. Los secretos solo se dan a los pasos que firman
+env:
+  SIGN_PUBLISHERS: ${{ vars.SIGN_PUBLISHERS }}
+  SIGN_TIMESTAMP: ${{ vars.SIGN_TIMESTAMP }}
+
 jobs:
   # Bloquea cualquier release si la calidad estática, auditoría o la suite de pruebas fallan
   verificar:
@@ -26,8 +31,8 @@ jobs:
       - name: Análisis estático (Ruff)
         run: ruff check .
       - name: Auditoría de dependencias (pip-audit)
-        # CVE-2026-137940 (Pillow, ImageMath): la app no usa ImageMath y está excluido del .exe; quitar al subir Pillow
-        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
+        # Sin filtros. Lo aceptado, con su motivo, está en installer/auditar.py y deja de valer cuando sale una versión corregida
+        run: python installer/auditar.py
       - name: Suite de pruebas
         run: python test_convert.py
 
@@ -37,6 +42,22 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Decidir si se firma
+        id: firma
+        shell: pwsh
+        env:
+          HAY_CLAVE: ${{ secrets.SIGN_PFX_BASE64 != '' || secrets.SIGN_ARGUMENTOS != '' }}
+          SIN_FIRMA: ${{ vars.PUBLICAR_SIN_FIRMA }}
+        run: |
+          $sign = $env:HAY_CLAVE -eq 'true' -and $env:GITHUB_REF -like 'refs/tags/v*'
+          "firmar=$("$sign".ToLower())" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($sign -and -not $env:SIGN_PUBLISHERS) { throw 'Falta la variable SIGN_PUBLISHERS: el actualizador no sabría de quién fiarse.' }
+          if (-not $sign -and $env:GITHUB_REF -like 'refs/tags/v*') {
+            if ($env:SIN_FIRMA -ne 'si') {
+              throw 'No hay certificado de firma y no se publica sin él. Ver docs/firma-y-publicacion.md.'
+            }
+            '::warning::Se publica SIN firma: Windows no podrá decir quién hizo el programa.'
+          }
       - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
@@ -51,7 +72,29 @@ jobs:
           $content = (Get-Content lnc/util/updater.py -Raw -Encoding utf8) -replace 'APP_VERSION = "[^"]+"', ('APP_VERSION = "' + $ver + '"')
           [System.IO.File]::WriteAllText((Resolve-Path lnc/util/updater.py).Path, $content, [System.Text.UTF8Encoding]::new($false))
           Select-String -Path lnc/util/updater.py -Pattern '^APP_VERSION ='
+      - name: Fijar quién firma las actualizaciones
+        if: steps.firma.outputs.firmar == 'true'
+        shell: python
+        run: |
+          import os, re
+          path = "lnc/util/updater.py"
+          names = tuple(name.strip() for name in os.environ["SIGN_PUBLISHERS"].split(";") if name.strip())
+          with open(path, encoding="utf-8") as f:
+              text = f.read()
+          text, found = re.subn(r"(?m)^PUBLISHERS = \(.*\)$", lambda m: f"PUBLISHERS = {names!r}", text)
+          assert found == 1 and names, "No se pudo escribir PUBLISHERS"
+          with open(path, "w", encoding="utf-8", newline="") as f:
+              f.write(text)
       - run: python -m PyInstaller --noconfirm "LightScriptor.spec"
+      - name: Firmar el programa
+        # Antes de comprobarlo y de empaquetarlo: el zip y el instalador llevan el mismo .exe firmado
+        if: steps.firma.outputs.firmar == 'true'
+        shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+          SIGN_ARGUMENTOS: ${{ secrets.SIGN_ARGUMENTOS }}
+        run: ./installer/firmar.ps1 dist\LightScriptor\LightScriptor.exe
       - name: Comprobar Chromium en el .exe
         timeout-minutes: 5
         shell: pwsh
@@ -74,6 +117,10 @@ jobs:
       - name: Compilar el instalador (Inno Setup)
         id: installer
         shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+          SIGN_ARGUMENTOS: ${{ secrets.SIGN_ARGUMENTOS }}
         run: |
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
           if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
@@ -92,12 +139,44 @@ jobs:
           $parts = @(([regex]::Match($ver, '^\d+(\.\d+){0,3}').Value -split '\.') | Where-Object { $_ -ne '' })
           while ($parts.Count -lt 4) { $parts += '0' }
           $numVer = ($parts[0..3]) -join '.'
-          & $iscc /Qp "/DAppVersion=$ver" "/DAppNumericVersion=$numVer" "/DOutputName=$outName" "installer\setup.iss"
+          $sign = @()
+          if ('${{ steps.firma.outputs.firmar }}' -eq 'true') {
+            # $q y $f son de Inno Setup: comillas y el archivo que toca firmar
+            $script = Join-Path $PWD 'installer\firmar.ps1'
+            $sign = @('/DFirmar', ('/Sfirma=pwsh -NoProfile -File $q' + $script + '$q $f'))
+          }
+          & $iscc /Qp "/DAppVersion=$ver" "/DAppNumericVersion=$numVer" "/DOutputName=$outName" @sign "installer\setup.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = "dist\installer\$outName.exe"
           if (-not (Test-Path $exe)) { throw "No se generó el instalador: $exe" }
           "path=$exe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Get-Item $exe | Select-Object Name, @{N='MB';E={[math]::Round($_.Length/1MB, 1)}}
+      - name: Comprobar que el actualizador publicado acepta este instalador
+        if: steps.firma.outputs.firmar == 'true'
+        shell: python
+        env:
+          SETUP: ${{ steps.installer.outputs.path }}
+          PYTHONPATH: .
+        run: |
+          import os
+          from lnc.util import updater
+          doubt = updater.signature_doubt(os.environ["SETUP"])
+          assert updater.PUBLISHERS and not doubt, doubt or "PUBLISHERS está vacío"
+          print("Firma aceptada para", updater.PUBLISHERS)
+      - name: Comprobar los avisos de licencia y el arranque de los dos paquetes
+        # Lo mismo que recibe la persona: el zip y una instalación hecha con el instalador
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:RUNNER_TEMP 'instalado'
+          $quiet = '/VERYSILENT', '/SUPPRESSMSGBOXES'
+          $p = Start-Process "${{ steps.installer.outputs.path }}" -ArgumentList ($quiet + '/CURRENTUSER' + "/DIR=`"$app`"") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "El instalador terminó con código $($p.ExitCode)." }
+          python installer/licencias.py comprobar $app LightScriptor-portable.zip
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $p = Start-Process "$app\LightScriptor.exe" -ArgumentList '--comprobar' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "La versión instalada no arranca: código $($p.ExitCode)." }
+          Start-Process "$app\unins000.exe" -ArgumentList $quiet -Wait
       - name: Generar sumas SHA-256
         shell: pwsh
         run: |

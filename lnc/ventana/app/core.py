@@ -363,6 +363,7 @@ class App(
         help_menu.addAction("Registro de la aplicación", self.open_log)
         help_menu.addAction("Buscar actualizaciones…", self.check_updates)
         help_menu.addAction("Qué sale del equipo…", self.show_privacy)
+        help_menu.addAction("Licencias y código fuente", self.open_licenses)
         help_menu.addSeparator()
         support = help_menu.addMenu("Apoyar el proyecto")
         for text, url in DONATE:

@@ -120,6 +120,7 @@ AREAS = [
     ("lnc/ventana/plugins", "test_plugins"),
     ("docs/complementos", "test_plugins"),
     ("installer", "test_installer"),
+    ("licencias/", "test_installer"),
     ("lnc/ventana/recipes", "test_recipes"),
     ("lnc/ventana/workspaces", "test_workspaces,test_window_*"),
     ("lnc/ventana/devices", "test_workspaces,test_window_previews_and_images"),

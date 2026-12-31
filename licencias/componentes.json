@@ -1,0 +1,439 @@
+{
+ "components": [
+  {
+   "id": "lightscriptor",
+   "name": "LightScriptor",
+   "license": "AGPL-3.0-only",
+   "source": "https://github.com/rodriguezrobinj/LightScriptor",
+   "notices": [
+    "AGPL-3.0.txt"
+   ],
+   "files": [
+    "LightScriptor.exe",
+    "LICENSE",
+    "LEEME.txt",
+    "_internal/icon.ico",
+    "_internal/licencias/*",
+    "unins???.*",
+    "datos/*"
+   ],
+   "modules": [
+    "lnc"
+   ],
+   "version": "app",
+   "review": "El README dice «AGPL v3» sin aclarar si vale también una versión posterior. Se trata como solo la 3."
+  },
+  {
+   "id": "python",
+   "name": "Python, con OpenSSL, SQLite, libffi, expat, zlib, bzip2, xz, zstd y mpdecimal",
+   "license": "PSF-2.0 y las de sus bibliotecas",
+   "source": "https://www.python.org/downloads/release/python-{nodots}/",
+   "notices": [
+    "python.txt"
+   ],
+   "files": [
+    "_internal/python3*.dll",
+    "_internal/*.pyd",
+    "_internal/base_library.zip",
+    "_internal/libcrypto*.dll",
+    "_internal/libssl*.dll",
+    "_internal/libffi*.dll",
+    "_internal/sqlite3.dll"
+   ],
+   "modules": [],
+   "version": "python"
+  },
+  {
+   "id": "msvc",
+   "name": "Bibliotecas de ejecución de Microsoft Visual C++ 2015-2022",
+   "license": "Propietaria, redistribuible",
+   "source": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+   "notices": [],
+   "files": [
+    "_internal/vcruntime140*.dll",
+    "_internal/*/vcruntime140*.dll",
+    "_internal/*/msvcp140*.dll",
+    "_internal/msvcp140*.dll",
+    "_internal/ucrtbase.dll",
+    "_internal/api-ms-win-*.dll"
+   ],
+   "modules": [],
+   "version": "14",
+   "review": "No son libres. Vienen con Python y Qt; se redistribuyen según los términos de Visual Studio. Falta confirmar que valen junto a un programa AGPL, por la excepción de «bibliotecas del sistema»."
+  },
+  {
+   "id": "pyinstaller",
+   "name": "PyInstaller (cargador del .exe)",
+   "license": "GPL-2.0-or-later con excepción para el cargador",
+   "source": "https://github.com/pyinstaller/pyinstaller/tree/v{version}",
+   "notices": [
+    "pyinstaller.txt"
+   ],
+   "files": [],
+   "modules": [
+    "_pyi_rth_utils"
+   ],
+   "version": "pyinstaller",
+   "texts": {
+    "pyinstaller.txt": [
+     "COPYING.txt"
+    ]
+   }
+  },
+  {
+   "id": "chromium",
+   "name": "Qt WebEngine y Chromium",
+   "license": "LGPL-3.0-only y las de sus 126 componentes",
+   "source": "https://download.qt.io/official_releases/qt/6.12/6.12.0/submodules/",
+   "notices": [
+    "chromium.txt",
+    "LGPL-3.0.txt",
+    "LGPL-2.1.txt",
+    "GPL-3.0.txt"
+   ],
+   "files": [
+    "_internal/PySide6/Qt6WebEngine*",
+    "_internal/PySide6/QtWebEngine*",
+    "_internal/PySide6/resources/*",
+    "_internal/PySide6/translations/qtwebengine*"
+   ],
+   "modules": [],
+   "version": "pyside6-webengine",
+   "review": "Chromium lleva códecs y patentes de vídeo que dependen del país. Los avisos salen de la documentación de Qt para 6.12, no del propio binario."
+  },
+  {
+   "id": "mesa",
+   "name": "Mesa 3D (opengl32sw.dll), con LLVM",
+   "license": "MIT y Apache-2.0 WITH LLVM-exception",
+   "source": "https://docs.mesa3d.org/",
+   "notices": [
+    "mesa.txt"
+   ],
+   "files": [
+    "_internal/PySide6/opengl32sw.dll"
+   ],
+   "modules": [],
+   "version": "la de Qt {pyside6-essentials}",
+   "review": "Qt no dice en el paquete qué versión de Mesa reparte."
+  },
+  {
+   "id": "qt",
+   "name": "Qt para Python (PySide6, Shiboken) y Qt 6",
+   "license": "LGPL-3.0-only",
+   "source": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-{version}-src/",
+   "notices": [
+    "LGPL-3.0.txt",
+    "GPL-3.0.txt",
+    "qt-terceros.txt"
+   ],
+   "files": [
+    "_internal/PySide6/*",
+    "_internal/shiboken6/*"
+   ],
+   "modules": [
+    "PySide6",
+    "shiboken6"
+   ],
+   "version": "pyside6-essentials",
+   "note": "Las DLL de Qt van sueltas en _internal\\PySide6 y se pueden cambiar por otras compiladas por ti, como pide la LGPL. Las fuentes de Qt: https://download.qt.io/official_releases/qt/6.12/6.12.0/"
+  },
+  {
+   "id": "pymupdf",
+   "name": "PyMuPDF y MuPDF, con Tesseract, Leptonica, FreeType, HarfBuzz y otras",
+   "license": "AGPL-3.0-only (o comercial de Artifex)",
+   "source": "https://github.com/pymupdf/PyMuPDF/tree/{version}",
+   "notices": [
+    "AGPL-3.0.txt",
+    "mupdf-terceros.txt"
+   ],
+   "files": [
+    "_internal/pymupdf/*.pyd",
+    "_internal/pymupdf/*.dll",
+    "_internal/pymupdf/py.typed"
+   ],
+   "modules": [
+    "pymupdf"
+   ],
+   "version": "pymupdf",
+   "note": "Las fuentes de MuPDF: https://github.com/ArtifexSoftware/mupdf/tree/1.28.6"
+  },
+  {
+   "id": "pillow",
+   "name": "Pillow, con libjpeg-turbo, libwebp, libtiff, FreeType, HarfBuzz, Little CMS y otras",
+   "license": "MIT-CMU y las de sus bibliotecas",
+   "source": "https://github.com/python-pillow/Pillow/tree/{version}",
+   "notices": [
+    "pillow.txt"
+   ],
+   "files": [
+    "_internal/PIL/*"
+   ],
+   "modules": [
+    "PIL"
+   ],
+   "version": "pillow",
+   "texts": {
+    "pillow.txt": [
+     "LICENSE"
+    ]
+   }
+  },
+  {
+   "id": "fonttools",
+   "name": "fontTools",
+   "license": "MIT",
+   "source": "https://github.com/fonttools/fonttools/tree/{version}",
+   "notices": [
+    "fonttools.txt"
+   ],
+   "files": [
+    "_internal/fontTools/*"
+   ],
+   "modules": [
+    "fontTools"
+   ],
+   "version": "fonttools",
+   "texts": {
+    "fonttools.txt": [
+     "LICENSE",
+     "LICENSE.external"
+    ]
+   }
+  },
+  {
+   "id": "pyphen",
+   "name": "Pyphen, con los patrones de partición del español",
+   "license": "GPL-2.0-or-later O LGPL-2.1-or-later O MPL-1.1",
+   "source": "https://github.com/Kozea/Pyphen/tree/{version}",
+   "notices": [
+    "pyphen.txt"
+   ],
+   "files": [
+    "_internal/pyphen/*"
+   ],
+   "modules": [
+    "pyphen"
+   ],
+   "version": "pyphen",
+   "texts": {
+    "pyphen.txt": [
+     "LICENSE",
+     "COPYING.LGPL",
+     "COPYING.MPL",
+     "COPYING.GPL"
+    ]
+   }
+  },
+  {
+   "id": "mobi",
+   "name": "mobi (KindleUnpack)",
+   "license": "GPL-3.0-only",
+   "source": "https://github.com/iscc/mobi/tree/v{version}",
+   "notices": [
+    "mobi.txt",
+    "GPL-3.0.txt"
+   ],
+   "files": [],
+   "modules": [
+    "mobi"
+   ],
+   "version": "mobi",
+   "texts": {
+    "mobi.txt": [
+     "LICENSE"
+    ]
+   },
+   "review": "GPL-3.0 y AGPL-3.0 se combinan por el artículo 13 de ambas. Conviene que lo confirme una persona especialista, porque parte de KindleUnpack lleva avisos BSD y otra no dice de quién es."
+  },
+  {
+   "id": "loguru",
+   "name": "Loguru",
+   "license": "MIT",
+   "source": "https://github.com/Delgan/loguru/tree/{version}",
+   "notices": [
+    "loguru.txt"
+   ],
+   "files": [],
+   "modules": [
+    "loguru"
+   ],
+   "version": "loguru",
+   "texts": {
+    "loguru.txt": [
+     "LICENSE"
+    ]
+   }
+  },
+  {
+   "id": "colorama",
+   "name": "Colorama",
+   "license": "BSD-3-Clause",
+   "source": "https://github.com/tartley/colorama/tree/{version}",
+   "notices": [
+    "colorama.txt"
+   ],
+   "files": [],
+   "modules": [
+    "colorama"
+   ],
+   "version": "colorama",
+   "texts": {
+    "colorama.txt": [
+     "LICENSE.txt"
+    ]
+   }
+  },
+  {
+   "id": "win32-setctime",
+   "name": "win32-setctime",
+   "license": "MIT",
+   "source": "https://github.com/Delgan/win32-setctime/tree/{version}",
+   "notices": [
+    "win32-setctime.txt"
+   ],
+   "files": [],
+   "modules": [
+    "win32_setctime"
+   ],
+   "version": "win32-setctime",
+   "texts": {
+    "win32-setctime.txt": [
+     "LICENSE"
+    ]
+   }
+  },
+  {
+   "id": "imghdr",
+   "name": "standard-imghdr",
+   "license": "PSF-2.0",
+   "source": "https://github.com/youknowone/python-deadlib",
+   "notices": [
+    "imghdr.txt"
+   ],
+   "files": [],
+   "modules": [
+    "imghdr"
+   ],
+   "version": "standard-imghdr",
+   "texts": {
+    "imghdr.txt": [
+     "LICENSE"
+    ]
+   }
+  },
+  {
+   "id": "segno",
+   "name": "Segno",
+   "license": "BSD-3-Clause",
+   "source": "https://github.com/heuer/segno/tree/{version}",
+   "notices": [
+    "segno.txt"
+   ],
+   "files": [],
+   "modules": [
+    "segno"
+   ],
+   "version": "segno",
+   "texts": {
+    "segno.txt": [
+     "LICENSE"
+    ]
+   }
+  },
+  {
+   "id": "spylls",
+   "name": "spylls",
+   "license": "MPL-2.0",
+   "source": "https://github.com/zverok/spylls",
+   "notices": [
+    "spylls.txt"
+   ],
+   "files": [],
+   "modules": [
+    "spylls"
+   ],
+   "version": "spylls",
+   "texts": {
+    "spylls.txt": [
+     "LICENSE"
+    ]
+   }
+  },
+  {
+   "id": "fonts",
+   "name": "Literata, Bitter, Liberation Serif y Eagle Lake",
+   "license": "OFL-1.1",
+   "source": "https://fonts.google.com/",
+   "notices": [
+    "../fonts/OFL-literata.txt",
+    "../fonts/OFL-bitter.txt",
+    "../fonts/OFL-liberation.txt",
+    "../fonts/OFL-eaglelake.txt"
+   ],
+   "files": [
+    "_internal/fonts/*"
+   ],
+   "modules": [],
+   "version": "las del repositorio"
+  },
+  {
+   "id": "dictionary",
+   "name": "Diccionario es_ES de RLA-ES y sinónimos de OpenThesaurus-es",
+   "license": "GPL-3.0 O LGPL-3.0 O MPL-1.1; sinónimos, LGPL-2.1",
+   "source": "https://github.com/sbosio/rla-es",
+   "notices": [
+    "../dict/LICENSE.md",
+    "../dict/README_th_es.txt",
+    "GPL-3.0.txt",
+    "LGPL-3.0.txt",
+    "LGPL-2.1.txt"
+   ],
+   "files": [
+    "_internal/dict/*"
+   ],
+   "modules": [],
+   "version": "los del repositorio"
+  },
+  {
+   "id": "tessdata",
+   "name": "Modelo de Tesseract para español (tessdata_fast)",
+   "license": "Apache-2.0",
+   "source": "https://github.com/tesseract-ocr/tessdata_fast",
+   "notices": [
+    "../tessdata/LICENSE"
+   ],
+   "files": [
+    "_internal/tessdata/*"
+   ],
+   "modules": [],
+   "version": "el del repositorio"
+  }
+ ],
+ "on_demand": [
+  [
+   "EPUBCheck",
+   "BSD-3-Clause",
+   "https://github.com/w3c/epubcheck"
+  ],
+  [
+   "LanguageTool",
+   "LGPL-2.1-or-later",
+   "https://github.com/languagetool-org/languagetool"
+  ],
+  [
+   "Real-ESRGAN (ncnn-vulkan) y sus modelos",
+   "MIT y BSD-3-Clause",
+   "https://github.com/xinntao/Real-ESRGAN"
+  ],
+  [
+   "Modelos de Tesseract para otros idiomas",
+   "Apache-2.0",
+   "https://github.com/tesseract-ocr/tessdata_fast"
+  ],
+  [
+   "Letras de Google Fonts",
+   "OFL-1.1, Apache-2.0 o UFL-1.0, según la letra",
+   "https://fonts.google.com/"
+  ]
+ ]
+}

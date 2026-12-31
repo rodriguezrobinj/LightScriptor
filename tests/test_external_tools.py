@@ -1,5 +1,7 @@
 import json
 import re
+import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -830,6 +832,48 @@ def test_updater_download_verifies_sha256():
         updater.urllib.request.urlopen = orig_open
 
 
+def test_updater_runs_only_what_its_publisher_signed():
+    """Antes de ejecutar una actualización, Windows dice quién la firma. Con un editor conocido, solo la suya; sin firma, de otro
+    editor, alterada o sin poder comprobarla, no se ejecuta y sigue la versión instalada. Una versión que aún no conoce a su editor
+    pregunta. Las firmas son dobles, salvo la de una DLL de Qt, que es de verdad."""
+    import shutil
+    from unittest.mock import patch
+    import PySide6
+    from lnc.util import authenticode, updater
+
+    setup, launched = TMP / f"firma-{time_ns()}-setup.exe", []
+    setup.write_bytes(b"MZ")
+
+    def tried(state, who="", known=("LightScriptor SL",), accepted=False):
+        launched.clear()
+        with patch.object(authenticode, "verify", lambda path: authenticode.Signature(state, who)), patch.object(
+                updater, "PUBLISHERS", known), patch.object(updater.subprocess, "Popen", launched.append):
+            try:
+                updater.launch_installer(setup, accepted)
+            except RuntimeError as e:
+                assert not launched
+                return str(e)
+            return "lanzado" if launched else ""
+    assert tried(authenticode.VALID, "LightScriptor SL") == "lanzado"
+    assert tried(authenticode.VALID, "Nombre Nuevo SL", ("LightScriptor SL", "Nombre Nuevo SL")) == "lanzado"  # certificado renovado
+    assert "no lleva firma" in tried(authenticode.UNSIGNED, accepted=True)
+    assert "«Otra SL»" in tried(authenticode.VALID, "Otra SL", accepted=True)
+    for known in ((), ("LightScriptor SL",)):
+        assert "no es válida" in tried(authenticode.INVALID, "LightScriptor SL", known, True)
+        assert "no pudo comprobar" in tried(authenticode.UNAVAILABLE, known=known, accepted=True)
+    assert "no se ejecuta" in tried(authenticode.UNSIGNED, known=()) and tried(authenticode.UNSIGNED, known=(), accepted=True) == "lanzado"
+    assert "no se ejecuta" in tried(authenticode.VALID, "LightScriptor SL", ())
+    if sys.platform == "win32":
+        real, broken = Path(PySide6.__file__).parent / "Qt6Core.dll", TMP / f"rota-{time_ns()}.dll"
+        good = authenticode.verify(real)  # sin red no se sabe si el certificado está revocado
+        assert good.state in (authenticode.VALID, authenticode.UNAVAILABLE) and "QT" in good.publisher.upper(), good
+        shutil.copyfile(real, broken)
+        with open(broken, "r+b") as f:
+            f.seek(5000)
+            f.write(b"\0\1\2\3")
+        assert authenticode.verify(broken).state == authenticode.INVALID and authenticode.verify(setup).state == authenticode.UNSIGNED
+
+
 def test_window_update_dialog_and_menu():
     """Ayuda tiene «Buscar actualizaciones…», el diálogo respeta modo instalado/portable y guarda «Omitir»."""
     from lnc.ventana import app
@@ -867,7 +911,8 @@ def test_window_update_dialog_and_menu():
 
 def test_window_update_never_loses_text_and_can_be_cancelled():
     """«Actualizar ahora» cierra la aplicación: con texto sin guardar en el editor ni descarga; un fallo se dice y se
-    puede reintentar; Cancelar para la descarga; y si la ventana no se cierra, el instalador no se lanza."""
+    puede reintentar; Cancelar para la descarga; un «No» al instalador sin editor conocido lo borra; y si la ventana no se cierra, el
+    instalador no se lanza."""
     from unittest.mock import patch
 
     from lnc.util import updater
@@ -878,7 +923,7 @@ def test_window_update_never_loses_text_and_can_be_cancelled():
     root, window = visible_window()
     editor_book(window, chapters=1)
     told, failed, launched, downloads = [], [], [], []
-    answers = {"download": None}
+    answers = {"download": None, "doubt": "¿Quién lo firma?", "install": False}
 
     def download(release, on_progress=None, cancel=None):
         downloads.append(1)
@@ -897,11 +942,19 @@ def test_window_update_never_loses_text_and_can_be_cancelled():
             time.sleep(0.01)
         return condition()
 
-    with patch.object(updater, "install_mode", lambda: "installed"), \
+    def whole(cancel):
+        setup.write_bytes(b"MZ")
+        return setup
+
+    with tempfile.TemporaryDirectory(prefix="lnepub-") as tmp, \
+            patch.object(updater, "install_mode", lambda: "installed"), \
             patch.object(updater, "download_setup", download), \
-            patch.object(updater, "launch_installer", launched.append), \
+            patch.object(updater, "signature_doubt", lambda path: answers["doubt"]), \
+            patch.object(updater, "launch_installer", lambda path, accepted: launched.append((path, accepted))), \
+            patch.object(app.messagebox, "askyesno", lambda *_, **__: answers["install"]), \
             patch.object(app.messagebox, "showinfo", lambda title, text, **_: told.append(text)), \
             patch.object(app.messagebox, "showerror", lambda title, text, **_: failed.append(text)):
+        setup = Path(tmp) / "setup.exe"
         ed = app.TextEditor(window, "0", *window.section_bounds(0))
         ed.sheet.textCursor().insertText("Sin guardar. ")
         win = window.show_update_dialog(release)
@@ -922,14 +975,20 @@ def test_window_update_never_loses_text_and_can_be_cancelled():
         assert wait_for(lambda: parts["status"].text() == "Descarga cancelada.", 5), parts["status"].text()
         assert win.isVisible() and not launched
 
-        answers["download"] = lambda cancel: "setup.exe"
+        answers["download"] = whole
+        parts["action"].click()
+        assert wait_for(lambda: parts["status"].text().startswith("No se instaló"), 5), parts["status"].text()
+        assert not setup.exists() and win.isVisible() and not launched
+
+        answers["doubt"] = ""
         asked = []
         with patch.object(window, "close", lambda: asked.append(1) and False):  # «No» al preguntar si cierra
             parts["action"].click()
             assert wait_for(lambda: asked, 5)
         assert not launched
+        answers.update(doubt="¿Quién lo firma?", install=True)
         window.show_update_dialog(release).parts["action"].click()
-        assert wait_for(lambda: launched, 5) and launched == ["setup.exe"] and not root.winfo_exists()
+        assert wait_for(lambda: launched, 5) and launched == [(setup, True)] and not root.winfo_exists()
 
 
 def test_upscale_cmyk_picture_does_not_break_the_batch():

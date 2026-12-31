@@ -2,6 +2,7 @@
 Las reglas son las de CLAUDE.md; sin esta prueba se rompían en silencio (el editor llegó a importar de app)."""
 import ast
 import inspect
+import sys
 import textwrap
 from pathlib import Path
 
@@ -70,6 +71,13 @@ def test_pillow_imagemath_is_not_used():
     for name, path in _modules().items():
         for target in _imports(name, path, excluded):
             assert target not in excluded, f"{name} importa {target}"
+    # La excepción de la auditoría vale solo para ese fallo y mientras no haya versión corregida
+    sys.path.insert(0, str(PACKAGE.parent / "installer"))
+    import auditar
+    for names, fixes, passes in ((["CVE-2026-137940"], [], True), (["CVE-2026-137940"], ["13.0.1"], False), (["CVE-2027-1"], [], False)):
+        found = {"id": "GHSA-x", "aliases": names, "fix_versions": fixes}
+        said, bad = auditar.judge({"dependencies": [{"name": "pillow", "version": "13.0.0", "vulns": [found]}]})
+        assert bool(said) == passes and bool(bad) != passes, (names, fixes, said, bad)
 
 
 def test_each_area_imports_only_the_areas_below_it():

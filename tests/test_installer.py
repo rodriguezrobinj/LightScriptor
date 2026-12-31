@@ -3,6 +3,7 @@ corta a medias deja la versión que ya funcionaba. Nunca toca la instalación de
 import os
 import shutil
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -78,3 +79,29 @@ def test_failed_update_keeps_the_version_that_worked():
     while time.monotonic() < end and app.exists():
         time.sleep(0.05)
     assert not app.exists(), f"desinstalar deja archivos: {[p.name for p in app.rglob('*')]}"
+
+
+def test_package_without_a_required_notice_is_rejected():
+    """Los avisos de licencia van dentro del paquete: si falta uno, entra algo sin inventariar o vuelve lo que tiene el fallo de Pillow
+    (CVE-2026-137940), no se puede compilar ni publicar. gather falla además si una dependencia nueva deja de traer su licencia."""
+    sys.path.insert(0, str(Path(ROOT) / "installer"))
+    import licencias
+    notices = licencias.gather(TMP / "licencias")
+    sizes = {licencias.FOLDER + p.name: p.stat().st_size for p in notices.iterdir()}
+    sizes |= {f"_internal/{folder}/{p.name}": p.stat().st_size for folder in ("fonts", "dict", "tessdata") for p in (Path(ROOT) / folder).iterdir()}
+    sizes |= dict.fromkeys(("LightScriptor.exe", "LICENSE", "unins000.exe", "_internal/python314.dll", "_internal/PySide6/Qt6Core.dll",
+                            "_internal/PySide6/Qt6WebEngineCore.dll", "_internal/PySide6/opengl32sw.dll", "_internal/pymupdf/mupdfcpp64.dll",
+                            "_internal/PIL/_imaging.pyd"), 1)
+    modules = {name for part in licencias.INVENTORY["components"] for name in part["modules"]} | {"json.decoder"}
+    assert licencias.problems(sizes, modules) == []
+    page = (notices / "index.html").read_text(encoding="utf-8")
+    required = {n for part in licencias.INVENTORY["components"] for n in part["notices"]}
+    assert len(required) > 25 and all(f'href="{n}"' in page for n in required)
+    for notice in required | {"index.html"}:
+        path = "_internal/" + notice[3:] if notice.startswith("../") else licencias.FOLDER + notice
+        for broken in ({k: v for k, v in sizes.items() if k != path}, sizes | {path: 0}):
+            assert any(path in problem for problem in licencias.problems(broken, modules)), f"falta {path} y no se nota"
+    assert licencias.problems(sizes | {"_internal/PySide6x/nueva.dll": 1}, modules) == ["archivo sin inventariar: _internal/PySide6x/nueva.dll"]
+    assert licencias.problems(sizes, modules | {"numpy.linalg"}) == ["módulo sin inventariar: numpy"]
+    assert licencias.problems(sizes, modules | {"PIL.ImageMath"}) and licencias.problems(
+        sizes | {"_internal/PIL/_imagingmath.cp314-win_amd64.pyd": 1}, modules)
