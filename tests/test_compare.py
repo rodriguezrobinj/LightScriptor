@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from lnc.motor import convert
-from lnc.motor.compare import changes, elements, pages, report
+from lnc.motor.compare import changes, elements, pages, report, sequence
 
 from tests.helpers import jpeg
 
@@ -46,6 +46,12 @@ def test_sequence_finds_losses_and_moves_in_long_texts():
     found = changes(words, cut)
     assert [(c.kind, c.a[1] - c.a[0], c.b[1] - c.b[0]) for c in found if c.kind != "movido"] == [("falta", 3, 0), ("añadido", 0, 1)]
     assert [c.kind for c in found].count("movido") == 1
+
+
+def test_korean_split_inside_a_word_is_not_a_loss():
+    """Un PDF en coreano parte la línea a media palabra: el comparador daba por perdida cada una."""
+    text = "여행자는 다리를 건너 조용히 웃었다"
+    assert sequence.tokens(text) == sequence.tokens(text.replace("조용히", "조용\n히")) != sequence.tokens(text.replace("조용히", "조용하"))
 
 
 def test_same_book_in_every_format_loses_nothing():

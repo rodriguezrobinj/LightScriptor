@@ -46,7 +46,11 @@ def audit(left, right, visual=True, screen=(420, 560), font=FONT, folder=None, p
     """(Comparison, fidelity.Report o None, [Edition, Edition]) de dos ediciones en cualquier formato que lea la app."""
     def step(n):
         if progress:
-            progress(n, 4)
+            progress(10 * n, 100)
+
+    def drawn(done, total):  # mirar las páginas es casi todo el trabajo
+        if progress:
+            progress(30 + 70 * done // total, 100)
     step(0)
     a = elements.read(left)
     step(1)
@@ -63,11 +67,11 @@ def audit(left, right, visual=True, screen=(420, 560), font=FONT, folder=None, p
         editions.append(paged(path, Path(folder) / str(n), screen, font))
     step(3)
     result.notes += [f"{name} · {e.engine}." for name, e in zip(("Original", "Resultado"), editions)]
-    pages = fidelity.audit(*(e.path for e in editions)) if all(e.path for e in editions) else None
+    pages = fidelity.audit(*(e.path for e in editions), drawn) if all(e.path for e in editions) else None
     if pages is None or not all(str(p).lower().endswith((".pdf", ".docx")) for p in (left, right)):
         reason = "Un formato de texto fluido no fija la hoja ni la paginación: las decide cada lector."
         result.scores += report.unpaged(reason if pages else editions[not editions[1].path].engine)
     else:
         result.scores += report.paged_scores(pages)
-    step(4)
+    step(10)
     return result, pages, editions

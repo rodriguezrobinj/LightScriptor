@@ -8,7 +8,7 @@ from difflib import SequenceMatcher
 from typing import NamedTuple
 
 WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
-CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3\uf900-\ufaff]")
 GRAM = 5
 GAP = 4_000_000  # casillas (n × m) que difflib puede mirar en un hueco; por encima cuenta como cambiado entero
 
@@ -21,11 +21,12 @@ class Change(NamedTuple):
 
 
 def tokens(text):
-    """Las palabras de text, comparables: sin mayúsculas ni ligaduras; el japonés y el chino, letra a letra."""
+    """Las palabras de text, comparables: sin mayúsculas ni ligaduras; el japonés, el chino y el coreano (que también se parte
+    a media palabra), letra a letra."""
     out = []
     for m in WORD.finditer(unicodedata.normalize("NFKC", text).replace("\xad", "")):
         word = m[0].casefold()
-        out.extend(re.findall(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]|[^\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]+", word)
+        out.extend(re.findall(CJK.pattern + "|" + CJK.pattern.replace("[", "[^") + "+", word)
                    if CJK.search(word) else (word,))
     return out
 
@@ -56,7 +57,7 @@ def _anchors(a, b):
     return out[::-1]
 
 
-def _opcodes(a, b):
+def opcodes(a, b):
     """[(i1, i2, j1, j2)] de los tramos distintos."""
     out, i, j = [], 0, 0
     for x, y in [*_anchors(a, b), (len(a), len(b))]:
@@ -80,10 +81,10 @@ def _opcodes(a, b):
     return merged
 
 
-def changes(a, b, moved=4):
+def changes(a, b, moved=4, ops=None):
     """[Change] entre dos listas de palabras. Un tramo de moved palabras o más que falta en un sitio y aparece en otro
-    es «movido», no una pérdida."""
-    ops = _opcodes(a, b)
+    es «movido», no una pérdida. ops: opcodes(a, b), si ya se sabe."""
+    ops = opcodes(a, b) if ops is None else ops
     extra = defaultdict(list)
     for n, (_, _, j1, j2) in enumerate(ops):
         if j2 - j1 >= moved:
@@ -107,11 +108,12 @@ def changes(a, b, moved=4):
     return out
 
 
-def equal_runs(a, b, moved=4):
+def equal_runs(a, b, moved=4, ops=None):
     """[(i, j, n)]: n palabras iguales desde a[i] y b[j], también las que cambiaron de sitio."""
+    ops = opcodes(a, b) if ops is None else ops
     out, i, j = [], 0, 0
-    for i1, i2, j1, j2 in [*_opcodes(a, b), (len(a), len(a), len(b), len(b))]:
+    for i1, i2, j1, j2 in [*ops, (len(a), len(a), len(b), len(b))]:
         if i1 > i:
             out.append((i, j, i1 - i))
         i, j = i2, j2
-    return out + [(c.a[0], c.b[0], c.a[1] - c.a[0]) for c in changes(a, b, moved) if c.kind == "movido"]
+    return out + [(c.a[0], c.b[0], c.a[1] - c.a[0]) for c in changes(a, b, moved, ops) if c.kind == "movido"]

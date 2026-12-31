@@ -112,6 +112,20 @@ def test_publication_reads_back_what_was_written():
     assert engine.verdict(engine.after(broken, profile, source)).startswith("Hay errores")
 
 
+def test_series_facts_match_whole_subjects():
+    from lnc.motor.series import bible
+
+    def facts(subject, text):
+        row = {"kind": "Personaje", "subject": subject, "fact": "Es capitana", "share": True}
+        return bible.context([("1", row)], text)
+
+    assert not facts("Ana", "Anabel abrió la ventana al amanecer.")
+    assert facts("Ana", "Desde la ventana gritó «¡ANA!»")
+    assert not facts("Ana María", "Ana Mariana salió.")
+    assert facts("Ana María", "—Ana María, ven.")
+    assert facts("レム", "レムは笑った。")
+
+
 def test_publication_panels_open_and_cancel():
     from PySide6.QtWidgets import QDialog
     from lnc.ventana import bible_panel, grammar_panel, publication
@@ -207,11 +221,11 @@ def test_fidelity_viewer_draws_apart_and_drops_stale_pages():
         win.close()
         drawer = Renderer()
         for page in (1, 2, 3):
-            drawer.ask(fidelity.view, str(old), str(new), page, page, fidelity.VIEWS[1], 200)
+            drawer.ask(fidelity.view, str(old), str(new), (page,), (page,), fidelity.VIEWS[1], 200)
         answers = []
         assert wait_for(lambda: answers.append(drawer.poll()) or not drawer.waiting)
         assert [a[1] for a in answers if a] == [""]  # tres peticiones seguidas, una sola respuesta: la última
-        drawer.ask(fidelity.view, "no-existe.pdf", str(new), 1, 1, fidelity.VIEWS[0], 200)
+        drawer.ask(fidelity.view, "no-existe.pdf", str(new), (1,), (1,), fidelity.VIEWS[0], 200)
         answers.clear()
         assert wait_for(lambda: answers.append(drawer.poll()) or not drawer.waiting) and [a for a in answers if a][0][1]
         drawer.close()
