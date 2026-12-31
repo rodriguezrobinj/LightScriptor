@@ -1,7 +1,8 @@
 """Familias de casos por motor. Cada módulo genera la respuesta conocida, llama al motor y compara."""
 from importlib import import_module
 
-MODULES = ("pdf", "paragraphs", "chapters", "ocr", "translation", "grammar", "typeset", "epub", "artwork", "recovery", "integrity", "endurance")
+MODULES = ("pdf", "paragraphs", "chapters", "ocr", "translation", "grammar", "typeset", "epub", "artwork", "recovery", "integrity", "endurance",
+           "conversion")
 
 
 def load():

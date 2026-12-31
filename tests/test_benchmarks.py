@@ -39,3 +39,23 @@ def test_lab_fails_when_an_engine_goes_blind_and_repeats_a_case_by_its_id():
         assert found["broken"] == found["new_critical"] == [seeded] and found["judged"] == 2, found
         shown = report.write(folders[1], blind, report.environment(folder, {}))
         assert shown["total"]["critical"] == 1 and seeded in (folders[1] / "report.html").read_text("utf-8"), shown["total"]
+
+
+def test_conversion_lab_sees_what_a_conversion_loses():
+    """Las rutas pasan con un motor sano; con uno que se come un párrafo, una nota o una ilustración, cada pérdida se ve."""
+    from lnc.motor import convert
+    core.load()
+    with tempfile.TemporaryDirectory(prefix="lnepub-") as folder:
+        routes = ["conversion.epub-epub-fiel.42017.1", "conversion.docx-epub.42017.1", "conversion.epub-docx.42017.1", "conversion.epub-pdf.42017.1"]
+        good = [_run(case, folder) for case in routes]
+        assert [r["status"] for r in good] == [core.PASSED] * 4, [r["failed"] for r in good]
+        real = convert.write_docx
+
+        def careless(book, rows, out, **options):
+            spot = next(k for k, b in enumerate(book.blocks) if b.kind == "p" and "noteref" in b.html)
+            for k in (spot, next(k for k, b in enumerate(book.blocks) if b.kind == "image" and not b.html and k > 3)):
+                book.blocks[k].html, book.blocks[k].image, book.blocks[k].keep = "", b"", False
+            real(book, rows, out, **options)
+        with patch.object(convert, "write_docx", careless):
+            bad = _run(routes[2], folder)
+        assert {c["name"].split(": ")[1] for c in bad["failed"]} >= {"no falta nada", "ilustraciones"}, bad["failed"]

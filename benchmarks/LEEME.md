@@ -58,6 +58,30 @@ fallidos quedan en `failures/`.
 - **Intervalos**: Wilson para proporciones de casos; remuestreo por caso para las métricas de dentro (los párrafos de un
   mismo libro no son independientes). Con menos de 30 casos, el informe dice que la muestra es corta; el percentil 95 pide 40.
 
+## Conversiones entre formatos
+
+`--engine conversion` (`evaluation/conversion.py`) convierte un libro conocido y lee la salida con lectores propios
+(`evaluation/reading.py`), que no usan los de la aplicación. Por eso un error que comparten su lector y su escritor también se ve.
+
+```powershell
+& $py -m benchmarks.runner run --engine conversion --level quick                       # unos dos minutos
+& $py -m benchmarks.runner run --engine conversion --category pdf-epub --level standard
+& $py -m benchmarks.runner run --engine conversion --category largo --level endurance  # libros grandes
+$env:LNC_MUESTRAS = "D:\Novelas;D:\Otras"
+& $py -m benchmarks.catalog $env:LNC_MUESTRAS --out <carpeta>/catalogo.json              # qué libros hay y de qué clase
+& $py -m benchmarks.runner run --engine conversion --category real --level endurance --cases 60 --case-timeout 200
+```
+
+- **Rutas**: PDF, EPUB y DOCX entre sí; `epub-epub-fiel` conserva el diseño del original y las demás lo rehacen con el de la
+  aplicación; `escaneo-epub` pasa por OCR; las `vuelta-*` encadenan dos conversiones y miran cada paso.
+- **Qué mide**: texto perdido, repetido, cambiado o movido; capítulos, índice y enlaces; ilustraciones y su orden; cursivas y
+  negritas; notas; validez del EPUB; páginas, tamaño, tiempo y memoria. De PDF a PDF apunta también las notas de
+  «Comparar dos PDF», que informan pero no aprueban ni suspenden: rehacer un libro cambia su aspecto a propósito.
+- **`real`** solo lee los libros de `LNC_MUESTRAS`. El informe guarda números y una huella, nunca texto ni títulos. No hay
+  respuesta conocida: compara con lo que lee otro lector, y un PDF pierde a propósito cabeceras, folios e índice (se admite un 7 %).
+- **Escaneos**: se admite un 3 % de palabras mal leídas, y las tildes de los títulos no cuentan.
+- En las pruebas de cada día entra solo una muestra (`test_conversion_lab_sees_what_a_conversion_loses`).
+
 ## Añadir una familia
 
 Una función con `@family(motor, nombre, dificultad)` en `evaluation/<motor>.py`: genera con `case.rng`, apunta las condiciones
