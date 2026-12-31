@@ -7,6 +7,7 @@ import os
 import pickle
 import pymupdf
 import queue
+import shutil
 import subprocess
 import tempfile
 import time
@@ -96,7 +97,7 @@ class WorkerMixin:
     def run(self, work, args, done, report=False, busy="Analizando…", partial=()):
         """Ejecuta work(*args) en otro proceso y llama a done(resultado) en la ventana.
         Con report=True, work recibe progress=... y la barra avanza junto al texto busy. partial: archivos a medio
-        escribir que se borran si el trabajo se cancela o se cierra la ventana. False si ya había un trabajo en
+        escribir, o su carpeta temporal, que se borran si el trabajo se cancela o se cierra la ventana. False si ya había un trabajo en
         curso (su resultado llegaría a este done) o si no se pudo empezar."""
         if self.done:
             self.status.setText("Espera a que termine el trabajo en curso")  # el menú no se desactiva como los botones
@@ -150,7 +151,7 @@ class WorkerMixin:
             # El antivirus aún lo tiene abierto: sin suppress, Cancelar fallaba antes de finish y la ventana se quedaba
             # ocupada para siempre; el .tmp lo barre la próxima escritura
             with contextlib.suppress(OSError):
-                Path(path).unlink(missing_ok=True)
+                shutil.rmtree(path) if Path(path).is_dir() else Path(path).unlink(missing_ok=True)
         if self.args_file:
             with contextlib.suppress(OSError):  # el proceso lo borra al leerlo
                 os.remove(self.args_file)

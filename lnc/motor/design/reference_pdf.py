@@ -775,7 +775,7 @@ def textless(page, area, box, limit):
 def read_pdf(path, labels=None):
     """(estilo medido, páginas de muestra) de un PDF. Las páginas, desde 0: principio de capítulo, par e impar."""
     path = Path(path)
-    with tempfile.TemporaryDirectory(prefix="lnepub-") as scan:
+    with tempfile.TemporaryDirectory(prefix="lnepub-modelo-") as scan:
         with pymupdf.open(path) as doc:
             if doc.needs_pass:
                 raise ValueError("El PDF está protegido con contraseña.")
@@ -789,7 +789,7 @@ def read_pdf(path, labels=None):
 def _read(path, labels, readable=True):
     """readable: False en un escaneo del que el OCR no sacó texto; analizarlo sería leerlo otra vez."""
     from lnc.motor import convert
-    with pymupdf.open(path) as doc, tempfile.TemporaryDirectory(prefix="lnepub-") as folder:
+    with pymupdf.open(path) as doc, tempfile.TemporaryDirectory(prefix="lnepub-modelo-") as folder:
         total = len(doc)
         part = path
         if total > SAMPLE:

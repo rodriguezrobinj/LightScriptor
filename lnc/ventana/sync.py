@@ -132,7 +132,8 @@ def bring(app, key, version=None):
             return
         app.release_book()
         app.run(_errors, (sync.adopt, source, name, copy, app.settings.get("backups"), bool(version)),
-                lambda _: (shutil.rmtree(copy.parent, ignore_errors=True), app.open_path(str(source))), busy="Poniendo la versión de la nube…")
+                lambda _: (shutil.rmtree(copy.parent, ignore_errors=True), app.open_path(str(source))), busy="Poniendo la versión de la nube…",
+                partial=[copy.parent])
 
     def work():
         now = sync.current(key)
@@ -374,7 +375,8 @@ class View:
             self.wait(why)
             if version and not self.app.done:
                 self.app.run(_errors, (_arrive, copy, folder, original, version),
-                             lambda path: (shutil.rmtree(copy.parent, ignore_errors=True), self.app.open_path(path)), busy="Preparando el libro…")
+                             lambda path: (shutil.rmtree(copy.parent, ignore_errors=True), self.app.open_path(path)), busy="Preparando el libro…",
+                             partial=[copy.parent])
         ask(self.win, sync.download, got, key, copy)
 
     # Lo que se ve
