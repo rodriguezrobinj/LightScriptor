@@ -15,8 +15,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from lnc.util import authenticode
+
 # release.yml lo cambia por la etiqueta v* antes de compilar; «-dev» = build local, que no se autoactualiza
 APP_VERSION = "0.0.0-dev"
+# Quién puede firmar una actualización: el nombre (CN) de su certificado. release.yml lo escribe al firmar; al renovar el certificado
+# con otro nombre, la versión anterior sale ya con los dos. Vacío = versión sin firma: no se sabe de quién fiarse y decide la persona
+PUBLISHERS = ()
 REPO = "rodriguezrobinj/LightScriptor"
 RELEASES_API = f"https://api.github.com/repos/{REPO}/releases?per_page=10"
 RELEASES_URL = f"https://github.com/{REPO}/releases"
@@ -210,7 +215,7 @@ def _fetch_checksum(release, filename, timeout=15):
 
 
 def download_setup(release, dest_dir=None, on_progress=None, cancel=None, timeout=60):
-    """Descarga el instalador .exe de release, comprueba su SHA-256 si existe y devuelve su Path."""
+    """Descarga el instalador .exe de release, comprueba su SHA-256 y su firma, y devuelve su Path. Lo que no pasa se borra."""
     if not release.setup_url or not trusted_url(release.setup_url):
         raise RuntimeError("Esta versión no incluye un instalador descargable desde GitHub.")
     filename = Path(release.setup_name or f"LightScriptor_{release.version}_x64-setup.exe").name
@@ -259,14 +264,47 @@ def download_setup(release, dest_dir=None, on_progress=None, cancel=None, timeou
         raise RuntimeError("El instalador descargado no coincide con la suma SHA-256 oficial: no se ejecutará.")
     os.replace(part, target)
     LOG.info("Instalador descargado en %s (SHA-256 verificado)", target)
+    try:
+        signature_doubt(target)
+    except RuntimeError:
+        target.unlink(missing_ok=True)
+        raise
     return target
 
 
-def launch_installer(setup_path):
-    """Lanza Inno Setup en modo silencioso para actualizar y reabrir la aplicación al terminar."""
+def signature_doubt(path):
+    """Comprueba con Windows quién firma el instalador. "" si es el editor conocido; una pregunta para la persona si esta versión no
+    conoce a ninguno (PUBLISHERS vacío); RuntimeError si no se debe ejecutar."""
+    kept = " No se instalará nada: sigues con la versión que tienes."
+    found = authenticode.verify(path)
+    LOG.info("Firma de %s: %s, editor=%s, código=%#x", Path(path).name, found.state, found.publisher or "ninguno", found.code)
+    if found.state == authenticode.INVALID:
+        raise RuntimeError("La firma digital del instalador no es válida: pudo cambiarse después de firmarlo, o su certificado no vale."
+                           + kept)
+    if found.state == authenticode.UNAVAILABLE:
+        raise RuntimeError("Windows no pudo comprobar la firma digital del instalador. Revisa la conexión y vuelve a probar." + kept)
+    if PUBLISHERS:
+        if found.state == authenticode.UNSIGNED:
+            raise RuntimeError("El instalador no lleva firma digital, y las versiones de LightScriptor la llevan." + kept)
+        if found.publisher not in PUBLISHERS:
+            raise RuntimeError(f"El instalador lo firma «{found.publisher or 'un editor sin nombre'}», que no es el editor de LightScriptor."
+                               + kept)
+        return ""
+    if found.state == authenticode.UNSIGNED:
+        return ("El instalador no lleva firma digital: Windows no puede decir quién lo hizo. Su suma SHA-256 sí coincide con la publicada "
+                "en GitHub, así que la descarga llegó entera.")
+    return (f"El instalador lo firma «{found.publisher}». Esta versión de LightScriptor aún no conoce a su editor: comprueba ese nombre en "
+            "la página de descargas del proyecto.")
+
+
+def launch_installer(setup_path, accepted=False):
+    """Lanza Inno Setup en modo silencioso para actualizar y reabrir la aplicación al terminar. La firma se mira otra vez justo antes:
+    el archivo estuvo en una carpeta temporal. accepted: la persona ya contestó a signature_doubt."""
     path = Path(setup_path)
     if not path.is_file():
         raise RuntimeError("No se encontró el instalador descargado.")
+    if signature_doubt(path) and not accepted:
+        raise RuntimeError("El instalador no tiene un editor conocido y no se confirmó: no se ejecuta.")
     LOG.info("Lanzando instalador: %s", path)
     # /RELAUNCH=1 activa la entrada [Run] de setup.iss que reabre la app; sin /NORESTART… habría dos ventanas
     subprocess.Popen([str(path), "/SILENT", "/CLOSEAPPLICATIONS", "/NORESTARTAPPLICATIONS", "/RELAUNCH=1"])

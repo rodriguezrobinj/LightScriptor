@@ -74,6 +74,11 @@ OutputBaseFilename={#OutputName}
 Compression=lzma2/max
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
+; Con /DFirmar y /Sfirma=… (installer\firmar.ps1), Inno firma el instalador y el desinstalador. En local no se firma
+#ifdef Firmar
+SignTool=firma
+SignedUninstaller=yes
+#endif
 
 ; Actualizaciones limpias aunque el usuario tenga la app abierta
 CloseApplications=yes

@@ -1,12 +1,21 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+import sys
+
 from PyInstaller.utils.hooks import collect_submodules
 
+sys.path.insert(0, os.path.join(SPECPATH, 'installer'))
+import licencias
+
+# Los avisos de licencia de lo que va dentro. Al acabar se comprueba que están todos
+notices = licencias.gather(os.path.join(workpath, 'licencias'))
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('fonts', 'fonts'), ('dict', 'dict'), ('tessdata', 'tessdata'), ('icon.ico', '.')],
+    datas=[('fonts', 'fonts'), ('dict', 'dict'), ('tessdata', 'tessdata'), ('icon.ico', '.'),
+           (str(notices), 'licencias')],
     # fontTools carga cada tabla (glyf, cmap, GPOS…) por nombre: sin esto el .exe incrustaba las fuentes enteras
     hiddenimports=collect_submodules('fontTools.ttLib.tables') + ['fontTools.subset'],
     hookspath=[],
@@ -16,7 +25,9 @@ a = Analysis(
     excludes=['pymupdf.layout', 'pymupdf4llm', 'onnxruntime', 'numpy', 'tkinter', 'PySide6.QtTest', 'PySide6.QtPdf',
               'PySide6.QtDBus', 'PIL._avif', 'PIL.AvifImagePlugin',
               # CVE-2026-137940: la aplicación no necesita ImageMath ni su extensión nativa.
-              'PIL.ImageMath', 'PIL._imagingmath'],
+              'PIL.ImageMath', 'PIL._imagingmath',
+              # Herramientas para instalar paquetes, con ocho bibliotecas dentro: la aplicación no instala nada
+              'setuptools', '_distutils_hack', 'packaging'],
     noarchive=False,
     optimize=0,
 )
@@ -28,7 +39,9 @@ UNUSED = ('qdirect2d.dll', 'plugins/networkinformation/', 'qml/',
           'qt6spatialaudio', 'qt6texttospeech', 'qt6sensors', 'qt6bluetooth', 'qt6nfc', 'qt6serialport',
           'qt6remoteobjects', 'qt6scxml', 'qt6statemachine', 'qt6designer', 'qt6help', 'qt6sql', 'qt6pdf',
           # Chromium: sus herramientas de desarrollo y lo de depurar no se usan
-          'devtools_resources', '.debug.')
+          'devtools_resources', '.debug.',
+          # PyMuPDF trae 49 MB de modelos para su análisis de páginas, que necesita onnxruntime (excluido), y las cabeceras de C
+          'pymupdf/layout/', 'pymupdf/mupdf-devel/')
 a.binaries = [b for b in a.binaries if not any(name.lower() in b[0].lower().replace('\\', '/') for name in UNUSED)]
 a.datas = [d for d in a.datas if not any(name in d[0].lower().replace('\\', '/') for name in UNUSED)]
 # De los 53 idiomas de Chromium y los de Qt, los de la app: español e inglés
@@ -70,3 +83,7 @@ coll = COLLECT(
     upx=False,  # UPX rompe las DLL de Chromium
     name='LightScriptor',
 )
+
+bad = licencias.check(os.path.join(DISTPATH, 'LightScriptor'))
+if bad:
+    raise SystemExit('El paquete no se puede repartir:\n' + '\n'.join(bad))

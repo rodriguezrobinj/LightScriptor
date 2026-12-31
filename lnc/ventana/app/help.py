@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import webbrowser
+from pathlib import Path
 from PySide6.QtCore import QSize, QTimer, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from lnc import ROOT
 from lnc.qt.qtk import button as _button, label as _label, messagebox, row as _row
 from lnc.util import registro, sidefiles, system, updater
 from lnc.util.sidefiles import APP_NAME
@@ -146,6 +148,14 @@ class HelpMixin:
             messagebox.showinfo("Registro", f"Aún no hay nada apuntado en:\n{log}")
             return
         system.open_file(log)
+
+    def open_licenses(self):
+        """Abre la lista de componentes con sus avisos, que LightScriptor.spec deja en el paquete (installer/licencias.py)."""
+        notices = Path(ROOT) / "licencias" / "index.html"
+        if notices.is_file():
+            system.open_file(notices)
+        else:  # desde el código no se han reunido
+            webbrowser.open(f"https://github.com/{updater.REPO}#licencia-y-atribuciones")
 
     def maybe_check_updates(self):
         """Comprobación discreta al abrir (solo en .exe, una vez al día y si está activa en Opciones)."""
@@ -315,7 +325,7 @@ class HelpMixin:
                         on_progress=lambda done, total: box.put(("prog", (done, total))),
                         cancel=stop.is_set,
                     )
-                    box.put(("done", path))
+                    box.put(("done", (path, updater.signature_doubt(path))))
                 except InterruptedError:
                     box.put(("cancel", None))
                 except Exception as e:
@@ -355,12 +365,18 @@ class HelpMixin:
                         status.setText("")
                         messagebox.showerror("Actualizaciones", payload, parent=win)
                         return
+                    path, doubt = payload
+                    if doubt and not messagebox.askyesno("Actualizaciones", f"{doubt}\n\n¿Instalar de todas formas?", parent=win, careful=True):
+                        path.unlink(missing_ok=True)
+                        progress.hide()
+                        status.setText(f"No se instaló: sigues con la v{updater.APP_VERSION}.")
+                        return
                     status.setText("Iniciando instalador…")
                     win.close()
                     if not self.close():
                         return
                     try:
-                        updater.launch_installer(payload)
+                        updater.launch_installer(path, accepted=bool(doubt))
                     except Exception as e:
                         messagebox.showerror("Actualizaciones", str(e))
                     return
