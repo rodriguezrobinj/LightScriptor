@@ -1,6 +1,7 @@
 """WebSheet: la hoja editable de Chromium («Hoja web» del editor)."""
 import json
 import time
+from functools import partial
 from urllib.parse import quote
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
@@ -32,6 +33,7 @@ class WebSheet(EpubView):
         # respuestas de Chromium por llegar: si su proceso muere no llegan nunca, y Aceptar y Cancelar esperaban
         # para siempre (el editor no se podía cerrar)
         self.waiting, self.asked, self.dead = {}, 0, False
+        self._renderer_generation = 0
         # Con JavascriptEnabled=False, setTimeout no corre en Chromium: el repintado diferido lo lleva Qt
         self._paint_timer = QTimer(self)
         self._paint_timer.setSingleShot(True)
@@ -91,16 +93,17 @@ class WebSheet(EpubView):
         from lnc.editor import websheet
         if ok:
             self.page().runJavaScript(SCROLL_JS, WORLD)
-            self.page().runJavaScript(websheet.SHEET_JS, WORLD, _alive(self, self._ready))
+            ready = partial(self._ready, self._renderer_generation)
+            self.page().runJavaScript(websheet.SHEET_JS, WORLD, _alive(self, ready))
         else:
             self.loads += 1
             self.cover.hide()
             if not self.closing:
                 self.failed.emit()
 
-    def _ready(self, dumped=None):
-        # al borrarse la página Chromium contesta igual a SHEET_JS: el editor ya cerrado no tiene a quién pintar
-        if self.closing:
+    def _ready(self, generation, dumped=None):
+        # Chromium puede contestar al destruir la página, incluso tras iniciar otra carga.
+        if self.closing or generation != self._renderer_generation:
             return
         self.loads += 1
         self.initial_dump = dumped if isinstance(dumped, str) else None
@@ -141,6 +144,7 @@ class WebSheet(EpubView):
     def _died(self, status, code):
         if status == QWebEnginePage.RenderProcessTerminationStatus.NormalTerminationStatus:
             return
+        self._renderer_generation += 1
         self.loaded, self.dead, self.died_at = False, True, time.monotonic()
         waiting, self.waiting = self.waiting, {}
         self.died.emit()  # antes de las respuestas: el editor ya sabe que la web no está
