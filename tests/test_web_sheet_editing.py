@@ -194,6 +194,8 @@ def test_websheet_editor_closes_when_chromium_dies():
     respuesta para siempre: el editor no se podía cerrar. Ahora se sigue en la hoja con lo que ya llegó de la web,
     se avisa, y Aceptar guarda."""
     import signal
+    from PySide6.QtCore import QEventLoop, QTimer
+
     with with_chromium():
         src = sigil_epub(TMP / "Sigil - Volumen 14 muere.epub")
         root, window = visible_window()
@@ -204,12 +206,33 @@ def test_websheet_editor_closes_when_chromium_dies():
             js(ed.web, "(function(){var p=document.querySelector('#lnc-sheet p');var r=document.createRange();"
                        "r.selectNodeContents(p);r.collapse(false);var s=getSelection();s.removeAllRanges();"
                        "s.addRange(r);document.execCommand('insertText',false,' ANTES');return true;})()")
-            wait_for(lambda: "ANTES" in ed.sheet.dumped(), 3)
-            asked = []
+            assert wait_for(lambda: "ANTES" in ed.sheet.dumped(), 3)
+            # web_on también cambia al perder el foco y el aviso se borra solo.
+            # Observa la caída después del manejador del editor, antes de la recarga.
+            asked, deaths = [], []
+            loop = QEventLoop()
+            timeout = QTimer()
+            timeout.setSingleShot(True)
+            timeout.timeout.connect(loop.quit)
+
+            def died():
+                deaths.append((ed.web_on, ed.note.text()))
+                loop.quit()
+
+            ed.web.died.connect(died)
+            generation = ed.web._renderer_generation
+            pid = ed.web.page().renderProcessPid()
+            assert pid > 0 and pid != os.getpid()
             ed.web.call("state", done=asked.append)  # una pregunta en vuelo cuando muere
-            os.kill(ed.web.page().renderProcessPid(), signal.SIGTERM)
-            wait_for(lambda: not ed.web_on, 10)
-            note, on = ed.note.text(), ed.web_on
+            os.kill(pid, signal.SIGTERM)
+            if not deaths:
+                timeout.start(30000)
+                loop.exec()
+                timeout.stop()
+            assert deaths, (pid, ed.web.page().renderProcessPid(), ed.web_on, ed.web.dead)
+            # Una respuesta tardía de la página destruida no puede reactivar la hoja.
+            ed.web._ready(generation, None)
+            assert not ed.web_on and ed.web.dead and not ed.web.loaded
             # «Contenido» con el proceso muerto: setHtml cerraba la aplicación; el aviso va encima, en Qt
             ed.open_section(-1, -1)
             wait_for(lambda: ed.web.cover.isVisible(), 3)
@@ -222,7 +245,9 @@ def test_websheet_editor_closes_when_chromium_dies():
         finally:
             window.close()
     # una respuesta, nunca la espera eterna: None si murió antes, o la de verdad si contestó antes del kill (lento)
-    assert len(asked) == 1 and not on and "Chromium" in note, (asked, on, note)
+    assert len(asked) == len(deaths) == 1, (asked, deaths)
+    on, note = deaths[0]
+    assert not on and "Chromium" in note, deaths
     assert covered and back, (covered, back)
     assert closed and "ANTES" in text, (closed, text[:200])
 
@@ -593,6 +618,7 @@ def test_websheet_closed_while_loading_does_not_paint_marks():
     import shiboken6
 
     from lnc.motor import convert
+    from lnc.qt import qtk
     errors = []
     with with_chromium():
         src = sigil_epub(TMP / "Sigil - Volumen 14.epub")
@@ -612,7 +638,8 @@ def test_websheet_closed_while_loading_does_not_paint_marks():
                 if not closed:
                     closed.append(ok)
                     ed.win.done(0)
-                    shiboken6.delete(ed.win)
+                    # en cuanto vuelva la señal, como deleteLater en la app: borrar la página mientras emite cierra el proceso
+                    qtk.after(0, lambda: shiboken6.delete(ed.win))
             ed.web.loadFinished.connect(close_now)
             ed.load_web(active=True)
             wait_for(lambda: closed, 15)
