@@ -1,7 +1,11 @@
 """OCR: páginas dibujadas con texto conocido, estropeadas como un escaneo o una foto, y leídas por el motor entero. CER y WER sin
 mayúsculas ni signos (metrics.loose). Lo grave no es leer mal una página ilegible, sino darla por buena sin avisar."""
+import hashlib
 import io
 import math
+import os
+from pathlib import Path
+from unittest.mock import patch
 
 import pymupdf
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
@@ -17,6 +21,11 @@ CONFUSING = ("Il era il primo. Ilse leyó 1 carta y 11 líneas.", "O sea, el 0 y
              "clara dama cedió el clavo; diezmo y clemencia", "vino y uvas, nueve navíos nuevos", "El 5 de septiembre a las 8:35 salió el tren 558.",
              "¿Qué señor añejó el piñón? ¡Ningún niño!", "público, publicó, publico; río y rio; sé y se", "Ünder Göring, façade, Zürich",
              "S5 B8 Z2 G6 q9 rnm vvw cld", "«Sí», dijo; “no”, pensó… —Vale —añadió.", "1.250,75 € al 21 % en 3 h 05 min")
+
+# Escritas para el laboratorio, como lo demás
+ENGLISH = ("The keeper climbed the tower before dawn.", "Nobody answered when she knocked twice.", "Three boats were missing from the harbor.",
+           "He folded the letter and left it on the table.", "Rain had washed the names off the stones.")
+JAPANESE = ("朝になると町は静かだった。", "彼女は古い手紙を机の上に置いた。", "港には三そうの船が見えた。", "門の前で兄が待っていた。", "雨の音だけが聞こえる夜だった。")
 
 
 def pages(case, texts, **look):
@@ -278,8 +287,31 @@ def drawing_and_text(case):
 
 @family("ocr", "otros-idiomas", "media", lang="varios", variants=3)
 def other_languages(case):
-    """Inglés, japonés y coreano escaneados."""
+    """Inglés, japonés y coreano escaneados. Sus modelos no van con la aplicación: el caso los busca en la carpeta de
+    LNC_OCR_MODELS y, sin ellos, queda bloqueado. Solo cuenta con el modelo oficial, comprobado con su SHA-256."""
+    from lnc.motor import ocr
     from lnc.motor.convert.pdf_ocr import OCR_DIR
+    from lnc.motor.ocr import languages, reading
     code = case.cycle("idioma", ("eng", "jpn", "kor"))
-    if not (OCR_DIR / f"{code}.traineddata").is_file():
+    folders = [Path(p) for p in (os.environ.get("LNC_OCR_MODELS"), OCR_DIR) if p]
+    where = next((f for f in folders if (f / f"{code}.traineddata").is_file()), None)
+    if code not in languages.SHA256:
+        case.blocked(f"la aplicación no ofrece este idioma: no hay modelo {code} fijado con su SHA-256")
+    if where is None:
         case.blocked(f"falta tessdata/{code}.traineddata: la aplicación solo trae el español")
+    if hashlib.sha256((where / f"{code}.traineddata").read_bytes()).hexdigest() != languages.SHA256[code]:
+        case.blocked(f"{code}.traineddata no es el modelo oficial")
+    lang, texts, font = {"eng": ("en", ENGLISH, "tiro"), "jpn": ("ja", JAPANESE, "japan")}[code]
+    lines = case.rng.sample(texts, len(texts))
+    with pymupdf.open() as plain:
+        page = plain.new_page(width=420, height=300)
+        for n, text in enumerate(lines):
+            page.insert_text((40, 60 + 24 * n), text, fontsize=13, fontname=font)
+        photo = render(page, 200)
+    case.content(code, lines)
+    settings = ocr.clean_settings({"langs": [lang], "direction": "horizontal"})
+    with patch.object(languages, "folder", lambda: where), pymupdf.open(stream=scan([photo], (420, 300)), filetype="pdf") as doc:
+        got = reading.text_of(case.engine(reading.read_page, doc[0], settings))
+    wrong, letters, _, _ = metrics.error_rates(" ".join(lines), got)
+    case.count(f"letras bien leídas: {code}", letters - wrong, letters)
+    case.check("texto", wrong <= 0.05 * letters, " ".join(lines), f"{wrong / letters:.1%}: {got}", critical=True)

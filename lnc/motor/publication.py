@@ -101,9 +101,18 @@ def _side(data):
         return None
 
 
-def before(book, chapters, removed, profile, *, issues=(), alts=None, options=None, pending=0, cover_lost=False, excluded=0):
+def left_out(pages):
+    """(título, detalle) de las imágenes del original que no van al libro. pages: la página de cada una."""
+    sheets = [str(p) for p in sorted(set(pages))]
+    where = f"Página {sheets[0]}" if len(sheets) == 1 else f"Páginas {', '.join(sheets[:12])}{'…' if len(sheets) > 12 else ''}"
+    return (f"{convert.counted(len(pages), 'imagen', 'imágenes')} del original no {'va' if len(pages) == 1 else 'van'} en el libro",
+            f"{where}. No se han perdido: están en la lista como «Descartada». Con una elegida, la tecla I la pone en el libro.")
+
+
+def before(book, chapters, removed, profile, *, issues=(), alts=None, options=None, pending=0, cover_lost=False, excluded=0,
+           dropped=()):
     """[Check] del libro abierto para el formato y la exigencia de profile. issues: el informe de calidad sin lo ignorado.
-    pending: párrafos de «Traducir» sin acabar."""
+    pending: párrafos de «Traducir» sin acabar. dropped: páginas de las imágenes descartadas."""
     out, ext, alts, options = [], profile["format"], alts or {}, options or {}
     level = STRICT[profile["strict"]]
     removed = set(removed)
@@ -136,6 +145,9 @@ def before(book, chapters, removed, profile, *, issues=(), alts=None, options=No
         add("pending", "Traducción", level["Revisar"], f"{convert.counted(pending, 'párrafo')} de «Traducir» sin terminar",
             "Están pendientes, con fallo o por revisar.", action="translate")
     pictures = [b for b in kept if b.kind == "image" and b.image]
+    if dropped and ext != ".txt":
+        title, detail = left_out(dropped)
+        add("left-out", "Imágenes", "Aviso", title, detail, page=min(dropped), action="dropped")
     if ext != ".txt":
         blind = [b for b in pictures if not alts.get(convert.image_key(b.image))]
         if blind:

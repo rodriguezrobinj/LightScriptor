@@ -447,6 +447,8 @@ from .pdf_layout import (
     _rows,
 )
 from .pdf_pictures import (
+    SCAN_SHARE,
+    SHARE,
     _colorful,
     _drawn,
     _extract,
@@ -456,6 +458,7 @@ from .pdf_pictures import (
     _image_coverage,
     _image_info,
     _images,
+    _letterheads,
     _ornament_image,
     _ornaments,
     _render,

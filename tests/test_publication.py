@@ -154,6 +154,36 @@ def test_publication_panels_open_and_cancel():
         app.close()
 
 
+def test_left_out_pictures_are_told_and_come_back_before_exporting():
+    """Una imagen que el análisis descartó se dice antes de exportar, con su página; de ahí se elige en la lista y vuelve al
+    libro con una tecla. Lo que quitó la persona no cuenta como descartado."""
+    from io import BytesIO
+    from PIL import Image
+    from lnc.sesion.rows import IMG
+    from lnc.ventana import publication
+    from tests.helpers import make_novel, visible_window
+    root, app = visible_window()
+    try:
+        app.pdf = make_novel()
+        book = convert.analyze(app.pdf)
+        photo = BytesIO()
+        Image.new("RGB", (400, 300), "navy").save(photo, "JPEG")
+        book.blocks.append(convert.Block("image", 2, image=photo.getvalue(), keep=False))
+        app.show_book(book)
+        row, profile = str(len(book.blocks) - 1), engine.clean_profile({})
+        told = lambda: [c for c in publication.check_book(app, profile) if c.id == "left-out"]
+        [check] = told()
+        assert check.page == 2 and "1 imagen del original no va" in check.title and "Página 2" in check.detail, check
+        app.show_dropped()
+        assert app.tree.selection() == (row,)
+        app.shortcut(IMG)
+        assert app.tree.set(row, "inc") == IMG and not told()
+        app.undo()
+        assert told()
+    finally:
+        app.close()
+
+
 def test_publication_centre_ignores_and_checks_the_file():
     from PySide6.QtWidgets import QDialog, QTreeWidget
     from lnc.ventana import publication

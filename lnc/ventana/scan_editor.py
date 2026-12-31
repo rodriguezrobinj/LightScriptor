@@ -102,8 +102,8 @@ class Editor:
     def _build(self, column):
         settings = self.work.settings
         self.langs = QMenu(self.win)
-        for code, name in ocr.LANGUAGES.items():
-            action = self.langs.addAction(name)
+        for code in ocr.LANGUAGES:
+            action = self.langs.addAction(languages.described(code))
             action.setCheckable(True)
             action.setChecked(code in settings["langs"])
             action.setData(code)
@@ -225,7 +225,12 @@ class Editor:
             self.paint()
 
     def show_langs(self):
-        self.langs_btn.setText(" + ".join(ocr.LANGUAGES[c] for c in self.work.settings["langs"]))
+        """Los idiomas elegidos y, antes de empezar a leer, si alguno está por descargar."""
+        for action in self.langs.actions():
+            action.setText(languages.described(action.data()))
+        chosen = self.work.settings["langs"]
+        self.langs_btn.setText(" + ".join(ocr.LANGUAGES[c] for c in chosen) + (" (por descargar)" if self.lost() else ""))
+        self.langs_btn.setToolTip("\n".join(languages.described(c) for c in chosen))
 
     def known(self, n):
         """La hoja n corregida o, si ya se leyó con estos ajustes, la automática; None si aún no."""
@@ -450,6 +455,7 @@ class Editor:
             if not shiboken6.isValid(self.win):
                 return
             self.set_busy(False)
+            self.show_langs()  # lo que se haya descargado ya está instalado
             done(result)
 
         def failed(result):

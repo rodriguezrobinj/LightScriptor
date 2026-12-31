@@ -193,6 +193,21 @@ class ImageMixin:
             self.replace_images(changes)
         return len(changes), skipped, found
 
+    def dropped_images(self):
+        """Bloques de las imágenes del original que están en la lista como «Descartada»: ni en el libro ni perdidas."""
+        return [int(i) for i in self.tree.get_children() if self.tree.set(i, "inc") == DROPPED]
+
+    def show_dropped(self):
+        """Elige en la lista la siguiente a la elegida, o la primera: se ve su página del original y con la tecla I vuelve al
+        libro."""
+        rows, now = self.dropped_images(), self.tree.selection()
+        if rows:
+            after = [k for k in rows if now and now[0].isdigit() and k > int(now[0])]
+            row = str((after or rows)[0])
+            self.tree.selection_set(row)
+            self.tree.see(row)
+            self.tree.setFocus()
+
     def images_dialog(self):
         """Herramientas → «Ilustraciones…»: todas las del libro con su miniatura, para exportarlas (una o todas),
         cambiarlas (una, o las de una carpeta con los nombres de la exportación) viendo antes y después y describirlas

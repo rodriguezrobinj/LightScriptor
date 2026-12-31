@@ -135,8 +135,8 @@ class Letters:
             edit.setTabChangesFocus(True)
             edit.setMaximumHeight(84)
         self.langs = QComboBox()
-        for code, name in ocr.LANGUAGES.items():
-            self.langs.addItem(name, code)
+        for code in ocr.LANGUAGES:
+            self.langs.addItem(languages.described(code), code)
         self.langs.setCurrentIndex(max(0, self.langs.findData("ja")))
         self.langs.setAccessibleName("Idioma del texto dibujado")
         self.read_btn = qtk.button("Leer el texto", self.read)
@@ -383,6 +383,8 @@ class Letters:
         def done(texts):
             if not shiboken6.isValid(self.win):
                 return
+            for n in range(self.langs.count()):
+                self.langs.setItemText(n, languages.described(self.langs.itemData(n)))
             self.remember()
             for box, text in zip(boxes, texts):
                 for zone in self.zones:
