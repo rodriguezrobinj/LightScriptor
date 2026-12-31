@@ -18,6 +18,7 @@ from lnc.qt.qtk import messagebox
 from lnc.sesion import backups, projects, sync
 from lnc.util import sidefiles
 from lnc.ventana.projects import _errors
+from lnc.util.system import disk_reason
 
 LOG = logging.getLogger("sync")
 TITLE = "Sincronización (WebDAV)"
@@ -36,7 +37,7 @@ def ask(win, work, done, *args):
         try:
             out.put((work(*args), ""))
         except (OSError, ValueError, zipfile.BadZipFile) as e:
-            out.put((None, getattr(e, "strerror", None) or str(e)))
+            out.put((None, disk_reason(e)))
         except Exception as e:  # un fallo del programa no deja la ventana esperando
             LOG.exception("Fallo en la sincronización")
             out.put((None, f"Algo falló: {type(e).__name__}. El detalle queda en el registro."))
@@ -267,7 +268,7 @@ class View:
             try:
                 key = sync.track(self.app.pdf, self.app.book.title)
             except OSError as e:
-                messagebox.showerror(TITLE, f"No se pudo leer el libro: {e.strerror or e}", parent=self.win)
+                messagebox.showerror(TITLE, f"No se pudo leer el libro: {disk_reason(e)}", parent=self.win)
                 return
             self.renew()
             self.mine.selection_set(key)

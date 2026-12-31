@@ -8,6 +8,7 @@ from lnc.motor.translate import money
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import messagebox
 from lnc.sesion.translation import remote
+from lnc.util.system import disk_reason
 
 LOTS = {"guardado": "guardados", "fallo": "con fallo", "pendiente": "sin enviar", "cancelado": "cancelados",
         "desconocido": "sin saber cómo acabaron", "enviado": "en camino", "recibido": "por guardar"}
@@ -20,7 +21,7 @@ def show_history(ui, chosen=None):
     try:
         jobs, waiting = ui.book.store.jobs(), {job["id"] for job in remote.waiting(ui.book)}
     except OSError as e:
-        messagebox.showerror("Historial de trabajos", f"No se pudo leer: {e.strerror or e}", parent=ui.win)
+        messagebox.showerror("Historial de trabajos", f"No se pudo leer: {disk_reason(e)}", parent=ui.win)
         return None
     dots = lambda n: f"{int(n):,}".replace(",", ".")  # noqa: E731
     box, column = ui.owner.dialog("Historial de trabajos", modal=True, parent=ui.win)

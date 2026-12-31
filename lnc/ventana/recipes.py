@@ -19,6 +19,7 @@ from lnc.sesion.recipes import model
 from lnc.sesion.translation import store
 from lnc.util import sidefiles
 from lnc.ventana.translation.plan_view import Limits, destination
+from lnc.util.system import disk_reason
 
 TITLE = "Recetas y automatización"
 WAIT = 500  # ms entre dos vistazos a la cola
@@ -104,7 +105,7 @@ def show(app, paths=()):
         messagebox.showerror(TITLE, "La cola de recetas está abierta en otra ventana de LightScriptor.")
         return None
     except OSError as e:
-        messagebox.showerror(TITLE, f"No se pudo leer la cola: {e.strerror or e}.")
+        messagebox.showerror(TITLE, f"No se pudo leer la cola: {disk_reason(e)}.")
         return None
     if app.raise_tool("recipes_window"):
         return app.recipes_window
@@ -367,7 +368,7 @@ class View:
                 engine.write(list(self.queue.items), out)
                 self.queue.wrote(out)
             except (OSError, convert.BookError) as e:
-                failed.append(str(getattr(e, "strerror", "") or e))
+                failed.append(disk_reason(e))
         thread = threading.Thread(target=work, daemon=True)
         thread.start()
         self.app.status.setText("Preparando el informe…")
@@ -533,7 +534,7 @@ class View:
         try:
             engine.save_recipes(self.recipes)
         except OSError as e:
-            messagebox.showerror(TITLE, f"No se pudo guardar la receta: {e.strerror or e}.", parent=self.win)
+            messagebox.showerror(TITLE, f"No se pudo guardar la receta: {disk_reason(e)}.", parent=self.win)
         self.names(name)
 
     def duplicate(self):
@@ -567,7 +568,7 @@ class View:
             try:
                 engine.export_recipe(name, self.written(), path)
             except OSError as e:
-                messagebox.showerror(TITLE, f"No se pudo guardar: {e.strerror or e}.", parent=self.win)
+                messagebox.showerror(TITLE, f"No se pudo guardar: {disk_reason(e)}.", parent=self.win)
 
     def pick_theme(self, n):
         if self.theme.itemData(n) == "*":

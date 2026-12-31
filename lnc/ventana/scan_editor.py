@@ -17,6 +17,7 @@ from lnc.motor.convert.pdf_ocr import SCAN_TEXT
 from lnc.motor.ocr import languages, layout, prepare, reading
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import messagebox
+from lnc.util.system import disk_reason
 
 DPI = 130
 ROLE = Qt.ItemDataRole.UserRole
@@ -525,7 +526,7 @@ class Editor:
         try:
             self.work.save()
         except OSError as e:
-            messagebox.showerror(TITLE, f"No se pudieron guardar las correcciones: {e.strerror or e}", parent=self.win)
+            messagebox.showerror(TITLE, f"No se pudieron guardar las correcciones: {disk_reason(e)}", parent=self.win)
             return
         self.saved = self.state()
         self.win.close()

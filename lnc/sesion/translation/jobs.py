@@ -11,6 +11,7 @@ from lnc.motor.translate import Budget, Order, Runner, Sink, abort_requests, bui
 from lnc.motor.translate.budget import KINDS
 from lnc.motor.translate.context import VERSION
 from lnc.motor.translate.engines import ENGINES
+from lnc.util.system import disk_reason
 
 from . import store
 
@@ -81,7 +82,7 @@ class _Saver(Sink):
             return action(*args)
         except OSError as e:
             self.job.events.put(("trouble",))
-            raise failure(f"No se pudo guardar la traducción: {e.strerror or e}.", "disco") from e
+            raise failure(f"No se pudo guardar la traducción: {disk_reason(e)}.", "disco") from e
 
     def alive(self, lot):
         book, expected = self.book, self.job.expected
@@ -170,7 +171,7 @@ class Job:
         except OSError as e:
             state = "fallido"
             self.events.put(("trouble",))
-            errors.append(failure(f"No se pudo guardar la traducción: {e.strerror or e}.", "disco"))
+            errors.append(failure(f"No se pudo guardar la traducción: {disk_reason(e)}.", "disco"))
         except Exception as e:
             state = "fallido"
             errors.append(failure(f"Fallo inesperado al traducir: {e or type(e).__name__}"))

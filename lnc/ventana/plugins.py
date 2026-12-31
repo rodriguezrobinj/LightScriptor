@@ -7,6 +7,7 @@ from lnc.motor import convert, plugins, translate
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion.conversion import _write_plugin
+from lnc.util.system import disk_reason
 
 TITLE = "Complementos"
 TRUST = ("Un complemento es un programa de otra persona. Se ejecuta aparte, así que si falla no se lleva la aplicación, pero nada le impide leer "
@@ -169,7 +170,7 @@ def show(app):
         try:
             result = work(*args)
         except (plugins.PluginError, OSError) as e:
-            messagebox.showerror(TITLE, str(getattr(e, "strerror", "") or e), parent=win)
+            messagebox.showerror(TITLE, disk_reason(e), parent=win)
             return None
         renew(pick)
         return result

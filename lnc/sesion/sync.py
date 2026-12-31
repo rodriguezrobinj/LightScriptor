@@ -19,6 +19,7 @@ from lnc.motor.series.files import identity, review_path
 from lnc.sesion import backups, projects
 from lnc.sesion.webdav import Changed, Client, DavError, Offline, check_url
 from lnc.util import credentials, sidefiles
+from lnc.util.system import disk_reason
 
 LOG = logging.getLogger("sync")
 ROOT, POINTER, VERSIONS = "LightScriptor", "actual.json", "versiones"
@@ -195,7 +196,7 @@ def sync(key, stop=None, keep_here=False):
             return WAITING
         except (OSError, ValueError, zipfile.BadZipFile) as e:
             LOG.warning("No se pudo sincronizar un libro: %s", type(e).__name__)
-            state, why = FAILED, str(e) if isinstance(e, (DavError, ValueError)) else e.strerror or "No se puede leer el libro."
+            state, why = FAILED, str(e) if isinstance(e, (DavError, ValueError)) else f"No se puede leer el libro: {disk_reason(e)}."
         again = books().get(key, {}).get("asked") != book.get("asked") and state in (SAME, SENT)  # cambió mientras se subía
         _note(key, state=WAITING if again else state, why=why, tries=0, next=0)
         return state

@@ -43,6 +43,7 @@ from lnc.qt.qtk import (
 from lnc.ventana import plugins, report
 from lnc.ventana.report import issue_key as _issue_key, mark_block, mark_kind, mark_print
 from lnc.ventana.rows import ON
+from lnc.util.system import disk_reason
 from pathlib import Path
 from .constants import LEVEL_NAMES, LEVEL_PLURAL
 from .search import _plain_fast
@@ -308,7 +309,7 @@ class QualityMixin:
         try:
             convert.export_report(report, path, self.title_var.get() or self.book.title, score)
         except OSError as e:
-            messagebox.showerror("Exportar", f"No se pudo guardar el informe:\n{e.strerror or e}", parent=parent)
+            messagebox.showerror("Exportar", f"No se pudo guardar el informe:\n{disk_reason(e)}", parent=parent)
             return
         self.status.setText(f"Informe guardado: {Path(path).name}")
 

@@ -18,6 +18,7 @@ from lnc.motor.series import LOCKED, PROPOSED
 from lnc.motor.series.canon import notes_of
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import filedialog, messagebox
+from lnc.util.system import disk_reason
 
 LENT = "de otro tomo"  # estado de una fila que se usa sin copiarla en este
 # Columna de cada dato de la ficha; las dos primeras son el nombre y su traducción o su nota
@@ -215,7 +216,7 @@ def show_glossary(ui):
         try:
             loaded = translate.import_glossary_csv(chosen)
         except OSError as e:
-            messagebox.showerror("Importar glosario", f"No se pudo leer el archivo: {e.strerror or e}", parent=box)
+            messagebox.showerror("Importar glosario", f"No se pudo leer el archivo: {disk_reason(e)}", parent=box)
             return
         existing = {(terms.item(r, 0).text().strip().casefold() if terms.item(r, 0) else "")
                     for r in range(terms.rowCount())}
@@ -240,7 +241,7 @@ def show_glossary(ui):
         try:
             translate.export_glossary_csv(pairs, chosen, delimiter=delim)
         except OSError as e:
-            messagebox.showerror("Exportar glosario", f"No se pudo guardar: {e.strerror or e}", parent=box)
+            messagebox.showerror("Exportar glosario", f"No se pudo guardar: {disk_reason(e)}", parent=box)
             return
         note.setText(f"Glosario exportado ({convert.counted(len(pairs), 'término')}).")
 
@@ -255,7 +256,7 @@ def show_glossary(ui):
             once = {(v.get("source", ""), v["text"]): v for v in done.values()}
             n = translate.export_memory_tmx(once, out, src=src.currentData(), dst=dst.currentData())
         except OSError as e:
-            messagebox.showerror("Exportar memoria", f"No se pudo guardar: {e.strerror or e}", parent=box)
+            messagebox.showerror("Exportar memoria", f"No se pudo guardar: {disk_reason(e)}", parent=box)
             return
         note.setText(f"Memoria TMX exportada ({convert.counted(n, 'párrafo')}).")
 
@@ -599,7 +600,7 @@ def show_glossary(ui):
         try:
             series_engine.export_canon(chosen, pairs(), notes(), cards())
         except OSError as e:
-            messagebox.showerror("Exportar canon", f"No se pudo guardar: {e.strerror or e}", parent=box)
+            messagebox.showerror("Exportar canon", f"No se pudo guardar: {disk_reason(e)}", parent=box)
             return
         note.setText("Canon exportado: el glosario, los personajes y las indicaciones de este tomo.")
 
@@ -610,7 +611,7 @@ def show_glossary(ui):
         try:
             new_pairs, new_notes, new_cards = series_engine.import_canon(chosen)
         except (OSError, ValueError) as e:
-            messagebox.showerror("Importar canon", str(getattr(e, "strerror", "") or e), parent=box)
+            messagebox.showerror("Importar canon", disk_reason(e), parent=box)
             return
         people_new, lines = [], []
         for line in filter(str.strip, new_notes.splitlines()):

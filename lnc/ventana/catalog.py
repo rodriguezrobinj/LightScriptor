@@ -13,6 +13,7 @@ from lnc.qt import qtk, theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion import opds
 from lnc.util import credentials
+from lnc.util.system import disk_reason
 
 TITLE = "Compartir biblioteca (OPDS)"
 SERVER = None  # el que está encendido: sigue con la ventana cerrada, hasta apagarlo o salir
@@ -64,7 +65,7 @@ def show(app):
         try:
             opds.save(data)
         except OSError as e:
-            messagebox.showerror(TITLE, f"No se pudo guardar la lista: {e.strerror or e}", parent=win)
+            messagebox.showerror(TITLE, f"No se pudo guardar la lista: {disk_reason(e)}", parent=win)
 
     def fill():
         table.delete(*table.get_children())
@@ -147,7 +148,7 @@ def show(app):
             except (OSError, ValueError) as e:
                 if port and isinstance(e, OSError):
                     continue
-                messagebox.showerror(TITLE, f"No se pudo encender: {getattr(e, 'strerror', None) or e}", parent=win)
+                messagebox.showerror(TITLE, f"No se pudo encender: {disk_reason(e)}", parent=win)
                 break
         renew()
 

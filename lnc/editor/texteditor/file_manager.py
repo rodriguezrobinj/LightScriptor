@@ -22,6 +22,7 @@ from lnc.qt import qtk
 from lnc.qt.qtk import Dialog, button as _button, filedialog, label as _label, messagebox, row as _row
 from lnc.util import sidefiles
 from lnc.util.sidefiles import file_size as _file_size
+from lnc.util.system import disk_reason
 
 SECTION_FILTERS = {
     "Texto": [("Archivos XHTML/HTML", "*.xhtml *.html *.htm"), ("Todos los archivos", "*.*")],
@@ -271,7 +272,7 @@ class FileManagerMixin:
         try:
             data = Path(chosen).read_bytes()
         except OSError as e:
-            messagebox.showwarning("Importar archivo", f"No se pudo leer el archivo: {e.strerror or e}",
+            messagebox.showwarning("Importar archivo", f"No se pudo leer el archivo: {disk_reason(e)}",
                                    parent=self.win)
             return None
         name = Path(chosen).name
@@ -394,7 +395,7 @@ class FileManagerMixin:
             try:
                 data = Path(chosen).read_bytes()
             except OSError as e:
-                messagebox.showwarning("Importar archivo", f"No se pudo leer el archivo: {e.strerror or e}",
+                messagebox.showwarning("Importar archivo", f"No se pudo leer el archivo: {disk_reason(e)}",
                                        parent=win)
                 return
             name = Path(chosen).name

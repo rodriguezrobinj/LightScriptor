@@ -15,6 +15,7 @@ from lnc.motor.series import path_key
 from lnc.motor.translate import key
 from lnc.motor.translate.budget import KINDS
 from lnc.util import sidefiles
+from lnc.util.system import disk_reason
 
 from ..translation import series_queue, store
 from ..translation.exchange import NewerFile
@@ -147,7 +148,7 @@ class Runs:
                 self.file.parent.mkdir(parents=True, exist_ok=True)
                 sidefiles.write_json(self.file, data)
             except OSError as e:
-                self.error = f"No se pudo guardar la cola: {e.strerror or e}."
+                self.error = f"No se pudo guardar la cola: {disk_reason(e)}."
 
     @property
     def active(self):
@@ -301,7 +302,7 @@ class Runs:
                 try:
                     self._one(item, prefs)
                 except (BookError, OSError) as e:
-                    self._set(item, FAILED, str(getattr(e, "strerror", "") or e))
+                    self._set(item, FAILED, disk_reason(e))
                 except store.Busy:
                     self._set(item, FAILED, "Otra ventana de LightScriptor tiene abierta su traducción.")
                 except (store.Newer, NewerFile):

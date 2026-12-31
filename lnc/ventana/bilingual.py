@@ -19,6 +19,7 @@ from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion.translation import series_memory
 from lnc.util import sidefiles
 from lnc.ventana import engines
+from lnc.util.system import disk_reason
 
 TITLE = "Editor bilingüe"
 TYPES = [("Libros", "*.epub *.pdf *.docx *.html *.htm *.md *.txt *.fb2 *.mobi *.azw3")]
@@ -405,7 +406,7 @@ class Editor:
         try:
             self.project.save(self.path)
         except OSError as e:
-            self.tell(f"No se pudo guardar el proyecto bilingüe: {e.strerror}")
+            self.tell(f"No se pudo guardar el proyecto bilingüe: {disk_reason(e)}")
 
     def commit(self):
         """Lleva a la pareja lo escrito a mano."""
@@ -565,7 +566,7 @@ class Editor:
         try:
             return action()
         except (OSError, ValueError, SyntaxError) as e:  # SyntaxError: ParseError, el XML del TMX dañado
-            messagebox.showerror(title, getattr(e, "strerror", None) or str(e) or "No se pudo leer.", parent=self.win)
+            messagebox.showerror(title, disk_reason(e) or "No se pudo leer.", parent=self.win)
         return None
 
     def export_xliff(self):

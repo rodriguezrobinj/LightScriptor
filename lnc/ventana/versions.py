@@ -16,6 +16,7 @@ from lnc.qt import qtk
 from lnc.sesion.versions import append, load, path, write  # noqa: F401
 from lnc.qt import theme
 from lnc.qt.qtk import messagebox
+from lnc.util.system import disk_reason
 
 # Versiones del trabajo de un libro, como los commits de git: copias completas de la revisión en un zip junto al
 # PDF. Restaurar una no borra las posteriores: así conviven alternativas del mismo tomo.
@@ -284,7 +285,7 @@ def show(owner):
             versions, backup = load(owner.pdf)
         except OSError as e:
             versions, backup = [], None
-            messagebox.showerror("Versiones", f"No se pudo leer el archivo de versiones: {e.strerror or e}", parent=win)
+            messagebox.showerror("Versiones", f"No se pudo leer el archivo de versiones: {disk_reason(e)}", parent=win)
         if backup:
             messagebox.showwarning("Versiones", f"El archivo de versiones estaba dañado. Se apartó como {backup.name} "
                                                 "y se empieza uno nuevo.", parent=win)
@@ -348,7 +349,7 @@ def show(owner):
             edit(versions, [versions.index(state["versions"][n]) for n in chosen()])
             write(owner.pdf, versions)
         except OSError as e:
-            messagebox.showerror("Versiones", f"No se pudieron guardar las versiones: {e.strerror or e}", parent=win)
+            messagebox.showerror("Versiones", f"No se pudieron guardar las versiones: {disk_reason(e)}", parent=win)
         except ValueError:  # la borró otra ventana, o el archivo se dañó y load lo apartó
             messagebox.showerror("Versiones", "Esa versión ya no está en el archivo.", parent=win)
 

@@ -46,6 +46,7 @@ from . import library
 from .input_formats import EBOOK_EXTS, SOURCE_EXTS, ebook_kind, ready_books, sources as _sources
 from .paths import _epub_name, _has_epub, _out, _thumb_path
 from lnc.sesion.review import Restored, restore
+from lnc.util.system import disk_reason
 from .review import _read_review, _review_path
 from .workers import THUMB_H, _analyze_ebook, _render_thumbs
 
@@ -122,7 +123,7 @@ class FilesMixin:
         try:
             convert.create_blank_file(out, title=Path(out).stem)
         except OSError as e:
-            messagebox.showerror("Nuevo libro", f"No se pudo crear el archivo: {e.strerror or e}")
+            messagebox.showerror("Nuevo libro", f"No se pudo crear el archivo: {disk_reason(e)}")
             return
         self.open_path(out)
 

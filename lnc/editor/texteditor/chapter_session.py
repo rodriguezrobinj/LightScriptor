@@ -20,6 +20,7 @@ from lnc.qt.qtk import messagebox
 from lnc.qt.qtk import button as _button, label as _label, row as _row
 from lnc.ventana.rows import OFF, ON, SEP_SUB, title_text as _title_text
 from lnc.util.sidefiles import draft_path as _draft_path
+from lnc.util.system import disk_reason
 
 from .history import (_body_key, _history_key, _history_lines, escaped_tags, history_add, history_entry, history_firsts,
                       same_tags, undo_versions)
@@ -399,7 +400,7 @@ class ChapterSessionMixin:
             elif not self.unsaved:
                 path.unlink(missing_ok=True)
         except OSError as e:  # carpeta de solo lectura, OneDrive bloqueándolo
-            self.tell(f"No se pudo guardar el borrador: {e.strerror or e}")
+            self.tell(f"No se pudo guardar el borrador: {disk_reason(e)}")
 
     @staticmethod
     def levels_of(doc):

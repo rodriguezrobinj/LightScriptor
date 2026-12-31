@@ -9,6 +9,7 @@ from lnc.motor import convert, series
 from lnc.motor.series import bible
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import messagebox
+from lnc.util.system import disk_reason
 
 ROLE = Qt.ItemDataRole.UserRole
 NOTHING = "Escribe el nombre y lo que se sabe de él."
@@ -273,7 +274,7 @@ def show(app):
             try:
                 count = bible.export(shown, path, name or "Sin serie", private=private)
             except OSError as e:
-                messagebox.showerror("Exportar biblia de serie", f"No se pudo escribir: {e.strerror}", parent=win)
+                messagebox.showerror("Exportar biblia de serie", f"No se pudo escribir: {disk_reason(e)}", parent=win)
                 return
             detail.setText(f"{convert.counted(count, 'fila exportada', 'filas exportadas')}.")
 

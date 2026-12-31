@@ -24,6 +24,7 @@ from lnc.motor.convert.model import BookError
 from lnc.motor.convert.storage import partial_path
 from lnc.util import sidefiles, system
 from lnc.util.pluginhost import HOST
+from lnc.util.system import disk_reason
 
 LOG = logging.getLogger("complementos")
 # Tipo -> versión de su contrato. Sube cuando una petición o una respuesta deja de valer para los complementos de antes
@@ -206,7 +207,7 @@ def install(source):
         except OSError as e:
             if old.exists() and not target.exists():
                 os.replace(old, target)
-            raise PluginError(f"No se pudo copiar el complemento: {e.strerror or e}. Si está trabajando, espera a que acabe.") from e
+            raise PluginError(f"No se pudo copiar el complemento: {disk_reason(e)}. Si está trabajando, espera a que acabe.") from e
         _keep(plugin.id, on=False, files=None, fails=0, last="")
         return dataclasses.replace(plugin, folder=target)
 
@@ -257,7 +258,7 @@ def call(plugin, request, work=None, cancelled=lambda: False):
                                         stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError as e:
-            _failed(plugin, f"No se pudo ejecutar: {e.strerror or e}")
+            _failed(plugin, f"No se pudo ejecutar: {disk_reason(e)}")
         try:
             while proc.poll() is None:
                 if cancelled():

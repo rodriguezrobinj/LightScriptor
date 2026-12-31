@@ -12,6 +12,7 @@ from pathlib import Path
 
 from lnc.motor.translate import Chapter, Place, Unit, align, flat, key, short_line
 from lnc.util import sidefiles
+from lnc.util.system import disk_reason
 
 from . import exchange, store
 from .exchange import fingerprint, path
@@ -322,7 +323,7 @@ class Translation:
                 if self.direct:
                     self._copy()
             except OSError as e:
-                self.trouble = str(e.strerror or e)
+                self.trouble = disk_reason(e)
                 raise
             self.unsaved, self.waiting, self.trouble = set(), {"late": [], "lots": []}, ""
             self._schedule()
@@ -422,7 +423,7 @@ class Translation:
                 except exchange.NewerFile:
                     self.copy_trouble = "lo escribió una versión más nueva de la aplicación"
                 except OSError as e:
-                    self.copy_trouble = str(e.strerror or e)
+                    self.copy_trouble = disk_reason(e)
             return not self.copy_trouble
 
     def _copy(self):

@@ -24,6 +24,7 @@ from lnc.sesion.review import (_fingerprint, _fit_review, _grammar_path, _inheri
 from lnc.sesion.review import (SERIES_DATA, book_data as _review_book_data, build_state, replay_saved, restore,
                                output_entry, output_path, series_data, unused_entries)
 from lnc.sesion.rows import ON, saved_rows
+from lnc.util.system import disk_reason
 from pathlib import Path
 from .chapters import _new_row_kinds
 from .conversion import COVER_LOST
@@ -213,7 +214,7 @@ class ReviewMixin:
             series.register_volume(self.pdf, state)
             self.save_thumb()  # la portada elegida, para la tarjeta de recientes
         except OSError as e:  # PDF borrado, carpeta de solo lectura, OneDrive bloqueándolo: el trabajo en curso sigue
-            self.status.setText(f"No se pudo guardar la revisión: {e.strerror or e}")
+            self.status.setText(f"No se pudo guardar la revisión: {disk_reason(e)}")
             return False
         return True
 
@@ -300,7 +301,7 @@ class ReviewMixin:
             versions.append(self.pdf, {"name": name, "date": datetime.now().isoformat(timespec="seconds"),
                                        "auto": auto, "state": state})
         except OSError as e:
-            self.status.setText(f"No se pudo guardar la versión: {e.strerror or e}")
+            self.status.setText(f"No se pudo guardar la versión: {disk_reason(e)}")
             return False
         return True
 
@@ -340,7 +341,7 @@ class ReviewMixin:
         try:
             version = versions.load(self.pdf)[0][n]
         except (OSError, IndexError) as e:
-            messagebox.showerror("Versiones", f"No se pudo leer la versión: {getattr(e, 'strerror', None) or e}")
+            messagebox.showerror("Versiones", f"No se pudo leer la versión: {disk_reason(e)}")
             return False
         state = self._matched_version(version["state"])
         if state is None:

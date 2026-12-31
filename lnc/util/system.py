@@ -3,6 +3,7 @@ y las unidades de quitar y poner. Windows es la referencia; en Linux y macOS, lo
 en lnc.motor.audio.voices; la barra de título, en lnc.qt."""
 import contextlib
 import ctypes
+import errno
 import getpass
 import multiprocessing
 import os
@@ -93,3 +94,18 @@ def drives():
             if k32.GetVolumeInformationW(root, label, 261, None, None, None, None, 0):
                 found.append((root, label.value or "USB"))
     return found
+
+
+def disk_reason(e):
+    """Por qué falló un archivo y qué hacer, para acabar una frase: Python lo dice en inglés («Permission denied»). Lo que no es del
+    disco trae ya su texto."""
+    said = getattr(e, "strerror", None)
+    if said and e.errno is not None and getattr(e, "winerror", None) is None and said != os.strerror(e.errno):
+        return said  # no es la frase de fábrica: quien lo lanzó ya contó qué pasó
+    if isinstance(e, PermissionError):
+        return "está abierto en otro programa o la carpeta es de solo lectura. Cierra ese programa o elige otra carpeta"
+    if isinstance(e, FileNotFoundError):
+        return "no está donde estaba: puede que se haya movido, borrado o que falte conectar el disco"
+    if getattr(e, "errno", None) == errno.ENOSPC:
+        return "no queda espacio en el disco. Libera espacio o elige otro"
+    return str(getattr(e, "strerror", "") or e)

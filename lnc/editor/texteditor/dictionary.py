@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QLineEdit, QListWidget, QVBoxLayout
 from lnc.qt.qtk import Dialog, filedialog, messagebox
 from lnc.qt.qtk import button as _button, label as _label, row as _row
 from lnc.ventana.options import fold
+from lnc.util.system import disk_reason
 
 
 class DictionaryMixin:
@@ -124,7 +125,7 @@ class DictionaryWindow(Dialog):
         try:
             lines = Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
         except OSError as e:
-            messagebox.showerror("Importar palabras", f"No se pudo leer el archivo:\n{e.strerror or e}", parent=self)
+            messagebox.showerror("Importar palabras", f"No se pudo leer el archivo:\n{disk_reason(e)}", parent=self)
             return
         added = self.ed.add_words([line for line in lines if not line.lstrip().startswith("#")])
         self.fill()
@@ -138,6 +139,6 @@ class DictionaryWindow(Dialog):
         try:
             Path(path).write_text("\n".join(sorted(self.ed.app.words, key=fold)) + "\n", encoding="utf-8")
         except OSError as e:
-            messagebox.showerror("Exportar palabras", f"No se pudo guardar el archivo:\n{e.strerror or e}", parent=self)
+            messagebox.showerror("Exportar palabras", f"No se pudo guardar el archivo:\n{disk_reason(e)}", parent=self)
             return
         self.ed.tell(f"Diccionario exportado: {len(self.ed.app.words)} palabras")
