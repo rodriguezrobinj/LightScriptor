@@ -77,10 +77,10 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 ## Características principales
 
 ### Conversión inteligente de PDF y edición fiel de EPUB
-- **Análisis automático de PDF**: detecta capítulos, subtítulos, ilustraciones, separadores de escena, cursivas, negritas, texto centrado y recuadros, eliminando encabezados, pies de página, números de página e índices impresos redundantes. Conserva las láminas de capítulo, los retratos de las fichas de personajes y las notas a pie de página.
+- **Análisis automático de PDF**: detecta capítulos, subtítulos, ilustraciones, separadores de escena, cursivas, negritas, texto centrado y recuadros, eliminando encabezados, pies de página, números de página e índices impresos redundantes. Conserva las láminas de capítulo, los retratos de las fichas de personajes, las notas a pie de página y los enlaces a páginas web.
 - **Novelas y cómics escaneados**: la novela sale como texto con sus láminas en su sitio, y el cómic conserva cada página como ilustración.
 - **OCR integrado en español**: reconoce automáticamente títulos de capítulo incrustados como imagen usando Tesseract (`tessdata_fast` en español) a través de PyMuPDF.
-- **Edición fiel de EPUB (sin pérdida)**: abre archivos `.epub` ya maquetados (por ejemplo, creados en Sigil o Calibre) y parchea únicamente el texto, los títulos, las secciones o los metadatos modificados, conservando intactos el CSS, las fuentes, el *furigana* y los recursos no editados. Al pasarlo a EPUB 2, Word, Markdown o web se mantienen las láminas, los iconos, las notas y los enlaces internos. Si prefieres rehacerlo con el estilo, los títulos y los separadores de la aplicación, elige **Estilo de la aplicación** en *Opciones → Aspecto → Diseño de EPUB importados* (o `--estilo-epub app` en la línea de comandos); se puede volver al original cuando quieras.
+- **Edición fiel de EPUB (sin pérdida)**: abre archivos `.epub` ya maquetados (por ejemplo, creados en Sigil o Calibre) y parchea únicamente el texto, los títulos, las secciones o los metadatos modificados, conservando intactos el CSS, las fuentes, el *furigana* y los recursos no editados. Al pasarlo a Word, sus notas son notas al pie de Word. Al pasarlo a EPUB 2, Word, Markdown o web se mantienen las láminas, los iconos, las notas y los enlaces internos. Si prefieres rehacerlo con el estilo, los títulos y los separadores de la aplicación, elige **Estilo de la aplicación** en *Opciones → Aspecto → Diseño de EPUB importados* (o `--estilo-epub app` en la línea de comandos); se puede volver al original cuando quieras.
 - **Soporte para EPUB japoneses**: convierte el texto vertical en lectura horizontal de izquierda a derecha y respeta capítulos e ilustraciones del original.
 - **Idioma del texto**: el EPUB declara el idioma en que está escrito el libro, aunque el archivo de origen diga otro; así el lector usa su diccionario y su voz.
 
@@ -108,7 +108,8 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 En **Herramientas → Publicación y proyectos**, salvo donde se dice otra cosa.
 
 - **Centro de publicación**: reúne lo que falta antes de publicar, con perfiles por formato, lector y exigencia. Distingue errores, avisos, información y lo que no se pudo comprobar. Lleva al problema, lo deja ignorar en el libro, en el perfil o siempre, y guarda un informe en HTML o JSON.
-- **Comparar dos PDF** y **Comparar ediciones**: emparejan las páginas o los párrafos aunque haya hojas intercaladas, y separan lo comprobado de lo estimado. Que la tinta coincida no demuestra que el texto esté entero: por eso también se buscan las palabras que faltan.
+- **Comparar dos PDF**: pone el original y el resultado lado a lado, superpuestos o en un mapa de diferencias, con el zoom y el desplazamiento a la vez. Da una nota por texto, ilustraciones, estructura, aspecto, tipografía y márgenes, y una global solo si se midió lo bastante. La comparación **tolerante** pasa por alto un desplazamiento o un cambio de resolución; la **estricta**, nada. Filtra por gravedad y tipo, y guarda el informe en HTML o JSON. [Cómo se mide](docs/fidelidad.md).
+- **Comparar ediciones**: empareja los párrafos de dos versiones del libro. Como en los PDF, separa lo comprobado de lo estimado.
 - **Copia portátil (`.lncproj`)**: el libro con su revisión, sus versiones, la traducción pendiente y los recursos que elijas, con comprobación de integridad. Avisa de lo que queda fuera. **Copias automáticas** guarda y recupera las de cada libro. El doble clic en Windows se activa y se quita en el mismo menú.
 - **Biblioteca**: en la pantalla de inicio, colecciones, búsqueda por serie y tomo, y filtros combinables por estado, revisión, traducción y EPUB.
 - **Gramática avanzada**: avisos de LanguageTool, reglas propias o de la serie y revisión al escribir, si la activas. Un servidor remoto recibe el texto que se revisa.
@@ -121,6 +122,8 @@ En **Herramientas → Publicación y proyectos**, salvo donde se dice otra cosa.
 En **Herramientas** están además **Editor bilingüe** (original y traducción en paralelo, con XLIFF y TMX para OmegaT, Trados o memoQ) y **Escaneo y texto** (corregir el OCR sobre la hoja). En **Ilustraciones**, **Rotular** tapa el texto dibujado y escribe encima su traducción sin tocar la original.
 
 ### Espacios de trabajo
+- **Modo sencillo** y **modo avanzado**: el sencillo enseña lo de cada día y guarda lo demás tras «Más opciones» y «Mostrar todas las herramientas». Se cambia en **Espacio ▾** o en Opciones, y no toca el libro.
+- **Asistente de inicio**: abrir, revisar y convertir el primer libro paso a paso. Es opcional y está en **Ayuda**.
 - **Pestañas**: varios libros abiertos a la vez, cada uno con sus trabajos. Tras un cierre inesperado se ofrece recuperarlos.
 - **Espacio ▾**: disposiciones para corregir, traducir o maquetar, y las tuyas. **Los tres** enseña a la vez el original, el EPUB y un Word aproximado.
 - **Recorrido inicial**: enseña las partes de la ventana, desde **Ayuda**.
