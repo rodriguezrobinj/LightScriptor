@@ -3,13 +3,12 @@ enseña es el mismo plan que después se ejecuta."""
 import collections
 import queue
 import threading
-from urllib.parse import urlsplit
 
 import shiboken6
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLineEdit, QSpinBox, QVBoxLayout
 
-from lnc.motor import convert, translate
-from lnc.motor.translate.capabilities import GATEWAYS, known
+from lnc.motor import convert, privacy, translate
+from lnc.motor.translate.capabilities import known
 from lnc.motor.translate.remote import available as deferrable
 from lnc.qt import qtk
 from lnc.sesion import translation as session
@@ -18,31 +17,12 @@ from lnc.util import sidefiles
 from .deferred import TERMS
 
 SAME = "El mismo que traduce"
-HOME = ("localhost", "127.0.0.1", "::1")
 
 
-def destination(name, base):
-    """A dónde va el texto del libro con ese motor, dicho para la persona."""
-    info = translate.ENGINES[name]
-    if info.get("cli"):
-        return (f"{name} usa la sesión de tu equipo. Su proveedor recibe el texto, el glosario y las notas del perfil. "
-                "Puede conservar el contenido y consumir cuota o saldo. Usa un límite de peticiones.")
-    if info.get("configured"):
-        return ("OpenCode usa tus cuentas y puede guardar el texto en su historial. El proveedor o la pasarela "
-                "recibe el libro, el glosario y las notas que se envíen. Puede consumir saldo.")
-    if info["kind"] == "opencode":
-        return ("OpenCode envía el texto, el glosario y las notas al proveedor del modelo gratuito. "
-                "Puede guardar el contenido o usarlo para entrenar. No envíes material confidencial.")
-    if info["kind"].startswith(translate.PLUGIN):
-        return f"El texto va a «{name}», un programa que instalaste en tu equipo. LightScriptor no sabe si lo envía a otro sitio."
-    host = {"google": "translate.googleapis.com", "gcloud": "translation.googleapis.com", "deepl": "api.deepl.com"}.get(
-        info["kind"]) or urlsplit(base if info.get("custom") else info.get("base", "")).hostname or "un servidor sin indicar"
-    if info.get("gateway") or info.get("custom") and host in HOME and urlsplit(base).port in GATEWAYS:
-        return ("El texto va a la pasarela de tu equipo, que lo reenvía a los proveedores que tenga puestos: LightScriptor no sabe "
-                "cuáles son ni si lo guardan.")
-    if host in HOME:
-        return "El texto va a un programa de tu equipo. No sale de él, salvo que ese programa lo reenvíe."
-    return f"El texto del libro, el glosario y las notas que use el perfil se envían a {host}."
+def destination(name, base, model=""):
+    """A dónde va el texto del libro con ese motor, qué cuesta y qué se guarda, en un párrafo."""
+    flow = privacy.translation(name, base, model)
+    return f"Se envía: {flow.data} {flow.to} {flow.cost} {flow.kept}"
 
 
 def limits_line(name, model, base=""):
@@ -193,7 +173,7 @@ def show_plan(ui):
         name, data = ui.engine.currentText(), translate.PROFILES[profile.currentData()]
         ai = translate.ENGINES[name]["kind"] in translate.AI
         about.setText(data.about if ai else f"{name} traduce frase a frase: no usa el perfil. {data.about}")
-        where.setText(" ".join(filter(None, (destination(name, ui.base.text().strip()), limits_line(name, ui.model.currentText().strip(),
+        where.setText(" ".join(filter(None, (destination(name, ui.base.text().strip(), ui.model.currentText().strip()), limits_line(name, ui.model.currentText().strip(),
                                                                                                           ui.base.text().strip())))))
         able = deferrable(ui.order_for("translate", chosen=chosen()))
         deferred.setEnabled(able or deferred.isChecked())

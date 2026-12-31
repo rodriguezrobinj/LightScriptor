@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHeaderView, QLineEdit, QListWidget, QListWidgetItem, QMenu,
                                QPlainTextEdit, QSplitter, QTableView, QVBoxLayout, QWidget)
 
-from lnc.motor import bilingual as bi, convert, translate
+from lnc.motor import bilingual as bi, convert, privacy, translate
 from lnc.motor.bilingual.project import BOOK, TAIL, LockedError
 from lnc.motor.bilingual.signals import KINDS, trust
 from lnc.qt import qtk, theme
@@ -675,6 +675,8 @@ def ask_engines(editor, ids):
         wanted = [engine for box, engine, _ in boxes if box.isChecked() and box.isEnabled()]
         if not wanted:
             status.setText("Elige al menos un motor.")
+            return
+        if not all(app.may_send(privacy.translation(engine.name, engine.base, engine.model), win) for engine in wanted):
             return
         win.close()
         editor.send(ids, wanted, judge.isChecked())

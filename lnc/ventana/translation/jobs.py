@@ -7,7 +7,7 @@ import time
 
 import shiboken6
 
-from lnc.motor import convert, translate
+from lnc.motor import convert, privacy, translate
 from lnc.motor.translate import PROFILES, profile_name
 from lnc.motor.translate.remote import available as deferrable
 from lnc.qt import qtk
@@ -65,7 +65,8 @@ def bind_jobs(ui):
         """La clave de ese motor: la de la ventana o, si es otro, la guardada para él y para nadie más."""
         return (ui.api_key.text() if name == ui.engine.currentText() else translate.unprotect(prefs["keys"].get(name, ""))).strip()
 
-    def ready(name, title):
+    def ready(name, title, order=None):
+        """¿Se puede pedir algo a ese motor? order: el pedido de entonces, si se continúa un trabajo."""
         if translate.ENGINES[name].get("key") and not key_of(name):
             messagebox.showerror(title, f"Falta la clave de {name}. Ponla en «Motor y claves…».", parent=win)
             owner.open_options("Traducción")
@@ -74,7 +75,15 @@ def bind_jobs(ui):
             messagebox.showinfo(title, "Este libro ya tiene un trabajo en marcha en otra ventana: espera a que acabe o páusalo "
                                        "allí.", parent=win)
             return False
-        return not book.trouble or ui.retry_save()  # lo nuevo tampoco se podría guardar
+        if book.trouble and not ui.retry_save():  # lo nuevo tampoco se podría guardar
+            return False
+        if order:
+            base, model = order.base, order.model
+        elif name == ui.engine.currentText():
+            base, model = ui.base.text().strip(), ui.model.currentText().strip()
+        else:
+            base, model = prefs.get("base") or "", prefs["models"].get(name) or ""
+        return owner.may_send(privacy.translation(name, base, model), win)
 
     def launch(job, title):
         ui.remember()
@@ -155,7 +164,7 @@ def bind_jobs(ui):
                              f"elegido {now.engine}{f' · {now.model}' if now.model else ''}.\n\n¿Seguir con el de ahora? Lo ya "
                              "traducido se queda; solo cambia lo pendiente.", parent=win)
             order = dataclasses.replace(now, src=order.src, dst=order.dst) if other else order
-        if ready(order.engine, "Continuar") and unsure(ids, order):
+        if ready(order.engine, "Continuar", order) and unsure(ids, order):
             launch(session.resume(book, last, order, ids, key_of(order.engine), limits_of(prefs)), "Traduciendo")
 
     def review():

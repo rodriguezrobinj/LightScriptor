@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QImage, QKeySequence, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QListWidget, QPlainTextEdit,
                                QSlider, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
-from lnc.motor import artwork, convert, ocr, translate
+from lnc.motor import artwork, convert, ocr, privacy, translate
 from lnc.motor.artwork import lettering, raster
 from lnc.motor.ocr import languages, reading
 from lnc.qt import qtk, theme
@@ -407,8 +407,10 @@ class Letters:
                                 "en «Dice»." if not ids else "Elige un motor en Opciones → Traducción.", parent=self.win)
             return
         texts = [" ".join(self.zones[n]["source"].split()) for n in ids]
-        if not messagebox.askyesno(TITLE, f"{convert.counted(len(ids), 'texto sale', 'textos salen')} hacia {engine.label}: "
-                                          f"{engines.cost(engine, texts)}.\n\n¿Traducir?", parent=self.win):
+        flow = privacy.translation(engine.name, engine.base, engine.model)
+        if not self.app.may_send(flow, self.win) or not messagebox.askyesno(
+                TITLE, f"{convert.counted(len(ids), 'texto va', 'textos van')} a {engine.label}: {engines.cost(engine, texts)}.\n\n¿Traducir?",
+                parent=self.win):
             return
         box, src, dst = [], self.langs.currentData().split("-")[0], self.app.lang_var.get().split("-")[0] or "es"
         glossary, style = [tuple(p) for p in self.app.tr_glossary], {"notes": self.app.tr_notes}

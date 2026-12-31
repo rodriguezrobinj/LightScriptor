@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QGrid
                                QSizePolicy, QSpinBox, QSplitter, QToolButton, QVBoxLayout, QWidget)
 import shiboken6
 
-from lnc.motor import convert, grammar
+from lnc.motor import convert, grammar, privacy
 from lnc.qt import qtk
 from lnc.qt import theme
 from lnc.motor import translate
@@ -608,7 +608,17 @@ class OptionsDialog:
         def changed_account():
             data["catalogs"].pop(shown["name"], None)
             keep()
+            tell_where()
             only.refresh()
+
+        def tell_where():
+            """A dónde irá el texto con lo elegido, y qué hace falta para usarlo."""
+            info = translate.ENGINES[shown["name"]]
+            flow = privacy.translation(shown["name"], base.text().strip(), model.currentText().strip())
+            how = ("Elige «Predeterminado» para usar el modelo de la CLI. Confirma el acceso con «Probar conexión»." if info.get("cli")
+                   else "Comprueba el proveedor y el modelo antes de continuar: probar también puede gastar." if info.get("configured")
+                   else "Requiere la CLI de OpenCode 2. Busca un modelo gratuito (-free)." if info["kind"] == "opencode" else option.help)
+            note.setText(f"{flow.to} {flow.cost} {flow.kept} {how}")
 
         def show_engine():
             name = shown["name"] = engine.currentText()
@@ -627,14 +637,7 @@ class OptionsDialog:
             probe.setVisible("model" in info)
             batch.setVisible("model" in info and not info.get("cli"))
             only.refresh()
-            note.setText(f"Usa la sesión de {info['cli']} en tu equipo. El texto se envía al proveedor y puede consumir "
-                         "cuota o saldo. Elige «Predeterminado» para usar el modelo de la CLI. "
-                         "Confirma el acceso con «Probar conexión»." if info.get("cli")
-                         else "OpenCode usa tus cuentas y puede guardar las sesiones. Traducir o probar puede consumir saldo. "
-                         "Comprueba el proveedor y el modelo antes de continuar." if info.get("configured")
-                         else "OpenCode 2 requiere la CLI instalada. Busca un modelo gratuito (-free). "
-                         "El texto sale del equipo y el proveedor puede conservarlo. La cuota es limitada."
-                         if info["kind"] == "opencode" else option.help)
+            tell_where()
             key.setPlaceholderText("Opcional" if info.get("custom") else "Clave API")
             # Versión portable llevada a otro equipo: DPAPI no puede leer claves de otro usuario/PC
             if saved and not plain and info["kind"] != "google":
@@ -721,7 +724,7 @@ class OptionsDialog:
             qtk.after(200, wait)
 
         engine.activated.connect(lambda _: (keep(), show_engine(), keep()))
-        model.currentTextChanged.connect(lambda _: (keep(), only.describe()))
+        model.currentTextChanged.connect(lambda _: (keep(), only.describe(), tell_where()))
         base.textChanged.connect(changed_account)
         key.textChanged.connect(changed_account)
         src.activated.connect(lambda _: keep())

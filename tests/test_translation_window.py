@@ -391,3 +391,76 @@ def test_window_series_queue_translates_what_the_window_shows():
         table = win.parts["table"]
         assert all(table.set(i, "trans") for i in table.get_children()) and len(fake.calls) == sent
         win.parts["close"]()
+
+
+def test_window_nothing_leaves_for_a_new_destination_without_asking():
+    """La primera vez que el texto va a un servicio se pregunta, con a dónde va, qué cuesta y su política. Decir que no no envía nada, cambiar
+    de motor vuelve a preguntar, y un modelo de este equipo no pregunta. Permitir el libro en uno no lo permite en otro ni sin nadie delante."""
+    from unittest.mock import patch
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QPushButton, QTextBrowser
+    from lnc.motor import privacy
+    from lnc.qt import qtk
+    from lnc.ventana import app, recipes
+    from lnc.ventana.app.privacy import PrivacyMixin
+    fake, asked, answer = FakeTransport(), [], [False]
+
+    def use(parts, name, base="", model="modelo"):
+        """Lo elegido en Opciones → Traducción."""
+        prefs = win.ui.prefs
+        prefs.update(engine=name, base=base)
+        prefs["models"][name], prefs["keys"][name] = model, translate.kept_key("", "clave-falsa")
+        parts["reload"]()
+        return parts["hint"].text()
+    real = qtk.messagebox.askyesno
+
+    def ask(title, text, **kw):
+        """El aviso de verdad: Intro sin leer es que no; para que sí hay que pulsar el botón."""
+        def reply():
+            box = QApplication.activeModalWidget()
+            if answer[0]:
+                next(b for b in box.buttons() if b.text() == "Sí").click()
+            else:
+                QTest.keyClick(box, Qt.Key.Key_Return)
+        asked.append(text)
+        qtk.after(50, reply)
+        with patch.object(qtk._MessageBox, "_show", staticmethod(qtk._MessageBox._show.real)):
+            return real(title, text, **kw)
+    local = "Compatible con OpenAI (Ollama, LM Studio…)"
+    with patch.object(app.App, "may_send", PrivacyMixin.may_send), translating(fake) as (root, window, win, parts), patch(
+            "lnc.ventana.app.privacy.messagebox.askyesno", ask):
+        window.settings.pop("sends", None)
+        ids = [i for i in parts["table"].get_children() if window.book.blocks[int(i)].kind == "p"]
+        parts["table"].selection_set(ids[0])
+
+        def run():
+            before, seen = len(asked), len(fake.calls)
+            parts["run"](again=True)
+            wait_translation(root, win)
+            return len(asked) - before, len(fake.calls) - seen
+        assert "api.deepseek.com" in use(parts, "DeepSeek")
+        assert run() == (1, 0), "dijo que no y salió texto"
+        assert "api.deepseek.com" in asked[-1] and "deepseek-privacy-policy" in asked[-1] and "Se paga" in asked[-1], asked[-1]
+        answer[0] = True
+        assert run()[0] == 1 and fake.calls and run()[0] == 0  # permitido una vez, no se repite
+        answer[0] = False
+        assert "openrouter.ai" in use(parts, "OpenRouter") and run() == (1, 0) and "openrouter.ai" in asked[-1]
+        assert "No sale de él" in use(parts, local, "http://localhost:11434/v1") and run()[0] == 0
+        assert "nube" in use(parts, local, "http://localhost:11434/v1", "gpt-oss:120b-cloud") and run() == (1, 0)
+        assert "servidor.ejemplo" in use(parts, local, "https://servidor.ejemplo/v1") and run() == (1, 0)
+        # La cola de recetas, por horario o carpeta vigilada: con un motor sin permitir, espera
+        item = type("Item", (), {"state": recipes.engine.WAITING, "recipe": {"stages": ["traducir"]}})
+        queue, started = type("Queue", (), {"items": [item]}), []
+        with patch.object(recipes, "start", started.append):
+            for name, runs in (("OpenRouter", 0), ("DeepSeek", 1)):
+                with patch.object(recipes, "flow_of", lambda *_, name=name: privacy.translation(name)):
+                    recipes.start_alone(window, queue)
+                assert len(started) == runs, name
+        window.show_privacy()
+        shown = window.privacy_window.findChild(QTextBrowser).toPlainText()
+        assert "servidor.ejemplo" in shown and "WebDAV" in shown and "LanguageTool" in shown
+        next(b for b in window.privacy_window.findChildren(QPushButton) if b.text().startswith("Volver a preguntar")).click()
+        window.privacy_window.close()
+        use(parts, "DeepSeek")
+        assert run() == (1, 0)

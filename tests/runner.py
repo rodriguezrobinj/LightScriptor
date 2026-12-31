@@ -339,10 +339,11 @@ def no_modal_dialogs():
     """Sin pantalla, un aviso modal bloquearía la prueba: los que ninguna prueba espera se apuntan y responden «No»."""
     from lnc.qt import qtk
 
-    def show(icon, title, message, buttons, parent):
+    def show(icon, title, message, buttons, parent, first=None):
         test = next((f.name for f in reversed(traceback.extract_stack()) if f.name.startswith("test_")), "?")
         print("aviso no previsto:", title, "·", (message or "").splitlines()[:1], "· en", test)
 
+    show.real = qtk._MessageBox._show  # para la prueba que necesita el aviso de verdad
     qtk._MessageBox._show = staticmethod(show)
 
 
@@ -365,6 +366,7 @@ def _run_tests(part, parts, tests, lines=None):
 
         sidefiles.SETTINGS = temp / "ajustes.json"
         helpers.TMP = temp
+        app.App.may_send = lambda self, flow, parent=None: True  # la pregunta tiene su prueba (test_translation_window)
         selected = tests[part::parts]
         modules = {}
         for module_name, _ in selected:

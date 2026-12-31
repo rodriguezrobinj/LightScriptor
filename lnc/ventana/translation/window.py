@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFrame, QGridLayout, QLa
                                QPushButton, QSplitter, QVBoxLayout, QWidget)
 
 from lnc.editor import editor
-from lnc.motor import convert, translate
+from lnc.motor import convert, privacy, translate
 from lnc.motor.translate import profile_name
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import filedialog, messagebox
@@ -303,7 +303,8 @@ def show(owner):
         cancel_btn=cancel_btn, resume_btn=resume_btn, models_btn=models_btn, notice_btn=notice_btn,
         idle_only=(again_btn, src, dst, engine, scope, model, models_btn, base, api_key, glossary_btn, coherence_btn, review_btn))
     again = " Un párrafo sin los términos del glosario se pide otra vez con ellos"
-    hints = {"google": "Gratis y sin cuenta, frase a frase: los diálogos salen más literales. Si Google corta por "
+    # Qué da cada motor. A dónde va el texto y qué cuesta lo dice antes privacy.translation
+    hints = {"google": "Frase a frase: los diálogos salen más literales. Si Google corta por "
                        "exceso de peticiones, la traducción espera y lo vuelve a intentar." + again + ".",
              "gcloud": "La API oficial de Google: no corta por exceso de peticiones y trae 500.000 caracteres "
                        "gratis al mes; pide una clave de Google Cloud con la facturación activada."
@@ -311,15 +312,12 @@ def show(owner):
              "deepl": "Más natural que Google, frase a frase. La clave gratuita (acaba en «:fx») trae 500.000 "
                       "caracteres al mes." + again + ", y gasta esos caracteres.",
              "openai": "La IA traduce varios capítulos a la vez viendo el capítulo entero, el glosario y la ficha de "
-                       "personajes de «Glosario y estilo…», y repasa sola lo dudoso. Se paga por uso con tu clave.",
-             "custom": "Modelo en tu equipo (Ollama, LM Studio): gratis y privado, lento sin una buena tarjeta "
-                       "gráfica. Escribe la URL de su API y el nombre del modelo.",
-             "cli": "Usa la sesión de la herramienta instalada. El proveedor recibe el texto y puede consumir cuota o saldo.",
-             "configured": "OpenCode usa tus proveedores y conserva sesiones. El modelo elegido puede consumir saldo.",
-             "opencode": "OpenCode 2 envía el texto a un proveedor externo que puede conservarlo. "
-                         "Solo modelos gratuitos con cuota limitada. Elige uno en «Motor y claves…».",
-             "gateway": "Pasarela en tu equipo que reparte el trabajo entre modelos gratis de varios proveedores. "
-                        "Arráncala antes de traducir y pon la clave que te da. Con «auto» el modelo puede cambiar "
+                       "personajes de «Glosario y estilo…», y repasa sola lo dudoso.",
+             "custom": "Un modelo en tu equipo (Ollama, LM Studio) va lento sin una buena tarjeta gráfica.",
+             "cli": "",
+             "configured": "",
+             "opencode": "Solo modelos gratuitos. Elige uno en «Motor y claves…».",
+             "gateway": "Arráncala antes de traducir y pon la clave que te da. Con «auto» el modelo puede cambiar "
                         "entre lotes: para un libro entero, mejor elegir uno con «Buscar modelos»."}
 
     def remember():
@@ -351,7 +349,7 @@ def show(owner):
                 for k, text in arrived.items() if not done.get(k, {}).get("hand")})
 
     def show_hint():
-        """Qué da el motor elegido y lo que además recibe de la serie: las notas de personajes, solo una IA."""
+        """A dónde va el texto, qué da el motor elegido y lo que además recibe de la serie: las notas de personajes, solo una IA."""
         info, known = translate.ENGINES[engine.currentText()], work["series"]
         text = hints["cli" if info.get("cli") else "configured" if info.get("configured") else "opencode" if info["kind"] == "opencode"
                      else "custom" if info.get("custom") else "gateway" if info.get("gateway")
@@ -363,7 +361,9 @@ def show(owner):
         if lent:
             whose = "otros tomos de la serie, hasta este" if known.numbered else "los demás tomos de la serie"
             text += f" De {whose}: {', '.join(lent)}."
-        hint.setText(text)
+        flow = privacy.translation(engine.currentText(), base.text().strip(), model.currentText().strip())
+        hint.setText(" ".join(filter(None, (flow.to, flow.cost, text))))
+        hint.setToolTip(flow.notice)
 
     def show_engine():
         name = work["engine"] = engine.currentText()

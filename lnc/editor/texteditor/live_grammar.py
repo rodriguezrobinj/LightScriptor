@@ -9,7 +9,7 @@ from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication
 
 from lnc.editor import editor
-from lnc.motor import convert, grammar
+from lnc.motor import convert, grammar, privacy
 from lnc.motor.grammar_live import WAIT, LiveCheck
 from lnc.qt import qtk
 from lnc.qt.qtk import messagebox
@@ -63,7 +63,7 @@ class LiveGrammarMixin:
             messagebox.showinfo("Gramática", "Faltan los datos del servidor: escríbelos en Opciones → Ortografía.", parent=self.win)
             on = False
         elif on and remote and not messagebox.askyesno(
-                "Revisar mientras escribo", f"Cada párrafo que escribas se enviará a {grammar.ENGINES[engine]} para revisarlo.\n\n"
+                "Revisar mientras escribo", f"Cada párrafo que escribas se enviará para revisarlo.\n\n{privacy.grammar_check(engine, base).notice}\n\n"
                 "¿Permitirlo? Se puede apagar aquí mismo cuando quieras.", parent=self.win):
             on = False
         elif on and not remote and engine == "local" and not self.app.local_grammar(self.win, lambda: self.closed or self.toggle_live(True)):

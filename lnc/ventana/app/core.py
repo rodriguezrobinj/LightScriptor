@@ -64,6 +64,7 @@ from .metadata import MetadataMixin, _combo, _fold_icon
 from .paths import _sweep_temp
 from .input_formats import DROP_EXTS
 from .preview import PreviewMixin
+from .privacy import PrivacyMixin
 from .quality import QualityMixin
 from .review import ReviewMixin
 from .search import SearchMixin, _FindHits
@@ -156,7 +157,7 @@ def _skeleton_strip(width, height):
 class App(
     ReviewMixin, PreviewMixin, ChapterMixin, FilesMixin, WorkerMixin, QualityMixin,
     GrammarMixin, ImageMixin, MetadataMixin, EditingMixin, SearchMixin, DeliveryMixin,
-    EpubCheckMixin, SettingsMixin, HelpMixin, HomeMixin, BackupMixin, SessionMixin, WordViewMixin,
+    EpubCheckMixin, SettingsMixin, HelpMixin, HomeMixin, BackupMixin, SessionMixin, WordViewMixin, PrivacyMixin,
 ):
     def __init__(self, root, host=None):
         self.root, self.book, self.pdf = root, None, None
@@ -361,6 +362,7 @@ class App(
         help_menu.addAction("Recorrido inicial…", lambda: tour.show(self))
         help_menu.addAction("Registro de la aplicación", self.open_log)
         help_menu.addAction("Buscar actualizaciones…", self.check_updates)
+        help_menu.addAction("Qué sale del equipo…", self.show_privacy)
         help_menu.addSeparator()
         support = help_menu.addMenu("Apoyar el proyecto")
         for text, url in DONATE:
