@@ -55,6 +55,23 @@ def test_bible_context_leaves_out_private_unconfirmed_and_future():
     assert "FUTURO" not in str(seen) and "SIN ORDEN" not in str(seen)
 
 
+def test_bible_context_knows_who_is_meant():
+    """A la petición llegan los hechos de quien se nombra, aunque sea por su nombre de pila, con otro apóstrofo o entre dos líneas, y no
+    los de quien solo se le parece."""
+    def told(text, *names):
+        rows = [("1", _fact(f"dato {n}", name)) for n, name in enumerate(names)]
+        return {line.split(":")[0] for line in bible.context(rows, text)}
+    pair = ("Kaito Tanaka", "Mei Tanaka")
+    assert told("Kaito sonrió.", *pair) == {"Kaito Tanaka"} and not told("Los Tanaka sonrieron.", *pair)  # el apellido es de los dos
+    assert told("Ana María entró.", "Ana", "Ana María") == {"Ana María"}
+    assert told("Ana María entró y Ana salió.", "Ana", "Ana María") == {"Ana", "Ana María"}
+    assert not told("El rey de otra casa.", "Rey Aldo", "Mira de Lunaria")
+    assert not told("Ayer Kenji Tanaka calló y Ana Mariana salió.", "Kaito Tanaka", "Ana María") and told("Tanaka calló.", "Kaito Tanaka")
+    assert told("vino Ana\nMaría con D’Artagnan y Jose\u0301", "Ana María", "D'Artagnan", "José") == {"Ana María", "D'Artagnan", "José"}
+    assert told("りんは笑った。田中部長とスバルが来た。", "りん", "田中", "ナツキ・スバル") == {"りん", "田中", "ナツキ・スバル"}
+    assert not told("りんごを食べた。", "りん")
+
+
 def test_bible_edits_cards_and_facts_in_their_place():
     vocab = {"tr_glossary": [["Gate", "Puerta"], ["Key", "Llave"], ["Sea", "Mar"]], "tr_notes": "Tono ligero\nMira: seria\nRook: ladrón",
              "tr_cards": {"terms": {"Key": {"state": "propuesta", "kind": "Objeto"}}, "people": {"Mira": {"gender": "mujer", "state": "propuesta"}}}}

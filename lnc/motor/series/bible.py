@@ -23,8 +23,15 @@ FIELDS = (("subject", 100), ("chapter", 160), ("fact", 500), ("aliases", 200), (
           # con quién es la relación; qué se sabe del personaje («edad») y cuánto vale; y cuándo pasa en la historia
           ("other", 100), ("attribute", 40), ("value", 120), ("moment", 60))
 MANY = 12  # hechos por petición
+# Lo que lleva un nombre compuesto y no es de nadie: «Kaito de Lunaria», «la princesa Elise»
+COMMON = frozenset("de del la las el los y e von van der den le di da dos das san santa don doña señor señora rey reina príncipe princesa "
+                   "lord lady sir the of and king queen prince princess master maestro maestra capitán capitana doctor doctora".split())
 # Lo que en japonés va pegado detrás de un nombre sin ser parte de él
-HONORIFICS = ("様", "殿", "君", "氏", "嬢", "卿", "先生", "先輩", "陛下", "殿下", "閣下", "達", "等")
+HONORIFICS = ("様", "殿", "君", "氏", "嬢", "卿", "先生", "先輩", "陛下", "殿下", "閣下", "達", "等", "王子", "王女", "姫", "師匠", "隊長", "団長",
+              "部長", "会長", "将軍", "兄", "姉")
+# Detrás de un nombre de una o dos letras en hiragana: «りんは» es Rin; «りんご», una manzana
+PARTICLES = ("は", "が", "を", "に", "の", "も", "へ", "や", "さん", "ちゃん", "くん", "さま", "たち", "って", "です", "だ")
+SIGNS = str.maketrans({"’": "'", "‘": "'", "ʼ": "'", "‐": "-", "‑": "-", "＝": "・", "=": "・", "\xad": None, "\u200b": None, "\u2060": None})
 
 
 def clean(entries):
@@ -56,15 +63,37 @@ def _script(char):
     return "hangul" if "가" <= char <= "힣" else "letras"
 
 
+def _even(text, cased=False):
+    """Un texto para buscar nombres: las letras compuestas, los apóstrofos y guiones de cada teclado y los saltos de línea, iguales."""
+    text = " ".join(unicodedata.normalize("NFKC", text).translate(SIGNS).split())
+    return text if cased else text.casefold()
+
+
+def _someone_else(text, start, end, own):
+    """¿El nombre suelto de text[start:end] va con otro apellido o con otro nombre? «Ana Mariana» no es «Ana María», ni «Kenji Tanaka»,
+    «Kaito Tanaka». own: las palabras del nombre completo."""
+    if end - start > 1 and text[start:end].isupper():  # un grito: ahí todo va en mayúsculas
+        return False
+    after = re.match(r" (\w+)", text[end:end + 40])
+    before = re.search(r"[\w,;] (\w+) $", text[max(0, start - 60):start])  # tras un punto, la mayúscula no dice nada
+    return any(m and m[1][0].isupper() and m[1].casefold() not in own | COMMON for m in (after, before))
+
+
 def appears(name, text):
     """name sale en text como palabra suya: «Ana» no está en «Anatomía», ni 空 en 空気. En chino no hay cómo saber dónde acaba una
     palabra: valen dos letras seguidas o más."""
-    name, text = (unicodedata.normalize("NFKC", t).casefold() for t in (name.strip(), text))
+    return bool(_places(_even(name), _even(text)))
+
+
+def _places(name, text):
+    """Dónde sale name como palabra en text, los dos ya pasados por _even: [(inicio, fin)]."""
+    found = []
     if not name:
-        return False
+        return found
+    if (at := text.find(name)) < 0:
+        return found
     japanese = any("぀" <= c <= "ヿ" for c in text)
     first, last = _script(name[0]), _script(name[-1])
-    at = text.find(name)
     while at >= 0:
         end = at + len(name)
         before, after = _script(text[at - 1:at]), _script(text[end:end + 1])
@@ -73,12 +102,42 @@ def appears(name, text):
         else:
             # detrás de un nombre en hiragana o hangul va su partícula, pegada
             free = (not first or first != before or first == "hiragana" and len(name) > 2) and (not last or last != after or last == "hangul" or
-                                                       (last == "hiragana" and len(name) > 2) or
+                                                       (last == "hiragana" and (len(name) > 2 or text.startswith(PARTICLES, end))) or
                                                        (last == "kanji" and text.startswith(HONORIFICS, end)))
         if free:
-            return True
+            found.append((at, end))
         at = text.find(name, at + 1)
-    return False
+    return found
+
+
+def _present(rows, text):
+    """Los nombres de rows que salen en text, como los da _even. «Ana» no cuenta donde pone «Ana María» si ese es otro nombre de la
+    biblia, y de «Kaito Tanaka» vale también «Kaito» o «Tanaka» si no es de nadie más."""
+    cased, text, whose = _even(text, cased=True), _even(text), {}
+    cased = cased if len(cased) == len(text) else text  # «ß» se alarga al pasarla a minúsculas: sin las mayúsculas, como antes
+    for row in rows:
+        for name in _names(row):
+            whose.setdefault(_even(name), set()).add(row["subject"].casefold())
+    parts = {}
+    for row in rows:
+        words = _even(row["subject"]).replace("・", " ").split()
+        if row["kind"] in ("Personaje", "Relación") and len(words) > 1:
+            for word in words:
+                if len(word) > 2 or _script(word[0]) in ("kanji", "katakana", "hangul"):
+                    parts.setdefault(word, set()).add(row["subject"].casefold())
+    taken, found = [], set()
+    for name in sorted(whose, key=len, reverse=True):
+        spots = [(a, b) for a, b in _places(name, text) if not any(x <= a and b <= y for x, y in taken)]
+        taken += spots
+        if spots:
+            found.add(name)
+    for word, people in parts.items():
+        if len(people) == 1 and word not in whose and word not in COMMON:
+            person = next(iter(people))
+            own = set(_even(person).replace("・", " ").split())
+            if any(not any(x <= a and b <= y for x, y in taken) and not _someone_else(cased, a, b, own) for a, b in _places(word, text)):
+                found.add(person)
+    return found
 
 
 def _names(row):
@@ -103,12 +162,12 @@ def earlier(record, path, volume):
 def context(rows, text):
     """Lo que dice de cada tema el tomo más reciente que habla de él, solo si el tema sale en el fragmento. Dentro de un tomo no
     se sabe qué hecho va después: entran todos."""
-    latest, out = {}, []
+    rows = [(volume, row) for volume, row in rows if row["share"] and not row.get("state")]
+    latest, out, here = {}, [], _present([row for _, row in rows], text)
     for volume, row in reversed(rows):
-        if not row["share"] or row.get("state"):
-            continue
         key = row["kind"], row["subject"].casefold()
-        if latest.setdefault(key, volume_number(volume)) == volume_number(volume) and any(appears(n, text) for n in _names(row)):
+        if latest.setdefault(key, volume_number(volume)) == volume_number(volume) and (
+                here & {row["subject"].casefold(), *map(_even, _names(row))}):
             out.append(f"{row['subject']}: {row['kind']} (tomo {volume}) · {row['fact']}")
     return tuple(dict.fromkeys(out))[:MANY]
 
