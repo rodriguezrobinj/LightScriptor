@@ -156,3 +156,28 @@ En «Plan y presupuesto…», apagado por defecto. Entrega todos los lotes de un
   dinero no sale, y con uno de tokens puede quedarse sin sitio.
 - Un libro de 100.000 párrafos abre en unos 16 s. Uno real tiene entre 3.000 y 5.000.
 - Google Traductor gratuito es una vía no oficial: puede cortar por exceso de peticiones.
+
+## OpenCode 2
+
+Instala la CLI de OpenCode y comprueba en una terminal que funcionan `opencode --version` y `opencode models --standalone`. En Windows se admite el ejecutable en el PATH y la instalación de npm de `@opencode/cli`. Reinicia LightScriptor si lo instalaste con la aplicación abierta.
+
+En **Opciones → Traducción** hay dos motores independientes.
+
+- **OpenCode (gratuitos)** consulta la CLI con carpetas temporales de configuración y datos. Solo acepta rutas presentes en el catálogo con el formato `opencode/…-free`. No admite OpenCode Go, rutas de pago ni cambios automáticos de proveedor. Un modelo gratuito sin ese sufijo queda fuera por precaución.
+- **OpenCode (mis proveedores)** usa la configuración global de tu CLI. Selecciona una ruta completa, por ejemplo `omniroute/auto/best-free`. No copies claves en LightScriptor. Arranca la pasarela si la ruta lo requiere. El catálogo excluye `opencode/` y `opencode-go/`. La disponibilidad, el precio y la selección interna de una ruta automática dependen de la cuenta y de la pasarela. OpenCode puede guardar la sesión archivada en tu equipo.
+
+Pulsa **Buscar modelos**, selecciona uno y utiliza **Probar conexión** antes de aceptar. La prueba envía una frase ficticia en inglés para traducirla al español y consume cuota o saldo. Una respuesta válida comprueba la comunicación, sin evaluar la calidad literaria. Si falta un proveedor, comprueba su configuración global en OpenCode. El conector se ejecuta fuera de tu proyecto y no lee la configuración local de su carpeta.
+
+Cada lote viaja por la entrada estándar de una sesión nueva con herramientas denegadas. El texto y el contexto editorial pueden salir del equipo y quedar en manos del proveedor. Comprueba sus condiciones antes de enviar material privado. Para controlar el volumen usa el límite de peticiones de LightScriptor. La CLI no permite imponer un tope estricto de tokens de salida y puede realizar operaciones internas adicionales. Al recibir un error de cuota, espera el plazo indicado antes de reanudar. Si la CLI no indica un plazo, se sugiere esperar un minuto.
+
+## Catálogo de modelos
+
+En **Opciones → Traducción**, pulsa **Buscar modelos** una vez por motor y **Aceptar** para guardar las listas junto a tus preferencias. Puedes cambiar de motor y volver sin consultar la red. Una búsqueda fallida conserva la lista anterior. La fecha indica cuándo se actualizó. Si cambias la clave o la URL, vuelve a buscar los modelos para esa conexión.
+
+En cada fila se distinguen el coste y el resultado de la última prueba. El coste se refiere al texto. Se usa la tarifa publicada por el proveedor cuando la comunica. Las rutas que una pasarela anuncia como gratuitas se identifican por separado. Si faltan datos, se indica que el precio depende del plan o de la pasarela, o que es desconocido.
+
+**Sin probar** significa que todavía no se comprobó el modelo. Selecciónalo y pulsa **Probar conexión** para traducir una frase ficticia, lo que puede consumir cuota o saldo. **Activo** indica que el modelo respondió correctamente en la fecha indicada. Las cuotas, la disponibilidad y los precios pueden cambiar. No se hacen pruebas automáticas en masa al abrir LightScriptor.
+
+Activa **Solo gratuitos y activos** para ver los modelos del catálogo marcados como **Gratis** cuya última prueba fue correcta. No incluye rutas que la pasarela solo anuncia como gratuitas. El filtro se guarda por motor al aceptar. Filtrar no cambia la selección anterior ni envía consultas. Puedes dejar el filtro activado mientras compruebas los modelos.
+
+**Probar todos los gratuitos** actualiza el catálogo del motor seleccionado y traduce una frase ficticia del inglés al español con cada modelo marcado como **Gratis**, incluso si todavía no aparece en el filtro. Consume cuota gratuita. LightScriptor prueba uno a la vez, sin enviar contenido del libro. Si falla la consulta de precios o del catálogo, no se usa la lista anterior para enviar pruebas. OpenRouter se comprueba con un intervalo mínimo de 3,2 segundos. Un límite específico del modelo permite seguir con los demás. Ante un 429 sin alcance claro, se espera antes de probar el siguiente y se pausa si se repite o si la espera indicada supera los 30 segundos. Los límites compartidos, la falta de saldo o de acceso detienen la ronda. Cuando hay un plazo de espera se muestra la hora local para volver a probar. La siguiente ronda empieza por los pendientes. Puedes pulsar **Cancelar pruebas** en cualquier momento. Los modelos pendientes conservan su última comprobación y fecha como referencia y quedan fuera del filtro de activos hasta que vuelvan a responder correctamente. Pulsa **Aceptar** para guardar los resultados.

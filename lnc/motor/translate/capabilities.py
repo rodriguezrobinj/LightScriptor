@@ -75,7 +75,9 @@ def capabilities(engine, model, window=None, base=""):
     """Los datos con los que se planifica. engine: el de ENGINES; window: la ventana que el usuario puso a mano; base: la
     dirección, si la puso él: una de fuera puede cobrar, y no se sabe cuánto."""
     found = known(model)
-    if engine.get("custom"):
+    if engine["kind"] == "opencode":
+        found = UNKNOWN if engine.get("configured") else dataclasses.replace(UNKNOWN, price=(0.0, 0.0))
+    elif engine.get("custom"):
         found = LOCAL if at_home(base) else dataclasses.replace(LOCAL, price=None)
     elif found is None:
         # Las rutas «:free» de OpenRouter no cobran; una pasarela reparte entre quien quiera: no se sabe

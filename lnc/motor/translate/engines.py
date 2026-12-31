@@ -15,6 +15,8 @@ ENGINES = {
     # «gemini-2.5-flash» quedó obsoleto y redirige a gemini-3.5-flash-lite (ai.google.dev/gemini-api/docs/models, dic. 2026)
     "Gemini": {"kind": "openai", "base": "https://generativelanguage.googleapis.com/v1beta/openai",
                "model": "gemini-3.5-flash-lite", "key": True},
+    "OpenCode (gratuitos)": {"kind": "opencode", "base": "", "model": ""},
+    "OpenCode (mis proveedores)": {"kind": "opencode", "base": "", "model": "", "configured": True},
     "OpenRouter": {"kind": "openai", "base": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-v4.1-flash",
                    "key": True},
     # Ollama y LM Studio hablan la API de OpenAI en local: la clave sobra, la URL y el modelo los pone el usuario
@@ -38,6 +40,6 @@ LANG_NAMES = {"auto": "the original language (detect it)", "es": "Spanish", "en"
 CONTEXT = 5  # párrafos anteriores que ve la IA: el tono y quién habla no se pierden entre lotes
 CHAPTER = 60000  # letras del capítulo original que la IA puede ver entero; uno más largo va sin él
 
-AI = ("openai", "anthropic")
+AI = ("openai", "anthropic", "opencode")
 
 VARIANTS = {"": "Sin preferencia", "es-419": "Latinoamérica (neutro)", "es-ES": "España"}

@@ -354,6 +354,12 @@ def test_translate_gcloud_models_and_hints():
             "data": [{"id": "models/gemini-x"}, {"id": "b"}, {"id": "a"}, {"id": "b"}]}
         assert translate.models("Gemini", "g") == ["a", "b", "gemini-x"]
         assert translate.models("Claude", "c") == ["a", "b", "gemini-x"]
+        from unittest.mock import patch
+        with patch.object(translate.transport, "_get", return_value={"data": [
+                {"id": "gratis", "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "pago", "pricing": {"prompt": "0", "completion": "0.00001"}},
+                {"id": "incierto", "pricing": {"prompt": "-1", "completion": "-1"}}]}):
+            assert translate.models("OpenRouter", "k").rates == {"gratis": "Gratis", "pago": "De pago"}
         assert gets[0] == ("https://generativelanguage.googleapis.com/v1beta/openai/models", {"Authorization": "Bearer g"})
         assert gets[1][0] == "https://api.anthropic.com/v1/models" and gets[1][1]["x-api-key"] == "c", gets
         translate.models("Compatible con OpenAI (Ollama, LM Studio…)", "", "http://127.0.0.1:1234/v1/")
@@ -1995,3 +2001,56 @@ def test_window_glossary_and_memory_files_come_and_go():
     assert translate.import_glossary_csv(folder / "glosario.csv") == [["Witch Cult", "Culto de la Bruja"]]
     assert merged == [("Witch Cult", "Culto de la Bruja"), ("Mountain", "Montaña")], merged
     assert [pair[:2] for pair in translate.import_memory_tmx(folder / "vuelta.tmx")] == [("Good morning.", "Buenos días.")]
+
+
+def test_opencode_catalogs_and_translation():
+    """El motor gratuito no puede usar una cuenta de pago, ni aunque se escriba el nombre a mano."""
+    from unittest.mock import patch
+    from lnc.motor import translate
+    from lnc.motor.translate import opencode
+    free, own = "OpenCode (gratuitos)", "OpenCode (mis proveedores)"
+    model, route = "opencode/demo-free", "omniroute/auto/coding:free"
+    sent = []
+
+    def cli(args, prompt="", **options):
+        if args == ["models"]:
+            return 0, "\n".join([model, route, "openrouter/org/model", "opencode/paid", "opencode-go/demo-free"])
+        sent.append((args[-1], options["configured"], prompt))
+        return 0, "\n".join(json.dumps(event) for event in [
+            {"type": "text", "part": {"text": json.dumps({"1": "La luna brilla."})}},
+            {"type": "step_finish", "part": {"reason": "stop", "tokens": {"input": 20, "output": 5}}}])
+
+    with patch.object(opencode, "_run", cli), patch.object(opencode, "_catalog", {}):
+        assert translate.models(free) == [model]
+        assert translate.models(own) == [route, "openrouter/org/model"]
+        for name, bad in [(free, route), (free, "opencode/paid"), (free, "opencode/missing-free"), (own, model)]:
+            try:
+                translate.translate(name, ["Moon"], "en", "es", model=bad)
+            except translate.TranslateError as exc:
+                assert exc.kind == "modelo"
+            else:
+                raise AssertionError(bad)
+        assert not sent
+        for name, chosen in [(free, model), (own, route)]:
+            assert translate.translate(name, ["The moon shines."], "en", "es", model=chosen) == ["La luna brilla."]
+        assert [(m, cfg) for m, cfg, prompt in sent if "The moon shines." in prompt] == [(model, False), (route, True)]
+
+
+def test_opencode_quota_stops_the_next_batch():
+    """Una cuota agotada detiene la cola y conserva el momento de reanudación sin cambiar de modelo."""
+    import time
+    from unittest.mock import patch
+    from lnc.motor import translate
+    from lnc.motor.translate import opencode
+    model = "opencode/demo-free"
+    error = {"type": "error", "error": {"status": 429, "retryAfterMs": 60000}}
+    with patch.object(opencode, "_retry", {}), patch.object(opencode, "_catalog", {}), \
+            patch.object(opencode, "_run", side_effect=[(0, model), (1, json.dumps(error))]) as cli:
+        for _ in range(2):
+            try:
+                translate.translate("OpenCode (gratuitos)", ["Moon"], "en", "es", model=model)
+            except translate.TranslateError as exc:
+                assert exc.kind == "cuota" and exc.retry_at > time.time()
+            else:
+                raise AssertionError("Se ignoró la cuota")
+        assert cli.call_count == 2

@@ -310,6 +310,9 @@ def show(owner):
                        "personajes de «Glosario y estilo…», y repasa sola lo dudoso. Se paga por uso con tu clave.",
              "custom": "Modelo en tu equipo (Ollama, LM Studio): gratis y privado, lento sin una buena tarjeta "
                        "gráfica. Escribe la URL de su API y el nombre del modelo.",
+             "configured": "OpenCode usa tus proveedores y conserva sesiones. El modelo elegido puede consumir saldo.",
+             "opencode": "OpenCode 2 envía el texto a un proveedor externo que puede conservarlo. "
+                         "Solo modelos gratuitos con cuota limitada. Elige uno en «Motor y claves…».",
              "gateway": "Pasarela en tu equipo que reparte el trabajo entre modelos gratis de varios proveedores. "
                         "Arráncala antes de traducir y pon la clave que te da. Con «auto» el modelo puede cambiar "
                         "entre lotes: para un libro entero, mejor elegir uno con «Buscar modelos»."}
@@ -345,7 +348,8 @@ def show(owner):
     def show_hint():
         """Qué da el motor elegido y lo que además recibe de la serie: las notas de personajes, solo una IA."""
         info, known = translate.ENGINES[engine.currentText()], work["series"]
-        text = hints["custom" if info.get("custom") else "gateway" if info.get("gateway")
+        text = hints["configured" if info.get("configured") else "opencode" if info["kind"] == "opencode"
+                     else "custom" if info.get("custom") else "gateway" if info.get("gateway")
                      else "openai" if "model" in info else info["kind"]]
         ai = info["kind"] in translate.AI
         lent = [convert.counted(len(found), one) for found, one in (
@@ -360,7 +364,8 @@ def show(owner):
         name = work["engine"] = engine.currentText()
         info = translate.ENGINES[name]
         # la lista buscada era de otro motor
-        qtk.fill_choices(model, [], prefs["models"].get(name) or info.get("model", ""))
+        from ..model_catalog import catalog
+        qtk.fill_choices(model, catalog(prefs, name).get("ids", []), prefs["models"].get(name) or info.get("model", ""))
         api_key.setText(translate.unprotect(prefs["keys"].get(name, "")))
         base.setText(prefs.get("base") or info.get("base", ""))
         api_key.setPlaceholderText("Opcional" if info.get("custom") else "Clave API")

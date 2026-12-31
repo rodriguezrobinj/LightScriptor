@@ -24,6 +24,12 @@ HOME = ("localhost", "127.0.0.1", "::1")
 def destination(name, base):
     """A dónde va el texto del libro con ese motor, dicho para la persona."""
     info = translate.ENGINES[name]
+    if info.get("configured"):
+        return ("OpenCode usa tus cuentas y puede guardar el texto en su historial. El proveedor o la pasarela "
+                "recibe el libro, el glosario y las notas que se envíen. Puede consumir saldo.")
+    if info["kind"] == "opencode":
+        return ("OpenCode envía el texto, el glosario y las notas al proveedor del modelo gratuito. "
+                "Puede guardar el contenido o usarlo para entrenar. No envíes material confidencial.")
     if info["kind"].startswith(translate.PLUGIN):
         return f"El texto va a «{name}», un programa que instalaste en tu equipo. LightScriptor no sabe si lo envía a otro sitio."
     host = {"google": "translate.googleapis.com", "gcloud": "translation.googleapis.com", "deepl": "api.deepl.com"}.get(

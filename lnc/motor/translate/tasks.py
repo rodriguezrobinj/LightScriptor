@@ -5,7 +5,7 @@ import re
 
 from lnc.util import registro
 
-from . import transport
+from . import opencode, transport
 from .chat import _chat, _json, _Mismatch, finish_of, found_in
 from .checks import damage, faults
 from .engines import AI, CONTEXT, ENGINES, GATEWAY_TIP, LANG_NAMES
@@ -391,10 +391,35 @@ def assist(name, action, text, src="auto", dst="es", api_key="", model="", base=
     return out
 
 
+class ModelList(list):
+    """Conserva la tarifa de texto publicada sin guardar la respuesta del servidor."""
+
+    def __init__(self, rows):
+        self.rates = {}
+        names = set()
+        for row in rows:
+            if not row.get("id"):
+                continue
+            model = str(row["id"]).removeprefix("models/")
+            names.add(model)
+            rate = row.get("pricing")
+            if not isinstance(rate, dict):
+                continue
+            try:
+                amounts = [float(rate[k]) for k in ("prompt", "completion")] + [float(rate.get("request", 0))]
+            except (KeyError, ValueError, TypeError, OverflowError):
+                continue
+            if all(math.isfinite(n) and n >= 0 for n in amounts):
+                self.rates[model] = "De pago" if any(amounts) else "Gratis"
+        super().__init__(sorted(names))
+
+
 def models(name, api_key="", base=""):
     """Modelos que la API del motor ofrece hoy con esa clave, ordenados: los de ENGINES envejecen."""
     engine = ENGINES[name]
     base = (base or engine.get("base", "")).rstrip("/")
+    if engine["kind"] == "opencode":
+        return opencode.models(bool(engine.get("configured")))
     if engine["kind"] == "anthropic":
         headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
     else:
@@ -402,6 +427,6 @@ def models(name, api_key="", base=""):
     data = _request(name, lambda: transport._get(f"{base}/models", headers), GATEWAY_TIP if engine.get("gateway") else "",
                     secret=api_key)
     try:
-        return sorted({str(m["id"]).removeprefix("models/") for m in data["data"] if m.get("id")})
+        return ModelList(data["data"])
     except (TypeError, KeyError, AttributeError):
         raise TranslateError(f"{name} devolvió una lista de modelos que no se entiende.") from None
