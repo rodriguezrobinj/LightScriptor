@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from lnc.motor import convert, series, translate
+from lnc.motor import convert, privacy, series, translate
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import (
     button as _button,
@@ -51,7 +51,7 @@ from pathlib import Path
 from .constants import KIND_TAG, MORE_FIELDS
 from .delivery import _sent_text
 from lnc.motor.series.files import volume_epub as _volume_epub, volume_status as _volume_status
-from lnc.motor.online_metadata import lookup_books, lookup_ranobedb, translate_synopsis_text
+from lnc.motor.online_metadata import lookup_books, lookup_ranobedb, synopsis_engine, translate_synopsis_text
 from .paths import _sources
 from .review import _read_review
 
@@ -686,6 +686,9 @@ class MetadataMixin:
         prefs = self.settings.get("translate") or {}
 
         chosen = str(prefs.get("engine") or "")
+        name, _, model, base = synopsis_engine(prefs)
+        if not self.may_send(privacy.translation(name, base, model, "La sinopsis.", "sinopsis")):
+            return
 
         def apply_translated(result):
             text, engine = result

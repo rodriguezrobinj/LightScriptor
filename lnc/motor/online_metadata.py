@@ -294,12 +294,8 @@ def lookup_books(query, google_key=""):
 GOOGLE = "Google (gratis, sin clave)"
 
 
-def translate_synopsis_text(text, prefs, dst="es"):
-    """Traduce una sinopsis párrafo a párrafo con el motor configurado (o Google gratis si falta clave).
-    Devuelve (traducción, motor usado): la ventana avisa si no fue el elegido."""
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", str(text or "").strip()) if p.strip()]
-    if not paragraphs:
-        return "", ""
+def synopsis_engine(prefs):
+    """(motor, clave, modelo, dirección) con que se traduciría la sinopsis: el elegido en Traducir, o Google gratis si le falta la clave."""
     prefs = prefs if isinstance(prefs, dict) else {}
     engine = str(prefs.get("engine") or "")
     info = translate.ENGINES.get(engine)
@@ -316,6 +312,15 @@ def translate_synopsis_text(text, prefs, dst="es"):
             engine = GOOGLE
     else:
         engine = GOOGLE
+    return engine, api_key, model, base
+
+
+def translate_synopsis_text(text, prefs, dst="es"):
+    """Traduce una sinopsis párrafo a párrafo con synopsis_engine. Devuelve (traducción, motor usado): la ventana avisa si no fue el elegido."""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", str(text or "").strip()) if p.strip()]
+    if not paragraphs:
+        return "", ""
+    engine, api_key, model, base = synopsis_engine(prefs)
     try:
         translated = translate.translate(engine, paragraphs, "auto", dst, api_key=api_key, model=model, base=base)
     except translate.TranslateError as e:

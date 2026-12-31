@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from lnc.editor import editor
-from lnc.motor import convert, grammar, grammar_rules, translate
+from lnc.motor import convert, grammar, grammar_rules, privacy, translate
 from lnc.motor.series.cards import aliases
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import button as _button, label as _label, lock as _lock, messagebox, row as _row
@@ -434,6 +434,8 @@ class GrammarMixin:
         if engine == "premium" and not (user and key):
             messagebox.showinfo("Gramática", "Faltan el usuario y la clave de LanguageTool Premium: escríbelos en "
                                 "Opciones → Ortografía.", parent=parent)
+            return
+        if not self.may_send(privacy.grammar_check(engine, base), parent):
             return
         wait, log = 0, ""
         if engine == "local":

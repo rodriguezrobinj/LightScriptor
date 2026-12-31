@@ -9,7 +9,7 @@ from PySide6.QtCore import QTime
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLineEdit, QMenu, QScrollArea, QTabWidget,
                                QTextBrowser, QTimeEdit, QVBoxLayout, QWidget)
 
-from lnc.motor import convert, design, publication, translate
+from lnc.motor import convert, design, privacy, publication, translate
 from lnc.motor.ocr import LANGUAGES
 from lnc.motor.translate import money
 from lnc.qt import qtk, theme
@@ -18,7 +18,7 @@ from lnc.sesion import recipes as engine
 from lnc.sesion.recipes import model
 from lnc.sesion.translation import store
 from lnc.util import sidefiles
-from lnc.ventana.translation.plan_view import Limits, destination
+from lnc.ventana.translation.plan_view import Limits
 from lnc.util.system import disk_reason
 
 TITLE = "Recetas y automatización"
@@ -50,6 +50,27 @@ def start(app):
     runs().start(dict(app.settings.get("translate") or {}))
 
 
+def flow_of(app, recipe):
+    """A dónde va el texto de los libros que traduce esa receta. BookError si le falta algo para traducir."""
+    order, _ = engine.engine_for(app.settings.get("translate"), recipe)
+    return privacy.translation(order.engine, order.base, order.model)
+
+
+def start_alone(app, queue):
+    """Empieza sin nadie delante (horario o carpeta vigilada), salvo que el texto vaya a un destino que la persona no permitió: cambiar de
+    motor en Opciones no basta para mandarle los libros a otro."""
+    for item in queue.items:
+        if item.state == engine.WAITING and "traducir" in item.recipe["stages"]:
+            try:
+                fine = app.allowed(flow_of(app, item.recipe))
+            except convert.BookError:  # lo dirá la cola en ese libro
+                continue
+            if not fine:
+                app.status.setText("La cola de recetas espera: traduce con un motor nuevo. Ábrela y pulsa «Empezar» para permitirlo")
+                return
+    start(app)
+
+
 def watching(app):
     """(carpeta, receta) de «Carpeta vigilada con receta», o None."""
     saved = app.settings.get("recipe_watch")
@@ -76,7 +97,7 @@ def tick(app):
     except (store.Busy, OSError):  # la lleva otra ventana de la aplicación
         return
     if queue.due():
-        start(app)
+        start_alone(app, queue)
     if not chosen or not Path(chosen[0]).is_dir():
         return
     found = engine.load_recipes().get(chosen[1])
@@ -94,7 +115,7 @@ def tick(app):
     if new:
         app.status.setText(f"Carpeta vigilada: {convert.counted(len(new), 'libro')} a la cola de recetas")
         if not queue.active and not queue.paused:
-            start(app)
+            start_alone(app, queue)
 
 
 def show(app, paths=()):
@@ -297,14 +318,18 @@ class View:
                     return
                 paid[item.name] = (order, item.recipe)
         if paid:
-            lines = []
+            lines, flows = [], {}
             for name, (order, recipe) in paid.items():
                 caps = [f"{recipe[k][kind]:g} {unit}" for k in ("limits", "total") for kind, unit in (
                     ("requests", "peticiones"), ("tokens", "tokens"), ("usd", "USD")) if recipe[k].get(kind)]
-                lines.append(f"«{name}» traduce con {order.engine}{f' · {order.model}' if order.model else ''}. {destination(order.engine, order.base)}"
+                lines.append(f"«{name}» traduce con {order.engine}{f' · {order.model}' if order.model else ''}."
                              f" Topes: {', '.join(caps) or 'ninguno'}.")
-            if not messagebox.askyesno(TITLE, "\n\n".join(lines) + "\n\n¿Empezar?", parent=self.win):
+                flow = privacy.translation(order.engine, order.base, order.model)
+                flows[flow.key] = flow
+            if not messagebox.askyesno(TITLE, "\n\n".join([*lines, *(flow.notice for flow in flows.values()), "¿Empezar?"]), parent=self.win):
                 return
+            for flow in flows.values():
+                self.app.allow(flow)
         self.app.save_review()
         start(self.app)
         self.look()
@@ -636,10 +661,17 @@ class View:
         if self.app.watch and Path(self.app.watch) == Path(folder):
             messagebox.showwarning(TITLE, "Esa carpeta ya se vigila con «Vigilar una carpeta…»: déjala de vigilar allí o elige otra.", parent=self.win)
             return
-        if "traducir" in recipe["stages"] and not messagebox.askyesno(
-                TITLE, "Esta receta traduce: cada libro que llegue a la carpeta se enviará al motor elegido sin preguntar, hasta agotar los topes "
-                       "de la receta. ¿Vigilarla?", parent=self.win):
-            return
+        if "traducir" in recipe["stages"]:
+            try:
+                flow = flow_of(self.app, recipe)
+            except convert.BookError as e:
+                messagebox.showerror(TITLE, str(e), parent=self.win)
+                return
+            if not messagebox.askyesno(
+                    TITLE, "Esta receta traduce: cada libro que llegue a la carpeta se enviará sin preguntar, hasta agotar los topes de la receta."
+                           f"\n\n{flow.notice}\n\n¿Vigilarla?", parent=self.win):
+                return
+            self.app.allow(flow)
         self.set_watch(folder)
 
     def set_watch(self, folder):

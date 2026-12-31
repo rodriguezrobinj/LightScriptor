@@ -265,7 +265,7 @@ def test_assistant_warns_when_unconfigured_or_paragraph_changed():
     shown = []
     orig_show = qtk._MessageBox._show
     orig_chat = translate.tasks._chat
-    qtk._MessageBox._show = staticmethod(lambda icon, title, msg, buttons, parent: shown.append((title, msg)))
+    qtk._MessageBox._show = staticmethod(lambda icon, title, msg, buttons, parent, first=None: shown.append((title, msg)))
     try:
         ed.sheet.setTextCursor(QTextCursor(ed.sheet.document().findBlockByNumber(1)))
         # Sin motor configurado

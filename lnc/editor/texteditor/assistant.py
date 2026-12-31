@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from lnc.motor import translate
+from lnc.motor import privacy, translate
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import Dialog, StatusLabel, messagebox
 from lnc.qt.qtk import button as _button, label as _label, row as _row
@@ -346,6 +346,8 @@ class AssistantMixin:
             if not instruction:
                 return None
         engine_name, api_key, model, base, src, dst = config
+        if not self.app.may_send(privacy.translation(engine_name, base, model), self.win):
+            return None
         # Un párrafo traducido con «Traducir» se vuelve a traducir con lo mismo que entonces, también lo de otros tomos
         shared = self.app.series_terms(target["source"], dst) if target["source"] else translate.SeriesTerms()
         glossary = self.assistant_glossary(shared)

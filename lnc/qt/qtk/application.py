@@ -179,11 +179,13 @@ class _MessageBox:
     """tkinter.messagebox sobre QMessageBox, con los botones en español."""
 
     @staticmethod
-    def _show(icon, title, message, buttons, parent):
+    def _show(icon, title, message, buttons, parent, first=None):
         box = QMessageBox(icon, title, message, parent=parent or QApplication.activeWindow())
         answers = {}
         for answer, text, role in buttons:
             answers[box.addButton(text, role)] = answer
+        if first is not None:
+            box.setDefaultButton(list(answers)[first])
         box.exec()
         return answers.get(box.clickedButton())
 
@@ -199,10 +201,11 @@ class _MessageBox:
         self._show(QMessageBox.Icon.Critical, title, message, [(None, "Aceptar", QMessageBox.ButtonRole.AcceptRole)],
                    parent)
 
-    def askyesno(self, title, message, parent=None):
+    def askyesno(self, title, message, parent=None, careful=False):
+        """careful: Intro contesta «No»; para lo que no se debe aceptar sin leer."""
         return self._show(QMessageBox.Icon.Question, title, message,
                           [(True, "Sí", QMessageBox.ButtonRole.YesRole), (False, "No", QMessageBox.ButtonRole.NoRole)],
-                          parent) is True
+                          parent, 1 if careful else None) is True
 
     def askyesnocancel(self, title, message, parent=None):
         return self._show(QMessageBox.Icon.Question, title, message,

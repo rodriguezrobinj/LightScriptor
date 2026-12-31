@@ -3,7 +3,7 @@ su orden y sus topes, y se ve cómo va cada uno; cerrar esta ventana no la para.
 import shiboken6
 from PySide6.QtWidgets import QCheckBox
 
-from lnc.motor import convert, translate
+from lnc.motor import convert, privacy, translate
 from lnc.motor.translate import money, profile_name
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import messagebox
@@ -157,13 +157,14 @@ def show_queue(owner, name, paths):
         if order.src == order.dst:
             messagebox.showinfo(TITLE, "El idioma de origen y el de destino son el mismo: cámbialo en «Opciones».", parent=box)
             return
-        free = order.price == (0.0, 0.0)
+        free, flow = order.price == (0.0, 0.0), privacy.translation(engine, order.base, order.model)
         if not messagebox.askyesno(TITLE, (
                 f"{convert.counted(len(volumes), 'tomo')} con {engine}{f' · {order.model}' if order.model else ''}, uno tras otro.\n\n"
-                f"{destination(engine, order.base)}\n\nTope de toda la serie: {told(queue.limits).lower()}."
+                f"{flow.notice}\n\nTope de toda la serie: {told(queue.limits).lower()}."
                 + ("" if free or any(queue.limits.values()) else " Se gastará lo que haga falta para traducirlos enteros.")
                 + "\n\nNo cambia ningún libro: cada tomo se revisa y se aplica en su «Traducir…».\n\n¿Empezar?"), parent=box):
             return
+        owner.allow(flow)
         dst = order.dst
         queue.start(order, api_key, lambda path, stop: apart(series_jobs.to_translate, path, dst, stop=stop))
         look()
@@ -215,7 +216,8 @@ def show_queue(owner, name, paths):
                       f"{translate.PROFILES[profile_name(prefs)].title}. Se cambian en «Opciones» y en «Plan y presupuesto…» de "
                       "«Traducir».")
         if prefs.get("engine") in translate.ENGINES:
-            where.setText(destination(prefs["engine"], prefs.get("base") or translate.ENGINES[prefs["engine"]].get("base", "")))
+            where.setText(destination(prefs["engine"], prefs.get("base") or "",
+                                      (prefs.get("models") or {}).get(prefs["engine"], "")))
 
     tell()
     table.selected.connect(pick)

@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QPlainTextEdit, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from lnc.motor import convert, series as series_engine, translate
+from lnc.motor import convert, privacy, series as series_engine, translate
 from lnc.motor.series import LOCKED, PROPOSED
 from lnc.motor.series.canon import notes_of
 from lnc.qt import qtk, theme
@@ -451,6 +451,8 @@ def show_glossary(ui):
             return
         if info.get("key") and not api_key.text().strip():
             messagebox.showerror("Glosario y estilo", f"Falta la clave de {name}.", parent=box)
+            return
+        if not owner.may_send(privacy.translation(name, base.text().strip(), model.currentText().strip()), box):
             return
         # Cuatro trozos repartidos por el libro (el principio solo trae créditos y pocos personajes), pedidos a
         # la vez: tarda lo que uno y la ventana puede decir cuántos van

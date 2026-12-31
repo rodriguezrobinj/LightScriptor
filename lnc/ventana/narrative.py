@@ -9,7 +9,7 @@ from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QGraphicsEllipseItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QHeaderView,
                                QInputDialog, QListWidget, QListWidgetItem, QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from lnc.motor import convert, dialogue, series, translate
+from lnc.motor import convert, dialogue, privacy, series, translate
 from lnc.motor.series import bible, narrative as story
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import messagebox
@@ -584,4 +584,6 @@ def _engine(app, parent):
     if found is None:
         messagebox.showinfo(TITLE, "Hace falta una IA con su clave y su modelo. Elígela en Opciones → Traducción.\n\n«Buscar en el texto» "
                                    "funciona sin ella.", parent=parent)
+    elif not app.may_send(privacy.translation(found.name, found.base, found.model), parent):
+        return None
     return found
