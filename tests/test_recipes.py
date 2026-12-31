@@ -14,7 +14,7 @@ from lnc.sesion.recipes import DONE, FAILED, PARTIAL, REVIEW, WAITING, stages
 from lnc.sesion.translation import service, series_queue
 from lnc.util import sidefiles
 from lnc.ventana import recipes as window
-from tests.helpers import visible_window, wait_for
+from tests.helpers import alias, visible_window, wait_for
 from tests.translation_tools import FakeTransport, offline
 
 TMP = None
@@ -157,8 +157,8 @@ def test_command_line_repeats_a_folder_without_eating_its_own_output():
         mine = folder.parent / "Mía.lnreceta"
         recipes.export_recipe("Mía", recipe(formats=["txt", "md", "html"], stages=["corregir"]), mine)
         assert cli.main(["receta", str(mine), str(folder), "--simular"]) == 0 and len(list(folder.iterdir())) == 1
-        for _ in range(2):
-            assert cli.main(["receta", str(mine), str(folder), "--informe", str(folder / "informe.html")]) == 0
+        for where in (folder, folder, alias(folder)):  # la carpeta puede llegar escrita de otra forma
+            assert cli.main(["receta", str(mine), str(where), "--informe", str(where / "informe.html")]) == 0
             assert len(list(folder.glob("*.*"))) == 5, sorted(folder.iterdir())
         assert cli.main(["receta", "no existe", str(folder)]) == 1
 

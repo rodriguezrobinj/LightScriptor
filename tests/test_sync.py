@@ -276,7 +276,7 @@ def test_window_connects_uploads_and_brings_the_other_version():
             asked.reset_mock()
             h.open_path(str(book))
             wait_for(lambda: h.title_var.get() == "Desde el otro equipo", 60)
-            assert any("otro equipo" in c.args[1] for c in asked.call_args_list)
+            assert any("otro equipo" in c.args[1] for c in asked.call_args_list), (sync.books().get(key), h.status.text(), bool(h.done))
             wait_for(lambda: not h.done and not window.running())
             view.disconnect()
             assert view.form.isVisibleTo(view.win) and not s.vault

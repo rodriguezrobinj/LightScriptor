@@ -29,7 +29,8 @@ def clean(value):
 
 def folder(source=None):
     root = sidefiles.data_dir() / "copias"
-    return root / hashlib.sha1(path_key(source).encode()).hexdigest()[:16] if source else root
+    # resolve: el mismo libro abierto por un nombre corto de Windows o un acceso a su carpeta tenía sus copias en dos sitios
+    return root / hashlib.sha1(path_key(Path(source).resolve()).encode()).hexdigest()[:16] if source else root
 
 
 def make(source, options=None, always=False):

@@ -2,6 +2,7 @@ import os
 import re
 import sys
 import zipfile
+from pathlib import Path
 import pymupdf
 from lnc.motor import convert
 
@@ -456,6 +457,17 @@ def web_editor(window, k):
     ed.activate_web()
     wait_for(lambda: ed.web_on and ed.web.loaded)
     return ed
+
+
+def alias(folder):
+    """Otra ruta a la misma carpeta, como un nombre corto de Windows: resolve() da la de verdad."""
+    link = Path(folder).with_name(f"{Path(folder).name}-alias")
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(folder), str(link))
+    else:
+        link.symlink_to(folder, target_is_directory=True)
+    return link
 
 
 def wait_for(condition, seconds=20):
