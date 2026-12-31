@@ -16,10 +16,10 @@ PASSED, FAILED, SKIPPED, BLOCKED, CANCELLED, UNKNOWN = (
 # Área del encargo -> casos objetivo
 AREAS = {"Extracción PDF": 5000, "Párrafos": 20000, "Capítulos": 10000, "OCR": 10000, "Traducción": 20000,
          "Gramática y tipografía": 10000, "Maquetación PDF": 5000, "EPUB": 5000, "Ilustraciones": 5000,
-         "Recuperación y estabilidad": 2000}
+         "Recuperación y estabilidad": 2000, "Conversiones": 2000}
 ENGINES = {"pdf": "Extracción PDF", "paragraphs": "Párrafos", "chapters": "Capítulos", "ocr": "OCR",
            "translation": "Traducción", "grammar": "Gramática y tipografía", "typeset": "Maquetación PDF",
-           "epub": "EPUB", "artwork": "Ilustraciones", "recovery": "Recuperación y estabilidad"}
+           "epub": "EPUB", "artwork": "Ilustraciones", "recovery": "Recuperación y estabilidad", "conversion": "Conversiones"}
 DIFFICULTIES = ("control", "fácil", "media", "difícil", "extrema")
 # Casos por familia de cada nivel; «nightly» reparte el objetivo del área entre sus familias
 LEVELS = {"quick": 2, "standard": 12, "extreme": 60, "endurance": 5, "nightly": None}
