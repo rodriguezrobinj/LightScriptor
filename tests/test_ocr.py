@@ -189,6 +189,7 @@ def test_ocr_languages_download_checked_and_whole():
     with patch.object(languages, "folder", lambda: folder), patch.dict(languages.SHA256, eng=good):
         assert ocr.missing(["es"]) == [] and ocr.missing(["es", "en", "ja"]) == ["eng", "jpn", "jpn_vert"]
         languages.download(["eng"], opener=Reply)
+        assert languages.described("en").endswith("instalado") and languages.described("ja").endswith("por descargar (6 MB)")
         assert ocr.missing(["en"]) == [] and languages.data_for(["spa", "eng"]) == folder and (folder / "spa.traineddata").is_file()
         try:
             languages.download(["jpn"], opener=Reply)
@@ -226,6 +227,7 @@ def test_ocr_window_corrects_and_reopens():
         app.open_path(str(pdf))
         assert wait_for(lambda: app.done is None)
         ed = scan_editor.show(app)
+        assert ed.langs_btn.text() == "Español" and "por descargar" in next(a.text() for a in ed.langs.actions() if a.data() == "ja")
         ed.read_btn.click()
         assert ed.busy and wait_for(lambda: not ed.busy) and ed.page["regions"]
         n, m = next((n, m) for n, r in enumerate(ed.page["regions"]) for m, x in enumerate(r["lines"]) if "guardián" in x["text"])

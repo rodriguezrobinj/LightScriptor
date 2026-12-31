@@ -189,6 +189,24 @@ def test_scan_with_its_text_does_not_become_a_picture_book_and_keeps_its_drawing
         assert drawn[0]["bbox"][1] > 400 and len(own[0].get_text().split()) > 60, own[0].get_text()
 
 
+def test_small_drawing_of_a_scan_goes_into_the_book_but_not_a_letterhead():
+    """Un dibujo de un quinto de la hoja de ancho, en una página escaneada con prosa, quedaba descartado. Ahora entra en su sitio,
+    una vez. El membrete que se repite en cada hoja no: sigue para recuperarlo."""
+    def sheet(draw):
+        plain = book(*([*prose(130, [f"{word} {n} {t[:44]}" for n, t in enumerate(PROSE)])] for word in ("Mar", "Sol", "Luz")))
+        for n, page in enumerate(plain):
+            draw(n, page)
+        found, texts = read("pequeno", _scanned(plain, 3))
+        assert all(any(word in t for t in texts) for word in ("Mar", "Sol", "Luz")), texts
+        return [(b.page, b.keep) for b in found.blocks if b.kind == "image"]
+
+    def flower(page, dark):
+        page.draw_circle((300, 600), 62, color=None, fill=(0.75, 0.75, 0.7))
+        page.draw_circle((300, 600), dark, color=None, fill=(0.2, 0.2, 0.2))
+    assert sheet(lambda n, page: flower(page, 40) if n == 1 else None) == [(2, True)]
+    assert sheet(lambda n, page: flower(page, 40 + n)) == [(n, False) for n in (1, 2, 3, 4)]  # cada foto sale algo distinta
+
+
 def test_scan_letter_read_twice_is_confirmed_by_a_second_look():
     """El OCR leía «—YAa lo sabía», y «kk» o «ES» en un separador «* * *». Solo se corrige lo que otra lectura o la tinta
     confirman: las siglas, los nombres así escritos y un «No, no.» suelto se quedan."""

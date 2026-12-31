@@ -59,7 +59,10 @@ from .pdf_pictures import (
     _covered_width,
     _drawn,
     _hidden,
+    SCAN_SHARE,
+    SHARE,
     _illustration,
+    _letterheads,
     _image_coverage,
     _image_info,
     _images,
@@ -161,13 +164,17 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
         pages, page_infos, cap_spans = [], [], {}  # page_infos evita pedir dos veces los datos de imagen
         fragments, tables, drawings, heights, widths = [], [], [], [], []
         stamps, broken = Stamps(), []
+        cut, small = set(range(n)) if scanned else set(), []  # hojas cuyos dibujos recortó el OCR; los pequeños que se ponen
         from lnc.motor.ocr import Corrections, settings_key  # aquí: ese paquete usa módulos de este
         work = None if scanned else Corrections.load(pdf_path)
         for i, page in enumerate(doc):
             pymupdf.TOOLS.reset_mupdf_warnings()
             page_infos.append(page.get_image_info())
             # las dos siempre; con «Escaneo y texto…», ninguna: esa lectura necesita la foto de la hoja como estaba
-            if not work and uncover(page, page_infos[-1]) | lay_columns(page):
+            uncovered = not work and uncover(page, page_infos[-1])
+            if uncovered:
+                cut.add(i)
+            if uncovered | (not work and lay_columns(page)):
                 page_infos[-1] = page.get_image_info()
             fragments.append({})
             rows = _rows(page, page_infos[-1], cap_spans, fragments[-1], stamps=stamps)
@@ -399,7 +406,7 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                     key = id(inside[id(r)])
                     lo, hi = edges.get(key, (r.x0, r.x1))
                     edges[key] = (min(lo, r.x0), max(hi, r.x1))
-            figures, overlay = _illustration(page, images, rows)
+            figures, overlay = _illustration(page, images, rows, SCAN_SHARE if i in cut else SHARE)
             if heading_only:  # lo que va debajo de la letra es el fondo del título, y lo pequeño, un logo
                 figures, overlay = [p for p in figures if p.share >= 0.25], None
             prev = None
@@ -464,6 +471,8 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                         figure = item
                         sheet = caption_box = item.box * page.derotation_matrix
                         blocks.append(Block("image", num, image=_picture_image(doc, page, figure), rect=tuple(figure.box)))
+                        if figure.share < SHARE:
+                            small.append((tuple(figure.box), blocks[-1]))
                         prev = None
                     para = None
                 if r is None:
@@ -592,6 +601,9 @@ def _read_book(pdf_path, progress, threshold, scanned=False):
                 if k is not None and _key(html.unescape(blocks[k].html)) == pending:
                     heading_size.pop(id(blocks[k]), None)
                     del blocks[k]
+
+        for block in _letterheads(small):
+            block.keep = False
 
         if not indent_style:  # con sangría, una línea sin ella sigue el párrafo: no hay duda
             blocks, _ = resplit(blocks, joins, threshold)

@@ -300,11 +300,31 @@ def _extract(doc, xref):
     return _jpeg(pix, 85)
 
 
-def _illustration(page, images, rows):
-    """Ilustraciones entre líneas (Re Zero 7–8) y la que lleva prosa encima (Maryoku 5)."""
+SHARE = 0.15  # parte de la hoja desde la que una imagen es una ilustración; por debajo suele ser un adorno o un logo
+SCAN_SHARE = 0.02  # las de un escaneo ya las eligió el OCR por su tamaño, fuera del texto (pdf_ocr._drawings)
+
+
+def _letterheads(small):
+    """De los dibujos pequeños de un escaneo [(caja, bloque)], los que salen en tres hojas o más en el mismo sitio: un membrete o
+    un sello, no una ilustración. Cada hoja tiene su propia foto, así que se comparan en pequeño."""
+    seen = []  # [(caja, muestra, bloques)]
+    for box, block in small:
+        look = pymupdf.Pixmap(pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.Pixmap(block.image)), 12, 12, None).samples
+        for other, sample, blocks in seen:
+            if (max(abs(a - b) for a, b in zip(box, other)) < 9 and len(sample) == len(look)
+                    and sum(abs(a - b) for a, b in zip(look, sample)) < 14 * len(look)):
+                blocks.append(block)
+                break
+        else:
+            seen.append((box, look, [block]))
+    return [b for *_, blocks in seen if len(blocks) > 2 for b in blocks]
+
+
+def _illustration(page, images, rows, least=SHARE):
+    """Ilustraciones entre líneas (Re Zero 7–8) y la que lleva prosa encima (Maryoku 5). least: la parte de la hoja mínima."""
     figures, overlay = [], None
     for picture in images:
-        if picture.share < 0.15:
+        if picture.share < least:
             break
         if picture.repeated:
             continue

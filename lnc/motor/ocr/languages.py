@@ -51,6 +51,14 @@ def missing(langs, vertical=None):
     return [m for m in dict.fromkeys(m for way in ways for m in models_for(langs, way)) if not (_where(m) / f"{m}.traineddata").is_file()]
 
 
+def described(code):
+    """El nombre de un idioma y si se puede leer ya: «Japonés · por descargar (6 MB)»."""
+    lost = missing([code])
+    if "spa" in lost:
+        return f"{LANGUAGES[code]} · falta en la instalación"  # viene con la aplicación: no se descarga
+    return f"{LANGUAGES[code]} · " + (f"por descargar ({MB * len(lost)} MB)" if lost else "instalado")
+
+
 def data_for(models):
     """La carpeta con todos esos modelos: Tesseract solo mira en una. OcrError si falta alguno."""
     lost = [m for m in models if not (_where(m) / f"{m}.traineddata").is_file()]

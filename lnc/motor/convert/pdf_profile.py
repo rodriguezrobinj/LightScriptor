@@ -145,7 +145,7 @@ def _hanging(pages, measures, body, inside_pages, toc_pages):
     una al margen. La que acaba la frase vota medio: tras ella puede venir un párrafo sangrado de los de siempre.
     Devuelve el x de las líneas sangradas en páginas pares e impares, o None."""
     after_full = [Counter(), Counter()]
-    votes = Counter()
+    votes, unfinished = Counter(), Counter()
     for i, (rows, inside, (left, right)) in enumerate(zip(pages, inside_pages, measures)):
         if i in toc_pages:
             continue
@@ -155,10 +155,15 @@ def _hanging(pages, measures, body, inside_pages, toc_pages):
             # una réplica («—Sí, señor.») abre su propio párrafo: no dice nada de las líneas que siguen la frase
             if 0 < b.y - a.y < body * 3 and a.x1 >= right - body and not b.text.startswith(DIALOGUE_OPEN):
                 inner = b.x0 > left + body * 0.8
-                votes[inner] += 0.5 if SENTENCE_END.search(a.text) else 1
+                ended = bool(SENTENCE_END.search(a.text))
+                votes[inner] += 0.5 if ended else 1
+                unfinished[inner] += not ended
                 if inner:
                     after_full[i % 2][round(b.x0)] += 1
-    if votes[True] < 10 or votes[True] < 0.6 * (votes[True] + votes[False]):
+    # Un documento corto no junta diez votos: bastan seis líneas a mitad de frase si ninguna vuelve al margen. En un libro con
+    # la sangría de siempre, volver al margen es lo que hacen casi todas
+    clear = votes[True] >= 10 or unfinished[True] >= 6 and not unfinished[False]
+    if not clear or votes[True] < 0.6 * (votes[True] + votes[False]):
         return None
     xs = [c.most_common(1)[0][0] if c else None for c in after_full]
     return (xs[0] if xs[0] is not None else xs[1], xs[1] if xs[1] is not None else xs[0])

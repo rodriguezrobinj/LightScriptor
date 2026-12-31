@@ -12,7 +12,7 @@ from lnc.motor.publication import FORMATS
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion import translation
-from lnc.sesion.rows import CUT, DROPPED, plan
+from lnc.sesion.rows import CUT, plan
 from lnc.ventana.report import issue_key
 
 _active = ContextVar("publishing", default=None)
@@ -40,7 +40,8 @@ def check_book(app, profile):
     try:
         return engine.before(book, chapters, removed, profile, alts=app.alts, options=app.write_options(), pending=pending,
                              issues=[i for i in app.quality_report() if issue_key(i) not in app.ignored],
-                             cover_lost=app.cover_lost, excluded=sum(r[0] in (CUT, DROPPED) for r in rows.values()))
+                             cover_lost=app.cover_lost, excluded=sum(r[0] == CUT for r in rows.values()),
+                             dropped=[book.blocks[k].page for k in app.dropped_images()])
     finally:
         book.title, book.author = was
 
@@ -223,7 +224,7 @@ class Panel:
         c, app = self.current(), self.app
         if c is None or not c.action:
             return
-        commands = {"issue": lambda: app.edit_issue(c.issue), "images": app.images_dialog, "translate": app.translate_book,
+        commands = {"issue": lambda: app.edit_issue(c.issue), "images": app.images_dialog, "dropped": app.show_dropped, "translate": app.translate_book,
                     "options": app.open_options, "template": app.design_template, "chapters": app.configure_toc,
                     "epubcheck": lambda: app.validate_epub(app.epub_output),
                     "metadata": lambda: app.data_panel.isHidden() and app.toggle_data()}

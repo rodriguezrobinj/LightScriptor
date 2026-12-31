@@ -225,8 +225,10 @@ def prepare_spelling(book, glossary=(), extra_known=()):
             cand = (suggestion, "high" if safe else "medium")
         elif not accent_hits and counts[word] <= 2:  # repetida a distancia 1: término del libro («vampira»)
             d1 = [c for c in _edits1(word) if c != word and c in lex]
-            # Sin la buena 3+ veces en el libro es ruido: «hormigueante» (hormiguearte)
-            cand = (d1[0], "medium") if len(d1) == 1 and counts[d1[0]] >= 3 else None
+            # Sin la buena 3+ veces en el libro es ruido: «hormigueante» (hormiguearte). Salvo dos letras cambiadas de sitio en
+            # una palabra larga: es un desliz de teclado y no sale por casualidad («bilbioteca»)
+            slip = len(word) >= 7 and len(d1) == 1 and len(d1[0]) == len(word) and sorted(d1[0]) == sorted(word)
+            cand = (d1[0], "medium") if len(d1) == 1 and (counts[d1[0]] >= 3 or slip) else None
         else:
             cand = None
         if cand is None:

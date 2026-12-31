@@ -1920,6 +1920,16 @@ def test_quality_report_spelling_anti_noise_and_strong_suggestions():
     with_known = [i.text for i in convert.quality_report(issue_book2, known=["atmosfera"]) if i.kind == "unknown-word"]
     assert with_known == ["caminno"], with_known
 
+    # Dos letras cambiadas de sitio se ven aunque la palabra buena no salga más; no se corrige sola. Un nombre, un término del
+    # glosario, uno aceptado, una palabra corta y la prosa buena no avisan
+    swapped = convert.Book("Trueque", "", b"", [B("heading", 1, "Capítulo 1"), B("p", 1, "Entró en la bilbioteca sin hacer ruido.")], [0])
+    [hit] = [i for i in convert.quality_report(swapped) if i.kind == "unknown-word"]
+    assert "«biblioteca»" in hit.problem and hit.confidence == "medium" and hit.edit is None, hit
+    for text, more in (("Entró en la bilbioteca sin hacer ruido.", {"known": ["bilbioteca"]}), ("Entró en la biblioteca sin hacer ruido.", {}),
+                       ("Entonces apareció Bilbioteca y odiaba todo lo anti-bilbioteca.", {}), ("El draog azul durmió.", {})):
+        book = convert.Book("Trueque", "", b"", [B("heading", 1, "Capítulo 1"), B("p", 1, text)], [0])
+        assert not [i for i in convert.quality_report(book, **more) if i.kind == "unknown-word"], text
+
     # Si el diccionario propio falla, la capa de ortografía no avisa ni lanza error
     old_custom = language._CUSTOM_DICT
     try:

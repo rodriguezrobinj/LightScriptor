@@ -2767,16 +2767,17 @@ def test_dialogue_tag_at_line_start_joins_its_dialogue():
 def test_hanging_indent_opens_paragraph_at_the_outer_margin():
     """Sangría francesa (Word, glosarios): la primera línea sale al margen y las demás van sangradas. Cada línea
     sangrada no es un párrafo nuevo, y la que sale al margen sí lo es aunque la anterior llene la línea."""
-    doc = pymupdf.open()
-    rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
-    for n in range(8):
-        rows.append((72, y, line(f"Entrada {n} abre al margen", 60), 11, "cour"))
-        for k in range(3):
-            rows.append((92, y + 14 * (k + 1), line(f"Sigue {n}.{k} sangrada", 57), 11, "cour"))
-        y += 56
-    add_page(doc, 1, rows)
-    paras = [convert._plain(b) for b in _save_layout(doc, "francesa").blocks if b.kind == "p" and "rada" in b.html]
-    assert len(paras) == 8 and all(p.startswith(f"Entrada {n} ") for n, p in enumerate(paras)), [p[:20] for p in paras]
+    for entries, more in ((8, 3), (4, 2)):  # también en un documento corto, con ocho líneas sangradas
+        doc = pymupdf.open()
+        rows, y = [(72, 100, "Capitulo 1: Inicio", 20, "helv")], 140
+        for n in range(entries):
+            rows.append((72, y, line(f"Entrada {n} abre al margen", 60), 11, "cour"))
+            for k in range(more):
+                rows.append((92, y + 14 * (k + 1), line(f"Sigue {n}.{k} sangrada", 57 if more == 3 or k == 0 else 30), 11, "cour"))
+            y += 14 * (more + 1)
+        add_page(doc, 1, rows)
+        paras = [convert._plain(b) for b in _save_layout(doc, f"francesa-{entries}").blocks if b.kind == "p" and "rada" in b.html]
+        assert len(paras) == entries and all(p.startswith(f"Entrada {n} ") for n, p in enumerate(paras)), [p[:20] for p in paras]
 
 
 def test_indented_one_line_paragraphs_are_not_a_hanging_indent():

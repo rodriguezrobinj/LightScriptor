@@ -19,6 +19,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QMenu, QPlainTextEdit, QSizePolicy, QVBoxLayout
 from datetime import datetime
 from lnc.motor import convert, design, faithful
+from lnc.motor.publication import left_out
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import StatusLabel, button as _button, label as _label, menu_button as _menu_button, messagebox, row as _row
 from lnc.sesion.opds import Server, lan_ip as _lan_ip
@@ -33,6 +34,8 @@ from .paths import MAX_PATH
 from .quality import _quality_summary
 
 
+RIGHTS = ("Tener el archivo no da derecho a traducirlo ni a publicarlo. Necesitas permiso para el texto, la traducción,\n"
+          "las ilustraciones y las letras que hayas importado. Las letras que trae LightScriptor sí se pueden incluir.")
 COVER_W, COVER_H = 120, 180  # px de la portada en «EPUB listo»
 KINDLE_MAIL = 50_000_000  # límite de Send to Kindle por correo; la web admite hasta 200 MB
 
@@ -212,6 +215,11 @@ class DeliveryMixin:
             quality = _quality_summary([i for i in self.quality_report() if _issue_key(i) not in self.ignored])
             if quality:
                 rows.addLayout(_row(_label(f"Informe de calidad: {quality}"), 1, _button("Ver informe", self.quality)))
+        if is_file and of_book and self.book and (dropped := self.dropped_images()):
+            title, detail = left_out([self.book.blocks[k].page for k in dropped])
+            note = _label(title)
+            note.setToolTip(detail)
+            rows.addLayout(_row(note, 1, _button("Ver en la lista", lambda: (win.close(), self.show_dropped()))))
         if is_file and of_book and (note := self.unused_note(out, unused_total)):
             rows.addLayout(_row(_label(note), 1, _button("Ver archivos", self.unused_dialog)))
         # Fuentes del equipo incrustadas (texto inline, estilos con nombre o archivo propio): tamaño y licencias
@@ -273,6 +281,10 @@ class DeliveryMixin:
             column.addWidget(found)
         for listing in listings:
             column.addWidget(listing)
+        if is_file:
+            rights = _label("Antes de publicarlo o compartirlo, comprueba tus derechos.", "muted")
+            rights.setToolTip(RIGHTS)
+            column.addWidget(rights)
         left, right = [], []
         if is_file:
             open_lbl = "Abrir PDF" if is_pdf else "Abrir EPUB" if is_epub else "Abrir archivo"
