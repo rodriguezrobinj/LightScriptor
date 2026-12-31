@@ -7,7 +7,8 @@ from lnc.motor import convert
 from .engines import AI
 from .transport import TranslateError
 
-LIMITS = {"google": (25, 4500), "gcloud": (100, 25000), "deepl": (50, 30000), "openai": (40, 9000), "anthropic": (40, 9000)}  # párrafos, letras
+LIMITS = {"google": (25, 4500), "gcloud": (100, 25000), "deepl": (50, 30000), "openai": (40, 9000),
+          "anthropic": (40, 9000), "opencode": (25, 6000)}  # párrafos, letras
 
 CJK = re.compile(r"[぀-ヿ㐀-鿿가-힯]")  # kana, hanzi y hangul
 

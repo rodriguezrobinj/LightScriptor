@@ -2,7 +2,7 @@
 import json
 import re
 
-from . import transport
+from . import opencode, transport
 from .engines import GATEWAY_TIP
 from .extras import gate, report_usage
 from .transport import TranslateError, _request
@@ -112,6 +112,10 @@ def _chat(name, engine, system, user, api_key, model, base, cached=""):
         raise TranslateError(f"Falta la clave de {name}.")
     if not model:
         raise TranslateError(f"Falta el modelo de {name}.")
+    if engine["kind"] == "opencode":
+        data = opencode.ask(name, model, (system, cached, user), bool(engine.get("configured")))
+        report_usage(data)
+        return Reply(data["content"], data["finish"])
     base, claude = base.rstrip("/"), engine["kind"] == "anthropic"
     dropped = _DROPPED.setdefault((base, model), set())
     tip = GATEWAY_TIP if engine.get("gateway") else ""

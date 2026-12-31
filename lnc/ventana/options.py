@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QActionGroup, QColor, QFont, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QRadioButton, QScrollArea,
                                QSizePolicy, QSpinBox, QSplitter, QToolButton, QVBoxLayout, QWidget)
 import shiboken6
@@ -18,6 +18,7 @@ from lnc.qt import qtk
 from lnc.qt import theme
 from lnc.motor import translate
 
+from . import model_catalog
 from .options_table import APP, BOOK, BOOK_KEYS, CATEGORIES, ESSENTIAL, OPTIONS, SECTION, SIMPLE
 
 FILE_TYPES = {"logo": ("Imagen", "*.png *.jpg *.jpeg"), "heading_font_file": ("Fuente", "*.ttf *.otf"),
@@ -522,7 +523,7 @@ class OptionsDialog:
         """Motor, modelo, URL y clave del motor elegido, e idiomas con los que empieza Traducir. La clave se guarda
         cifrada (translate.protect); todo espera a Aceptar."""
         data = self.values["translate"]
-        for name in ("models", "keys"):
+        for name in ("models", "keys", "catalogs", "free_active"):
             if not isinstance(data.get(name), dict):
                 data[name] = {}
         engine, model, base, key = QComboBox(), QComboBox(), QLineEdit(), QLineEdit()
@@ -530,10 +531,9 @@ class OptionsDialog:
         engine.addItems(list(translate.ENGINES))
         engine.setCurrentIndex(max(0, engine.findText(str(data.get("engine", "")))))
         # Se elige de los que da «Buscar modelos» u «Otro…» para escribirlo
+        model.setItemDelegate(model_catalog.Labels(model))
         model.setMinimumContentsLength(22)
         model.setPlaceholderText("Elige uno")
-        qtk.ask_other(model, lambda now: (lambda r: r[0] if r[1] else None)(
-            QInputDialog.getText(self.win, "Modelo", "Nombre del modelo:", text=now)))
         base.setPlaceholderText("http://localhost:11434/v1")
         base.setMinimumWidth(260)
         key.setEchoMode(QLineEdit.EchoMode.Password)
@@ -543,6 +543,8 @@ class OptionsDialog:
         eye.clicked.connect(lambda: key.setEchoMode(QLineEdit.EchoMode.Normal if key.echoMode()
                                                     == QLineEdit.EchoMode.Password else QLineEdit.EchoMode.Password))
         models_btn = QPushButton("Buscar modelos")
+        probe = QPushButton("Probar conexión")
+        probe.setToolTip("Envía una frase de ejemplo sin usar tu libro. El proveedor elegido puede cobrar.")
         for code, name in translate.LANGS.items():
             src.addItem(name, code)
             if code != "auto":
@@ -550,6 +552,7 @@ class OptionsDialog:
         src.setCurrentIndex(max(0, src.findData(data.get("src", "auto"))))
         dst.setCurrentIndex(max(0, dst.findData(data.get("dst", "es"))))
         status.setObjectName("muted")
+        status.setTextFormat(Qt.TextFormat.PlainText)
         status.setWordWrap(True)
         status.hide()
         rows, shown = {}, {"name": engine.currentText()}  # el motor cuyos campos se ven ahora
@@ -570,7 +573,15 @@ class OptionsDialog:
             return row
 
         labelled("Motor:", engine)
-        rows["model"] = labelled("Modelo:", model, models_btn)
+        rows["model"] = labelled("Modelo:", model, models_btn, probe)
+        detail = QLabel()
+        detail.setObjectName("muted")
+        detail.setWordWrap(True)
+        detail.setTextFormat(Qt.TextFormat.PlainText)
+        only = model_catalog.FreeFilter(model, data, shown, base, detail)
+        batch = model_catalog.CheckFree(only, engine, key, models_btn, probe, set_status)
+        layout.addLayout(qtk.row(only, batch, 1))
+        layout.addWidget(detail)
         rows["base"] = labelled("URL:", base)
         rows["key"] = labelled("Clave:", key, eye)
         labelled("Traducir de:", src, QLabel("a"), dst)
@@ -584,7 +595,9 @@ class OptionsDialog:
             """Lo escrito, al motor cuyos campos se ven; la clave, cifrada (sin cifrar no se guarda)."""
             name = shown["name"]
             data.update(engine=engine.currentText(), src=src.currentData(), dst=dst.currentData())
-            data["models"][name] = model.currentText().strip()
+            if model.currentIndex() >= 0 and (only.isChecked() or model.currentIndex() != model.count() - 1):
+                data["models"][name] = model.currentText().strip()
+                model.setProperty("chosen", model.currentText())
             try:
                 data["keys"][name] = translate.kept_key(data["keys"].get(name, ""), key.text().strip())
             except OSError:
@@ -592,12 +605,16 @@ class OptionsDialog:
             if translate.ENGINES[name].get("custom"):
                 data["base"] = base.text().strip()
 
+        def changed_account():
+            data["catalogs"].pop(shown["name"], None)
+            keep()
+            only.refresh()
+
         def show_engine():
             name = shown["name"] = engine.currentText()
             info = translate.ENGINES[name]
             for widget in (model, base, key):
                 widget.blockSignals(True)  # poner los valores del motor no es escribir
-            qtk.fill_choices(model, [], data["models"].get(name) or info.get("model", ""))  # la buscada era de otro motor
             saved = data["keys"].get(name, "")
             plain = translate.unprotect(saved)
             key.setText(plain)
@@ -606,7 +623,15 @@ class OptionsDialog:
                 widget.blockSignals(False)
             rows["model"].setVisible("model" in info)
             rows["base"].setVisible(bool(info.get("custom")))
-            rows["key"].setVisible(info["kind"] != "google")
+            rows["key"].setVisible(info["kind"] not in ("google", "opencode"))
+            probe.setVisible("model" in info)
+            batch.setVisible("model" in info)
+            only.refresh()
+            note.setText("OpenCode usa tus cuentas y puede guardar las sesiones. Traducir o probar puede consumir saldo. "
+                         "Comprueba el proveedor y el modelo antes de continuar." if info.get("configured")
+                         else "OpenCode 2 requiere la CLI instalada. Busca un modelo gratuito (-free). "
+                         "El texto sale del equipo y el proveedor puede conservarlo. La cuota es limitada."
+                         if info["kind"] == "opencode" else option.help)
             key.setPlaceholderText("Opcional" if info.get("custom") else "Clave API")
             # Versión portable llevada a otro equipo: DPAPI no puede leer claves de otro usuario/PC
             if saved and not plain and info["kind"] != "google":
@@ -615,23 +640,36 @@ class OptionsDialog:
             else:
                 set_status("")
 
-        def find_models():
+        def find_models(test=False):
             """La lista de modelos de la API, en un hilo: sin conexión tardaría en fallar."""
             name, info = engine.currentText(), translate.ENGINES[engine.currentText()]
             if info.get("key") and not key.text().strip():
                 set_status(f"Falta la clave de {name}: sin ella la API no da la lista.")
                 return
             found, url = queue.Queue(), base.text().strip() if info.get("custom") else ""
-            typed = key.text().strip()
+            typed, chosen = key.text().strip(), model.currentText().strip()
+            if test and not chosen:
+                set_status("Busca y elige un modelo antes de probarlo.")
+                return
 
             def ask():
                 try:
-                    found.put(translate.models(name, typed, url))
+                    if test:
+                        translate.translate(name, ["The moon shines."], "en", "es", model=chosen,
+                                            api_key=typed, base=url)
+                        found.put(None)
+                    else:
+                        found.put(translate.models(name, typed, url))
                 except Exception as e:  # TranslateError ya viene en español
-                    found.put(str(e) or type(e).__name__)
+                    found.put(e)
 
             models_btn.setEnabled(False)
-            models_btn.setText("Buscando…")
+            probe.setEnabled(False)
+            batch.setEnabled(False)
+            if test:
+                set_status("Probando el modelo con una frase de ejemplo…")
+            else:
+                models_btn.setText("Buscando…")
             threading.Thread(target=ask, daemon=True).start()
 
             def wait():
@@ -644,27 +682,48 @@ class OptionsDialog:
                     return
                 models_btn.setText("Buscar modelos")
                 models_btn.setEnabled(True)
-                if isinstance(result, str) or not result or engine.currentText() != name:
-                    if engine.currentText() == name:
-                        set_status(result or f"{name} no devolvió ningún modelo.")
+                probe.setEnabled(True)
+                batch.setEnabled(True)
+                if engine.currentText() != name:
                     return
-                qtk.fill_choices(model, result, model.currentText().strip() or result[0])
-                keep()
+                if typed != key.text().strip() or (info.get("custom") and url != base.text().strip()):
+                    set_status("La conexión cambió. Vuelve a intentarlo.")
+                    return
+                if test and chosen != model.currentText().strip():
+                    set_status("")
+                    return
+                if test:
+                    entry = data["catalogs"].setdefault(name, {"ids": []})
+                    model_catalog.record(entry, chosen, result)
+                    only.refresh()
+                    set_status(str(result) if result else "Conexión correcta. Se tradujo la frase de prueba.")
+                    return
+                if isinstance(result, Exception) or not result:
+                    set_status(str(result) if result else f"{name} no devolvió ningún modelo.")
+                    return
+                model_catalog.save(data, name, result)
+                if not only.isChecked():
+                    current = model.currentText().strip()
+                    if info["kind"] == "opencode" and current not in result:
+                        current = ""
+                    data["models"][name] = current or result[0]
+                only.refresh()
                 count = f"{len(result)} modelo" + ("s" if len(result) != 1 else "")
                 set_status(f"{name} ofrece {count}: elige uno en «Modelo».")
 
             qtk.after(200, wait)
 
         engine.activated.connect(lambda _: (keep(), show_engine(), keep()))
-        model.currentTextChanged.connect(lambda _: keep())
-        base.textChanged.connect(lambda _: keep())
-        key.textChanged.connect(lambda _: keep())
+        model.currentTextChanged.connect(lambda _: (keep(), only.describe()))
+        base.textChanged.connect(changed_account)
+        key.textChanged.connect(changed_account)
         src.activated.connect(lambda _: keep())
         dst.activated.connect(lambda _: keep())
-        models_btn.clicked.connect(find_models)
+        models_btn.clicked.connect(lambda: find_models())
+        probe.clicked.connect(lambda: find_models(True))
         show_engine()
         self.parts.update(engine=engine, model=model, base=base, key=key, eye=eye, src=src, dst=dst,
-                          models=find_models, status=status)
+                          models=find_models, probe=probe, status=status, detail=detail, only=only, batch=batch)
 
     def words_option(self, layout, option):
         """Las palabras del diccionario del libro (y de su serie), cada una con «Quitar». Sin libro no hay."""

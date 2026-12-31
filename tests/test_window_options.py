@@ -1626,3 +1626,181 @@ def test_home_shows_a_folder_of_chapters():
     finally:
         window.close()
     assert any(folder.name in t for t in texts) and not any("No se encuentra" in t for t in texts), texts
+
+
+def test_window_options_opencode():
+    """Descubre un modelo gratuito sin pedir clave y prueba con una frase ajena al libro."""
+    from unittest.mock import patch
+    from tests.helpers import wait_for
+    from lnc.motor import translate
+    root, window = versioned_window()
+    try:
+        parts = window.open_options("Traducción").parts
+        engine = parts["engine"]
+        engine.setCurrentText("OpenCode (gratuitos)")
+        engine.activated.emit(engine.currentIndex())
+        root.update()
+        assert parts["probe"].isVisible() and not parts["key"].isVisible()
+        with patch.object(translate, "models", return_value=["opencode/demo-free", "opencode/second-free"]):
+            parts["models"]()
+            assert wait_for(lambda: parts["model"].currentText() == "opencode/demo-free")
+        with patch.object(translate, "translate", return_value=["La luna brilla."]) as ask:
+            parts["probe"].click()
+            assert wait_for(lambda: "Conexión correcta" in parts["status"].text())
+            ask.assert_called_once_with("OpenCode (gratuitos)", ["The moon shines."], "en", "es", model="opencode/demo-free",
+                                        api_key="", base="")
+        parts["accept"]()
+        assert window.settings["translate"]["models"]["OpenCode (gratuitos)"] == "opencode/demo-free"
+        from lnc.util import sidefiles
+        settings = sidefiles.SETTINGS
+        window.close()
+        root, window = visible_window(settings)
+        parts = window.open_options("Traducción").parts
+        box = parts["model"]
+        assert box.currentText() == "opencode/demo-free" and "Gratis · Activo" in parts["detail"].text()
+        assert box.itemText(1) == "opencode/second-free" and "Sin probar" in box.itemData(1)
+        with patch.object(translate, "models", side_effect=AssertionError), patch.object(translate, "translate", side_effect=AssertionError):
+            parts["only"].click()
+            assert box.count() == 1 and box.currentText() == "opencode/demo-free"
+            parts["only"].click()
+            assert box.itemText(1) == "opencode/second-free"
+        with patch.object(translate, "models", side_effect=translate.TranslateError("Sin conexión")):
+            parts["models"]()
+            assert wait_for(lambda: "Sin conexión" in parts["status"].text())
+            assert box.itemText(1) == "opencode/second-free"
+        engine = parts["engine"]
+        engine.setCurrentText("OpenRouter")
+        engine.activated.emit(engine.currentIndex())
+        parts["key"].setText("clave-ficticia")
+        with patch.object(translate, "models", return_value=["otro:free", "otro"]):
+            parts["models"]()
+            assert wait_for(lambda: box.findText("otro:free") >= 0)
+        assert "Gratis" in box.itemData(box.findText("otro:free"))
+        assert box.findText("opencode/second-free") == -1
+        parts["only"].click()
+        assert box.count() == 0 and "Sin coincidencias" in parts["detail"].text()
+        parts["only"].click()
+        parts["key"].setText("otra-clave")
+        assert box.findText("otro:free") == -1
+        engine.setCurrentText("OpenCode (gratuitos)")
+        engine.activated.emit(engine.currentIndex())
+        assert box.itemText(1) == "opencode/second-free"
+    finally:
+        window.close()
+
+
+def test_free_active_filter_keeps_only_confirmed_matches():
+    """Un modelo de pago que responde y uno gratis sin cuota quedan fuera. Filtrar no cambia la selección."""
+    root, window = visible_window()
+    try:
+        name = "OpenRouter"
+        window.settings["translate"] = {"engine": name, "models": {name: "premium"},
+            "catalogs": {name: {"ids": ["premium", "ok:free", "limit:free", "new:free"],
+                                "rates": {"premium": "De pago"},
+                                "checks": {"premium": "Activo · ayer", "ok:free": "Activo · ayer", "limit:free": "Sin cuota · hoy"}}}}
+        parts = window.open_options("Traducción").parts
+        box = parts["model"]
+        parts["only"].click()
+        assert box.count() == 1 and box.itemText(0) == "ok:free" and box.currentIndex() == -1
+        parts["only"].click()
+        assert box.currentText() == "premium"
+        parts["only"].click()
+        box.setCurrentIndex(0)
+        box.activated.emit(0)
+        parts["accept"]()
+        assert window.settings["translate"]["models"][name] == "ok:free"
+        root.update()
+        parts = window.open_options("Traducción").parts
+        assert parts["only"].isChecked() and parts["model"].count() == 1 and parts["model"].currentText() == "ok:free"
+    finally:
+        window.close()
+
+
+def test_probe_all_free_models():
+    """Con filtro activo descubre los gratuitos aún sin probar. Una falta de cuota deja pendientes los demás."""
+    from unittest.mock import patch
+    from tests.helpers import wait_for
+    from lnc.motor import translate
+    from lnc.motor.translate.transport import failure
+    root, window = visible_window()
+    try:
+        name = "OpenCode (gratuitos)"
+        last = "opencode/d-free"
+        window.settings["translate"] = {"engine": name, "free_active": {name: True},
+                                        "catalogs": {name: {"ids": [last], "checks": {last: "Activo · ayer"}}}}
+        parts = window.open_options("Traducción").parts
+        box, button = parts["model"], parts["batch"]
+        offered = ["opencode/paid", "opencode/a-free", "opencode/b-free", "opencode/c-free", "opencode/d-free"]
+        import time
+        quota = failure("Sin cuota", "cuota", 429)
+        quota.retry_at = time.time() + 4080
+        responses = [failure("No disponible", "modelo"), ["La luna brilla."], quota]
+        with patch.object(translate, "models", return_value=offered), patch.object(translate, "translate", side_effect=responses) as ask:
+            button.click()
+            assert wait_for(lambda: "Sin cuota" in parts["status"].text()), parts["status"].text()
+            assert [call.kwargs["model"] for call in ask.call_args_list] == offered[1:4]
+            assert all(call.args[1] == ["The moon shines."] for call in ask.call_args_list)
+        assert box.count() == 1 and box.itemText(0) == offered[2]
+        assert "Probados: 3 de 4. Activos: 1" in parts["status"].text()
+        parts["only"].click()
+        assert "Pendiente" in box.itemData(4) and "ayer" in box.itemData(4)
+        assert "Pendientes: 1" in parts["status"].text()
+        button.click()
+        assert not button.timer.isActive() and "a partir" in parts["status"].text()
+        parts["accept"]()
+        assert "Activo" in window.settings["translate"]["catalogs"][name]["checks"][offered[2]]
+    finally:
+        window.close()
+
+
+def test_cancel_free_model_probes():
+    """Al cancelar se guarda la primera respuesta y no se envía otra frase."""
+    from unittest.mock import patch
+    from tests.helpers import wait_for
+    from lnc.motor import translate
+    root, window = visible_window()
+    try:
+        name = "OpenCode (gratuitos)"
+        window.settings["translate"] = {"engine": name}
+        parts = window.open_options("Traducción").parts
+        button, box = parts["batch"], parts["model"]
+        with patch.object(translate, "models", return_value=["opencode/a-free", "opencode/b-free"]), \
+                patch.object(translate, "translate", return_value=["La luna brilla."]) as ask:
+            button.click()
+            assert wait_for(lambda: "Activo" in (box.itemData(0) or ""))
+            button.click()
+            assert wait_for(lambda: "canceladas" in parts["status"].text())
+            assert ask.call_count == 1 and "Sin probar" in box.itemData(1)
+            assert parts["engine"].isEnabled()
+    finally:
+        window.close()
+
+
+def test_openrouter_rate_limit_during_model_checks():
+    """Un 429 de una ruta permite probar otra. El tope diario o dos 429 ambiguos pausan la ronda."""
+    import io
+    import queue
+    import threading
+    import urllib.error
+    from unittest.mock import patch
+    from lnc.motor import translate
+    from lnc.ventana.model_catalog import _check_free
+
+    def limited(message, headers=None):
+        return urllib.error.HTTPError("https://example.org", 429, "", headers or {}, io.BytesIO(message.encode()))
+
+    def check(replies):
+        events, stop = queue.Queue(), threading.Event()
+        with patch.object(translate, "models", return_value=["one:free", "two:free", "three:free"]), \
+                patch.object(translate.transport, "_post", side_effect=replies) as post, patch.object(stop, "wait", return_value=False):
+            _check_free("OpenRouter", "dummy", "", events, stop, ["two:free"])
+        assert post.call_args_list[0].args[2]["model"] == "two:free"
+        return list(events.queue)
+
+    good = {"choices": [{"message": {"content": '{"1":"La luna brilla."}'}}]}
+    events = check([limited("temporarily rate-limited upstream"), good, good])
+    assert [value[1] is None for kind, value in events if kind == "check"] == [False, True, True]
+    events = check([limited("free-models-per-day", {"Retry-After": "3600"})])
+    assert [k for k, _ in events] == ["list", "start", "check", "pause", "end"]
+    events = check([limited("429"), limited("429")])
+    assert [k for k, _ in events].count("start") == 2 and events[-2][0] == "pause"
