@@ -5,7 +5,7 @@ import re
 
 from lnc.util import registro
 
-from . import opencode, transport
+from . import cli, opencode, transport
 from .chat import _chat, _json, _Mismatch, finish_of, found_in
 from .checks import damage, faults
 from .engines import AI, CONTEXT, ENGINES, GATEWAY_TIP, LANG_NAMES
@@ -418,6 +418,8 @@ def models(name, api_key="", base=""):
     """Modelos que la API del motor ofrece hoy con esa clave, ordenados: los de ENGINES envejecen."""
     engine = ENGINES[name]
     base = (base or engine.get("base", "")).rstrip("/")
+    if engine["kind"] == "cli":
+        return cli.models(name, engine["cli"])
     if engine["kind"] == "opencode":
         return opencode.models(bool(engine.get("configured")))
     if engine["kind"] == "anthropic":

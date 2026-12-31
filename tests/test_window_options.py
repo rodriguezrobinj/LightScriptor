@@ -1804,3 +1804,22 @@ def test_openrouter_rate_limit_during_model_checks():
     assert [k for k, _ in events] == ["list", "start", "check", "pause", "end"]
     events = check([limited("429"), limited("429")])
     assert [k for k, _ in events].count("start") == 2 and events[-2][0] == "pause"
+
+
+def test_options_cli_accounts():
+    """Los motores de la cuenta local no piden clave ni ofrecen pruebas gratuitas en masa."""
+    root, window = visible_window()
+    try:
+        parts = window.open_options("Traducción").parts
+        for name in ("Antigravity (CLI)", "Claude Code (CLI)", "Codex (CLI)"):
+            parts["engine"].setCurrentText(name)
+            parts["engine"].activated.emit(parts["engine"].currentIndex())
+            root.update()
+            assert parts["model"].currentText() == "Predeterminado"
+            assert "Según tu plan" in parts["detail"].text()
+            assert parts["probe"].isVisible()
+            assert not any(parts[k].isVisible() for k in ("key", "only", "batch"))
+        parts["accept"]()
+        assert window.settings["translate"]["engine"] == "Codex (CLI)"
+    finally:
+        window.close()

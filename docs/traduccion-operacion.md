@@ -181,3 +181,21 @@ En cada fila se distinguen el coste y el resultado de la última prueba. El cost
 Activa **Solo gratuitos y activos** para ver los modelos del catálogo marcados como **Gratis** cuya última prueba fue correcta. No incluye rutas que la pasarela solo anuncia como gratuitas. El filtro se guarda por motor al aceptar. Filtrar no cambia la selección anterior ni envía consultas. Puedes dejar el filtro activado mientras compruebas los modelos.
 
 **Probar todos los gratuitos** actualiza el catálogo del motor seleccionado y traduce una frase ficticia del inglés al español con cada modelo marcado como **Gratis**, incluso si todavía no aparece en el filtro. Consume cuota gratuita. LightScriptor prueba uno a la vez, sin enviar contenido del libro. Si falla la consulta de precios o del catálogo, no se usa la lista anterior para enviar pruebas. OpenRouter se comprueba con un intervalo mínimo de 3,2 segundos. Un límite específico del modelo permite seguir con los demás. Ante un 429 sin alcance claro, se espera antes de probar el siguiente y se pausa si se repite o si la espera indicada supera los 30 segundos. Los límites compartidos, la falta de saldo o de acceso detienen la ronda. Cuando hay un plazo de espera se muestra la hora local para volver a probar. La siguiente ronda empieza por los pendientes. Puedes pulsar **Cancelar pruebas** en cualquier momento. Los modelos pendientes conservan su última comprobación y fecha como referencia y quedan fuera del filtro de activos hasta que vuelvan a responder correctamente. Pulsa **Aceptar** para guardar los resultados.
+
+## Motores CLI
+
+Abre la herramienta en una terminal e inicia sesión antes de elegirla en **Opciones → Traducción**. Si acabas de instalarla, reinicia LightScriptor. Los motores **(CLI)** usan la autenticación que resuelve cada programa en el equipo, incluidas las claves que reciba del entorno. No pegues contraseñas ni claves en el selector de modelo.
+
+| Motor | Ejecutable comprobado | Qué muestra «Buscar modelos» |
+|---|---|---|
+| Antigravity (CLI) | `agy` 1.6.4 | El catálogo de `agy models` |
+| Claude Code (CLI) | `claude` 2.1.358 | Los alias sonnet, opus y haiku |
+| Codex (CLI) | `codex` 0.180.0 | Modelos visibles en la caché local de Codex, si existe |
+
+**Predeterminado** deja que la herramienta elija el modelo sin enviar un identificador. Puedes escribir un identificador compatible en **Otro…**. La lista no comprueba el acceso. **Probar conexión** envía una frase de ejemplo. Acepta los ajustes para conservar el motor, el modelo y la última prueba. No se incluyen estas cuentas en las pruebas masivas gratuitas.
+
+Cada lote usa un proceso independiente en una carpeta temporal, con el texto enviado por entrada estándar y restricciones sobre las herramientas. Para evitar que se carguen automatizaciones del proyecto, Codex omite la configuración personal y sus reglas, Claude Code restringe los ajustes y Antigravity recibe permisos de sesión. Por ello el modelo elegido por defecto puede diferir del de una sesión interactiva. La traducción puede salir del equipo y generar registros o historial en la CLI o en el proveedor. Usa documentos que puedas compartir.
+
+Estos motores trabajan en serie por herramienta. Admiten límites de peticiones de LightScriptor, pero el consumo interno de la CLI y el coste dependen del proveedor. Con topes estrictos de tokens o dinero, el trabajo se detiene antes de enviar texto. La aplicación no cambia de proveedor si falla el elegido.
+
+Referencias de los modos de ejecución de [Antigravity](https://antigravity.google/docs/cli/headless/), [Claude Code](https://code.claude.com/docs/en/headless) y [Codex](https://developers.openai.com/codex/noninteractive/).

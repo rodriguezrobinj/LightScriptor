@@ -310,6 +310,7 @@ def show(owner):
                        "personajes de «Glosario y estilo…», y repasa sola lo dudoso. Se paga por uso con tu clave.",
              "custom": "Modelo en tu equipo (Ollama, LM Studio): gratis y privado, lento sin una buena tarjeta "
                        "gráfica. Escribe la URL de su API y el nombre del modelo.",
+             "cli": "Usa la sesión de la herramienta instalada. El proveedor recibe el texto y puede consumir cuota o saldo.",
              "configured": "OpenCode usa tus proveedores y conserva sesiones. El modelo elegido puede consumir saldo.",
              "opencode": "OpenCode 2 envía el texto a un proveedor externo que puede conservarlo. "
                          "Solo modelos gratuitos con cuota limitada. Elige uno en «Motor y claves…».",
@@ -348,7 +349,7 @@ def show(owner):
     def show_hint():
         """Qué da el motor elegido y lo que además recibe de la serie: las notas de personajes, solo una IA."""
         info, known = translate.ENGINES[engine.currentText()], work["series"]
-        text = hints["configured" if info.get("configured") else "opencode" if info["kind"] == "opencode"
+        text = hints["cli" if info.get("cli") else "configured" if info.get("configured") else "opencode" if info["kind"] == "opencode"
                      else "custom" if info.get("custom") else "gateway" if info.get("gateway")
                      else "openai" if "model" in info else info["kind"]]
         ai = info["kind"] in translate.AI
