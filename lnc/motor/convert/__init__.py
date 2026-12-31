@@ -486,6 +486,7 @@ from .pdf_ocr import (
     has_ocr_data,
     is_comic,
     ocr_document,
+    OCR_FAILED,
     ocr_scan,
     title_picture,
 )

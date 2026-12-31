@@ -29,6 +29,7 @@ R = f"{{{R_NS}}}"
 A = f"{{{A_NS}}}"
 V = f"{{{V_NS}}}"
 W14 = f"{{{W14_NS}}}"
+MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 
 OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
@@ -639,3 +640,19 @@ def _image_rids(elem):
         if rid:
             rids.append(rid)
     return rids
+
+
+def _free_boxes(body):
+    """Saca el texto de los cuadros de texto y las formas detrás del párrafo que los ancla: flotan en la página, y en un
+    libro que se adapta a la pantalla solo se leen si van en el hilo del texto."""
+    for parent in list(body.iter()):
+        for p in [child for child in parent if child.tag == W + "p"]:
+            # Word guarda cada forma dos veces, en su dibujo de ahora y en el antiguo: solo se lee la primera
+            twice = {id(box) for old in p.iter(MC + "Fallback") for box in old.iter(W + "txbxContent")}
+            found = []
+            for box in [b for b in p.iter(W + "txbxContent") if id(b) not in twice]:
+                found += list(box)
+                for child in list(box):
+                    box.remove(child)
+            at = list(parent).index(p) + 1 if found else 0
+            parent[at:at] = found

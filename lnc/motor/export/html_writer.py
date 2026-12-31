@@ -230,7 +230,7 @@ def write_html(book, chapters, out_path, removed=(), typography=False, replaceme
     """Exporta el libro como una página web en un solo archivo. embed_images=False: las ilustraciones, en la carpeta
     «<nombre>_imagenes»; theme_toggle: la casilla «Oscuro». El aspecto (style, title_style, box_style, indent_all,
     template) son las opciones de write_epub, y el CSS propio del libro también vale aquí."""
-    doc = build_document(book, chapters, removed, breaks, replacements, typography, alts)
+    doc = build_document(book, chapters, removed, breaks, replacements, typography, alts, include_cover)
     css = sheet_css(style, title_style, indent_all=indent_all, box_style=box_style, template=template)
     css += WEB_CSS + THEME_CSS * theme_toggle + named_styles_css(book.named_styles)
     css = own_css(css, (book.css_overrides or {}).get("OEBPS/style.css", ""))

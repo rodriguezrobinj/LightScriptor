@@ -159,6 +159,8 @@ class _Inline(HTMLParser):
                 look = {"href": unquote(href)}
             elif WEB.fullmatch(href):  # los demás apuntan a archivos del EPUB de origen, que aquí no están
                 look = {"href": BAD_XML.sub("", href)}
+            elif "noteref" in attrs.get("epub:type", "") + attrs.get("role", "") or "nref" in attrs.get("class", "").split():
+                look = dict(FORMATS["sup"])  # elevada por su hoja de estilo: aquí no está y quedaba «vida1»
         look |= _css_format(css, size)
         if look:
             self.format = self.format | look

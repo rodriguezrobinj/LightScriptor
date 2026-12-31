@@ -15,7 +15,7 @@ from .markup_tables import align_options, rowspans_options, spans_options
 from .model import Row
 from .pdf_glyphs import _inline_glyphs
 from .pdf_headings import _initial, _is_toc, _rect
-from .pdf_lines import close_tracked, furigana
+from .pdf_lines import close_tracked, furigana, one_link, web_links
 from .pdf_tables import (
     _Table,
     _TableRow,
@@ -50,7 +50,9 @@ GLUED_CALL = re.compile(r'([^\W\d_](?:</(?:i|b|u|s|span)>)*)\d{1,3}(?=[\s,.;:)!?
 def _ref(s, spans):
     """Llamada de nota: span de cifras pegado a una palabra en letra mayor y elevado sobre su línea.
     Toma la línea base de esa palabra, porque elevado caería en otra fila. Si no lo es, s tal cual."""
-    near = [t for t in spans if t is not s and t["size"] >= s["size"] * 1.25
+    # 1,1: la <sup> de los PDF que hace la app mide el 83 % de su texto; ahí basta que MuPDF la dé por elevada
+    smaller = 1.1 if s["flags"] & pymupdf.TEXT_FONT_SUPERSCRIPT else 1.25
+    near = [t for t in spans if t is not s and t["size"] >= s["size"] * smaller
             and -1 <= t["origin"][1] - s["origin"][1] <= t["size"] * 0.6
             and min(abs(s["bbox"][0] - t["bbox"][2]), abs(t["bbox"][0] - s["bbox"][2])) < t["size"]]
     if not near:
@@ -103,6 +105,8 @@ def _decorate(part, s, size, ink, light):
         styles.append(f"background-color: {s.get('mark', '#ffff00')}")
     if styles:
         core = f'<span style="{"; ".join(styles)}">{core}</span>'
+    if s.get("uri"):
+        core = f'<a href="{html.escape(s["uri"])}">{core}</a>'
     return lead + core + trail
 
 
@@ -205,7 +209,7 @@ def _row(spans, ink=None, light=False):
     # La sangría japonesa es un espacio ancho escrito: «　彼は…»
     inset = (len(raw) - len(raw.lstrip("\u3000"))) * spans[0]["size"]
     # Tramos seguidos con la misma raya: un solo <u> o <s>
-    return Row(" ".join(raw.split()), re.sub(r"</([us])><\1>", "", "".join(parts).strip()),
+    return Row(" ".join(raw.split()), one_link(re.sub(r"</([us])><\1>", "", "".join(parts).strip())),
                spans[0]["bbox"][0] + inset, spans[-1]["bbox"][2], spans[0]["origin"][1],
                round(main["size"], 1), all(_bold(s) for s in spans), lead=lead, italic=bool(raw) and italic,
                typeface=(main["font"], main.get("color", 0), main["flags"] & 18))
@@ -283,6 +287,7 @@ def _rows(page, infos, cap_spans=None, fragments=None, *, clip=None, exclude=(),
         if "symbol" in s["font"].lower():
             s["text"] = s["text"].translate(SYMBOL_FONT)
     _inline_glyphs(page, spans, infos)
+    spans = web_links(page, spans, flags, clip)
     rows, group = [], []
     largest = 0
     for s in sorted(spans, key=lambda s: s["origin"][1]):
@@ -301,8 +306,9 @@ def _rows(page, infos, cap_spans=None, fragments=None, *, clip=None, exclude=(),
 COLUMN_TOLERANCE = 4  # Un mismo inicio puede desplazarse unos puntos entre filas o páginas.
 
 
-def _column_layout(rows, fragments, width, height, previous=None):
-    """Devuelve el canal y los grupos de lectura si hay dos bloques de prosa paralelos."""
+def _column_layout(rows, fragments, width, height, previous=None, known=()):
+    """Devuelve el canal y los grupos de lectura si hay dos bloques de prosa paralelos. known: los canales de otras páginas
+    del libro; con uno de esos vale una columna derecha de pocas líneas, que se mezclaba renglón a renglón con la izquierda."""
     # La p. 317 de Farming Life 2 acaba en la segunda columna, con solo cinco líneas en ese lado.
     if len(rows) < 10:
         return None
@@ -310,9 +316,13 @@ def _column_layout(rows, fragments, width, height, previous=None):
     # El canal de las fichas cae cerca del centro y la columna derecha repite su inicio en varias líneas largas.
     starts = collections.Counter(round(p.x0) for p in parts if width * 0.35 < p.x0 < width * 0.65
                                  and p.x1 - p.x0 >= width * 0.12)
-    for x, _ in starts.most_common():
-        if sum(starts[k] for k in range(x - COLUMN_TOLERANCE, x + COLUMN_TOLERANCE + 1)) < 3:
-            continue
+    likely = [x for x, _ in starts.most_common() if sum(starts[k] for k in range(x - COLUMN_TOLERANCE, x + COLUMN_TOLERANCE + 1)) >= 3]
+    # Veinte renglones seguidos que no pasan de media hoja son la columna de una novela: basta un comienzo de la derecha
+    lines = [p.x1 - p.x0 for p in parts if p.x0 < width * 0.35]
+    solid = len(lines) >= 20 and statistics.median(lines) >= 0.3 * width
+    if solid and starts:
+        likely.append(min(starts))
+    for x in known or likely:
         gutter = x - COLUMN_TOLERANCE
         left, right, crossing = [], [], []
         for r in rows:
@@ -327,13 +337,16 @@ def _column_layout(rows, fragments, width, height, previous=None):
             (left if r.x1 <= gutter else right if r.x0 >= gutter else crossing).append(r)
         # El último folio conserva el canal y acaba donde sea: tres líneas bastan
         continuing = previous is not None and abs(x - previous) <= COLUMN_TOLERANCE
-        if len(left) < 5 or len(right) < (3 if continuing else 5):
+        if len(left) < 5 or len(right) < (1 if known else 3 if continuing or solid else 5):
             continue
+        # Un título corto no pasa del canal, pero va encima de las dos: cuenta como los que lo cruzan
+        while len(left) > 5 and left[0].size > left[-1].size + 0.5 and left[0].y < right[0].y - 2 * right[0].size:
+            crossing.insert(0, left.pop(0))
         top, bottom = min(left[0].y, right[0].y), max(left[-1].y, right[-1].y)
         if any(top <= r.y <= bottom for r in crossing):
             continue
         # Una lista de celdas cortas no ocupa el ancho que usan las descripciones de personajes.
-        if any(sum(r.x1 - r.x0 >= width * 0.20 for r in col) < 2 for col in (left, right)):
+        if any(sum(r.x1 - r.x0 >= width * 0.20 for r in col) < (1 if known and col is right else 2) for col in (left, right)):
             continue
         step = max(left[0].size, right[0].size)
         gap = min(r.x0 for r in right) - max(r.x1 for r in left)
@@ -342,10 +355,10 @@ def _column_layout(rows, fragments, width, height, previous=None):
         # pero sus renglones son tan largos como los de la izquierda
         long = all(statistics.median(r.x1 - r.x0 for r in col) >= 0.3 * width for col in (left, right))
         if (gap < step or bottom - top < 0.45 * height
-                or overlap < (0 if continuing else 0.12 if long else 0.40) * height
+                or overlap < (0 if continuing or known or solid else 0.12 if long else 0.40) * height
                 or abs(left[0].y - right[0].y) > 2 * step):
             continue
-        return x, [[r for r in crossing if r.y < top], left, right,
+        return x, [sorted((r for r in crossing if r.y < top), key=lambda r: r.y), left, right,
                    [r for r in crossing if r.y > bottom]]
     return None
 
@@ -781,6 +794,8 @@ def _join(a, b, hyphens=None):
     if (re.search(r"\w-$", TAGS.sub("", a)) and TAGS.sub("", b)[:1].isupper()
             and not re.search(r"(?:^|\s)-[^\s-][^-]*\w-$", TAGS.sub("", a))):
         return a + b
+    if b.startswith("<a ") and a.endswith("</a>"):  # un enlace que sigue en la otra línea
+        return one_link(f"{a} {b}")
     ends, starts = TAGS.sub("", a)[-1:], TAGS.sub("", b)[:1]
     if ends and starts and UNSPACED.match(ends) and UNSPACED.match(starts):  # japonés y chino no separan palabras
         return a + b

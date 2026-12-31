@@ -54,6 +54,13 @@ def test_pdf_reads_left_column_before_right():
                       for i, y in enumerate(range(110, 110 + 16 * count, 16))])
     text = " ".join(plain(b.html) for b in _save_layout(doc, "columna-corta").blocks)
     assert re.findall(r"(Izquierda|Derecha) \d+", text) == ["Izquierda"] * 36 + ["Derecha"] * 16, text
+    # en un libro a dos columnas, la de la derecha puede tener solo dos renglones: se mezclaban con los de la izquierda
+    doc = pymupdf.open()
+    for number, count in ((1, 4), (2, 2)):
+        add_page(doc, number, [(x, y, line(f"{side} {i:02d} ", 32), 11, "cour") for x, side, rows in ((65, "Izquierda", 36), (330, "Derecha", count))
+                               for i, y in enumerate(range(110, 110 + 16 * rows, 16))])
+    text = " ".join(plain(b.html) for b in _save_layout(doc, "columna-de-dos-renglones").blocks)
+    assert re.findall(r"(Izquierda|Derecha) \d+", text) == ["Izquierda"] * 36 + ["Derecha"] * 4 + ["Izquierda"] * 36 + ["Derecha"] * 2, text
 
 
 def test_pdf_keeps_spanning_title_above_both_columns():

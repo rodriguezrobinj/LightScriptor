@@ -18,6 +18,7 @@ from .markup import (
     _with_css, app_pages, cover_page, file_shell, flattened, hidden_titles, leaves, parse, shell_span,
     table_pictures, with_css, with_pictures,
 )
+from .notes import with_notes
 from .opf import FIELDS, _patch_opf
 from .reader import (
     CSS_RULE, DC, FILE_GROUPS, HORIZONTAL_CSS, MAX_IMAGE_PIXELS, MAX_ZIP_ENTRY_BYTES, MAX_ZIP_TOTAL_BYTES,
