@@ -153,6 +153,7 @@ def test_live_grammar_marks_only_the_text_it_checked():
             assert sheet.document().findBlockByNumber(number).text() == before + " 😀 Ella fué. Y fué lejos"
             window.settings["grammar"] = {"engine": "public"}  # otro servidor, de fuera: no se manda sin permiso
             assert not ed.live_on()
+            ed.win.done(0)  # es modal: abierto, las pruebas siguientes de este proceso no podían preguntar nada
     finally:
         window.close()
 
