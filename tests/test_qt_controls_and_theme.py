@@ -1037,6 +1037,18 @@ def test_window_glyph_buttons_have_accessible_names():
         return missing
 
     main_missing = missing_names(window.root)
+    # un campo se llama como la etiqueta que tiene al lado, y una lista sin etiqueta, como su ventana
+    from PySide6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QLabel, QListWidget, QVBoxLayout
+    dialog = QDialog(window.root, windowTitle="Ir al capítulo")
+    column, row, combo, listing = QVBoxLayout(dialog), QHBoxLayout(), QComboBox(), QListWidget()
+    column.addLayout(row)
+    row.addWidget(QLabel("&Estilo:"))
+    row.addWidget(combo)
+    column.addWidget(listing)
+    dialog.show()
+    root.update()
+    named = combo.accessibleName(), listing.accessibleName(), window.tree.accessibleName()
+    dialog.close()
     window.tree.selection_set("0")
     window.edit_text()
     ed = window.text_editor
@@ -1059,6 +1071,7 @@ def test_window_glyph_buttons_have_accessible_names():
     window.close()
 
     assert not main_missing, main_missing
+    assert named == ("Estilo", "Ir al capítulo", "Capítulos y secciones"), named
     assert not ed_missing, ed_missing
     assert center_acc and "(Ctrl+E)" not in center_acc, center_acc
     assert review_acc and "(Ctrl+Intro)" not in review_acc, review_acc

@@ -5,6 +5,7 @@ import copy
 import json
 import shiboken6
 from lnc.editor.texteditor import EDITOR_DEFAULTS, EDITOR_SIDES, UNDO_SCOPES
+from lnc.ventana.options_table import FULL, LEVELS, SIMPLE
 from lnc.motor import convert, translate
 from lnc.qt import theme
 from lnc.qt.qtk import filedialog, messagebox
@@ -60,6 +61,8 @@ class SettingsMixin:
             self.settings["defaults"]["profile"] = "Móvil"
         if self.settings.get("device") == "Celular":
             self.settings["device"] = "Móvil"
+        if old := {"Básico": SIMPLE, "Completo": FULL}.get(self.settings.get("level")):  # sus nombres anteriores
+            self.settings["level"] = old
         if not isinstance(self.settings.get("translate"), dict):
             self.settings["translate"] = {}
         translate.use_plugins()
@@ -101,6 +104,8 @@ class SettingsMixin:
         self.echoes_var.set(self.settings.get("echoes") is True)
         self.quality_language_var.set(self.settings.get("quality_language", True) is not False)
         self.use_devices()
+        self.desk.apply_level()
+        self.desk.fill_quick()
         if self.look != self.wanted_look():
             self.apply_theme()
 
@@ -110,7 +115,7 @@ class SettingsMixin:
                 "profile": list(PROFILES), "lang": LANGUAGES, "pdf_size": list(convert.PDF_SIZES),
                 "pdf_notes": list(convert.PDF_NOTES),
                 "pdf_orientation": list(ORIENTATIONS), "pdf_folio": list(FOLIO_LABELS),
-                "theme": theme.CHOICES, "device": list(DEVICES), "note_style": list(convert.NOTE_STYLES),
+                "theme": theme.CHOICES, "level": list(LEVELS), "device": list(DEVICES), "note_style": list(convert.NOTE_STYLES),
                 "title_style": convert.TITLE_STYLE_CHOICES, "toc_style": convert.TOC_STYLE_CHOICES,
                 "toc_title": convert.TOC_TITLE_CHOICES, "toc_nav_subtitles": convert.TOC_NAV_CHOICES,
                 "toc_heading_align": convert.TOC_ALIGN_CHOICES, "toc_sub_layout": convert.TOC_SUB_LAYOUT_CHOICES,
@@ -165,6 +170,7 @@ class SettingsMixin:
         self.settings.update(device=values["device"], dark=values["dark"], echoes=values["echoes"])
         self.settings.update({key: values[key] for key in EDITOR_DEFAULTS})  # el editor abierto los lee al usarlos
         look = (self.settings.get("accent"), self.settings.get("ui_font"))
+        level = self.settings.get("level", FULL)
         report = [self.settings.get(key) for key in ("quality_off", "quality_levels", "spell_dict")]
         # Solo lo cambiado: lo que otro escribió en el archivo mientras tanto (otra ventana, webview.not_drawn) se queda
         self.settings.update({key: values[key] for key, factory in APP_DEFAULTS.items()
@@ -174,6 +180,8 @@ class SettingsMixin:
             self.words = list(values["words"])
         if look != (values["accent"], values["ui_font"]):
             self.apply_theme()
+        if level != values["level"]:
+            self.desk.level_changed()
         refresh_quality = report != [values[key] for key in ("quality_off", "quality_levels", "spell_dict")]
         if values["echoes"] != self.echoes_var.get():
             self.echoes_var.set(values["echoes"])

@@ -27,6 +27,8 @@ RIBBON = {
     "Revisar": ["Revisión", "Corrección", "Asistente", "Estadísticas", "Voz"],
     "Vista": ["Mostrar", "Ventana"],
 }
+# Lo que quita además el modo sencillo (options_table.SIMPLE); sus atajos siguen valiendo
+ADVANCED_RIBBON = ("Formato · Japonés", "Formato · Original", "Revisar · Estadísticas")
 GLYPH = 24                                           # px del glifo de un botón grande de la cinta, como en Word
 SMALL_GLYPH = 16                                     # px del glifo de un botón pequeño de la cinta
 

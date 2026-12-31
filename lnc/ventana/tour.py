@@ -6,7 +6,8 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QCheckBox, QWidget
 
 from lnc.qt import qtk, theme
-from lnc.ventana.workspaces import BASIC, FULL
+from lnc.ventana import assistant
+from lnc.ventana.workspaces import FULL, SIMPLE
 
 # (título, texto, de qué parte de la ventana habla). La parte puede no verse (sin libro abierto): entonces no se señala
 STEPS = [
@@ -60,9 +61,11 @@ def show(app):
     text.setMinimumWidth(440)
     text.setMinimumHeight(70)
     text.setAlignment(Qt.AlignmentFlag.AlignTop)
-    basic = QCheckBox("Modo básico: menús solo con lo necesario (se cambia en «Espacio»)")
-    basic.setChecked(app.settings.get("level") == BASIC)
-    basic.toggled.connect(lambda on: app.desk.set_level(BASIC if on else FULL))
+    basic = QCheckBox("Modo sencillo: solo lo necesario a la vista (se cambia en «Espacio»)")
+    basic.setChecked(app.desk.simple)
+    basic.toggled.connect(lambda on: app.desk.set_level(SIMPLE if on else FULL))
+    guide = qtk.button("Empezar con el asistente…", lambda: (win.close(), assistant.show(app)))
+    guide.setToolTip("Abre un libro, dice qué trae y qué revisar, y prepara la salida")
     back = qtk.button("Atrás", lambda: go(-1))
     forward = qtk.button("Siguiente", lambda: go(1), "primary")
     at = [0]
@@ -77,6 +80,7 @@ def show(app):
         text.setText(said)
         count.setText(f"{at[0] + 1} de {len(STEPS)}")
         basic.setVisible(at[0] == 2)
+        guide.setVisible(at[0] == 0)
         back.setEnabled(at[0] > 0)
         forward.setText("Terminar" if at[0] == len(STEPS) - 1 else "Siguiente")
         widget = part(app)
@@ -97,6 +101,7 @@ def show(app):
     column.addWidget(title)
     column.addWidget(text, 1)
     column.addWidget(basic)
+    column.addWidget(guide, 0, Qt.AlignmentFlag.AlignLeft)
     column.addLayout(qtk.row(count, 1, qtk.button("Omitir", win.close), back, forward))
     win.parts = {"title": title, "next": lambda: go(1), "back": lambda: go(-1), "basic": basic, "frame": frame}
     go(0)
