@@ -10,7 +10,9 @@ from PySide6.QtWidgets import (QDockWidget, QHBoxLayout, QListWidget, QListWidge
 from lnc.editor.texteditor.settings import RIBBON
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import messagebox
-from lnc.ventana import devices
+from lnc.ventana import devices, tool_help
+from lnc.ventana.options_table import FULL, LEVELS, SIMPLE  # noqa: F401
+from lnc.ventana.palette import AWAY, fire
 
 GENERAL = "General"
 PDF, EPUB, BOTH, THREE = range(4)  # vistas previas: el orden de las pestañas de App.tabs
@@ -35,18 +37,45 @@ SPACES = {
                     "actions": ["Centro de publicación", "Comparar ediciones", "Estado editorial", "Versiones",
                                 "Guardar copia portátil", "Generar EPUB"]},
 }
-# Lo que el modo básico quita de los menús: para quien solo convierte, corrige y genera. La paleta de comandos sigue el menú
+# Lo que el modo sencillo quita de los menús: para quien solo convierte, corrige y genera. Sigue en la paleta de comandos
 ADVANCED = {"Archivos sin uso", "Comparar ediciones", "Comparar dos PDF", "Estado editorial", "Gramática avanzada",
             "Biblia de serie", "Historia y personajes", "Editor bilingüe", "Escaneo y texto", "Página de personajes",
             "Libros revisados con esta versión", "Volumen recopilatorio", "Vigilar una carpeta", "Guardar copia portátil",
-            "Abrir proyecto portátil", "Abrir los .lncproj con doble clic", "PDF anotado con las correcciones"}
+            "Abrir proyecto portátil", "Abrir los .lncproj con doble clic", "PDF anotado con las correcciones",
+            "Recetas y automatización", "Sincronización (WebDAV)", "Compartir biblioteca (OPDS)", "Lo aprendido de tus correcciones"}
+SHOW_ALL = "Mostrar todas las herramientas"  # en Herramientas, solo en el modo sencillo
 LIST = 240  # px que conserva la lista con un panel al lado
-BASIC, FULL = "Básico", "Completo"
 
 
 def plain(text):
     """Nombre de una orden sin su atajo ni «…»: así se guarda."""
     return text.replace("&", "").split("\t")[0].strip().removesuffix("…").strip()
+
+
+def remember_size(app, win):
+    """La herramienta se abre con el tamaño que le dejó el usuario. El de fábrica no se guarda: puede cambiar de una versión a otra."""
+    opened = []
+
+    def seen(event):
+        kind = event.type()
+        if kind not in (QEvent.Type.Show, QEvent.Type.Hide) or not shiboken6.isValid(win):
+            return False
+        if not win.isWindow() or win.windowState() & Qt.WindowState.WindowMaximized:  # acoplada, o a toda pantalla
+            return False
+        sizes = app.settings.get("window_sizes")
+        sizes = sizes if isinstance(sizes, dict) else {}
+        key = plain(win.windowTitle().split(" · ")[0])
+        if kind == QEvent.Type.Show and not opened:
+            size = sizes.get(key)
+            if isinstance(size, list) and len(size) == 2 and all(type(n) is int and 0 < n < 20000 for n in size):
+                win.resize(*size)  # la ventana ya se encarga de caber en la pantalla
+            opened.append(None)
+            qtk.after(0, lambda: shiboken6.isValid(win) and opened.__setitem__(0, win.size()))
+        elif kind == QEvent.Type.Hide and opened and opened[0] not in (None, win.size()):
+            app.settings["window_sizes"] = {**sizes, key: [win.width(), win.height()]}
+            app.save_settings()
+        return False
+    qtk.watch(win, seen)
 
 
 def clean(value):
@@ -255,7 +284,7 @@ class Desk:
                 if action.menu():
                     walk(action.menu())
                 elif not action.isSeparator() and not action.isCheckable() and plain(action.text()):
-                    found.setdefault(plain(action.text()), action.trigger)
+                    found.setdefault(plain(action.text()), lambda a=action: fire(a))
         walk(app.tools_btn.menu())
         return found
 
@@ -266,29 +295,45 @@ class Desk:
 
     def fill_quick(self):
         commands, buttons, needy = self.commands(), [], () if self.app.book else self.needs_book()
-        for name in self.layout(self.name)["actions"]:
+        names = self.layout(self.name)["actions"]
+        if self.simple and names == SPACES.get(self.name, {}).get("actions"):  # los elegidos por el usuario se quedan
+            names = [name for name in names if name not in ADVANCED]
+        for name in names:
             if name in commands and name not in needy:
                 button = QPushButton(name)
                 button.clicked.connect(lambda _=False, run=commands[name]: run())
                 buttons.append(button)
         self.quick.fill(buttons)
 
+    @property
+    def simple(self):
+        return self.app.settings.get("level") == SIMPLE
+
     def apply_level(self):
-        """Modo básico o completo: qué órdenes salen en los menús."""
-        basic, needy = self.app.settings.get("level") == BASIC, set(map(id, self.app.book_actions))
+        """Modo sencillo o avanzado: qué órdenes salen en los menús."""
+        needy = set(map(id, self.app.book_actions))
 
         def walk(menu):
             for action in menu.actions():
                 if action.menu():
                     walk(action.menu())
                 if plain(action.text()) in ADVANCED:
-                    action.setVisible(not basic and (id(action) not in needy or self.app.book is not None))
+                    possible = id(action) not in needy or self.app.book is not None
+                    action.setProperty(AWAY, self.simple and possible)
+                    action.setVisible(possible and not self.simple)
         walk(self.app.tools_btn.menu())
+        self.app.all_tools_action.setVisible(self.simple)
+        tool_help.describe(self.app.tools_btn.menu())
 
     def set_level(self, level):
         self.app.settings["level"] = level
-        self.app.update_chrome()
+        self.level_changed()
         self.app.save_settings()
+
+    def level_changed(self):
+        """Con otro modo en los ajustes: los menús y la barra rápida, ya; la cinta, al abrir el editor."""
+        self.app.discard_spare_editor()
+        self.app.update_chrome()
 
     def fill_menu(self):
         menu = self.menu
@@ -314,11 +359,13 @@ class Desk:
         action = menu.addAction("Acoplar las ventanas abiertas", self.dock_all)
         action.setEnabled(bool(self.app.book))
         menu.addSeparator()
-        level = menu.addAction("Modo básico", lambda: self.set_level(
-            FULL if self.app.settings.get("level") == BASIC else BASIC))
-        level.setCheckable(True)
-        level.setChecked(self.app.settings.get("level") == BASIC)
-        level.setToolTip("Menús con lo necesario para convertir, corregir y generar")
+        levels = QActionGroup(menu)
+        for level, about in LEVELS.items():
+            action = menu.addAction(f"Modo {level.lower()}", lambda level=level: self.set_level(level))
+            action.setCheckable(True)
+            action.setChecked(self.simple == (level == SIMPLE))
+            action.setToolTip(about)
+            levels.addAction(action)
         menu.addAction("Personalizar la barra y la cinta…", lambda: customize(self.app))
         menu.addAction("Tamaños de lector…", lambda: devices.show(self.app))
         if self.app.host:

@@ -8,8 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPalette, QPen, QTransform
-from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QLineEdit, QProxyStyle,
-                               QStyle, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QBoxLayout, QComboBox, QFormLayout,
+                               QGridLayout, QLabel, QLineEdit, QPlainTextEdit, QProxyStyle, QSlider, QStyle, QTextEdit, QWidget)
 
 from lnc.util.row_colors import KINDS  # colores de fila fuera del tema, sin importar Qt
 
@@ -530,6 +530,55 @@ def _round_all_popups(app):
             _round_popup(widget)
 
 
+def _cells(layout):
+    """[(fila, columna, elemento)] de una disposición; en una fila o una columna, el sitio de cada uno."""
+    for n in range(layout.count()):
+        if isinstance(layout, QGridLayout):
+            row, column, *_ = layout.getItemPosition(n)
+        elif isinstance(layout, QFormLayout):
+            row, role = layout.getItemPosition(n)
+            column = 0 if role == QFormLayout.ItemRole.LabelRole else 1
+        elif isinstance(layout, QBoxLayout) and layout.direction() in (QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.RightToLeft):
+            row, column = 0, n
+        else:
+            row, column = n, 0
+        yield row, column, layout.itemAt(n)
+
+
+def _label_before(layout, widget):
+    """El texto que hay justo antes de widget, en su fila o encima; None si widget no está en esta disposición."""
+    cells = list(_cells(layout))
+    for row, column, item in cells:
+        inner = item.layout()
+        if item.widget() is widget:
+            before = [(r, c, i.widget()) for r, c, i in cells if isinstance(i.widget(), QLabel) and i.widget().text().strip()
+                      and (r == row and c < column or r == row - 1 and c <= column)]
+            return max(before, key=lambda b: b[:2])[2].text() if before else ""
+        if inner is not None and (found := _label_before(inner, widget)) is not None:
+            return found
+    return None
+
+
+def _name_field(widget):
+    """Nombre accesible de un campo o una lista que no lo tiene: la etiqueta de al lado o, si no hay, el título de su ventana.
+    Sin él, el lector de pantalla decía solo «lista» o «cuadro combinado»."""
+    if widget.accessibleName() or widget.objectName().startswith("qt_") or getattr(widget, "placeholderText", str)():
+        return
+    parent = widget.parentWidget()
+    if parent is None or isinstance(parent, (QComboBox, QAbstractSpinBox)) or any(
+            label.buddy() is widget for label in parent.findChildren(QLabel, options=Qt.FindChildOption.FindDirectChildrenOnly)):
+        return
+    label = _label_before(parent.layout(), widget) if parent.layout() else ""
+    name = re.sub(r"<[^>]+>", "", label or "").replace("&", "").strip().rstrip(":") or widget.toolTip().strip()
+    if len(name) > 80:  # una explicación, no una etiqueta
+        name = ""
+    if name or isinstance(widget, (QAbstractItemView, QPlainTextEdit, QTextEdit)):
+        widget.setAccessibleName(name or widget.window().windowTitle())
+
+
+NAMED = (QComboBox, QLineEdit, QAbstractSpinBox, QAbstractItemView, QPlainTextEdit, QTextEdit, QSlider)
+
+
 class _Shown(QObject):
     """Cada ventana que se abre lleva la barra de título del tema: al arrancar la app salía la de Windows. Las
     listas y menús emergentes salen flotantes y redondeados en las cuatro esquinas; también da nombre accesible
@@ -574,6 +623,8 @@ class _Shown(QObject):
                 tip = obj.toolTip().strip()
                 if tip and not any(ch.isalpha() for ch in obj.text().replace("&", "")):
                     obj.setAccessibleName(_SHORTCUT_TAIL.sub("", tip).strip() or tip)
+        elif isinstance(obj, NAMED):
+            _name_field(obj)
         elif obj.windowType() in (Qt.WindowType.Window, Qt.WindowType.Dialog):
             title_bar(obj, bool(QApplication.instance().property("theme_dark")))
         elif obj.metaObject().className() == "QComboBoxPrivateContainer" and obj.parentWidget():

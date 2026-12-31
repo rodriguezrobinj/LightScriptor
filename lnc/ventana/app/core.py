@@ -45,7 +45,7 @@ from lnc.qt.qtk import (
 from lnc.sesion.fields import FIELD_DEFAULTS
 from lnc.util import registro, sidefiles
 from lnc.util.sidefiles import APP_NAME
-from lnc.ventana import options, tour, translation, workspaces
+from lnc.ventana import assistant, options, tour, translation, workspaces
 from lnc.ventana.pages import DEVICES
 from pathlib import Path
 from .backups import BackupMixin
@@ -352,9 +352,11 @@ class App(
         tools.addSeparator()
         tools.addAction("Paleta de comandos…\tCtrl+Mayús+P", self.open_palette)
         self.options_action = tools.addAction("Opciones…\tCtrl+,", lambda: self.open_options())
+        self.all_tools_action = tools.addAction(workspaces.SHOW_ALL, lambda: self.desk.set_level(workspaces.FULL))
         # Aparte: con libro, Herramientas no cabía en una pantalla de 768 px y su final quedaba tapado
         help_menu = QMenu(root)
         help_menu.addAction("Atajos de teclado…\tF1", self.show_shortcuts)
+        help_menu.addAction("Asistente de inicio…", lambda: assistant.show(self))
         help_menu.addAction("Recorrido inicial…", lambda: tour.show(self))
         help_menu.addAction("Registro de la aplicación", self.open_log)
         help_menu.addAction("Buscar actualizaciones…", self.check_updates)
@@ -471,6 +473,7 @@ class App(
                                 {"inc": "Tipo", "title": "Título", "min": "Lectura", "page": "Página", "ok": "✓"},
                                 {"inc": 130, "min": 64, "page": 60, "ok": 64})  # con el margen de las flechas y «Sep. + Subtítulo»
         self.tree.setToolTip(SHORTCUTS)
+        self.tree.setAccessibleName("Capítulos y secciones")
         column.addWidget(self.tree, 1)
         split.addWidget(left)
         self.views = qtk.Box()
@@ -494,6 +497,7 @@ class App(
         self.tabs.currentChanged.connect(lambda _: self.show_panes())
         # otro tamaño de página: el EPUB de la vista previa se rehace con sus ilustraciones a la medida
         device = self.device_box = _combo(self.device_var, list(DEVICES), 10, changed=self.device_changed)
+        device.setAccessibleName("Aparato de la vista previa")
         # «Vistas en oscuro», no «Modo oscuro»: el tema oscuro de la ventana es otra cosa (Opciones → Apariencia)
         dark = qtk.Var.check(self.dark_var, QCheckBox("Vistas en oscuro"))
         dark.setToolTip("Las vistas previas del PDF y del EPUB con fondo oscuro, como el modo noche de los lectores")
@@ -826,6 +830,7 @@ class App(
         m = theme.SPACE["section"]
         column.setContentsMargins(m, m, m, m)
         column.setSpacing(theme.SPACE["pad"])
+        workspaces.remember_size(self, win)
         if not modal and parent is None:
             self.desk.offer(win)
         return win, column

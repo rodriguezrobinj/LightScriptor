@@ -175,11 +175,56 @@ def test_ribbon_groups_and_basic_mode_can_be_hidden():
         ed.close() if hasattr(ed, "close") else ed.win.close()
 
         assert "Gramática avanzada" in _shown_commands(app)
-        app.desk.set_level(workspaces.BASIC)
+        app.desk.set_level(workspaces.SIMPLE)
         basic = _shown_commands(app)
         assert "Gramática avanzada" not in basic and "Traducir" in basic and "Informe de calidad" in basic
         app.desk.set_level(workspaces.FULL)
         assert "Gramática avanzada" in _shown_commands(app)
+    finally:
+        app.close()
+
+
+def test_simple_mode_hides_but_never_takes_away():
+    """El modo sencillo se recuerda (también con su nombre anterior), acorta menús, cinta y Opciones, y lo que quita sigue
+    en la paleta, en la barra rápida elegida y tras «Más opciones»."""
+    from lnc.ventana import options, palette, workspaces
+    before = TMP / "ajustes-basico.json"
+    before.write_text(json.dumps({"level": "Básico", "tour_done": True}), encoding="utf-8")
+    root, app = visible_window(before)
+    try:
+        assert app.desk.simple, "quien ya usaba el modo básico lo perdió"
+        _open(app, make_novel())
+        app.desk.use("Traducción")
+        ran = []
+        action = next(a for a in app.book_actions if workspaces.plain(a.text()) == "Editor bilingüe")
+        action.triggered.disconnect()
+        action.triggered.connect(lambda: ran.append(1))
+        assert "Editor bilingüe" not in _shown_commands(app) and "Editor bilingüe" not in [b.text() for b in app.quick_bar.buttons]
+        command = next(c for c in palette.commands(app) if c.name == "Editor bilingüe")
+        assert command.enabled, command.reason
+        command.run()
+        app.desk._store("Traducción", {**app.desk.layout("Traducción"), "actions": ["Editor bilingüe"]})
+        app.desk.fill_quick()
+        app.quick_bar.buttons[0].click()  # elegido a mano: se queda, y funciona
+        assert ran == [1, 1] and not action.isVisible()
+
+        ed = app.edit_text()
+        assert "Formato · Japonés" in ed.ribbon_groups and "Japonés" not in [
+            label.text() for label in ed.ribbon_tabs.window().findChildren(workspaces.qtk.QLabel) if label.isVisibleTo(ed.win)]
+        ed.win.done(0)
+
+        win = app.open_options("Ilustraciones")
+        assert set(win.parts["widgets"]) == {"shrink", "gray"}
+        win.parts["search"].setText("peso máximo")  # el buscador encuentra también las avanzadas
+        assert "size_budget" in win.parts["widgets"]
+        win.parts["search"].setText("")
+        win.parts["more"].click()
+        assert {o.key for o in options.OPTIONS if o.category == "Ilustraciones"} == set(win.parts["widgets"])
+        win.show("Apariencia")
+        win.put("level", workspaces.FULL)
+        win.accept()
+        assert not app.desk.simple and "Editor bilingüe" in _shown_commands(app)
+        assert json.loads(before.read_text(encoding="utf-8"))["level"] == workspaces.FULL
     finally:
         app.close()
 
@@ -261,3 +306,54 @@ def test_tabs_of_the_last_session_open_when_visited():
     settings = shell.app.settings
     shell.close()
     assert settings["tabs"] == [str(one.resolve()), str(other.resolve())]
+
+
+def test_every_tool_says_what_it_is_for():
+    """Las herramientas complejas llevan su explicación en el menú y en la paleta; ninguna habla de una orden que ya no existe."""
+    from lnc.ventana import palette, tool_help, workspaces
+    root, app = visible_window()
+    try:
+        _open(app, make_novel())
+        app.desk.set_level(workspaces.SIMPLE)
+        names = {c.name for c in palette.commands(app)}
+        assert set(tool_help.ABOUT) - names <= {"Escaneo y texto"}, set(tool_help.ABOUT) - names
+        assert workspaces.ADVANCED - set(tool_help.ABOUT) <= {"Abrir los .lncproj con doble clic"}
+        win = palette.show(app)
+        win.parts["entry"].setText("biblia de serie")
+        assert tool_help.ABOUT["Biblia de serie"] in [label.text() for label in win.findChildren(workspaces.qtk.QLabel)]
+        win.close()
+    finally:
+        app.close()
+
+
+def test_windows_come_back_with_the_size_the_user_left():
+    """El tamaño que se le da a una herramienta y el sitio de la ventana principal siguen al volver a abrirlas; un ajuste
+    imposible (otro monitor, un archivo tocado a mano) no deja la ventana fuera de la vista."""
+    from PySide6.QtCore import Qt
+
+    from lnc.ventana.app import Shell
+    full = Qt.WindowState.WindowMaximized
+    shell = _shell()
+    for size in ((640, 420), (700, 480)):
+        win, _ = shell.app.dialog("Mi herramienta · Libro")
+        win.resize(640, 420)
+        win.show()
+        wait_for(lambda: False, 0.2)
+        assert (win.width(), win.height()) == size
+        win.resize(700, 480)
+        win.close()
+    shell.setWindowState(Qt.WindowState.WindowNoState)
+    shell.setGeometry(40, 50, 740, 510)
+    shell.close()
+    again = Shell()
+    box = again.geometry()
+    assert not again.windowState() & full and (box.x(), box.y(), box.width(), box.height()) == (40, 50, 740, 510)
+    again.app.settings["window_sizes"]["Mi herramienta"] = ["x", -3]
+    win, _ = again.app.dialog("Mi herramienta")
+    win.show()
+    win.close()
+    again.setGeometry(9000, 9000, 740, 510)
+    again.close()
+    last = Shell()
+    assert last.windowState() & full
+    last.close()

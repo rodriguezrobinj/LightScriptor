@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QLineEdit, QListWidget, QListWidget
 from lnc.qt import qtk
 from lnc.util import sidefiles
 from lnc.qt import theme
+from lnc.ventana.tool_help import ABOUT
 
 RECENT_KEY = "palette_recent"
 RECENT_LIMIT = 8
@@ -45,6 +46,7 @@ class Command:
     enabled: bool = True
     reason: str = ""
     run: Callable[[], None] = lambda: None
+    about: str = ""  # para qué sirve (tool_help)
 
 
 def _fold(text):
@@ -265,6 +267,20 @@ def _add_command(found, by_path, cmd):
         prev.shortcut = cmd.shortcut
 
 
+AWAY = "advanced"  # propiedad de las órdenes que el modo sencillo quita del menú
+
+
+def fire(action):
+    """Ejecuta una orden de los menús. Qt no dispara una acción oculta, y las que quita el modo sencillo siguen valiendo en la
+    paleta, en la barra rápida y para los paneles acoplados."""
+    away = action.property(AWAY)
+    if away:
+        action.setVisible(True)
+    action.trigger()
+    if away and shiboken6.isValid(action):
+        action.setVisible(not action.property(AWAY))  # la orden pudo cambiar el modo
+
+
 def _walk_menu(menu, trail, parent_enabled, has_book, found, by_path, seen_menus):
     """Recorre recursivamente las QAction de un QMenu y sus submenús."""
     if menu is None or id(menu) in seen_menus:
@@ -284,11 +300,12 @@ def _walk_menu(menu, trail, parent_enabled, has_book, found, by_path, seen_menus
         name, shortcut = _action_name_and_shortcut(action)
         if not name or name in _CLOSE_GLYPHS:
             continue
-        enabled = parent_enabled and action.isVisible() and action.isEnabled()
+        enabled = parent_enabled and (bool(action.property(AWAY)) or action.isVisible() and action.isEnabled())
         reason = "" if enabled else (_NO_BOOK if has_book is False else _UNAVAILABLE)
         path = " › ".join(trail + [name]) if trail else name
         _add_command(found, by_path, Command(name, path, shortcut, enabled, reason,
-                                             lambda a=action: shiboken6.isValid(a) and a.trigger()))
+                                             lambda a=action: shiboken6.isValid(a) and fire(a),
+                                             ABOUT.get(name, "")))
 
 
 def _iter_widgets(widget):
@@ -539,6 +556,12 @@ def show(window, extra=()):
     listing.setUniformItemSizes(True)
     listing.setItemDelegate(_RowDelegate(listing))
     column.addWidget(listing, 1)
+
+    about = qtk.label("", "muted")
+    about.setWordWrap(True)
+    about.setMinimumHeight(2 * about.fontMetrics().lineSpacing())  # fijo: con una o dos líneas, la lista saltaba al bajar
+    listing.currentItemChanged.connect(lambda item, _: about.setText(item.data(COMMAND_ROLE).about if item else ""))
+    column.addWidget(about)
 
     hint = qtk.label("Sin coincidencias", "muted")
     hint.setAlignment(Qt.AlignmentFlag.AlignCenter)

@@ -6,8 +6,8 @@ import sys
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QRect, QTimer, Qt
+from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QTabBar, QVBoxLayout, QWidget
 from lnc.qt import qtk
 from lnc.qt.qtk import messagebox
@@ -72,6 +72,12 @@ class Shell(Window):
         self.setWindowIcon(frame.windowIcon())
         self.setGeometry(self.first_geometry)
         self.setWindowState(Qt.WindowState.WindowMaximized)
+        box = first.settings.get("window")  # como quedó al cerrar, si no ocupaba la pantalla
+        if isinstance(box, list) and len(box) == 4 and all(type(n) is int and abs(n) < 20000 for n in box):
+            screen = QGuiApplication.screenAt(QRect(*box).center())
+            if screen and box[2] >= 400 and box[3] >= 300:  # el monitor donde estaba puede no estar ya
+                self.setWindowState(Qt.WindowState.WindowNoState)
+                self.setGeometry(QRect(*box).intersected(screen.availableGeometry()))
 
     @property
     def app(self):
@@ -191,6 +197,9 @@ class Shell(Window):
         shown = self.active
         paths = [str(p.app.pdf) if p.app and p.app.pdf else p.path for p in self.pages]
         self.active.app.settings["tabs"] = [path for path in paths if path] if len(self.pages) > 1 else []
+        full = self.windowState() & Qt.WindowState.WindowMaximized
+        box = self.normalGeometry() if self.isMinimized() else self.geometry()
+        self.active.app.settings["window"] = [] if full else [box.x(), box.y(), box.width(), box.height()]
         for page in [p for p in self.pages if p is not shown] + [shown]:
             if page.app is None:
                 self._drop(page)

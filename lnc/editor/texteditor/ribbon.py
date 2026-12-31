@@ -14,13 +14,14 @@ from PySide6.QtWidgets import (
 from lnc.motor import convert
 from lnc.editor import editor
 from lnc.ventana import palette
+from lnc.ventana.options_table import SIMPLE
 from lnc.qt import qtk
 from lnc.qt import theme
 from lnc.qt.qtk import attach as _attach, label as _label, row as _row
 
 from .ribbon_tabs import RibbonTabsMixin
 from .ribbon_widgets import _glyph_icon, _RibbonPage
-from .settings import CHAPTER_WIDTHS, GLYPH, SMALL_GLYPH, WEB_TAGS
+from .settings import ADVANCED_RIBBON, CHAPTER_WIDTHS, GLYPH, SMALL_GLYPH, WEB_TAGS
 
 
 class RibbonMixin(RibbonTabsMixin):
@@ -56,6 +57,8 @@ class RibbonMixin(RibbonTabsMixin):
         self.glyphs = []  # (botón, glifo, tamaño): se vuelven a pintar al cambiar de tema (recolor)
 
         hidden, self.ribbon_groups = set(self.app.settings.get("ribbon_hidden") or ()), []
+        if self.app.settings.get("level") == SIMPLE:
+            hidden.update(ADVANCED_RIBBON)
 
         def big(button, icon):
             """Botón grande de Word: glifo arriba y nombre debajo."""

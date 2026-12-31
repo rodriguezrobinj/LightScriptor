@@ -35,7 +35,6 @@ BIG_FILES = {
     "editor/texteditor/window.py": 996,
     "motor/convert/markup.py": 1054,
     "ventana/app/quality.py": 979,
-    "ventana/options.py": 989,
 }
 
 

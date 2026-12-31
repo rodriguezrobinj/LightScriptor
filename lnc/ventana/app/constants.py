@@ -4,6 +4,7 @@ import logging
 import os
 import re
 from lnc import ROOT
+from lnc.ventana.options_table import FULL
 from lnc.motor import convert
 from lnc.qt import theme
 from lnc.sesion.fields import (BOOK_FIELDS, EPUB_DEFAULTS, EPUB_STYLE_APP, EPUB_STYLE_CHOICES, EPUB_STYLE_ORIGINAL,
@@ -25,7 +26,7 @@ LOG = logging.getLogger("app")  # registro.log: lo que hace la ventana (registro
 RECENT = 8  # PDF recientes que recuerda el menú
 OUT_NAMES = ["Como el PDF", "Título del libro", "Serie - Volumen N"]  # Opciones → Salida → Nombre del EPUB
 # Lo de «La aplicación» en Opciones que no es del editor: sus valores de fábrica
-APP_DEFAULTS = {"accent": "Azul", "ui_font": "9 pt", "reopen_last": False, "recent_max": RECENT, "check_updates": True,
+APP_DEFAULTS = {"level": FULL, "accent": "Azul", "ui_font": "9 pt", "reopen_last": False, "recent_max": RECENT, "check_updates": True,
                 "out_name": OUT_NAMES[0],
                 "out_folder": "", "spell_caps": False, "spell_dict": "", "spell_personal": [],
                 "quality_language": True, "quality_off": [], "quality_levels": {},
