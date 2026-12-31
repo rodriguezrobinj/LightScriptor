@@ -14,6 +14,8 @@ from lnc.qt import qtk
 
 def price(name, model, base, rates):
     info = translate.ENGINES[name]
+    if info.get("cli"):
+        return "Según tu plan"
     if model in rates:
         return rates[model]
     if info["kind"] == "opencode" and not info.get("configured") and model.startswith("opencode/") and model.endswith("-free"):
@@ -90,12 +92,12 @@ class FreeFilter(QCheckBox):
     def refresh(self):
         name = self.shown["name"]
         info = translate.ENGINES[name]
-        self.setVisible("model" in info)
+        self.setVisible("model" in info and not info.get("cli"))
         selected = self.data["models"].get(name) or info.get("model", "")
         entry = catalog(self.data, name)
         items = entry.get("ids", [])
         with QSignalBlocker(self), QSignalBlocker(self.box):
-            self.setChecked(bool(self.data["free_active"].get(name)))
+            self.setChecked(not info.get("cli") and bool(self.data["free_active"].get(name)))
             if self.isChecked():
                 checks = entry.get("checks", {})
                 pending = set(entry.get("pending", ()))

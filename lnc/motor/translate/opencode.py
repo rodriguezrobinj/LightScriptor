@@ -5,13 +5,13 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import tempfile
 import threading
 import time
 
-from .extras import gate, is_cancelled
-from .transport import TranslateCancelled, TranslateError, failure
+from .cli_process import _check, run
+from .extras import gate
+from .transport import TranslateError, failure
 
 FREE = re.compile(r"opencode/[a-z0-9][a-z0-9._-]*-free")
 _LOCK = threading.Lock()
@@ -38,11 +38,6 @@ def _executable():
     raise failure("No se encontró OpenCode 2. Instala su CLI, comprueba «opencode --version» y reinicia LightScriptor.", "modelo")
 
 
-def _check():
-    if is_cancelled():
-        raise TranslateCancelled("Traducción pausada.")
-
-
 def _run(args, prompt="", timeout=180, configured=False):
     _check()
     exe = _executable()
@@ -58,27 +53,7 @@ def _run(args, prompt="", timeout=180, configured=False):
             # La sesión temporal no debe tener herramientas ni heredar instrucciones del proyecto abierto.
             config = {"permissions": [{"action": "*", "resource": "*", "effect": "deny"}]}
             (root / "opencode.jsonc").write_text(json.dumps(config), encoding="utf-8")
-            with subprocess.Popen([exe, *args, "--standalone"], cwd=root, env=env, stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
-                message = prompt.encode("utf-8")
-                end = time.monotonic() + timeout
-                try:
-                    while True:
-                        _check()
-                        if time.monotonic() >= end:
-                            raise failure("OpenCode tardó demasiado en responder. Comprueba la conexión.", "red")
-                        try:
-                            output, _ = process.communicate(message, timeout=0.25)
-                            break
-                        except subprocess.TimeoutExpired:
-                            message = None
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-                        process.communicate()
-                _check()
-                return process.returncode, output.decode("utf-8", errors="replace")
+            return run("OpenCode", exe, [*args, "--standalone"], root, env, prompt, timeout)
     except OSError as exc:
         raise failure("No se pudo ejecutar OpenCode. Comprueba la instalación y la carpeta temporal.", "modelo") from exc
 

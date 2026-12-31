@@ -24,6 +24,9 @@ HOME = ("localhost", "127.0.0.1", "::1")
 def destination(name, base):
     """A dónde va el texto del libro con ese motor, dicho para la persona."""
     info = translate.ENGINES[name]
+    if info.get("cli"):
+        return (f"{name} usa la sesión de tu equipo. Su proveedor recibe el texto, el glosario y las notas del perfil. "
+                "Puede conservar el contenido y consumir cuota o saldo. Usa un límite de peticiones.")
     if info.get("configured"):
         return ("OpenCode usa tus cuentas y puede guardar el texto en su historial. El proveedor o la pasarela "
                 "recibe el libro, el glosario y las notas que se envíen. Puede consumir saldo.")
@@ -49,6 +52,8 @@ def limits_line(name, model, base=""):
         return ""
     data, dots = translate.capabilities(info, model, base=base), lambda n: f"{n:,}".replace(",", ".")
     room = f"{dots(data.window)} tokens de ventana y {dots(data.output)} de respuesta"
+    if info.get("cli"):
+        return f"Estimación prudente: {room}. El precio depende de tu cuenta."
     if info.get("custom"):
         return (f"Modelo propio: se cuenta con {room}. Si le diste más memoria, ponlo en «Ventana del modelo»."
                 + (" Su dirección no es la de un modelo de tu equipo: puede cobrar, y no se sabe cuánto." if data.price is None else ""))

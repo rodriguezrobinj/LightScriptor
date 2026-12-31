@@ -2054,3 +2054,46 @@ def test_opencode_quota_stops_the_next_batch():
             else:
                 raise AssertionError("Se ignoró la cuota")
         assert cli.call_count == 2
+
+
+def test_translation_cli_engines():
+    """La respuesta final puede llegar tras una reconexión. El libro nunca se pone en la línea de órdenes."""
+    from unittest.mock import patch
+    from lnc.motor import translate
+    from lnc.motor.translate import cli
+    result = json.dumps({"1": "La luna brilla."})
+    events = {
+        "agy": [{"event": "result", "result": {"status": "SUCCESS", "response": result}}],
+        "claude": [{"subtype": "success", "result": result}],
+        "codex": [{"type": "error", "message": "Reconnecting..."},
+                  {"type": "item.completed", "item": {"type": "error", "severity": "warning"}},
+                  {"type": "item.completed", "item": {"type": "agent_message", "text": result}},
+                  {"type": "turn.completed", "usage": {"input_tokens": 4, "output_tokens": 3}}]}
+    for name, tool in [("Antigravity (CLI)", "agy"), ("Claude Code (CLI)", "claude"), ("Codex (CLI)", "codex")]:
+        output = "\n".join(json.dumps(e) for e in events[tool])
+        with patch.object(cli, "_invoke", return_value=(0, output)) as run:
+            assert translate.translate(name, ["The moon shines."], "en", "es", model="demo") == ["La luna brilla."]
+            _, which, args, prompt = run.call_args.args
+            assert which == tool and "demo" in args and "The moon shines." not in str(args)
+            if tool == "agy":
+                prompt = json.loads(prompt)["message"]["content"]
+            assert "The moon shines." in prompt
+            assert translate.capabilities(translate.ENGINES[name], "demo:free").price is None
+
+
+def test_translation_cli_discards_partial_output():
+    """Una respuesta incompleta o fallida no se entrega como traducción ni repite el original en el aviso."""
+    from unittest.mock import patch
+    from lnc.motor import translate
+    from lnc.motor.translate import cli
+    for name, event in [
+            ("Codex (CLI)", {"type": "item.completed", "item": {"type": "agent_message", "text": '{"1":"privado"}'}}),
+            ("Claude Code (CLI)", {"subtype": "success", "is_error": True, "result": "privado"}),
+            ("Antigravity (CLI)", {"event": "result", "result": {"status": "ERROR", "error": "privado"}})]:
+        with patch.object(cli, "_invoke", return_value=(0, json.dumps(event))):
+            try:
+                translate.translate(name, ["Private"], "en", "es")
+            except translate.TranslateError as exc:
+                assert "privado" not in str(exc)
+            else:
+                raise AssertionError(name)

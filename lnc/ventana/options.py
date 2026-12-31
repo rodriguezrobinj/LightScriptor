@@ -623,11 +623,14 @@ class OptionsDialog:
                 widget.blockSignals(False)
             rows["model"].setVisible("model" in info)
             rows["base"].setVisible(bool(info.get("custom")))
-            rows["key"].setVisible(info["kind"] not in ("google", "opencode"))
+            rows["key"].setVisible(info["kind"] not in ("google", "opencode", "cli"))
             probe.setVisible("model" in info)
-            batch.setVisible("model" in info)
+            batch.setVisible("model" in info and not info.get("cli"))
             only.refresh()
-            note.setText("OpenCode usa tus cuentas y puede guardar las sesiones. Traducir o probar puede consumir saldo. "
+            note.setText(f"Usa la sesión de {info['cli']} en tu equipo. El texto se envía al proveedor y puede consumir "
+                         "cuota o saldo. Elige «Predeterminado» para usar el modelo de la CLI. "
+                         "Confirma el acceso con «Probar conexión»." if info.get("cli")
+                         else "OpenCode usa tus cuentas y puede guardar las sesiones. Traducir o probar puede consumir saldo. "
                          "Comprueba el proveedor y el modelo antes de continuar." if info.get("configured")
                          else "OpenCode 2 requiere la CLI instalada. Busca un modelo gratuito (-free). "
                          "El texto sale del equipo y el proveedor puede conservarlo. La cuota es limitada."
@@ -709,7 +712,11 @@ class OptionsDialog:
                     data["models"][name] = current or result[0]
                 only.refresh()
                 count = f"{len(result)} modelo" + ("s" if len(result) != 1 else "")
-                set_status(f"{name} ofrece {count}: elige uno en «Modelo».")
+                if info.get("cli"):
+                    source = {"agy": "Catálogo de Antigravity", "claude": "Alias de Claude Code", "codex": "Caché local de Codex"}
+                    set_status(f"{source[info['cli']]}. La lista no confirma el acceso de tu cuenta.")
+                else:
+                    set_status(f"{name} ofrece {count}: elige uno en «Modelo».")
 
             qtk.after(200, wait)
 
