@@ -78,5 +78,3 @@ def overall(rows):
     ranks = ("Baja", "Media", "Alta")
     least = min((s.confidence for s in rows if s.name in ("Texto", "Ilustraciones") and s.value is not None), key=ranks.index)
     return Score("Global", value, formula, weight / 100, least, f"Sin contar: {', '.join(skipped)}." if skipped else "")
-
-
