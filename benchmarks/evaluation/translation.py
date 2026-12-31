@@ -27,11 +27,19 @@ def told(rows, glossary=(), src="en", dst="es"):
     return [([*checks.damage(*pair), *found], meaning(*pair, src, dst) if meaning else []) for pair, found in zip(rows, faults)]
 
 
+def weak(source, text, src="en", dst="es"):
+    """Los indicios que la ventana enseña con el filtro «Posibles cambios de sentido»: no son avisos y se cuentan aparte."""
+    from lnc.motor import translate
+    found = getattr(translate, "hints", None)
+    return found(source, text, src, dst) if found else []
+
+
 def healthy(case, rows, what="sano", **options):
     found = case.engine(told, rows, **options)
     for (source, text), (faults, people) in zip(rows, found):
         case.count("falsas alarmas para la IA", bool(faults), 1)
         case.count("falsas alarmas para la persona", bool(people), 1)
+        case.count("indicios en una traducción sana", bool(weak(source, text, **options)), 1)
         case.check(f"{what}: sin avisos", not faults and not people, f"{source} ‖ {text}", f"{faults} {people}")
 
 
@@ -40,6 +48,9 @@ def altered(case, source, good, bad, kind, metric=None, **options):
     before, after = case.engine(told, [(source, good), (source, bad)], **options)
     fresh = [w for a, b in zip(before, after) for w in b if w not in a]
     case.count(f"exhaustividad: {metric or kind}", bool(fresh), 1)
+    # Aparte y sin tocar la comprobación: lo que se encuentra en la lista con el aviso o con el filtro de indicios
+    seen = fresh or set(weak(source, bad, **options)) - set(weak(source, good, **options))
+    case.count(f"localizable en la lista: {metric or kind}", bool(seen), 1)
     case.check(f"{kind}: avisa", fresh, f"{source} ‖ {good}", bad, critical=metric in ("omisión", "adición"))
 
 

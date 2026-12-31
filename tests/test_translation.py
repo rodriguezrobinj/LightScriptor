@@ -402,7 +402,16 @@ def test_meaning_warns_of_what_reads_well_but_says_another_thing():
                          ("My mother-in-law hates me.", "Mi suegra me odia."), ("He kept his mouth shut.", "No abrió la boca.")):
         assert not warns(source, text), warns(source, text)
         assert not translate.doubts(source, text, "es"), translate.doubts(source, text, "es")
-    assert translate.hints("I did not see him.", "Lo vi.") and not translate.meaning("I did not see him.", "Lo vi.")
+    # Indicios: una negación o una duda que cambia de lado, también en japonés y aunque otra palabra parezca negar
+    for source, text, src in (("I did not see him.", "Lo vi.", "en"), ("彼は約束を守らなかった。", "Cumplió su promesa.", "ja"),
+                              ("明日は来るかもしれない。", "Mañana vendrá.", "ja"), ("He read the inscription under the moon.", "No leyó la inscripción después.", "en"),
+                              ("She did not eat, but he did not notice.", "Ella no comió, pero él se dio cuenta.", "en"),
+                              ("Perhaps the ship sank.", "Sin duda, el barco se hundió.", "en")):
+        assert translate.hints(source, text, src) and not translate.meaning(source, text, src), (source, text)
+    for source, text, src in (("She couldn't help smiling.", "Se le escapó una sonrisa.", "en"), ("Eat before you go.", "No te vayas sin comer.", "en"),
+                              ("He didn't eat or sleep.", "No comió ni durmió.", "en"), ("行かなければならない。", "Tengo que irme.", "ja"),
+                              ("明日は雨が降るだろう。", "Mañana lloverá.", "ja")):
+        assert not translate.hints(source, text, src), (source, text, translate.hints(source, text, src))
 
 
 def test_translate_doubts_and_second_pass():
@@ -1078,7 +1087,8 @@ def test_window_translate_chapters_style_and_doubts():
 
 def test_window_translate_marks_what_changes_the_meaning():
     """La lista marca «Dudoso» lo que se come una frase, un momento después de llenarse, y dice por qué al elegirlo. Lo que una
-    traducción libre también hace, como callar una negación, solo se comenta: no lo marca."""
+    traducción libre también hace, como callar una negación, no lo marca: se encuentra con «Posibles cambios de sentido», también
+    si se escribió a mano, y sale de ahí al corregirlo."""
     import time
     from lnc.ventana import translation
 
@@ -1106,6 +1116,25 @@ def test_window_translate_marks_what_changes_the_meaning():
         table.selection_set(rows[1])
         root.update()
         assert "Compáralo con el original: el original niega" in parts["doubt"].text(), parts["doubt"].text()
+        chip, box = parts["chips"]["sense"], parts["translation"]
+        shown = lambda: [i for i in table.get_children() if not table.rows[i].isHidden()]
+
+        def write(text, count):
+            box.setPlainText(text)
+            win.ui.keep()
+            end = time.time() + 5
+            while chip.text() != f"Posibles cambios de sentido ({count})" and time.time() < end:
+                root.update()
+                time.sleep(0.01)
+            assert chip.text() == f"Posibles cambios de sentido ({count})", chip.text()
+        write("Lo vi aquella noche.", 1)
+        chip.click()
+        assert shown() == [rows[1]], [table.set(i, "orig") for i in shown()]
+        write("No lo vi aquella noche.", 0)
+        assert not shown() and not parts["doubt"].text(), parts["doubt"].text()
+        write("Lo vi la otra noche.", 1)
+        assert table.set(rows[1], "state") == "A mano" and shown() == [rows[1]]
+        assert "el original niega" in parts["doubt"].text(), parts["doubt"].text()
         parts["close"]()
     finally:
         window.close()

@@ -10,6 +10,7 @@ import unicodedata
 from lnc.motor.convert.markup import TAGS
 
 from .checks import NOTE
+from .polarity import NEGATIVE_EN, NEGATIVE_ES, pair_hints
 
 SCRIPTS = (("ja", re.compile("[\u3040-\u30ff]")), ("ko", re.compile("[\uac00-\ud7a3]")), ("zh", re.compile("[\u4e00-\u9fff]")))
 ENGLISH = re.compile(r"\b(?:the|and|of|to|is|was|you|it|he|she|i|my|we|that|in|a|don|not)\b", re.I)
@@ -96,26 +97,6 @@ SWAPS = {
     "honorífico": {h: (rf"(?<=-){h}", rf"(?<=-){h}", ja) for h, ja in (
         ("san", "さん"), ("chan", "ちゃん"), ("kun", "くん|君"), ("sama", "様"), ("senpai", "先輩"), ("sensei", "先生"))},
 }
-
-NEGATIVE_EN = re.compile(r"\b(?:not|never|no|none|nobody|nothing|nowhere|neither|nor|cannot|without)\b|n['’]t\b", re.I)
-SOFT_EN = re.compile(r"\b(?:un\w{3,}|in\w{4,}|im\w{4,}|dis\w{4,}|fail\w*|doubt\w*|refus\w+|deny|denied|hardly|barely|scarcely|lack\w*|"
-                     r"empty|unless|until|silen\w+|avoid\w*|stop\w*|instead|rather|miss\w*|ignor\w+|only|few|little|"
-                     r"forget|forgot\w*|else|nothing but|far|last|worst|ever|other|anything|hard\w*|difficult|free|safe|\w+less|alone|gone)\b", re.I)
-NEGATIVE_ES = re.compile(r"\b(?:no|nunca|jam[áa]s|nadie|nada|ning[úu]n\w*|ni|sin|tampoco)\b", re.I)
-SOFT_ES = re.compile(r"\b(?:dud\w+|vac[íi]\w+|in\w{4,}|im\w{4,}|des\w{4,}|neg[óoa]\w*|nieg\w+|dej[óoa]\w*|silencio\w*|evit\w+|falt\w+|apenas|"
-                     r"imposible|ignor\w+|olvid\w+|solo|s[óo]lo|salvo|excepto|menos|lejos|rechaz\w+|carec\w+|poco|hasta|en vez|"
-                     r"en lugar|call\w+|perd\w+|ausen\w+)\b", re.I)
-TAG_QUESTION = re.compile(r",\s*(?:\w+n['’]t (?:\w+)|right|no|verdad|eh|huh)\s*\?|¿(?:no|verdad)\?|not only|no solo|why (?:don['’]t|not)|por qu[ée] no|no way|not at all|en absoluto|ni hablar|de nada|"
-                          r"no longer|ya no|no wonder|no doubt|sin duda|(?:can't|can’t|cannot|couldn't|couldn’t) (?:help but|help \w+ing)|(?:no (?:pud|pod|pued)\w+|sin poder) evitar\w*|no (?:pud|pod|pued)\w+ (?:sino|menos que)|no m[áa]s|"
-                          r"^\W*no\b[,.!]", re.I)
-UNSURE_EN = re.compile(r"\b(?:maybe|perhaps|probably|possibly|might|likely|supposedly|apparently)\b", re.I)
-NEARLY_EN = re.compile(r"\b(?:almost|nearly)\b", re.I)
-UNSURE_ES = re.compile(r"\b(?:quiz[áa]s?|tal vez|a lo mejor|acaso|probable\w*|posible\w*|puede|pueden|podr[íi]\w+|pudier\w+|pudies\w+|igual|"
-                       r"seguramente|por lo visto|seg[úu]n|dic\w+ que|se ve que|al menos|capaz|supuest\w+|suponer|supongo|parec\w+|aparente\w*|al parecer|deb\w+ de|creo|cre[íi]a|\w+r[íi]an?|"
-                       r"seguro que)\b", re.I)
-SURE_ES = re.compile(r"\b(?:quiz[áa]s?|tal vez|a lo mejor)\b", re.I)
-WONDER_EN = re.compile(r"\b(?:may|could|would|wonder\w*|if|seem\w*|guess\w*|suppos\w+|think|thought|must|should|chance|whether|as though|bet)\b", re.I)
-NEARLY_ES = re.compile(r"\b(?:casi|pr[áa]cticamente|a punto|por poco|poco|falt\w+|cerca|apenas|a nada|rozando|prácticamente)\b", re.I)
 
 UNITS_EN = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
             "eighteen nineteen").split()
@@ -396,11 +377,6 @@ def _odd_one(many, one, ratio=1.0):
     return extra if off < abs(math.log(whole)) and len(extra) >= 12 else None
 
 
-def _negated(text, strong, soft):
-    text = TAG_QUESTION.sub(" ", text)
-    return 2 if strong.search(text) else 1 if soft.search(text) else 0
-
-
 def _pair_doubts(source, text, src):
     """Las dudas de una frase con la suya."""
     fair = converted(source, text, src)
@@ -422,20 +398,6 @@ def _pair_doubts(source, text, src):
         told = re.search(rf"\ba {first[0]}\b", text)
         if told and not re.search(rf"\ba {first[1]}\b", text) and text.index(first[1]) < told.start():
             out.append(f"puede cambiar quién hace qué: {first[0]} y {first[1]}")
-    return out
-
-
-def _pair_hints(source, text):
-    """Lo que una traducción libre también hace («remained intact», «no se había roto»): solo un indicio."""
-    out = []
-    there, here = _negated(source, NEGATIVE_EN, SOFT_EN), _negated(text, NEGATIVE_ES, SOFT_ES)
-    if {there, here} == {0, 2}:
-        out.append("el original niega y la traducción no" if there else "la traducción niega y el original no")
-    if (UNSURE_EN.search(source) and not UNSURE_ES.search(text)
-            or NEARLY_EN.search(source) and not NEARLY_ES.search(text)):
-        out.append("da por seguro lo que el original deja en duda o a medias")
-    elif SURE_ES.search(text) and not (UNSURE_EN.search(source) or WONDER_EN.search(source)):
-        out.append("pone en duda lo que el original afirma")
     return out
 
 
@@ -487,6 +449,5 @@ def _look(source, text, src, dst):
         if src not in ("en", "ja"):
             continue
         out += [f"{doubt} («{_cut(two)}»)" for doubt in _pair_doubts(one, two, src)]
-        if src == "en":
-            weak += [f"{hint} («{_cut(two)}»)" for hint in _pair_hints(one, two)]
+        weak += [f"{hint} («{_cut(two)}»)" for hint in pair_hints(one, two, src)]
     return tuple(dict.fromkeys(out)), tuple(dict.fromkeys(weak))
