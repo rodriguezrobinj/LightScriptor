@@ -144,6 +144,21 @@ def _refusal_of(name, error, model, tip, secret=""):
     if code == 402 or (code == 429 and CREDIT.search(detail)):
         return failure(f"{name}: se acabó el saldo de la cuenta. Recárgalo o elige otro motor; lo traducido está guardado.",
                        "saldo", code, detail)
+    if code == 429 and name == "OpenRouter" and getattr(gate(), "probing", False):
+        # El límite del proveedor que sirve un modelo no agota por sí solo la cuenta de OpenRouter.
+        error_info = failure("OpenRouter ha limitado las peticiones (429).", "cuota", code)
+        low = detail.lower()
+        if any(s in low for s in ("free-models-per-day", "free-models-per-min", "per day", "per minute",
+                                  "daily limit", "account", "api key", "per user", "per ip")):
+            error_info.scope = "account"
+        elif "upstream" in low or "model is rate" in low or "per-model" in low:
+            error_info.scope = "model"
+        else:
+            error_info.scope = "unknown"
+        wait = retry_after(error.headers.get("Retry-After")) if error.headers else None
+        if wait:
+            error_info.retry_at = time.time() + wait
+        return error_info
     if code == 429 or code >= 500:
         return None
     if model and code in (400, 404) and "model" in detail.lower() and not TOO_LONG.search(detail):
