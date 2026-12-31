@@ -19,7 +19,7 @@
 
 ---
 
-**LightScriptor** transforma archivos **PDF**, **Word (`.docx`)**, texto plano (`.txt`), **Markdown (`.md`)** y **HTML** de novelas ligeras (especialmente traducciones al español) en libros **EPUB** con texto fluido que se adaptan con limpieza a cualquier pantalla —celular, e-reader, tablet o computadora—, y también permite **abrir y editar archivos EPUB existentes sin pérdida** de su maquetación original.
+**LightScriptor** transforma archivos **PDF**, **Word (`.docx`)**, texto plano (`.txt`), **Markdown (`.md`)**, **HTML**, **FictionBook (`.fb2`)** y **Kindle o Mobipocket sin DRM (`.azw3`, `.azw`, `.mobi`)** de novelas ligeras (especialmente traducciones al español) en libros **EPUB** con texto fluido que se adaptan con limpieza a cualquier pantalla —celular, e-reader, tablet o computadora—, y también permite **abrir y editar archivos EPUB existentes** cambiando solo lo que tocas ([qué conserva y qué no](#qué-conserva-al-editar-un-epub)).
 
 Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisis automático del diseño, OCR para títulos gráficos, edición visual tipo Word con vista previa real en Chromium, corrección ortográfica y de calidad, traducción asistida por IA o traductores clásicos, gestión de series y exportación lista para cada lector.
 
@@ -80,7 +80,7 @@ Reúne en un solo flujo todo el proceso editorial de una novela ligera: análisi
 - **Análisis automático de PDF**: detecta capítulos, subtítulos, ilustraciones, separadores de escena, cursivas, negritas, texto centrado y recuadros, eliminando encabezados, pies de página, números de página e índices impresos redundantes. Conserva las láminas de capítulo, los retratos de las fichas de personajes, las notas a pie de página y los enlaces a páginas web.
 - **Novelas y cómics escaneados**: la novela sale como texto con sus láminas en su sitio, y el cómic conserva cada página como ilustración.
 - **OCR integrado en español**: reconoce automáticamente títulos de capítulo incrustados como imagen usando Tesseract (`tessdata_fast` en español) a través de PyMuPDF.
-- **Edición fiel de EPUB (sin pérdida)**: abre archivos `.epub` ya maquetados (por ejemplo, creados en Sigil o Calibre) y parchea únicamente el texto, los títulos, las secciones o los metadatos modificados, conservando intactos el CSS, las fuentes, el *furigana* y los recursos no editados. Al pasarlo a Word, sus notas son notas al pie de Word. Al pasarlo a EPUB 2, Word, Markdown o web se mantienen las láminas, los iconos, las notas y los enlaces internos. Si prefieres rehacerlo con el estilo, los títulos y los separadores de la aplicación, elige **Estilo de la aplicación** en *Opciones → Aspecto → Diseño de EPUB importados* (o `--estilo-epub app` en la línea de comandos); se puede volver al original cuando quieras.
+- **Edición fiel de EPUB**: abre archivos `.epub` ya maquetados (por ejemplo, creados en Sigil o Calibre) y parchea únicamente el texto, los títulos, las secciones o los metadatos modificados, y deja igual los demás archivos del libro: el CSS, las fuentes, el *furigana* y las imágenes ([con estos límites](#qué-conserva-al-editar-un-epub)). Al pasarlo a Word, sus notas son notas al pie de Word. Al pasarlo a EPUB 2, Word, Markdown o web se mantienen las láminas, los iconos, las notas y los enlaces internos. Si prefieres rehacerlo con el estilo, los títulos y los separadores de la aplicación, elige **Estilo de la aplicación** en *Opciones → Aspecto → Diseño de EPUB importados* (o `--estilo-epub app` en la línea de comandos); se puede volver al original cuando quieras.
 - **Soporte para EPUB japoneses**: convierte el texto vertical en lectura horizontal de izquierda a derecha y respeta capítulos e ilustraciones del original.
 - **Idioma del texto**: el EPUB declara el idioma en que está escrito el libro, aunque el archivo de origen diga otro; así el lector usa su diccionario y su voz.
 
@@ -145,7 +145,7 @@ En **Herramientas** están además **Editor bilingüe** (original y traducción 
 - **Tipografía y maquetación**: estilos *Clásico*, *Moderno*, *Novela ligera*, *Editorial*, *Novela web* y *Fantasía*, fuentes integradas (**Literata**, **Bitter**, **Liberation Serif** y **Eagle Lake** para títulos) o tipografía propia (`.ttf` / `.otf`), **temas de diseño** de la galería o en archivos `.lnstyle` para compartir con otro tomo o con el equipo, limpieza tipográfica al estilo RAE, página de créditos, sinopsis, índice con tiempo estimado de lectura y envío directo al móvil por **código QR** en red local.
 - **Exportación a otros formatos**: Word (`.docx`), página web (`.html`), Markdown y TXT, con los reemplazos, la tipografía, las notas y las tablas del libro.
 - **Peso máximo del EPUB**: fija un tope en MB y las ilustraciones ceden lo justo para caber, primero las de blanco y negro.
-- **Interfaz moderna**: tema Fluent claro u oscuro (sincronizado con Windows), colores de acento configurables y ventana centralizada de **Opciones** (`Ctrl+,`) con buscador. Cabe en pantallas pequeñas y con el zoom de Windows al 125 y al 150 %.
+- **Interfaz moderna**: tema Fluent claro u oscuro (sincronizado con Windows), colores de acento configurables y ventana centralizada de **Opciones** (`Ctrl+,`) con buscador. Cabe en una pantalla de 1366×768, también con el zoom de Windows al 125 %; al 150 % la ventana principal pide unos 1640 px de ancho.
 
 ---
 
@@ -159,32 +159,70 @@ Ve a la sección de [**Releases**](https://github.com/rodriguezrobinj/LightScrip
 1. Descarga **`LightScriptor_<versión>_x64-setup.exe`** y ejecútalo.
 2. Por defecto instala para tu usuario (sin pedir permisos de administrador), crea el acceso directo en el Menú Inicio y registra la app en **«Abrir con…»** para archivos PDF, EPUB y Word (`.docx`).
 3. Tus preferencias, memoria de series y cachés se guardan en `%APPDATA%\LightScriptor` (migrando automáticamente desde `%APPDATA%\PDF a EPUB` si actualizas desde una versión anterior) y se conservan al actualizar.
-4. **Actualizaciones automáticas**: la aplicación comprueba una vez al día si hay una versión nueva en GitHub (configurable en **Opciones › Inicio** y manual en **Ayuda › Buscar actualizaciones…**), verifica su suma `SHA-256` contra `SHA256SUMS.txt` y aplica el instalador automáticamente. Si la versión nueva no arranca, el instalador devuelve la anterior.
+4. **Actualizaciones automáticas**: la aplicación comprueba una vez al día si hay una versión nueva en GitHub (configurable en **Opciones › Inicio** y manual en **Ayuda › Buscar actualizaciones…**), verifica su suma `SHA-256` contra `SHA256SUMS.txt` y, desde la primera versión firmada, también quién la firma. Si algo no coincide, no la instala. Si la versión nueva no arranca, el instalador devuelve la anterior.
+5. **Desinstalar**: desde *Configuración → Aplicaciones* de Windows. Se borra el programa y se quedan tus libros y la carpeta `%APPDATA%\LightScriptor`; bórrala a mano si no quieres conservar tus ajustes.
 
 ### Versión portable (sin instalación)
 1. Descarga **`LightScriptor-portable.zip`** y descomprime la carpeta completa en cualquier ubicación (incluida una memoria USB), manteniendo `LightScriptor.exe` junto a su carpeta `_internal`.
-2. Ejecuta **`LightScriptor.exe`** y arrastra un archivo **PDF**, **EPUB**, **Word (`.docx`)**, **TXT** o **Markdown** a la ventana.
+2. Ejecuta **`LightScriptor.exe`** y arrastra un libro a la ventana (**PDF**, **EPUB**, **Word**, **Markdown**, **HTML**, **FB2** o **Kindle sin DRM**). Los `.txt` se abren con el botón **Abrir libro…**.
+3. Para actualizar, descomprime la versión nueva en otra carpeta y copia dentro tu carpeta `datos`. Para quitarla, borra la carpeta.
 
-> [!NOTE]
-> **Aviso de Windows SmartScreen**: al no estar firmado con un certificado comercial, Windows puede mostrar *«Windows protegió su PC»*. Pulsa **Más información** y luego **Ejecutar de todas formas**. El primer arranque puede tardar unos segundos.
+### Antes de ejecutarlo: comprueba lo que descargaste
+
+Las versiones publicadas hasta ahora **no llevan firma digital**, así que Windows no puede decir quién las hizo y SmartScreen puede avisar con *«Windows protegió su PC»*. Ese aviso no se debe pasar por alto sin más. Comprueba antes estas tres cosas:
+
+1. **Origen**: descarga solo de [Releases de este repositorio](https://github.com/rodriguezrobinj/LightScriptor/releases). No uses copias de otras páginas, de chats ni de correos.
+2. **Integridad**: descarga también `SHA256SUMS.txt` de la misma versión. En PowerShell, en la carpeta de la descarga, compara lo que sale con la línea de tu archivo:
+   ```powershell
+   Get-FileHash .\LightScriptor-portable.zip -Algorithm SHA256
+   Get-Content .\SHA256SUMS.txt
+   ```
+3. **Procedencia**: con [GitHub CLI](https://cli.github.com/) (`gh auth login` la primera vez), comprueba que lo construyó este repositorio y de qué versión salió. Debe terminar con *Verification succeeded*:
+   ```powershell
+   gh attestation verify .\LightScriptor-portable.zip --repo rodriguezrobinj/LightScriptor
+   ```
+
+Con el instalador es igual: cambia el nombre del archivo por `LightScriptor_<versión>_x64-setup.exe`. En una versión firmada, mira además *Propiedades → Firmas digitales*: el nombre debe ser el que anuncien las notas de esa versión.
+
+> [!WARNING]
+> **No lo ejecutes** si la suma no coincide, si la procedencia no se puede comprobar o nombra otro repositorio, si la firma sale como no válida o si tu antivirus lo bloquea. Borra el archivo, vuelve a descargarlo de Releases y, si se repite, [avisa en privado](SECURITY.md).
+
+### Qué conserva al editar un EPUB
+
+Con el diseño **Original del EPUB** (el de fábrica) y salida EPUB 3:
+
+| Qué | Cómo sale |
+| :--- | :--- |
+| Archivos que no tocas: páginas, CSS, fuentes, imágenes | Con los mismos bytes. El `.zip` que los contiene se vuelve a escribir |
+| Página con algo cambiado | Cambian los párrafos editados; el resto de su código sigue igual |
+| Metadatos e índice | Se reescriben cuando cambias datos, capítulos o portada |
+| Texto japonés vertical | Pasa a horizontal si lo dejas marcado |
+| Imágenes | Se tocan solo si pides reducir, recortar, pasar a gris o un peso máximo |
+
+No se conserva todo en estos casos: **Estilo de la aplicación** rehace el libro; las salidas EPUB 2, KEPUB, Word, web, Markdown, TXT y PDF se adaptan a lo que admite cada formato; los libros de maquetación fija y los que usan programas (JavaScript) no están comprobados. Los libros con DRM no se admiten. Trabaja sobre una copia y mira el resultado antes de borrar el original.
 
 ### Datos y archivos generados
 - **Versión instalada**: guarda las preferencias (`ajustes.json`), la memoria de series, las cachés y el registro (`registro.log`) en `%APPDATA%\LightScriptor`.
-- **Versión portable (carpeta `datos` junto al `.exe`)**: guarda toda la configuración dentro de `datos`, así puedes llevar la carpeta completa a otro equipo o USB. Si eliminas `datos`, pasa a usar `%APPDATA%\LightScriptor`.
-- Junto a cada libro abierto, el programa guarda su archivo de revisión (`<archivo>.lnepub.json`) y el EPUB o PDF generado.
+- **Versión portable (carpeta `datos` junto al `.exe`)**: guarda toda la configuración dentro de `datos`, así puedes llevar la carpeta completa a otro equipo o USB. Si eliminas `datos`, pasa a usar `%APPDATA%\LightScriptor`. Las claves y contraseñas las cifra Windows para tu usuario: en otro equipo hay que volver a escribirlas.
+- Junto a cada libro abierto, el programa guarda su archivo de revisión (`<archivo>.lnepub.json`) y, según lo que uses, la traducción, la gramática y las versiones. Lo que exportas va donde elijas.
+- **Temporales**: mientras trabaja, las dos versiones usan la carpeta temporal de Windows (`%TEMP%`, nombres que empiezan por `lnepub-` o `lnc-`) para vistas previas, OCR, audio, sincronización y conversiones; pueden contener texto e imágenes del libro. Se borran al terminar. Si el programa se corta de golpe, el siguiente arranque quita los que tengan más de un día y no sean de otra ventana abierta. En `%TEMP%\LightScriptor` quedan solo los iconos de flechas de la interfaz.
 - Las copias automáticas, el audio grabado, la cola de traducción y las recetas van en la carpeta de datos. Las contraseñas y las claves, cifradas por Windows.
 
 ### Qué sale del equipo
 
-Nada, salvo que uses una de estas funciones:
+Nada, salvo que uses una de estas funciones. La primera vez que un texto va a un destino nuevo, la aplicación dice qué envía, a dónde, qué cuesta y qué se guarda, y espera tu permiso. **Ayuda › Qué sale del equipo…** lo enseña todo junto con la política de cada servicio y deja volver a preguntar.
 
 | Función | Qué se envía | A dónde |
 | :--- | :--- | :--- |
-| Traducir y la ayuda de la IA | Los párrafos, su contexto y los nombres que tocan | Al proveedor que elijas; con Ollama o LM Studio, a ningún sitio |
-| Gramática avanzada con servidor remoto | El texto que se revisa | Al servidor de Opciones → Ortografía |
+| Traducir y la ayuda de la IA | El texto, los párrafos de alrededor, el glosario y las notas que use el perfil | Al servicio que elijas |
+| … con Ollama o LM Studio | Lo mismo | A ese programa, en tu equipo. Los modelos de Ollama terminados en `cloud` salen a sus servidores |
+| … con OpenCode, Antigravity, Claude Code o Codex | Lo mismo | A la herramienta de tu equipo, **que lo reenvía** a su proveedor con tu cuenta |
+| … con una pasarela (FreeLLMAPI, OmniRoute) o un complemento | Lo mismo | A un programa de tu equipo que lo reenvía: LightScriptor no sabe a quién ni si lo guarda |
+| Gramática avanzada | Los párrafos que se revisan | A LanguageTool en tu equipo o al servidor de *Opciones → Ortografía* |
 | Sincronización (WebDAV) | La revisión; el libro original, solo si lo marcas | A tu servidor |
-| Compartir biblioteca (OPDS) y «Enviar al móvil» | Los archivos que marques | A tu equipo o, si lo activas, a tu red local, sin cifrar |
-| Datos de la serie, letras de Google Fonts y actualizaciones | El título, el nombre de la letra o la versión | AniList, Google y GitHub |
+| Compartir biblioteca (OPDS) y «Enviar al móvil» | Los archivos que marques | A los aparatos de tu red local, sin cifrar |
+| Datos de la serie y del libro | La serie, el título, el autor y el tomo | AniList, RanobeDB, Open Library o Google Books |
+| Letras, extras y actualizaciones | El nombre de la letra o la versión | Google Fonts, GitHub y languagetool.org |
 
 ### Programas opcionales
 
@@ -341,11 +379,15 @@ La suite incluye más de 1500 pruebas automatizadas en [`tests/`](tests/), un ar
   ```
   El instalador queda en `dist\installer\LightScriptor_0.5.0_x64-setup.exe`.
 - **Para armar el `.zip` portable**: copia el contenido de `dist\LightScriptor\` junto con `portable\LEEME.txt` y `LICENSE`, crea dentro una carpeta vacía llamada `datos` y comprime la carpeta resultante.
+- **Avisos de licencia**: el build los reúne en `_internal\licencias` y falla si falta alguno. Para comprobar un paquete ya hecho, carpeta o `.zip`:
+  ```powershell
+  .venv\Scripts\python.exe installer\licencias.py comprobar LightScriptor-portable.zip
+  ```
 
 ### Integración continua y versiones
 
 - **Tests** ([`tests.yml`](.github/workflows/tests.yml)): cada PR y cada push a `master` ejecutan la suite en Windows. Las funciones nuevas y los cambios amplios entran en `master` por PR, con todos los checks en verde; los cambios pequeños y los arreglos urgentes, con push directo.
-- **Release** ([`release.yml`](.github/workflows/release.yml)): al empujar un tag `v*`, GitHub fija la versión en `lnc/util/updater.py`, construye el `.exe`, comprueba Chromium, compila el instalador `LightScriptor_<versión>_x64-setup.exe` con Inno Setup, arma `LightScriptor-portable.zip`, genera `SHA256SUMS.txt` y publica todo en la release con las notas de los PR:
+- **Release** ([`release.yml`](.github/workflows/release.yml)): al empujar un tag `v*`, GitHub fija la versión en `lnc/util/updater.py`, construye el `.exe`, lo firma si hay certificado, comprueba Chromium, compila el instalador `LightScriptor_<versión>_x64-setup.exe` con Inno Setup, arma `LightScriptor-portable.zip`, comprueba los avisos de licencia y el arranque de los dos, genera `SHA256SUMS.txt` y la atestación de procedencia, y publica todo en la release con las notas de los PR. Sin certificado, el tag se detiene salvo que se pida a propósito: [Firma y publicación](docs/firma-y-publicacion.md).
   ```powershell
   git tag v0.5.0; git push origin v0.5.0
   ```
@@ -397,11 +439,13 @@ Dentro de la aplicación: **Ayuda › Apoyar el proyecto**.
 
 Este proyecto se distribuye bajo la licencia [**GNU Affero General Public License v3 (AGPL v3)**](LICENSE).
 
-Incluye o utiliza los siguientes componentes y recursos de terceros:
+Cada paquete lleva los avisos de lo que incluye en `_internal\licencias` (**Ayuda › Licencias y código fuente**). La lista completa, con versión, licencia y origen, está en [`licencias/componentes.json`](licencias/componentes.json). Los principales:
 
-- [**PyMuPDF**](https://github.com/pymupdf/PyMuPDF) — GNU AGPL v3.
-- [**PySide6 / Qt 6 y QtWebEngine**](https://doc.qt.io/qtforpython-6/) — GNU LGPL v3.
-- [**Pillow**](https://python-pillow.org/), [**segno**](https://github.com/heuer/segno), [**spylls**](https://github.com/zverok/spylls) y [**Pyphen**](https://pyphen.org/) — dependencias Python fijadas en [`requirements.txt`](requirements.txt).
+- [**PyMuPDF / MuPDF**](https://github.com/pymupdf/PyMuPDF) — GNU AGPL v3.
+- [**PySide6 / Qt 6**](https://doc.qt.io/qtforpython-6/) — GNU LGPL v3; **QtWebEngine** incluye Chromium y sus componentes, con sus propias licencias.
+- [**mobi**](https://github.com/iscc/mobi) (abre Kindle y Mobipocket) — GNU GPL v3.
+- [**Pillow**](https://python-pillow.org/), [**fontTools**](https://github.com/fonttools/fonttools), [**loguru**](https://github.com/Delgan/loguru), [**segno**](https://github.com/heuer/segno), [**spylls**](https://github.com/zverok/spylls) y [**Pyphen**](https://pyphen.org/) — licencias libres de cada proyecto; versiones en [`requirements.txt`](requirements.txt).
+- [**Python**](https://www.python.org/) y [**PyInstaller**](https://pyinstaller.org/) — PSF y GPL v2 con excepción para lo que empaqueta.
 - **Tipografías incluidas** ([`fonts/`](fonts/)): **Literata**, **Bitter**, **Liberation Serif** y **Eagle Lake** — SIL Open Font License 1.1.
 - **Diccionarios de español** ([`dict/`](dict/)): diccionario ortográfico `es_ES` de [**RLA-ES**](https://github.com/sbosio/rla-es) (GPL v3 / LGPL v3 / MPL 1.1) y tesauro de sinónimos **OpenThesaurus** (LGPL v2.1) — ver [`dict/LICENSE.md`](dict/LICENSE.md).
 - **Datos OCR** ([`tessdata/`](tessdata/)): modelo `spa` de [**Tesseract `tessdata_fast`**](https://github.com/tesseract-ocr/tessdata_fast) — Apache License 2.0.

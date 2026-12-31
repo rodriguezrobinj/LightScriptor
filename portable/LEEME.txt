@@ -1,30 +1,80 @@
 LightScriptor - versión portable
 ================================
 
-Convierte los PDF de novelas ligeras en libros EPUB.
+Convierte, edita y traduce novelas ligeras y las guarda como EPUB, PDF,
+Word, web, Markdown o texto.
+
+Abre PDF, EPUB, Word (.docx), Markdown, HTML, TXT, FictionBook (.fb2) y
+Kindle o Mobipocket sin DRM (.azw3, .azw, .mobi).
+
+Antes de abrirlo: comprueba la descarga
+---------------------------------------
+1. Descarga solo de:
+   https://github.com/rodriguezrobinj/LightScriptor/releases
+
+2. Descarga también SHA256SUMS.txt de la misma versión. En PowerShell, en
+   la carpeta de la descarga:
+
+     Get-FileHash .\LightScriptor-portable.zip -Algorithm SHA256
+     Get-Content .\SHA256SUMS.txt
+
+   Las dos sumas de LightScriptor-portable.zip deben ser iguales.
+
+3. Con GitHub CLI (https://cli.github.com) puedes comprobar además que lo
+   construyó ese repositorio:
+
+     gh attestation verify .\LightScriptor-portable.zip --repo rodriguezrobinj/LightScriptor
+
+Si la versión no está firmada, Windows puede avisar con "Windows protegió
+su PC": no sabe quién hizo el programa. Sigue solo si las comprobaciones
+de arriba salen bien.
+
+NO lo abras si una suma no coincide, si la procedencia nombra otro
+repositorio, si Windows dice que la firma no es válida o si tu antivirus
+lo bloquea. Borra el archivo y vuelve a descargarlo del mismo sitio.
 
 Uso
 ---
-1. Abre "LightScriptor.exe".
-2. Arrastra un PDF a la ventana, revisa los capítulos y pulsa "Generar EPUB...".
+1. Descomprime la carpeta entera donde quieras. No separes
+   LightScriptor.exe de "_internal".
+2. Abre "LightScriptor.exe".
+3. Arrastra un libro a la ventana (un .txt, con "Abrir libro..."), revisa
+   los capítulos y pulsa "Generar EPUB...".
 
 No hace falta instalar nada. Funciona en Windows 10 y 11 de 64 bits.
 
-Si Windows muestra "Windows protegió su PC", pulsa "Más información" y
-luego "Ejecutar de todas formas". El programa no está firmado.
-
-La carpeta "datos"
+Qué guarda y dónde
 ------------------
-Guarda las preferencias, la memoria de las series y las cachés. Mientras
-esté junto al .exe, el programa no escribe nada en el equipo, salvo la
-revisión (.lnepub.json) y el EPUB que deja junto a cada PDF.
+- Carpeta "datos", junto al .exe: preferencias, memoria de las series,
+  copias, traducciones, registro y cachés. Si la borras, el programa usa
+  %APPDATA%\LightScriptor.
+- Junto a cada libro: su revisión (.lnepub.json) y, según lo que uses, la
+  traducción, la gramática y las versiones.
+- Lo que exportas: donde tú elijas.
+- Carpeta temporal de Windows (%TEMP%): vistas previas y pasos
+  intermedios, con texto e imágenes del libro. Se borran al terminar; si
+  el programa se corta de golpe, los quita un arranque posterior, pasado
+  un día. En un equipo que no es tuyo, bórralos a mano: empiezan por
+  "lnepub-" o "lnc-". La carpeta "LightScriptor" que queda ahí solo
+  tiene iconos de la interfaz.
 
-Copia la carpeta entera (el .exe y "datos") para llevarte el programa con
-tus ajustes.
+Copia la carpeta entera (el .exe, "_internal" y "datos") para llevarte el
+programa con tus ajustes. Las claves y contraseñas las cifra Windows para
+tu usuario: en otro equipo tendrás que volver a escribirlas.
 
-Código, errores y sugerencias
------------------------------
+Para actualizar, descomprime la versión nueva en otra carpeta y copia
+dentro tu carpeta "datos". Para quitarlo, borra la carpeta.
+
+Qué sale del equipo
+-------------------
+Nada, salvo que uses traducción, gramática en línea, sincronización u
+otras funciones de red. Antes del primer envío a cada destino, el
+programa lo dice y espera tu permiso: Ayuda > "Qué sale del equipo...".
+
+Código, licencias, errores y sugerencias
+----------------------------------------
 https://github.com/rodriguezrobinj/LightScriptor
 
-Licencia GNU AGPL v3 (archivo LICENSE). El código fuente completo está en
-la dirección de arriba.
+Licencia GNU AGPL v3 (archivo LICENSE). Los avisos de lo que incluye
+están en _internal\licencias\index.html. El código fuente completo está
+en la dirección de arriba.
