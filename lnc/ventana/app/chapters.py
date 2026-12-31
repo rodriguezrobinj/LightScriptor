@@ -189,15 +189,20 @@ class ChapterMixin:
         título)} de las que ya tienen tipo; las demás salen como las dejó el análisis: los capítulos
         detectados como capítulo, los demás títulos ("El lado de…") como subtítulo, y las ilustraciones
         descartadas por el análisis (fondos de título, imágenes dentro del texto) como "Descartada"."""
-        self.tree.delete(*self.tree.get_children())
-        self.tree.pin(COVER, ("Portada", "Portada", "", self.cover_cell(), ""), ("image",))
+        listed = [(row["item"], (row["kind"], row["title"], row["reading"], row["page"], row["done"]),
+                   (KIND_TAG[row["kind"]],), {"title": row["tip"]} if row["tip"] else {})
+                  for row in list_rows(self.book, rows, defaults)]
+        if self.tree.exists(COVER) and self.tree.refill(listed):
+            self.tree.set(COVER, "page", self.cover_cell())
+        else:
+            self.tree.delete(*self.tree.get_children())
+            self.tree.pin(COVER, ("Portada", "Portada", "", self.cover_cell(), ""), ("image",))
+            for item, values, tags, tips in listed:
+                self.tree.insert("", "end", iid=item, tags=tags, values=values)
+                for column, text in tips.items():
+                    self.tree.tip(item, column, text)
         self.contents_row()
         self.wide = wide_items(self.book)
-        for row in list_rows(self.book, rows, defaults):
-            self.tree.insert("", "end", iid=row["item"], tags=(KIND_TAG[row["kind"]],),
-                             values=(row["kind"], row["title"], row["reading"], row["page"], row["done"]))
-            if row["tip"]:
-                self.tree.tip(row["item"], "title", row["tip"])
         self.refresh_break_icons()
         self.update_reviewed()
         self.update_quality()

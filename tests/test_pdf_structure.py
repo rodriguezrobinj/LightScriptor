@@ -183,6 +183,32 @@ def test_pdf_table_continues_on_next_page_without_repeating_header():
     ]
 
 
+def _split_table(name, first, second, xs=(72, 199, 326), xs2=None):
+    """Una tabla al pie de la página 1 y otra malla en la cabeza de la 2, con prosa alrededor: los bloques que salen de las mallas."""
+    doc = pymupdf.open()
+    for number, rows, cols in ((1, first, xs), (2, second, xs2 or xs)):
+        top = 791 - 25 * len(rows) if number == 1 else 58
+        prose = [(72, y + number, line("Prosa normal de la novela", 60), 11, "cour") for y in range(150, 400, 14)]
+        page = add_page(doc, number, prose + [(x + 8, top + 17 + i * 25, text, 11, "hebo" if row == rows[0] and number == 1 else "helv")
+                                              for i, row in enumerate(rows) for x, text in zip(cols, row)])
+        _grid(page, list(cols), [top + i * 25 for i in range(len(rows) + 1)])
+    book = _save_layout(doc, name)
+    names = {text for row in first + second for text in row}
+    return [(b.page, b.align.replace(":ancho-64", ""), plain(b.html)) for b in book.blocks if any(n in b.html for n in names)]
+
+
+def test_pdf_table_with_one_row_on_either_page_stays_a_table():
+    """La fila suelta de una tabla partida salía como un recuadro con sus celdas pegadas. Vale si casa con la de al lado: una caja con
+    otras columnas sigue siendo un recuadro."""
+    head, ana, luis, sol = ("Nombre", "Nivel"), ("Ana", "4"), ("Luis", "5"), ("Sol", "6")
+    whole = lambda pages: [(page, "table" if i else "table-head", " | ".join(row)) for i, (page, row) in enumerate(
+        zip(pages, (head, ana, luis, sol)))]
+    assert _split_table("tabla-ultima-fila", [head, ana, luis], [sol]) == whole((1, 1, 1, 2))
+    assert _split_table("tabla-primera-fila", [head], [ana, luis, sol]) == whole((1, 2, 2, 2))
+    other = _split_table("tabla-y-recuadro", [head, ana, luis], [sol], xs2=(72, 150, 326))
+    assert other[:3] == whole((1, 1, 1)) and all("table" not in kind for _, kind, _ in other[3:]), other
+
+
 def test_pdf_detects_a_grid_of_colored_cells():
     doc = pymupdf.open()
     page = add_page(doc, 1, [])

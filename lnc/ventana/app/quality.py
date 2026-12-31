@@ -5,6 +5,7 @@ import collections
 import dataclasses
 import difflib
 import html
+import operator
 import queue
 import re
 import threading
@@ -49,11 +50,11 @@ from .constants import LEVEL_NAMES, LEVEL_PLURAL
 from .search import _plain_fast
 
 QUALITY_THREAD = True  # el botón de calidad calcula el informe en un hilo (las pruebas lo ven al momento)
-
+_LOOKED_AT = operator.attrgetter("kind", "page", "html", "image", "keep", "layout", "align", "opening")  # report_key
 
 def _quality_summary(report):
     """"2 graves · 5 por revisar" de un informe de calidad, o "" si no hay avisos."""
-    counts = collections.Counter(i.level for i in report)
+    counts = collections.Counter(map(operator.attrgetter("level"), report))
     return " · ".join(f"{counts[level]} {LEVEL_NAMES[level][counts[level] != 1]}" for level in convert.LEVELS
                       if counts[level])
 
@@ -150,15 +151,18 @@ class QualityMixin:
             layers.add("style")
         return frozenset(layers)
 
-    def quality_report(self):
+    def quality_report(self, key=None):
         """convert.quality_report del libro, recordado por su contenido: tarda ~1 s en un libro largo, y
-        deshacer, cambiar de tema o abrir el informe lo pedían otra vez con el mismo texto."""
-        key = self.report_key()
+        deshacer, cambiar de tema o abrir el informe lo pedían otra vez con el mismo texto. key: report_key() de
+        ahora, si quien llama ya la tiene (con 3000 páginas cuesta 0,1 s)."""
+        key = key or self.report_key()
         if key not in self.reports:
             args, kwargs = self.report_args(key)
             self.keep_report(key, convert.quality_report(*args, **kwargs))
         found = list(self.reports[key]) + self.toc_issues() + self.comment_issues() + self.grammar_issues() + plugins.issues(self)
         off, levels = set(self.settings.get("quality_off") or ()), self.settings.get("quality_levels") or {}
+        if not off and not levels:
+            return found
         # Opciones → Informe de calidad: los apagados no salen; los de otra gravedad cuentan como ella en la nota
         return [dataclasses.replace(i, level=levels[i.kind]) if levels.get(i.kind) in convert.LEVELS else i
                 for i in found if i.kind not in off]
@@ -294,7 +298,7 @@ class QualityMixin:
 
     def word_count(self):
         """Palabras de los párrafos del libro: la nota del informe se mide por cada 10 000."""
-        return sum(convert.block_words(b) for b in self.book.blocks if b.kind == "p")
+        return convert.total_words(self.book.blocks)
 
     def export_report(self, report, score, parent):
         """«Exportar…» del informe de calidad: .html para leerlo sin la app o .csv para Excel."""
@@ -334,7 +338,7 @@ class QualityMixin:
         b = self.book
         heads = tuple(self.section_heads()) if self.tree.get_children() else tuple(b.candidates)
         return (b.title, b.cover, heads, tuple(tuple(s) for s in b.skipped),
-                tuple((x.kind, x.page, x.html, x.image, x.keep, x.layout, x.align, x.opening) for x in b.blocks),
+                tuple(map(_LOOKED_AT, b.blocks)),
                 self.echoes_var.get(), self.quality_language_var.get(), self.settings.get("spell_dict"),
                 tuple(self.glossary), self._known_words(), self.lang_var.get().strip(),
                 # los títulos de la lista: a ellos llegan los enlaces «lnc:cap:» (renombrar uno los rompe)
@@ -349,7 +353,7 @@ class QualityMixin:
             self.show_quality()
         else:
             self.quality_due = True
-            qtk.after(0, self.refresh_quality)
+            qtk.after(20, self.refresh_quality)  # tras pintarse el cambio: no alarga su pausa
 
     def refresh_quality(self):
         """El informe del estado de ahora: el guardado, o uno nuevo en un hilo. Al acabar solo se guarda si el libro
@@ -359,16 +363,17 @@ class QualityMixin:
             return
         key = self.book and self.report_key()
         if not self.book or key in self.reports:
-            self.show_quality()
+            self.show_quality(key)
             return
-        if self.quality_busy:  # el hilo va con un estado anterior: al acabar pide el de entonces
+        if self.quality_busy:  # el hilo va con un estado anterior: si ya no vale lo deja, y se pide el de ahora (wait)
+            self.quality_pace.dropped = key != self.quality_key
             return
         args, kwargs = self.report_args(key)
-        found, current = queue.Queue(), self.book
+        found, current, pace = queue.Queue(), self.book, qtk.Pace()
 
         def work():
             try:
-                found.put(convert.quality_report(*args, **kwargs))
+                found.put(convert.quality_report(*args, pace=pace, **kwargs))
             except Exception as error:  # el error sale en la ventana, al calcularlo allí
                 found.put(error)
 
@@ -379,24 +384,31 @@ class QualityMixin:
                 qtk.after(100, wait)
                 return
             self.quality_busy = False
+            pace.done = True
             if not shiboken6.isValid(self.quality_btn):  # la ventana se cerró mientras calculaba
                 return
-            if isinstance(result, Exception):
+            if isinstance(result, qtk.Dropped):
+                self.update_quality()
+            elif isinstance(result, Exception):
                 self.show_quality()
             elif self.book is current and self.report_key() == key:
                 self.keep_report(key, result)
-                self.show_quality()
+                self.show_quality(key)
             else:
                 self.update_quality()
 
-        self.quality_busy = True
+        self.quality_busy, self.quality_pace, self.quality_key = True, pace, key
         threading.Thread(target=work, daemon=True, name="informe").start()
         qtk.after(100, wait)
 
-    def show_quality(self):
+    def not_ignored(self, issues):
+        """issues sin los que el usuario mandó ignorar."""
+        return [i for i in issues if _issue_key(i) not in self.ignored] if self.ignored else issues
+
+    def show_quality(self, key=None):
         """Botón de la barra inferior con los avisos del informe de calidad: dice qué falta antes de generar,
-        en rojo si hay algo grave."""
-        report = [i for i in self.quality_report() if _issue_key(i) not in self.ignored] if self.book else []
+        en rojo si hay algo grave. key: ver quality_report."""
+        report = self.not_ignored(self.quality_report(key)) if self.book else []
         graves = sum(i.level == "Grave" for i in report)
         self.book_score = convert.quality_score(report, self.word_count()) if self.book else None
         rest = _quality_summary([i for i in report if i.level != "Grave"])
@@ -608,7 +620,7 @@ class QualityMixin:
                 (ignored if tuple(_issue_key(i)) in ignored_set else reported).append(i)
             parts = sections()
             # Conteo de palabras por capítulo en una sola pasada (también da el total para la nota)
-            chapter_words = [sum(convert.block_words(b) for b in self.book.blocks[s:e] if b.kind == "p")
+            chapter_words = [convert.total_words(self.book.blocks[s:e])
                              for _, s, e in parts]
             total_words = sum(chapter_words) if parts else self.word_count()
             state["all"], state["score"] = reported, convert.quality_score(reported, total_words)

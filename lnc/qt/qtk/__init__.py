@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFileDi
 from lnc.util import registro
 
 from .application import (
-    CAPTION, ActionLog, Caption, Dialog, _FileDialog, _HT, _MessageBox, _timers, after, app,
+    CAPTION, ActionLog, Caption, Dialog, Dropped, Pace, _FileDialog, _HT, _MessageBox, _timers, after, app,
     ask_line, ask_text, cancel, caption_event, confirm_name, filedialog, filters, log_actions, messagebox,
     drop_caption, pump, use_caption,
 )

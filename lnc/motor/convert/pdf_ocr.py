@@ -5,6 +5,7 @@ import contextlib
 import difflib
 import functools
 import io
+import itertools
 import json
 import logging
 import os
@@ -599,6 +600,81 @@ def _picture(pix):
     return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
 
 
+TWICE = re.compile(r"\W*[^\W\d_a-záéíóúüñ]{2,}[a-záéíóúüñ]+\W*")  # «YAa»: así no se escribe una palabra, salvo «ONGs»
+OCR_WORD = re.compile(rb"([\d.]+)( Tz[^<>]*)<([0-9a-f]+)>")  # así escribe MuPDF cada palabra del OCR: ancho y texto
+
+
+def _mend(page, image):
+    """Arregla en page, la hoja recién leída, lo que el OCR lee mal de forma reconocible: letras repetidas, un separador
+    «* * *» leído como «kk» o «ES», la tilde de «Capitulo 2» y la mota suelta que esa tilde deja en otro renglón."""
+    words, lines = page.get_text("words"), collections.defaultdict(list)
+    if not words:
+        return
+    fixes = _read_twice(page, image, words)
+    for k, w in enumerate(words):
+        lines[w[5:7]].append(k)
+    size = sorted(w[3] - w[1] for w in words)[len(words) // 2]
+    for line in lines.values():
+        first, text = line[0], "".join(words[k][4] for k in line)
+        box = (*words[first][:2], words[line[-1]][2], words[first][3])
+        if len(text) == 1 and not text.isalnum() and box[3] - box[1] < size / 2:
+            fixes[first] = ""
+        elif len(text) <= 7 and _marks(image, box, image.width / page.rect.width, size):
+            fixes |= dict.fromkeys(line, "") | {first: "***"}
+        elif len(line) > 1 and re.match(r"[\dIVX]", words[line[1]][4]):
+            fixes.setdefault(first, LABEL_START.sub(_label_accent, words[first][4]))
+    data = page.read_contents()
+    if not fixes or len(OCR_WORD.findall(data)) != len(words):
+        return
+    count = itertools.count()
+
+    def written(m):
+        old = words[k := next(count)][4]
+        if (new := fixes.get(k, old)) == old:
+            return m[0]
+        # con una letra menos, más ancha cada una: ocupa lo mismo y el renglón no se parte ahí
+        return b"%.2f%s<%s>" % (float(m[1]) * len(old) / max(1, len(new)), m[2], new.encode("utf-16-be").hex().encode())
+    page.parent.update_stream(page.get_contents()[0], OCR_WORD.sub(written, data))
+
+
+def _marks(image, box, scale, size):
+    """¿Hay en box (puntos), solas en su renglón, de 3 a 5 marcas iguales, pequeñas y separadas por igual? scale: píxeles por
+    punto; size: alto de una palabra corriente."""
+    room = 1.5 * size  # el OCR a veces solo ve una de las marcas
+    ink = image.crop([min(max(0, round(v * scale)), side) for v, side in zip(
+        (box[0] - room, box[1] - size / 5, box[2] + room, box[3] + size / 5), 2 * image.size)])
+    ink = ink.convert("L").point([255 * (v < 140) for v in range(256)])
+    if not ink.getbbox():
+        return False
+    ink = ink.crop(ink.getbbox())
+    runs = [(m.start(), m.end()) for m in re.finditer(rb"[^\0]+", ink.reduce((1, ink.height)).tobytes())]
+    widths, gaps = [b - a for a, b in runs], [b[0] - a[1] for a, b in zip(runs, runs[1:])]
+    return (3 <= len(runs) <= 5 and 0.2 * size <= ink.height / scale <= 0.7 * size
+            and max(widths) - min(widths) <= 0.35 * max(widths) and max(gaps) - min(gaps) <= 0.35 * max(gaps)
+            and min(gaps) >= 0.4 * max(widths))
+
+
+def _read_twice(page, image, words):
+    """{número de palabra: corregida}. Tesseract lee a veces la misma letra grande y pequeña («Ya» como «YAa»). Una palabra así se lee
+    otra vez a otro tamaño, y vale la segunda lectura solo si es la primera sin la letra repetida: una sigla («ONGs») o un
+    nombre se leen igual las dos veces, y lo dudoso se queda como estaba."""
+    odd, fixes = [(k, *w[:5]) for k, w in enumerate(words) if TWICE.fullmatch(w[4])], {}
+    if not odd:
+        return fixes
+    bigger = image.resize([round(1.2 * side) for side in image.size], Image.Resampling.LANCZOS).convert("RGB")
+    pix = pymupdf.Pixmap(pymupdf.csRGB, *bigger.size, bigger.tobytes(), False)
+    with ocr_scan(pix) as scan:
+        scale = scan[0].rect.width / page.rect.width
+        again = [(pymupdf.Rect(w[:4]) / scale, w[4]) for w in scan[0].get_text("words")]
+    once = lambda text: re.sub(r"(.)\1+", r"\1", text.lower())
+    for k, *box, text in odd:
+        middle = pymupdf.Point((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+        said = next((t for b, t in again if middle in b), "")
+        if len(said) == len(text) - 1 and once(said) == once(text) and not TWICE.fullmatch(said):
+            fixes[k] = said
+    return fixes
+
+
 def _ocr_page(page):
     """El PDF de una página escaneada con su texto. Con sombra del lomo o torcida se lee arreglada; una ilustración se queda
     como estaba."""
@@ -612,12 +688,14 @@ def _ocr_page(page):
         fixed = pymupdf.Pixmap(pymupdf.csRGB, *ready.size, ready.tobytes(), False)
         fixed.set_dpi(SCAN_DPI, SCAN_DPI)
         with ocr_scan(fixed) as scan:
+            _mend(scan[0], ready)
             if _keep_text(scan[0], ready, image.rotate(angle, Image.Resampling.BICUBIC, fillcolor=pdf_scan.edge(image))):
                 return scan.tobytes(garbage=3, deflate=True)
             if not angle:  # poca letra: lo que se leyó, con la imagen sin tocar
                 scan[0].replace_image(scan[0].get_images()[0][0], pixmap=pix)
                 return scan.tobytes(garbage=3, deflate=True)
     with ocr_scan(pix) as scan:
+        _mend(scan[0], image)
         _keep_text(scan[0], image, image)
         return scan.tobytes(garbage=3, deflate=True)
 

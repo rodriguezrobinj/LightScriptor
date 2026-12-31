@@ -1,7 +1,6 @@
 """Construcción y ciclo de vida de la ventana de edición."""
 
 import contextlib
-from copy import deepcopy
 import os
 import re
 import tempfile
@@ -58,6 +57,7 @@ from .named_styles import NamedStylesMixin
 from .navigator import NavigatorMixin
 from .pdf_preview import PdfPreviewMixin
 from .picture_actions import PictureActionsMixin
+from .reuse import ReuseMixin
 from .reviews import ReviewsMixin, _log_work
 from .ribbon import RibbonMixin
 from .search import SearchMixin
@@ -83,7 +83,7 @@ class TextEditor(
     SearchMixin,
     CommandsMixin,
     PictureActionsMixin,
-    ReviewsMixin,
+    ReviewsMixin, ReuseMixin,
     WritingGoalsMixin,
     BookmarksMixin,
     DictionaryMixin,
@@ -109,6 +109,12 @@ class TextEditor(
     App.apply_edits guarda lo cambiado de todos con convert.edit_section."""
 
     def __init__(self, app, item, start, end):
+        for _ in self.building(app):
+            pass
+        self.begin(item, start, end)
+
+    def building(self, app, chromium=True):
+        """Hace los controles, con una pausa (yield) donde quien llama puede atender a la ventana."""
         self.app = app
         self.reuse_key = None
         self.closed, self.opened = True, None
@@ -116,10 +122,9 @@ class TextEditor(
         self.source_mtime, self.source_done, self.source_by_tr, self.source_by_loose = None, {}, {}, {}
         self.colors = theme.colors(app.dark)
         self._use_book_style()
-        self._build()
-        self.begin(item, start, end)
+        yield from self._build(chromium)
 
-    def _build(self):
+    def _build(self, chromium):
         app = self.app
         self.win = win = Dialog(app.root)
         # Word se abre a pantalla completa. Al crearla: cambiarlo con las vistas de Chromium ya puestas rehacía la
@@ -146,12 +151,16 @@ class TextEditor(
         column = QVBoxLayout(win)
         column.setContentsMargins(0, 0, 0, 8)
         column.setSpacing(0)
-        column.addWidget(self.ribbon())
+        ribbon = yield from self.ribbon()
+        yield
+        column.addWidget(ribbon)
+        yield
         column.addWidget(self.find_bar())
         column.addWidget(self.link_bar())
         column.addWidget(self.split_bar())
         column.addWidget(self.issue_bar())
         column.addWidget(self.resume_bar())
+        yield
         # Hoja centrada sobre el escritorio gris, como la vista de impresión de Word
         desk = QFrame(objectName="desk")
         desk_row = QHBoxLayout(desk)
@@ -256,7 +265,8 @@ class TextEditor(
             self._web_layout(self.epub_box)
             self.epub_box.hide()
             side_column.addWidget(self.epub_box, 1)
-            self._build_epub_view()
+            if chromium:
+                self._build_epub_view()
             self.side_tabs.setTabData(self.side_tabs.addTab("Hoja web"), "web")
             self.web_box = QWidget()
             self._web_layout(self.web_box)
@@ -264,8 +274,11 @@ class TextEditor(
             side_column.addWidget(self.web_box, 1)
             self.web_poll = QTimer(win)  # la cinta sigue al cursor de la hoja web
             self.web_poll.timeout.connect(self.poll_web)
-            self._build_web_sheet()
+            if chromium:
+                self._build_web_sheet()
+        yield
         self._build_pdf_preview(side_column)
+        yield
         # Pestaña «Texto original» al final: solo si hay originales guardados
         self.text_tab, self.source_text_view = None, None
         if self.load_source_texts():
@@ -284,7 +297,7 @@ class TextEditor(
                                        width=100, min_width=56)
         self.side_zoom, self.zoom_label = self.side_zoom_bar.slider, self.side_zoom_bar.label
         controls = [prev_btn, self.prev_page, self.page_label, self.next_page, next_btn]
-        if self.side_web is not None:
+        if has_web:
             saved_dev = app.settings.get("editor_device")
             valid_devs = set(DEVICES) | {EPUB_FREE}
             self.epub_device = saved_dev if saved_dev in valid_devs else app.device_var.get()
@@ -343,11 +356,14 @@ class TextEditor(
         self.code_bar.hide()
         left_column.addWidget(self.code_bar)
         self._build_print_layout(left_column)
+        yield
         self.split = QSplitter()
         self.split.addWidget(self.nav_panel())
+        yield
         self.split.addWidget(self.files_panel())
         self.split.addWidget(left)
         self.split.addWidget(side)
+        yield
         self.css_panel_widget()  # el CSS, en su ventana como los demás archivos
         self.split.setStretchFactor(2, 1)
         self.split.setStretchFactor(3, 1)
@@ -357,6 +373,7 @@ class TextEditor(
         self.split.setCollapsible(2, False)
         self.split.splitterMoved.connect(lambda *_: self.later("panel", 80, self.redraw))
         column.addWidget(self.split, 1)
+        yield
         # Barra de estado como Word: dónde estás y el zoom del texto
         # Recortadas y con el sitio que sobra: un aviso que aparece o se va no mueve lo de la derecha
         self.status = StatusLabel(objectName="muted")
@@ -382,7 +399,7 @@ class TextEditor(
         status_bar.setLayout(status_row)
         column.setContentsMargins(0, 0, 0, 0)
         column.addWidget(status_bar)
-        if self.web is not None:
+        if has_web:
             sheet.textChanged.connect(lambda: not self.web_on and self.web_tab()
                                       and self.later("webview", 40, self.sync_web_live))
         sheet.textChanged.connect(lambda: self.later("status", 300, self.update_status))
@@ -432,27 +449,6 @@ class TextEditor(
                 return stat.st_mtime_ns, stat.st_size
         return None
 
-    def remember_reuse_key(self):
-        self.reuse_key = self._reuse_key()
-
-    def _reuse_key(self):
-        from lnc.editor import webview
-
-        app, book = self.app, self.app.book
-        options = {key: value for key, value in app.settings.items() if key.startswith("editor_")}
-        return (book, app.pdf, app.dark, app.settings.get("accent"), app.settings.get("ui_font"),
-                app.dark_var.get(), app.device_var.get(), app.settings.get("speech_voice"),
-                app.settings.get("speech_rate"), webview.available(), deepcopy(options), self.source_text_stamp(),
-                book.origin, self._file_stamp(book.origin), deepcopy(book.css_overrides),
-                app.epub_style_var.get(), app.epub2_var.get())
-
-    def can_reuse(self):
-        if not self.closed or self.reuse_key is None or not shiboken6.isValid(self.win) or self.app.closed:
-            return False
-        book, pdf, *options = self.reuse_key
-        return (self.app.book is book and self.app.pdf is pdf
-                and tuple(options) == self._reuse_key()[2:])
-
     def _use_book_style(self):
         editor.objects.IMAGES = _images()
         editor.formats.LINK_COLOR = self.colors["acc"]  # el azul fijo apenas se leía sobre la hoja oscura (3:1)
@@ -467,7 +463,7 @@ class TextEditor(
         app, win, sheet = self.app, self.win, self.sheet
         self.item = item
         LOG.info("Editor: abre la fila %s (bloques %s-%s)", item, start, end)
-        reusing = self.opened is not None
+        reusing = self.reuse_key is not None  # guardada al cerrarse, o hecha por adelantado
         if reusing:
             self._use_book_style()
             if self.side_web is None and self.epub_box is not None:
@@ -964,8 +960,8 @@ class TextEditor(
     def load_issues(self):
         """Avisos del informe por bloque: la hoja los marca en los párrafos sin cambiar."""
         self.issues = {}
-        for issue in self.app.quality_report():
-            if issue.block is not None and _issue_key(issue) not in self.app.ignored:
+        for issue in self.app.not_ignored(self.app.quality_report()):
+            if issue.block is not None:
                 self.issues.setdefault(issue.block, []).append(issue)
 
     def new_page(self):

@@ -204,6 +204,7 @@ class App(
         self.drag_source = None                # fila que se arrastra para moverla
         self.text_editor = None                # editor de texto abierto (TextEditor), si lo hay
         self.spare_editor = None               # ventana de edición oculta, lista para otro capítulo
+        self.editor_steps = None               # lo que falta por hacer de ella (prepare_editor)
         self.result_window = None              # diálogo del último EPUB generado
         self.epub_output, self.unused_removed = "", []
         self.toc_window = None                 # diálogo «Configurar índice…»

@@ -311,22 +311,44 @@ class Segment:
         mupdf.fz_pop_clip(device.this)
 
 
-def lay_out(html, css, archive, width, em, room, kinds=None, readings=None, block_ids=None):
-    """[Segment] del cuerpo html (con sus <html> y <body>) en una caja de width puntos. room: alto de la página."""
+def strips(html, css, archive, width, em, measured=False):
+    """El dibujo de cada tramo del cuerpo html (con sus <html> y <body>) en una caja de width puntos; con measured,
+    (dibujo, posiciones de sus elementos)."""
     # Story recorta lo que pasa de su caja, y MuPDF dibuja fuera de ella el borde derecho de un recuadro: con holgura
     story = pymupdf.Story(html, f"{css}\nhtml {{ margin: 0 {SLACK}pt 0 0; }}", em, archive)
-    segments, more = [], 1
+    more = 1
     while more:
         more, filled = story.place(pymupdf.Rect(0, 0, width + SLACK, STRIP))
         events = []
-        story.element_positions(lambda p: events.append((p.open_close, p.id, p.href, pymupdf.Rect(p.rect))))
+        if measured:  # antes de dibujar: después, Story ya no las da
+            story.element_positions(lambda p: events.append((p.open_close, p.id, p.href, pymupdf.Rect(p.rect))))
         box = mupdf.FzRect(-50, -50, width + 50, filled[3] + 50)
         drawing = mupdf.FzDisplayList(box)
         device = mupdf.fz_new_list_device(drawing)
         mupdf.fz_draw_story(story.this, device, mupdf.FzMatrix())
         mupdf.fz_close_device(device)
-        segments.append(_segment(drawing, events, width, em, room, kinds or {}, readings or {}, block_ids or {}))
-    return segments
+        yield (drawing, events) if measured else drawing
+
+
+def lay_out(html, css, archive, width, em, room, kinds=None, readings=None, block_ids=None):
+    """[Segment] del cuerpo html en una caja de width puntos. room: alto de la página."""
+    return [_segment(drawing, events, width, em, room, kinds or {}, readings or {}, block_ids or {})
+            for drawing, events in strips(html, css, archive, width, em, True)]
+
+
+class Redraw:
+    """Suelta los dibujos de los tramos de un flujo (~0,5 MB por página) y los rehace iguales para pintarlos."""
+
+    def __init__(self, segments, *flow):
+        self.segments, self.flow = segments, flow
+
+    def release(self):
+        for segment in self.segments:
+            segment.drawing = None
+
+    def draw(self):
+        for segment, drawing in zip(self.segments, strips(*self.flow)):
+            segment.drawing = drawing
 
 
 def _segment(drawing, events, width, em, room, kinds, readings, block_ids=None):

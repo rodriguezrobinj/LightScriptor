@@ -1,5 +1,6 @@
 """Coordina la apertura y la exportación desde la ventana."""
 
+import gc
 import html
 import multiprocessing
 import re
@@ -42,7 +43,7 @@ from .conversion import (
     _write_pdf,
     _write_text,
 )
-from . import library
+from . import editing, library
 from .input_formats import EBOOK_EXTS, SOURCE_EXTS, ebook_kind, ready_books, sources as _sources
 from .paths import _epub_name, _has_epub, _out, _thumb_path
 from lnc.sesion.review import Restored, restore
@@ -51,6 +52,7 @@ from .review import _read_review, _review_path
 from .workers import THUMB_H, _analyze_ebook, _render_thumbs
 
 OLD_THUMB = 124  # px de alto de las portadas que se guardaban antes
+LONG_BOOK = 10_000  # bloques: unas 600 páginas
 
 
 def _start_thumbs(jobs):
@@ -211,7 +213,14 @@ class FilesMixin:
         self.book = book
         # las palabras que revisa la ortografía del editor, ya sacadas al abrirlo (era parte de lo que tardaba). En un hilo: con 3000
         # páginas son 3 s
-        qtk.after(1500, threading.Thread(target=lambda: self.book is book and self.spell_candidates(), daemon=True, name="palabras").start)
+        def learn(pace):
+            try:
+                if self.book is book:
+                    self.spell_candidates(pace)
+            finally:
+                pace.done = True
+
+        qtk.after(1500, lambda: threading.Thread(target=learn, args=(qtk.Pace(),), daemon=True, name="palabras").start())
         LOG.info("Libro: «%s» · %d bloques · %d títulos · %d ilustraciones · %s", book.title, len(book.blocks),
                  len(book.candidates), sum(b.kind == "image" for b in book.blocks),
                  self.source_kind())
@@ -364,6 +373,14 @@ class FilesMixin:
         elif not start:
             self.update_preview()  # sin filas que elegir (ni títulos ni ilustraciones): el libro entero
         self.desk.show()
+        if len(book.blocks) > LONG_BOOK:
+            # El recolector recorría los objetos del libro entero en mitad de una edición: 0,3 s con 3000 páginas. Los que
+            # quedan vivos al abrir no se vuelven a mirar hasta el libro siguiente
+            gc.unfreeze()
+            gc.collect()
+            gc.freeze()
+        if editing.PREPARE_MS:
+            qtk.after(editing.PREPARE_MS, self.prepare_editor, book)
 
     def generate(self):
         if not ready(self, ".epub"):

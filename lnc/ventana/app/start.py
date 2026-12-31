@@ -91,7 +91,16 @@ def _check_chromium(report):
     with zipfile.ZipFile(data, "w") as z:
         z.writestr("p.xhtml", '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head>'
                    '<title>p</title></head><body><p>Prueba de Chromium.</p></body></html>')
+    began, steps = time.monotonic(), []  # por dónde iba y cuándo: el arranque falla a veces, y «no cargó» no decía nada
+
+    def step(text):
+        steps.append(f"{time.monotonic() - began:.1f} s {text}")
     view = webview.EpubView()
+    step("vista creada")
+    view.loadStarted.connect(lambda: step("empieza a cargar"))
+    view.loadFinished.connect(lambda ok: step(f"{'cargada' if ok else 'carga fallida'} {view.url().scheme()}"))
+    view.page().renderProcessPidChanged.connect(lambda pid: step(f"proceso {pid}"))
+    view.page().renderProcessTerminated.connect(lambda status, code: step(f"proceso terminado: {status.name} ({code})"))
     view.resize(300, 400)
     result = []
     view.paged.connect(result.append)
@@ -101,5 +110,7 @@ def _check_chromium(report):
         while not result:
             qtk.app().processEvents()
             time.sleep(0.02)
-    Path(report).write_text(f"ok {result[0]}" if result[0] > 0 else "Chromium no cargó la página", encoding="utf-8")
+    step("medida" if result[0] > 0 else "sin respuesta")
+    LOG.log(logging.INFO if result[0] > 0 else logging.ERROR, "Arranque de Chromium: %s", " · ".join(steps))
+    Path(report).write_text(f"ok {result[0]}" if result[0] > 0 else f"Chromium no cargó la página: {' · '.join(steps)}", encoding="utf-8")
     return 0 if result[0] > 0 else 1

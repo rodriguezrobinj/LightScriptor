@@ -37,7 +37,7 @@ from .markup import (
 )
 from .model import Block, Book, BookError, _series_volume
 from .pdf_headings import CHAPTER_LABEL, HEADING_DECOR, KEYWORDS, LABEL_DECOR, printed_contents, repeated_subparts
-from .sections import _credits, is_subpart
+from .sections import WORD_DRAWING, _credits, is_subpart
 from .structure import FRONT_MATTER
 
 from .docx_styles import (
@@ -76,6 +76,7 @@ from .docx_styles import (
     _bool_prop,
     _decode_image,
     _drawing_name,
+    _live_drawings,
     _free_boxes,
     _image_rids,
     _media_path,
@@ -697,7 +698,7 @@ def read_docx(docx_path, progress=None):
 
         elements = _flatten_body(body)
         total = max(1, len(elements))
-        blocks, heading_levels = [], {}  # block_index -> nivel (1..6)
+        blocks, skipped, heading_levels = [], [], {}  # block_index -> nivel (1..6)
         has_explicit_headings = ours = styles.ours()
         page = 1
         after_break, initial = True, ""  # principio del documento; la letra capital que espera su párrafo
@@ -705,6 +706,7 @@ def read_docx(docx_path, progress=None):
         for idx, el in enumerate(elements):
             if progress and (idx % 25 == 0 or idx == total - 1):
                 progress(idx + 1, total)
+            skipped += [(page, 0, WORD_DRAWING)] * _live_drawings(el)
 
             if el.tag == W + "tbl":
                 tbl_blocks = _read_table(el, page, styles, theme, rels, footnotes, endnotes, z)
@@ -881,6 +883,7 @@ def read_docx(docx_path, progress=None):
             cover=cover,
             blocks=blocks,
             candidates=candidates,
+            skipped=skipped,
             series=series,
             volume=volume,
             translator=credits.get("translator", ""),

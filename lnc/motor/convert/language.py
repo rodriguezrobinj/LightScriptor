@@ -431,9 +431,18 @@ def block_words(block):
     return _html_words(block.html)
 
 
-def reading_minutes(blocks):
-    """Minutos de lectura de unos bloques, a 230 palabras por minuto."""
-    words = sum(block_words(b) for b in blocks if b.kind in ("p", "heading"))
+def total_words(blocks, kinds=("p",)):
+    """Palabras de los bloques de esos tipos."""
+    return sum(map(_html_words, [b.html for b in blocks if b.kind in kinds]))
+
+
+def minutes_of(words):
+    """Minutos de lectura de unas palabras, a 230 por minuto."""
     return max(1, round(words / 230)) if words else 0
+
+
+def reading_minutes(blocks):
+    """Minutos de lectura de unos bloques."""
+    return minutes_of(total_words(blocks, ("p", "heading")))
 
 

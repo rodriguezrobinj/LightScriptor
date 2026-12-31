@@ -45,9 +45,27 @@ PDF de partida, 1,8 MB. EPUB, 0,4. Word, 0,3. PDF maquetado, 10,2.
 - La lista contaba las palabras del libro entero después de cada edición, un segundo con 3000 páginas. Ahora se recuerdan las de cada párrafo.
 - Encender un servidor en la red local podía parar la ventana 9 s, porque Python preguntaba al DNS el nombre del equipo. Afectaba también a «Enviar al móvil».
 
+## Segunda vuelta, 31 de diciembre de 2026
+
+El mismo libro de 3000 páginas. Mediana de 3 repeticiones, con la versión anterior y la nueva alternadas. Estas cifras sustituyen a las de arriba en estos pasos.
+
+| Medida | Antes | Ahora |
+|---|---|---|
+| Pausa al abrir «Editar texto…» | 4,2 s | 1,5 a 2,3 s; de 0,7 a 0,8 s si ya estaba hecho |
+| Pausa al deshacer | 1,2 s | 0,4 s |
+| Pausa del informe de calidad | 0,37 s | 0,11 s |
+| Memoria del PDF maquetado | 2178 MB | 865 MB |
+| Tiempo del PDF maquetado | 65 s | 69 s |
+
+- **PDF maquetado.** Pasadas 400 páginas, el dibujo de cada sección se suelta al paginarla y se rehace al pintarla. El PDF sale igual y tarda un 6 % más.
+- **Editor.** La ventana se hace por partes 2,5 s después de abrir el libro, en ratos libres, y espera oculta.
+- **Deshacer.** La lista de capítulos cambia solo las celdas distintas, y la clave del informe se calcula una vez.
+- **Hilos de cálculo.** El informe y la lista de palabras ceden el paso mientras la ventana va con retraso (`qtk.Pace`). A cambio, el informe de 3000 páginas puede tardar unos segundos más en acabar: de 10 a 15 s antes y de 10 a 19 s ahora, justo después de abrir el libro.
+- **Libros de más de 10 000 párrafos.** El recolector de memoria de Python deja de recorrerlos en mitad de una edición.
+
 ## Qué se dejó como está
 
-- El PDF maquetado guarda en memoria el dibujo de todo el libro hasta que termina, unos 0,7 MB por página. Una novela de 300 páginas no pasa de 306 MB. Un libro de 3000 pide 2,1 GB y puede fallar en un equipo con 4 GB. Soltarlo capítulo a capítulo obligaría a rehacer el paginado.
-- Deshacer con 3000 páginas para la ventana casi 2 s. Con 300, menos de uno.
+- El PDF en vivo del editor guarda el dibujo de todas sus páginas: lo necesita para repintar solo lo que cambia.
+- El editor sigue parando la ventana más de un segundo con 3000 páginas si se abre nada más cargar el libro.
 
 Estas cifras no se comprueban solas: el banco no es parte de la suite.

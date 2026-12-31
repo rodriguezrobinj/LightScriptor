@@ -628,6 +628,12 @@ def _drawing_name(elem):
     return next((el.get("name", "") for el in elem.iter() if el.tag.endswith("}docPr")), "")
 
 
+def _live_drawings(element):
+    """Gráficos y SmartArt de un párrafo o una tabla. Word los dibuja con sus datos al abrir el documento: no traen imagen.
+    Leer sus datos daría números y rótulos sueltos entre los párrafos, así que se avisa de que faltan."""
+    return sum(bool(re.search(r"/(?:chart|chartex|diagram)$", data.get("uri", ""))) for data in element.iter(A + "graphicData"))
+
+
 def _image_rids(elem):
     """rId de imágenes incrustadas en un <w:r> (DrawingML a:blip o VML v:imagedata)."""
     rids = []

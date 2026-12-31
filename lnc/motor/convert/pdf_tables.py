@@ -32,10 +32,24 @@ class _Table:
     borders: tuple
     style: tuple = ()  # ancho, posición y borde (color, doble) de toda la tabla
 
+    def ends(self, height):
+        """¿Llega al pie de su página?"""
+        return self.box.y1 >= (1 - BAND) * height
+
+    def starts(self, height):
+        """¿Empieza en la cabeza de su página?"""
+        return self.box.y0 <= BAND * height
+
     def follows(self, previous, previous_height, height):
-        return (bool(self.columns) and previous.box.y1 >= (1 - BAND) * previous_height and self.box.y0 <= BAND * height
+        return (bool(self.columns) and previous.ends(previous_height) and self.starts(height)
                 and len(self.columns) == len(previous.columns)
                 and all(abs(a - b) <= COLUMN_TOLERANCE for a, b in zip(self.columns, previous.columns)))
+
+    def match(self, other):
+        """Una fila suelta no dice si la tabla lleva rayas entre filas: lo dice el resto, en la página de al lado."""
+        if len(self.rows) == 1:
+            inside = "sin-horizontales"
+            self.borders = tuple(b for b in self.borders if b != inside) + ((inside,) if inside in other.borders else ())
 
     def blocks(self, page, first=True, repeated=False):
         blocks = []

@@ -1495,6 +1495,22 @@ def test_word_written_by_the_app_keeps_its_chapters():
     assert sum(b.kind == "heading" for b in again.blocks) == 2
 
 
+def test_docx_charts_and_smartart_are_reported_as_missing():
+    """Un gráfico o un SmartArt no trae imagen: el libro sale sin él, y el informe dice en qué página. Una imagen no avisa."""
+    draw = lambda kind, inner="": (f'<w:p><w:r><w:drawing><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/{kind}">'
+                                   f"{inner}</a:graphicData></a:graphic></w:drawing></w:r></w:p>")
+    write = lambda text: f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+    body = (write("Antes.") + draw("picture", '<a:blip r:embed="rId1"/>') + draw("chart") + '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+            + draw("diagram") + draw("chart") + write("Después."))
+    path = TMP / "graficos.docx"
+    _make_docx(path, body, rels=[("rId1", "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", "media/a.jpg", "")],
+               media=[("word/media/a.jpg", _sample_jpg())])
+    book = convert.read_docx(path)
+    assert [b.html if b.kind == "p" else b.kind for b in book.blocks] == ["Antes.", "image", "Después."]
+    found = [(i.page, i.level) for i in convert.quality_report(book) if i.kind == "skipped"]
+    assert found == [(1, "Grave"), (2, "Grave")], found
+
+
 def test_docx_text_boxes_are_read_once_after_their_paragraph():
     """El texto de un cuadro de texto no se pierde ni sale dos veces, y la imagen de una forma tampoco."""
     write = lambda text: f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"

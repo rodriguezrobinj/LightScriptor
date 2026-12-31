@@ -307,6 +307,33 @@ class RowList(QTreeWidget):
         else:
             self.addTopLevelItems(items)
 
+    def refill(self, rows):
+        """Pone [(iid, values, tags, {columna: explicación})] en las filas que ya hay, si son las mismas y en el mismo
+        orden, y deja la lista sin selección, como recién llena. False: hay que vaciarla y llenarla."""
+        # Vaciar y volver a llenar miles de filas para cambiar una era el parón al deshacer en un libro largo
+        if self.get_children() != tuple(row[0] for row in rows):
+            return False
+        before = self.selection()
+        self.blockSignals(True)
+        self.setCurrentItem(None)
+        self.clearSelection()
+        for iid, values, tags, tips in rows:
+            item = self.rows[iid]
+            for n, value in enumerate(values):
+                if item.text(n) != str(value):
+                    item.setText(n, str(value))
+                if item.data(n, PIXMAP) is not None:
+                    item.setData(n, PIXMAP, None)
+                tip = tips.get(self.columns[n], "")
+                if item.toolTip(n) != tip:
+                    item.setToolTip(n, tip)
+            if (item.data(0, TAGS) or ()) != tuple(tags):
+                self._look(item, tags)
+        self.blockSignals(False)
+        if before:
+            self.selected.emit()
+        return True
+
     def delete(self, *iids):
         # Qt avisa del cambio de selección a mitad del borrado, con la fila a medio quitar: se avisa al final
         before = self.selection()

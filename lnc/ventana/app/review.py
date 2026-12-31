@@ -73,13 +73,18 @@ class ReviewMixin:
         if self.book and (self.book.toc or active != getattr(self, "_quality_chapters", None)):
             self._quality_chapters = active
             self.update_quality()
-        done = sum(bool(self.tree.set(i, "ok")) for i in chapters)
+        done, total = self.reviewed_count()
         column = self.tree.columns.index("ok")
-        self.tree.headerItem().setText(column, f"✓ {done}/{len(chapters)}" if chapters else "✓")
+        self.tree.headerItem().setText(column, f"✓ {done}/{total}" if chapters else "✓")
         # «✓ 0/10» solo no decía qué cuenta; el editor lo llama igual: «Revisado»
         self.tree.headerItem().setToolTip(column, f"Revisados: {done} de {convert.counted(len(chapters), 'capítulo')} "
                                                   "(tecla R o «Revisado» en el editor)")
-        return done, len(chapters)
+        return done, total
+
+    def reviewed_count(self):
+        """(revisados, capítulos) de la lista."""
+        marks = [bool(self.tree.set(i, "ok")) for i in self.tree.get_children() if self.tree.set(i, "inc") == ON]
+        return sum(marks), len(marks)
 
     def toggle_reviewed(self):
         """R: marca el título elegido como revisado y pasa al siguiente capítulo sin revisar; si ya lo estaba,
@@ -132,15 +137,16 @@ class ReviewMixin:
             if change["item"] is None or not self.tree.exists(change["item"]):
                 self.update_preview()  # un libro sin filas se ve entero: seguía con el texto de antes de deshacer
                 return
-            change = [self.row_state(change["item"])]
-        for item, kind, title in change:
-            self.tree.set(item, "inc", kind)
-            self.tree.item(item, tags=(KIND_TAG[kind],))
-            self.tree.set(item, "title", title)
-        self.refresh_break_icons()
-        self.update_reviewed()
-        self.tree.selection_set(change[-1][0])
-        self.tree.see(change[-1][0])
+            item = change["item"]
+        else:
+            for item, kind, title in change:
+                self.tree.set(item, "inc", kind)
+                self.tree.item(item, tags=(KIND_TAG[kind],))
+                self.tree.set(item, "title", title)
+            self.refresh_break_icons()
+            self.update_reviewed()
+        self.tree.selection_set(item)
+        self.tree.see(item)
         self.update_preview()
 
     def fields(self):

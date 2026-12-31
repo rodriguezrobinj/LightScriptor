@@ -1526,3 +1526,29 @@ def test_scrollbars_keep_clear_of_the_rounded_corners():
     window.close()
     assert len(gaps) == 8, gaps
     assert all(start >= 6 and end >= 6 and side >= 3 for _, _, start, end, side in gaps), gaps
+
+
+def test_pace_of_a_finished_thread_is_destroyed_by_the_window():
+    """El reloj de qtk.Pace, soltado por el hilo que acaba, se destruía en ese hilo y la aplicación se cerraba sola unos
+    segundos después de abrir un libro (al arrancar Chromium)."""
+    import threading
+    import weakref
+
+    from lnc.qt import qtk
+    root, window = visible_window()
+    ended = []
+
+    def work(pace):
+        weakref.finalize(pace.timer, lambda: ended.append(threading.current_thread() is threading.main_thread()))
+        pace.done = True
+
+    thread = threading.Thread(target=work, args=(qtk.Pace(),))
+    thread.start()
+    thread.join()
+    for _ in range(40):
+        root.update()
+        if ended:
+            break
+        threading.Event().wait(0.005)
+    window.close()
+    assert ended == [True], ended

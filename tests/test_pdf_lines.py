@@ -189,6 +189,28 @@ def test_scan_with_its_text_does_not_become_a_picture_book_and_keeps_its_drawing
         assert drawn[0]["bbox"][1] > 400 and len(own[0].get_text().split()) > 60, own[0].get_text()
 
 
+def test_scan_letter_read_twice_is_confirmed_by_a_second_look():
+    """El OCR leía «—YAa lo sabía», y «kk» o «ES» en un separador «* * *». Solo se corrige lo que otra lectura o la tinta
+    confirman: las siglas, los nombres así escritos y un «No, no.» suelto se quedan."""
+    from lnc.motor.convert.fonts import FONT_DIR
+    plain = pymupdf.open()
+    page = plain.new_page(width=595, height=842)
+    for n, text in enumerate(("—No mires atrás...", "—Ha dejado de llover.", "—Ya lo sabía.", "—No mires atrás —preguntó Mira.",
+                              "Las ONGs y AAron, con OOtaki.")):
+        page.insert_text((90, 150 + n * 16.5), text, fontsize=11, fontname="F0", fontfile=str(FONT_DIR / "literata-400-normal.ttf"))
+    for n, (x, text) in enumerate(((283, "* * *"), (90, "No, no."), (283, "* * *"), (283, "SSS"), (283, "...")), 1):
+        page.insert_text((x, 216 + 40 * n), text, fontsize=9 + n, fontname="F0", fontfile=str(FONT_DIR / "literata-400-normal.ttf"))
+    scan = pymupdf.open()
+    scan.new_page(width=595, height=842).insert_image(page.rect, pixmap=page.get_pixmap(dpi=200))
+    with convert.pdf_ocr.ocr_scan(scan[0].get_pixmap(dpi=convert.pdf_ocr.SCAN_DPI)) as raw:
+        raw_lines = raw[0].get_text().splitlines()
+        assert "—YAa lo sabía." in raw_lines and raw_lines.count("***") < 2, ("el caso ya no se reproduce con este Tesseract", raw_lines)
+    with pymupdf.open("pdf", convert.pdf_ocr._ocr_page(scan[0])) as read_page:
+        lines = read_page[0].get_text().splitlines()
+    assert "—Ya lo sabía." in lines and "Las ONGs y AAron, con OOtaki." in lines, lines
+    assert lines[5:] == ["***" if n in (0, 2) else text for n, text in enumerate(raw_lines[5:])], (raw_lines, lines)
+
+
 def test_scan_with_the_shadow_of_the_spine_is_read():
     """La sombra del lomo se comía media página; torcida, las palabras de los extremos cambiaban de renglón."""
     from PIL import Image, ImageChops

@@ -10,25 +10,26 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFrame, QGrid
 
 from lnc.motor import convert, translate
 from lnc.qt import qtk, theme
-from lnc.sesion.fields import EPUB_STYLE_APP, EPUB_STYLE_ORIGINAL
+from lnc.sesion.fields import EPUB_STYLE_APP, EPUB_STYLE_ORIGINAL, switch_epub_style
 from lnc.ventana import scan_editor, template_designer
 from lnc.ventana.options_table import OPTIONS
 
 STEPS = ("Elige el documento", "Qué trae y qué revisar", "Para qué lo quieres", "Diseño y opciones", "Todo preparado")
 SAMPLE = 12  # páginas en las que se mira si hay texto: leerlas todas paraba la ventana en un libro largo
-# profile: el perfil de salida que pone; space: el espacio de trabajo; run: qué botón va primero al acabar
-Goal = namedtuple("Goal", "title about profile space run")
+# profile: el perfil de salida que pone; space: el espacio de trabajo; run: qué botón va primero al acabar; fixes: otras opciones
+Goal = namedtuple("Goal", "title about profile space run fixes", defaults=({},))
 GOALS = (
     Goal("Leer en un lector de tinta", "EPUB con las imágenes en gris y ligeras", "E-reader de tinta", None, "epub"),
     Goal("Leer en Kindle", "EPUB para «Enviar a Kindle», con las palabras partidas", "Kindle", None, "epub"),
-    Goal("Leer en Kobo", "KEPUB: páginas y estadísticas del propio Kobo", "Kobo", None, "epub"),
-    Goal("Leer en el móvil o la tableta", "EPUB en color, con imágenes a su medida", "Móvil", None, "epub"),
-    Goal("Imprimir o compartir en PDF", "Páginas fijas, con cabeceras y números", None, "Maquetación", "pdf"),
+    Goal("Leer en Kobo", "KEPUB: páginas y estadísticas del propio Kobo, con las imágenes en gris", "Kobo", None, "epub"),
+    Goal("Leer en el móvil", "EPUB en color, con imágenes ligeras", "Móvil", None, "epub"),
+    Goal("Leer en la tableta", "EPUB en color, con imágenes más grandes", "Tablet", None, "epub"),
+    Goal("Imprimir o compartir en PDF", "Páginas fijas, con cabeceras y números", None, "Maquetación", "pdf", {"pdf_headers": True}),
     Goal("Seguir en Word", "Documento .docx que se puede editar", None, None, "docx"),
     Goal("Corregir el texto", "Ortografía, informe de calidad y editor a mano", None, "Corrección", "edit"),
     Goal("Traducirlo", "Traducción con revisión lado a lado", None, "Traducción", "translate"),
 )
-ESSENTIALS = ("contents", "typography", "endnotes", "shrink")  # de la tabla de «Opciones», con su nombre y su ayuda
+ESSENTIALS = ("contents", "typography", "endnotes", "shrink", "gray")  # de la tabla de «Opciones», con su nombre y su ayuda
 Problem = namedtuple("Problem", "text advice label action")
 
 
@@ -103,6 +104,8 @@ def _wrapped(text, name=None):
 class Assistant:
     def __init__(self, app):
         self.app, self.goal, self.at, self.seen = app, None, 0, None
+        self.reporting = False  # ¿se leyó el libro con el informe de calidad aún en su hilo?
+        self.asked = {}  # casillas que el usuario tocó: mandan sobre el perfil, aunque digan lo mismo que había
         win, column = app.dialog("Asistente de inicio")
         self.win = win
         win.dock_action = None
@@ -190,6 +193,7 @@ class Assistant:
         self.looks.addButton(self.keep)
         self.looks.addButton(self.restyle)
         self.keep.setChecked(True)
+        self.looks.idToggled.connect(lambda *_: self.fill_design())
         self.style = QComboBox()
         self.style.setAccessibleName("Estilo de la aplicación")
         self.style.activated.connect(lambda _: self.restyle.setChecked(True))
@@ -208,6 +212,7 @@ class Assistant:
         for key in ESSENTIALS:
             check = self.checks[key] = QCheckBox(table[key].label)
             check.setAccessibleDescription(table[key].help)
+            check.clicked.connect(lambda on, key=key: self.asked.update({key: on}))
             box = QVBoxLayout()
             box.setSpacing(0)
             box.addWidget(check)
@@ -242,6 +247,8 @@ class Assistant:
         self.at = min(max(step, 0), len(STEPS) - 1)
         if self.at == 1 or self.seen is not self.app.book:
             self.read_book()
+        if self.at == 3:
+            self.fill_design()
         if self.at == 4:
             self.fill_end()
         self.stack.setCurrentIndex(self.at)
@@ -273,17 +280,23 @@ class Assistant:
             self.go(0)
         elif book is not None and book is not self.seen and not busy:
             self.go(1)
+        elif book is not None and self.at == 1 and self.reporting != self.report_pending():
+            self.read_book()
+
+    def report_pending(self):
+        return bool(self.app.quality_busy or self.app.quality_due)
 
     def read_book(self):
-        """Pone las páginas con lo del libro abierto."""
-        app = self.app
+        """Pone las páginas con lo del libro abierto. Lo ya elegido solo se olvida con otro libro."""
+        app, new = self.app, self.seen is not self.app.book
         self.seen = app.book
         _clear(self.found)
         if app.book is None:
             return
         self.facts.setText("\n".join(f"•  {line}" for line in facts(app)))
-        rows = problems(app)
-        self.found.addWidget(qtk.label("Conviene revisar" if rows else "Nada que revisar antes de seguir", "section"))
+        rows, self.reporting = problems(app), self.report_pending()
+        if rows or not self.reporting:
+            self.found.addWidget(qtk.label("Conviene revisar" if rows else "Nada urgente que revisar antes de seguir", "section"))
         for problem in rows:
             card = QFrame(objectName="card")
             text = QVBoxLayout()
@@ -294,15 +307,26 @@ class Assistant:
             line.setStretch(0, 1)
             card.setLayout(line)
             self.found.addWidget(card)
-        fields = app.fields()
+        if self.reporting:
+            self.found.addWidget(_wrapped("El informe de calidad se está haciendo. Si trae avisos graves, saldrán aquí.", "muted"))
+        if not new:
+            return
+        self.asked.clear()
         self.style.clear()
         self.style.addItems(list(convert.STYLES))
-        current = fields["style"].get()
+        current = app.style_var.get()
         self.style.setCurrentText(current if current in convert.STYLES else "Clásico")
-        for key, check in self.checks.items():
-            check.setChecked(bool(fields[key].get()))
         self.keep.setChecked(True)
         self.warning.setVisible(bool(app.book.origin))
+        self.fill_design()
+
+    def fill_design(self):
+        """Las casillas enseñan cómo quedará cada opción: también lo que ponen el destino y el diseño elegidos."""
+        if self.app.book is None:
+            return
+        plan = self.plan()
+        for key, check in self.checks.items():
+            check.setChecked(bool(plan[key]))
 
     def set_goal(self, goal):
         self.goal = goal
@@ -314,28 +338,59 @@ class Assistant:
             designer.tabs.setCurrentWidget(designer.reference.tab)
 
     # Final
-    def changes(self):
-        """{campo: valor} de lo elegido que cambia el libro abierto. El perfil va delante: arrastra las suyas."""
-        fields, out = self.app.fields(), {}
-        if self.goal and self.goal.profile and fields["profile"].get() != self.goal.profile:
-            out["profile"] = self.goal.profile
+    def plan(self):
+        """{campo: valor} con el que quedará el libro. Lo que se enseña y lo que se aplica sale de aquí: el perfil, encima el
+        diseño y, por encima de todo, las casillas que tocó el usuario."""
+        app, goal = self.app, self.goal
+        out = {name: var.get() for name, var in app.fields().items()}
+        if goal:
+            out |= goal.fixes
+            if goal.profile:
+                out |= {**convert.OUTPUT_PROFILES[goal.profile], "profile": goal.profile}
         if self.restyle.isChecked():
-            if self.app.book.origin and fields["epub_style"].get() == EPUB_STYLE_ORIGINAL:
-                out["epub_style"] = EPUB_STYLE_APP
-            if fields["style"].get() != self.style.currentText():
-                out["style"] = self.style.currentText()
-        for key, check in self.checks.items():
-            if bool(fields[key].get()) != check.isChecked():
-                out[key] = check.isChecked()
+            if app.book.origin and out["epub_style"] == EPUB_STYLE_ORIGINAL:
+                look = switch_epub_style({**out, "css_overrides": app.book.css_overrides, "epub_looks": app.epub_looks},
+                                         EPUB_STYLE_APP, app.new_book_options())
+                out |= {name: value for name, value in look.items() if name in out}
+            out["style"] = self.style.currentText()
+        out |= self.asked
+        if any(out[key] != value for key, value in convert.OUTPUT_PROFILES.get(out["profile"], {}).items()):
+            out["profile"] = "Personalizado"  # como en Opciones: ya no es ese perfil
+        return out
+
+    def changes(self):
+        """Lo de plan() que cambia el libro abierto."""
+        fields = self.app.fields()
+        return {key: value for key, value in self.plan().items() if fields[key].get() != value}
+
+    def outcome(self, plan):
+        """Cómo sale el archivo, en frases: formato, color y tamaño de las ilustraciones, y diseño."""
+        run, origin = self.goal.run if self.goal else "epub", self.app.book.origin
+        base = self.goal.profile if self.goal else None
+        profile = plan["profile"] + (f", a partir de «{base}»" if base and base != plan["profile"] else "")
+        shape = {"pdf": f"PDF, {plan['pdf_size']}", "docx": "Word (.docx)"}.get(
+            run, "EPUB 2" if plan["epub2"] else "KEPUB, para Kobo" if plan["kepub"] else "EPUB 3")
+        out = [f"Formato: {shape}"]
+        if run == "docx":  # Word lleva las ilustraciones como son y su propio diseño
+            return out
+        if run == "epub":
+            out.insert(0, f"Perfil: {profile}")
+        size = f"de {plan['shrink_size']} px de lado como mucho" if plan["shrink"] else "con su tamaño original"
+        out.append(f"Ilustraciones: {'en gris (la portada, en color)' if plan['gray'] else 'en color'}, {size}")
+        kept = origin and plan["epub_style"] == EPUB_STYLE_ORIGINAL and not plan["epub2"]
+        out.append("Diseño: el del EPUB original" if kept else f"Diseño: el estilo «{plan['style']}» de la aplicación")
         return out
 
     def fill_end(self):
-        names = {o.key: o.label for o in OPTIONS}
-        said = [f"•  {names[key]}: {({True: 'sí', False: 'no'}[value] if isinstance(value, bool) else value)}"
-                for key, value in self.changes().items()]
+        names, fields = {o.key: o.label for o in OPTIONS}, self.app.fields()
+
+        def shown(value):
+            return {True: "sí", False: "no"}[value] if isinstance(value, bool) else value
+        said = [f"•  {names.get(key, key)}: {shown(value)} (antes, {shown(fields[key].get())})" for key, value in self.changes().items()]
         if self.goal and self.goal.space:
             said.append(f"•  Espacio de trabajo: {self.goal.space}")
-        self.summary.setText("\n".join(["Se va a cambiar:", *said]) if said else "Con lo que elegiste no hay nada que cambiar.")
+        self.summary.setText("\n".join(["Así saldrá:", *(f"•  {line}" for line in self.outcome(self.plan())), "",
+                                        *(["Se va a cambiar:", *said] if said else ["No hay ninguna opción que cambiar."])]))
         first = self.goal.run if self.goal else "epub"
         for key, button in self.end_buttons.items():
             button.setObjectName("primary" if key == first else "")
@@ -344,15 +399,14 @@ class Assistant:
         self.end_buttons[first].setFocus()
 
     def finish(self, then):
-        app, changes = self.app, self.changes()
+        app, plan, changes = self.app, self.plan(), self.changes()
         fields = app.fields()
-        for key, value in changes.items():
-            fields[key].set(value)
-            if key == "profile":
-                app.apply_profile()
-        fixed = convert.OUTPUT_PROFILES.get(fields["profile"].get(), {})
-        if any(fields[key].get() != value for key, value in fixed.items()):  # como en Opciones: ya no es ese perfil
-            fields["profile"].set("Personalizado")
+        if self.goal and self.goal.profile:  # la vista previa en su aparato, también si acaba en «Personalizado»
+            fields["profile"].set(self.goal.profile)
+            app.sync_device()
+        if "epub_style" in changes:  # antes que lo demás: guarda el diseño que se deja y trae el suyo
+            fields["epub_style"].set(changes["epub_style"])
+        app.set_linked(changes | {"profile": plan["profile"]})
         if changes:
             app.update_preview()
         if self.goal and self.goal.space:

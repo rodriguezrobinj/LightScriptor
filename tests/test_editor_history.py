@@ -128,6 +128,40 @@ def _assert_reopened_editor_parity(accept):
         window.close()
 
 
+def test_editor_made_in_advance_opens_like_a_new_one():
+    """La ventana hecha por partes en ratos libres, terminada o a medias, abre igual que una hecha al pedirla."""
+    from unittest.mock import patch
+    from lnc.editor.texteditor import TextEditor
+    from lnc.ventana.app import editing
+
+    root, window = visible_window()
+    editor_book(window)
+    window.tree.selection_set("0")
+    calm = {"maximize", "center", "ribbon", "panel", "source"}
+    try:
+        fresh = TextEditor(window, "0", *window.section_bounds(0))
+        assert wait_for(lambda: not calm.intersection(fresh.pending), 3)
+        expected = _editor_snapshot(fresh)
+        fresh.win.done(0)
+        for parts in (2, 100):
+            window.discard_spare_editor()
+            with patch.object(editing.qtk, "after", lambda *_: None):  # sin reloj: las partes, aquí
+                for _ in range(parts):
+                    window.prepare_editor(window.book)
+            made = window.spare_editor
+            assert made is not None and bool(window.editor_steps) == (parts == 2) and window.text_editor is None
+            ed = window.edit_text()
+            assert ed is made and wait_for(lambda ed=ed: not calm.intersection(ed.pending), 3)
+            found = _editor_snapshot(ed)
+            for wanted, seen in zip(expected[:2], found[:2]):
+                assert wanted.keys() == seen.keys(), wanted.keys() ^ seen.keys()
+                assert not [(key, wanted[key], seen[key]) for key in wanted if wanted[key] != seen[key]]
+            assert found[2] == expected[2]
+            ed.win.done(0)
+    finally:
+        window.close()
+
+
 def test_editor_reuses_window_with_a_fresh_session_after_accepting():
     _assert_reopened_editor_parity(accept=True)
 

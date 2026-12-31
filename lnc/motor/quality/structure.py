@@ -15,7 +15,7 @@ from lnc.motor.convert.pdf_headings import TOC_TITLE
 from lnc.motor.convert.pdf_input import DAMAGED
 from lnc.motor.convert.pdf_ocr import OCR_FAILED
 from lnc.motor.convert.pdf_paragraphs import PARAGRAPH_SCORE
-from lnc.motor.convert.sections import CARD_TITLE, CREDIT, END_PUNCT, PART_TITLE, TOC_SKIPPED
+from lnc.motor.convert.sections import CARD_TITLE, CREDIT, END_PUNCT, PART_TITLE, TOC_SKIPPED, WORD_DRAWING
 from lnc.motor.convert.structure import ART_SECTION, ART_SHEET, number_gaps
 
 from .lemma import synonyms
@@ -182,6 +182,13 @@ def check_skipped(ctx):
                      f"La página {page} está dañada en el PDF: en el libro falta su texto o una parte.",
                      "Vuelve a descargar el PDF y ábrelo de nuevo: suele ser una descarga cortada.")
                for page, _, why in ctx.book.skipped if why == DAMAGED]
+    drawings = collections.Counter(page for page, _, why in ctx.book.skipped if why == WORD_DRAWING)
+    unread += [Issue("skipped", None, page, "Grave", "Gráfico de Word no incluido",
+                     f"La página {page} tiene {counted(n, 'gráfico')} o SmartArt que Word dibuja al abrir el documento: en el libro no "
+                     f"{'está' if n == 1 else 'están'}.",
+                     "En Word, cópialo y pégalo como imagen («Pegado especial»), guarda y vuelve a abrir el libro; o añade su captura con "
+                     "«Editar texto…» (tecla E). Si no hace falta, ignora el aviso.")
+               for page, n in drawings.items()]
     return unread + [Issue("skipped", None, page, "Grave", f"Texto no incluido ({letters} letras)",
                   f"La página {page} tiene texto que no entró en el libro: {why}.",
                   "Mira la página en la vista previa del PDF. Si era texto de la novela, cópialo en su "
