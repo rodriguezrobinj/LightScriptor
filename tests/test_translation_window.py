@@ -439,9 +439,9 @@ def test_window_nothing_leaves_for_a_new_destination_without_asking():
             parts["run"](again=True)
             wait_translation(root, win)
             return len(asked) - before, len(fake.calls) - seen
-        assert "api.deepseek.com" in use(parts, "DeepSeek")
+        assert "A api.deepseek.com, por internet." in use(parts, "DeepSeek")
         assert run() == (1, 0), "dijo que no y salió texto"
-        assert "api.deepseek.com" in asked[-1] and "deepseek-privacy-policy" in asked[-1] and "Se paga" in asked[-1], asked[-1]
+        assert "A api.deepseek.com, por internet." in asked[-1] and "deepseek-privacy-policy" in asked[-1] and "Se paga" in asked[-1], asked[-1]
         answer[0] = True
         assert run()[0] == 1 and fake.calls and run()[0] == 0  # permitido una vez, no se repite
         answer[0] = False
