@@ -9,6 +9,7 @@ import json
 from lnc.motor.artwork import phash_distance
 
 from .elements import NAMES
+from .score import Score
 from .sequence import changes, equal_runs, tokens
 
 KINDS = {"omitido": "Omitido", "añadido": "Añadido", "duplicado": "Duplicado", "movido": "Desplazado", "dividido": "Dividido",
@@ -32,17 +33,6 @@ class Difference:
     @property
     def title(self):
         return KINDS[self.kind]
-
-
-@dataclass
-class Score:
-    """value: 0-100, o None si no se puede medir (y reason dice por qué). coverage: qué parte del libro se midió."""
-    name: str
-    value: float | None
-    formula: str
-    coverage: float = 0.0
-    confidence: str = ""
-    reason: str = ""
 
 
 @dataclass
@@ -220,7 +210,7 @@ def paged_scores(report):
     total = sum(p.left is not None for p in report.pages)
     if not pairs:
         return unpaged("Ninguna página tiene pareja.")
-    steady = sum(p.shift == (0, 0) and not any(f.startswith("Hoja") for f in p.facts) for p in pairs)
+    steady = sum(p.checks.get("hoja", True) and p.checks.get("márgenes", True) and max(map(abs, p.shift)) <= 3 for p in pairs)
     return [Score("Márgenes", _ratio(steady, len(pairs)), "páginas emparejadas con la misma hoja y la mancha en su sitio ÷ "
                   "páginas emparejadas", len(pairs) / max(1, total), "Media"),
             Score("Distribución", _ratio(sum(not any(f.startswith("Texto movido") for f in p.facts) for p in pairs), total),
