@@ -9,6 +9,8 @@ umbrales, entrenamiento con ejemplos etiquetados (`training/`) y evaluación de 
 
 ## Órdenes
 
+La [prueba de escaneos ilustrados](../docs/revision-escaneos-y-distribucion.md) usa dos PDF reales aportados en la línea de órdenes. Se ejecuta aparte de las campañas generadas y no descarga nada.
+
 Desde la raíz del árbol, con el Python del entorno (en un worktree, `../../../.venv/Scripts/python.exe`):
 
 ```powershell
