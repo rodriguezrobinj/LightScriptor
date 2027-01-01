@@ -14,6 +14,7 @@ from lnc.motor.convert import BookError
 from lnc.motor.series import path_key
 from lnc.motor.translate import key
 from lnc.motor.translate.budget import KINDS
+from lnc.motor.translate.conditions import publication_notice
 from lnc.util import sidefiles
 from lnc.util.system import disk_reason
 
@@ -107,7 +108,8 @@ class Runs:
     """items: los tomos en su orden. work: quien corre una función en otro proceso (work.apart). when: a qué hora empieza sola; daily:
     si se repite cada día. Lanza store.Busy si la cola la tiene otra aplicación."""
 
-    def __init__(self, name="cola", work=apart):
+    def __init__(self, name="cola", work=apart, *, authorize=None):
+        self.authorize = authorize
         self.file = sidefiles.SETTINGS.parent / "recetas" / f"{name}.json"
         self.guard = store._Lock(self.file.with_suffix(".lock"))
         self.name, self.work, self.lock, self.thread, self.error = name, work, threading.RLock(), None, ""
@@ -363,6 +365,8 @@ class Runs:
             if "limpiar" in recipe["stages"] and self._gate(item, "limpiar", prefs):
                 return
             self._set(item, RUNNING, "", "traducir")
+            if self.authorize:
+                self.authorize(order, secret)
             found = self._translate(item, order, secret)
             if found is None or self._gate(item, "traducir", prefs):
                 return
@@ -448,6 +452,9 @@ class Runs:
                 if not ids:  # al volver a abrirlo aún no sabe el orden de sus párrafos
                     book.place(sections)
                     ids = [k for _, group in book.layout for k in group]
+                origins = {book.entries[k].get("engine", "") for k in ids if k in book.entries}
+                if notice := publication_notice(origins):
+                    item.note("Créditos de la traducción. " + notice)
                 return [(key(book.text[k]), (book.entries.get(k) or {}).get("text", "")) for k in ids]
         finally:
             queue.close()

@@ -614,11 +614,11 @@ class OptionsDialog:
         def tell_where():
             """A dónde irá el texto con lo elegido, y qué hace falta para usarlo."""
             info = translate.ENGINES[shown["name"]]
-            flow = privacy.translation(shown["name"], base.text().strip(), model.currentText().strip())
+            flow = privacy.translation(shown["name"], base.text().strip(), model.currentText().strip(), api_key=key.text())
             how = ("Elige «Predeterminado» para usar el modelo de la CLI. Confirma el acceso con «Probar conexión»." if info.get("cli")
                    else "Comprueba el proveedor y el modelo antes de continuar: probar también puede gastar." if info.get("configured")
                    else "Requiere la CLI de OpenCode 2. Busca un modelo gratuito (-free)." if info["kind"] == "opencode" else option.help)
-            note.setText(f"{flow.to} {flow.cost} {flow.kept} {how}")
+            note.setText(f"{flow.to} {flow.cost} {flow.warning} {flow.kept} {how}")
 
         def show_engine():
             name = shown["name"] = engine.currentText()

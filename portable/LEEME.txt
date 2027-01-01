@@ -70,6 +70,16 @@ Qué sale del equipo
 Nada, salvo que uses traducción, gramática en línea, sincronización u
 otras funciones de red. Antes del primer envío a cada destino, el
 programa lo dice y espera tu permiso: Ayuda > "Qué sale del equipo...".
+En OpenCode el permiso depende del proveedor o, en la lista gratuita,
+del modelo. Para un servidor personalizado se vuelve a preguntar si
+cambias el protocolo, el puerto o la ruta.
+
+En Ayuda > Motores de traducción y condiciones de uso puedes consultar
+las condiciones, el tratamiento de los textos y los créditos de cada
+motor. Google Translate proporciona la traducción automática de la
+opción Google Cloud (https://cloud.google.com/translate). Comprueba
+los derechos de la obra y los créditos antes de publicar. El programa
+no los añade al archivo exportado.
 
 Código, licencias, errores y sugerencias
 ----------------------------------------

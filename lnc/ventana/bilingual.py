@@ -19,6 +19,7 @@ from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion.translation import series_memory
 from lnc.util import sidefiles
 from lnc.ventana import engines
+from lnc.ventana.attribution import Credit
 from lnc.util.system import disk_reason
 
 TITLE = "Editor bilingüe"
@@ -236,12 +237,15 @@ class Editor:
         self.text.setTabChangesFocus(True)
         self.options.setWordWrap(True)
         self.options.setToolTip("Doble clic: usar esa traducción")
+        self.credit, self.offered_credit = Credit(), Credit()
         panes = QSplitter()
         for title, field in (("Original", self.before), ("Traducción", self.text), ("Otras traducciones", self.options)):
             box = QWidget()
             lay = QVBoxLayout(box)
             lay.setContentsMargins(0, 0, 0, 0)
             lay.addWidget(qtk.label(title, "section"))
+            if field is not self.before:
+                lay.addWidget(self.credit if field is self.text else self.offered_credit)
             lay.addWidget(field, 1)
             field.setAccessibleName(title)
             panes.addWidget(box)
@@ -357,7 +361,10 @@ class Editor:
         self.lock_btn.setText("Desbloquear" if pair and pair.state == bi.LOCKED else "Bloquear")
         self.why.setText("  ·  ".join(self.look(pair)[1]) if pair else "")
         self.options.clear()
-        for text, origin, like in self.others(pair) if pair else ():
+        self.credit.display({pair.origin.split(" · ")[0]} if pair else set())
+        choices = self.others(pair) if pair else ()
+        self.offered_credit.display({origin.split(" · ")[0] for _, origin, _ in choices})
+        for text, origin, like in choices:
             item = QListWidgetItem(f"{_shown(text)}\n— {origin}{f', {like:.0%} igual' if like < 1 else ''}", self.options)
             item.setData(ROLE, (text, origin))
 
@@ -641,6 +648,10 @@ class Editor:
         if done is None:
             messagebox.showerror(TITLE, "No se pudo guardar la versión de antes: el libro no se ha tocado.", parent=self.win)
             return
+        if done:
+            from lnc.ventana.publication import remember_translations
+            remember_translations(self.app, ((p.origin.split(" · ")[0], text) for p in self.project.pairs
+                                              if p.origin.split(" · ")[0] in translate.ENGINES for text in p.text.split(bi.PARA)))
         self.project.settle({**bi.side_of(self.app.book, self.app.pdf), "lang": self.project.target["lang"]})
         at, self.current, self.past = self.current, None, []  # lo de antes apunta a los párrafos de antes
         self.refresh(at)
@@ -676,7 +687,7 @@ def ask_engines(editor, ids):
         if not wanted:
             status.setText("Elige al menos un motor.")
             return
-        if not all(app.may_send(privacy.translation(engine.name, engine.base, engine.model), win) for engine in wanted):
+        if not all(app.may_send(privacy.translation(engine.name, engine.base, engine.model, api_key=engine.key), win) for engine in wanted):
             return
         win.close()
         editor.send(ids, wanted, judge.isChecked())

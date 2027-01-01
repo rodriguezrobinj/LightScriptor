@@ -17,6 +17,7 @@ from lnc.qt import qtk, theme
 from lnc.qt.qtk import messagebox
 from lnc.sesion.review import _stored_image
 from lnc.ventana import engines
+from lnc.ventana.attribution import Credit
 
 TITLE = "Rotular ilustración"
 RESULT, BARE, ORIGINAL = "Resultado", "Fondo, sin texto", "Original"
@@ -147,6 +148,8 @@ class Letters:
         lay.addWidget(qtk.label("Dice", "section"))
         lay.addWidget(self.source_text)
         lay.addWidget(qtk.label("Se escribe", "section"))
+        self.credit = Credit()
+        lay.addWidget(self.credit)
         lay.addWidget(self.text)
         self.font, self.align, self.cover = QComboBox(), QComboBox(), QComboBox()
         self.font.addItems(list(lettering.FONTS))
@@ -237,6 +240,7 @@ class Letters:
             return
         zone, self.filling = self.zone(), True
         shown = zone or lettering.ZONE
+        self.credit.display({shown.get("engine")})
         for key, field in self.fields.items():
             field.setEnabled(zone is not None)
             if isinstance(field, QComboBox):
@@ -407,7 +411,7 @@ class Letters:
                                 "en «Dice»." if not ids else "Elige un motor en Opciones → Traducción.", parent=self.win)
             return
         texts = [" ".join(self.zones[n]["source"].split()) for n in ids]
-        flow = privacy.translation(engine.name, engine.base, engine.model)
+        flow = privacy.translation(engine.name, engine.base, engine.model, api_key=engine.key)
         if not self.app.may_send(flow, self.win) or not messagebox.askyesno(
                 TITLE, f"{convert.counted(len(ids), 'texto va', 'textos van')} a {engine.label}: {engines.cost(engine, texts)}.\n\n¿Traducir?",
                 parent=self.win):
@@ -437,7 +441,7 @@ class Letters:
             for source, text in zip(said, got):
                 for zone in self.zones:
                     if text and zone["source"] == source:
-                        zone["text"] = text
+                        zone["text"], zone["engine"] = text, engine.name
             self.fill()
             if error:
                 messagebox.showerror(TITLE, error, parent=self.win)

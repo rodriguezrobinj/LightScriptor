@@ -25,6 +25,7 @@ from .plan_view import show_plan
 from .rows import bind_rows
 from .spanish import bind_spanish
 from .storage import series_memory
+from lnc.ventana.attribution import Credit
 from .views import _Cards, bind_views
 
 
@@ -137,7 +138,7 @@ def show(owner):
     chips["all"].setChecked(True)
     chips["decide"].setToolTip("Párrafos con otra traducción que mirar: llegó tarde, viene de otra copia o la frase se repite en "
                                "el libro traducida de otra forma")
-    chips["sense"].setToolTip("Párrafos en los que la traducción puede negar, afirmar o dudar al revés que el original. Son indicios: una "
+    chips["sense"].setToolTip("Revisa posibles cambios de negación o certeza y, del inglés al español, de género, tiempo verbal o interlocutor. Una "
                               "traducción libre también los da. Al elegir uno se ve el motivo bajo la traducción. No se corrige ni "
                               "se vuelve a pedir nada")
     search = QLineEdit()
@@ -198,7 +199,8 @@ def show(owner):
         f.setWeight(QFont.Weight.DemiBold)
         lbl.setFont(f)
     lower.addWidget(orig_lbl, 0, 0)
-    lower.addWidget(trans_lbl, 0, 1)
+    credit = Credit()
+    lower.addLayout(qtk.row(trans_lbl, 1, credit), 0, 1)
     lower.addWidget(original_box, 1, 0)
     # La corrección que propone la IA revisora, bajo la traducción: en su caja, una larga se lee entera
     fix_box = QPlainTextEdit()
@@ -295,7 +297,7 @@ def show(owner):
     index = {}  # id -> sus filas: un lote no recorre la lista entera (miles de párrafos)
     ui = types.SimpleNamespace(
         win=win, owner=owner, pdf=pdf, series=series, book=book, view=view, done=done, work=work, prefs=prefs, rows=rows, index=index,
-        places={}, twins={}, sections=sections, memory=memory, sources=sources, warnings=warnings, spell=spell, look=look, typing=typing,
+        credit=credit, places={}, twins={}, sections=sections, memory=memory, sources=sources, warnings=warnings, spell=spell, look=look, typing=typing,
         src=src, dst=dst, engine=engine, model=model, base=base, api_key=api_key, scope=scope, chips=chips, search=search,
         lang_filter=lang_filter, table=table, original_box=original_box, translation_box=translation_box, doubt=doubt, fix_box=fix_box,
         accept_btn=accept_btn, discard_btn=discard_btn, accept_all_btn=accept_all_btn, same_btn=same_btn, others_btn=others_btn,
@@ -304,14 +306,11 @@ def show(owner):
         idle_only=(again_btn, src, dst, engine, scope, model, models_btn, base, api_key, glossary_btn, coherence_btn, review_btn))
     again = " Un párrafo sin los términos del glosario se pide otra vez con ellos"
     # Qué da cada motor. A dónde va el texto y qué cuesta lo dice antes privacy.translation
-    hints = {"google": "Frase a frase: los diálogos salen más literales. Si Google corta por "
-                       "exceso de peticiones, la traducción espera y lo vuelve a intentar." + again + ".",
-             "gcloud": "La API oficial de Google: no corta por exceso de peticiones y trae 500.000 caracteres "
-                       "gratis al mes; pide una clave de Google Cloud con la facturación activada."
+    hints = {"google": "Vía no oficial. Google puede bloquear las peticiones." + again + ".",
+             "gcloud": "Google Translate proporciona esta traducción automática. Se aplican cuotas y puede interrumpirse."
                        + again + ", y gasta esos caracteres.",
-             "deepl": "Más natural que Google, frase a frase. La clave gratuita (acaba en «:fx») trae 500.000 "
-                      "caracteres al mes." + again + ", y gasta esos caracteres.",
-             "openai": "La IA traduce varios capítulos a la vez viendo el capítulo entero, el glosario y la ficha de "
+             "deepl": "Comprueba si tu contrato admite traducción asistida y exige créditos." + again + ", y gasta esos caracteres.",
+             "openai": "La IA traduce varios capítulos a la vez con hasta 60.000 caracteres del capítulo, el glosario y la ficha de "
                        "personajes de «Glosario y estilo…», y repasa sola lo dudoso.",
              "custom": "Un modelo en tu equipo (Ollama, LM Studio) va lento sin una buena tarjeta gráfica.",
              "cli": "",
@@ -361,7 +360,7 @@ def show(owner):
         if lent:
             whose = "otros tomos de la serie, hasta este" if known.numbered else "los demás tomos de la serie"
             text += f" De {whose}: {', '.join(lent)}."
-        flow = privacy.translation(engine.currentText(), base.text().strip(), model.currentText().strip())
+        flow = privacy.translation(engine.currentText(), base.text().strip(), model.currentText().strip(), api_key=api_key.text())
         hint.setText(" ".join(filter(None, (flow.to, flow.cost, text))))
         hint.setToolTip(flow.notice)
 

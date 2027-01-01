@@ -225,6 +225,7 @@ class App(
         self.timeline = []
         self.speakers = {}                     # quién habla, corregido a mano: {seña del párrafo (dialogue.spots): personaje}
         self.backup_timer, self.backup_seen, self.backup_since = None, None, 0.0
+        self.translation_origins = {}          # motor -> huellas de los textos que se aplicaron a este libro
         self.publication_ignored = []         # comprobaciones del «Centro de publicación» ignoradas en este libro
         self.publish_profile = None           # perfil con que se comprueba lo que se está generando
         self.words = []                        # diccionario de la serie: palabras que la ortografía da por buenas
@@ -362,6 +363,7 @@ class App(
         help_menu.addAction("Recorrido inicial…", lambda: tour.show(self))
         help_menu.addAction("Registro de la aplicación", self.open_log)
         help_menu.addAction("Buscar actualizaciones…", self.check_updates)
+        help_menu.addAction("Motores de traducción y condiciones de uso…", self.show_engine_terms)
         help_menu.addAction("Qué sale del equipo…", self.show_privacy)
         help_menu.addAction("Licencias y código fuente", self.open_licenses)
         help_menu.addSeparator()

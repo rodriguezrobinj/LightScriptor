@@ -157,12 +157,12 @@ def show_queue(owner, name, paths):
         if order.src == order.dst:
             messagebox.showinfo(TITLE, "El idioma de origen y el de destino son el mismo: cámbialo en «Opciones».", parent=box)
             return
-        free, flow = order.price == (0.0, 0.0), privacy.translation(engine, order.base, order.model)
+        free, flow = order.price == (0.0, 0.0), privacy.for_order(order, api_key)
         if not messagebox.askyesno(TITLE, (
                 f"{convert.counted(len(volumes), 'tomo')} con {engine}{f' · {order.model}' if order.model else ''}, uno tras otro.\n\n"
                 f"{flow.notice}\n\nTope de toda la serie: {told(queue.limits).lower()}."
                 + ("" if free or any(queue.limits.values()) else " Se gastará lo que haga falta para traducirlos enteros.")
-                + "\n\nNo cambia ningún libro: cada tomo se revisa y se aplica en su «Traducir…».\n\n¿Empezar?"), parent=box):
+                + "\n\nNo cambia ningún libro: cada tomo se revisa y se aplica en su «Traducir…».\n\n¿Empezar?"), parent=box, careful=True):
             return
         owner.allow(flow)
         dst = order.dst

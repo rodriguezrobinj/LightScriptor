@@ -129,7 +129,7 @@ En **Herramientas** están además **Editor bilingüe** (original y traducción 
 - **Recorrido inicial**: enseña las partes de la ventana, desde **Ayuda**.
 
 ### Traducción integrada párrafo a párrafo
-- **Múltiples motores**: **Google Translate** (gratuito, sin clave), **Google Cloud**, **DeepL**, **OpenAI (ChatGPT)**, **DeepSeek**, **Claude**, **Gemini**, **OpenRouter** y servidores locales compatibles con OpenAI (**Ollama**, **LM Studio**, etc.).
+- **Múltiples motores**: **Google Translate** (vía no oficial sin clave), **[Google Cloud Translation](https://cloud.google.com/translate)**, **DeepL**, **OpenAI (ChatGPT)**, **DeepSeek**, **Claude**, **Gemini**, **OpenRouter** y servidores locales compatibles con OpenAI (**Ollama**, **LM Studio**, etc.).
 - **Antigravity, Claude Code y Codex**. En *Opciones → Traducción* selecciona el motor con la etiqueta **(CLI)** para usar la herramienta instalada. Elige **Predeterminado** o un modelo y pulsa **Probar conexión**. El uso puede consumir cuota o saldo. [Configuración de los tres motores](docs/traduccion-operacion.md#motores-cli).
 - **OpenCode 2**. En *Opciones → Traducción*, elige **OpenCode (gratuitos)** o **OpenCode (mis proveedores)**, pulsa **Buscar modelos**, elige una ruta y pulsa **Probar conexión**. La prueba envía una frase de ejemplo. La segunda opción utiliza tus cuentas y puede gastar saldo. [Configuración y privacidad](docs/traduccion-operacion.md#opencode-2).
 - **Pensada para novelas ligeras**: envía lotes con contexto de párrafos anteriores, protege etiquetas HTML e iconos en línea, aplica el glosario, los personajes y los nombres que ya decidieron los tomos anteriores de la serie (nunca los posteriores), le devuelve a la IA lo que el informe de calidad ve mal, a Google y DeepL les repite con el término ya puesto el párrafo que no respeta el glosario, permite pausar y reanudar guardando cada lote en disco y crea automáticamente una instantánea en **Versiones** antes de aplicar cambios.
@@ -212,9 +212,11 @@ No se conserva todo en estos casos: **Estilo de la aplicación** rehace el libro
 
 Nada, salvo que uses una de estas funciones. La primera vez que un texto va a un destino nuevo, la aplicación dice qué envía, a dónde, qué cuesta y qué se guarda, y espera tu permiso. **Ayuda › Qué sale del equipo…** lo enseña todo junto con la política de cada servicio y deja volver a preguntar.
 
+OpenCode vuelve a preguntar si cambias de proveedor en «Mis proveedores» o de modelo en «Gratuitos». En los servidores personalizados de traducción y gramática también cuentan el protocolo, el puerto y la ruta. Al actualizar, los permisos antiguos que no distinguían esos destinos se piden de nuevo. Las recetas automáticas esperan hasta que autorices el envío.
+
 | Función | Qué se envía | A dónde |
 | :--- | :--- | :--- |
-| Traducir y la ayuda de la IA | El texto, los párrafos de alrededor, el glosario y las notas que use el perfil | Al servicio que elijas |
+| Traducir y la ayuda de la IA | El texto, los párrafos de alrededor, el glosario y las notas del perfil. La IA puede recibir capítulos completos de hasta 60.000 caracteres, fichas y datos de otros tomos | Al servicio que elijas |
 | … con Ollama o LM Studio | Lo mismo | A ese programa, en tu equipo. Los modelos de Ollama terminados en `cloud` salen a sus servidores |
 | … con OpenCode, Antigravity, Claude Code o Codex | Lo mismo | A la herramienta de tu equipo, **que lo reenvía** a su proveedor con tu cuenta |
 | … con una pasarela (FreeLLMAPI, OmniRoute) o un complemento | Lo mismo | A un programa de tu equipo que lo reenvía: LightScriptor no sabe a quién ni si lo guarda |
@@ -438,6 +440,8 @@ Dentro de la aplicación: **Ayuda › Apoyar el proyecto**.
 ## Licencia y atribuciones
 
 Este proyecto se distribuye bajo la licencia [**GNU Affero General Public License v3 (AGPL v3)**](LICENSE).
+
+**Ayuda → Motores de traducción y condiciones de uso** reúne las condiciones de cada servicio y los enlaces oficiales. Comprueba la licencia del modelo, el tratamiento del texto y los permisos sobre la obra antes de enviarla o publicarla. Google Translate proporciona la traducción automática de la opción [Google Cloud Translation](https://cloud.google.com/translate). Consulta la [guía de atribución de Google](https://docs.cloud.google.com/translate/attribution) y las [advertencias de publicación de LightScriptor](docs/traduccion-operacion.md#condiciones-y-créditos).
 
 Cada paquete lleva los avisos de lo que incluye en `_internal\licencias` (**Ayuda › Licencias y código fuente**). La lista completa, con versión, licencia y origen, está en [`licencias/componentes.json`](licencias/componentes.json). Los principales:
 

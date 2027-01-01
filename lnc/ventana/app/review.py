@@ -186,6 +186,8 @@ class ReviewMixin:
             state["speakers"] = self.speakers
         if self.stage != "Importado":
             state["stage"] = self.stage
+        if self.translation_origins:
+            state["translation_origins"] = {name: sorted(keys) for name, keys in self.translation_origins.items()}
         if self.publication_ignored:
             state["publication_ignored"] = self.publication_ignored
         if self.word_goal:
@@ -256,6 +258,9 @@ class ReviewMixin:
         self.timeline = clean((state or {}).get("timeline"))
         said = (state or {}).get("speakers")
         self.speakers = {k: v for k, v in said.items() if isinstance(v, str)} if isinstance(said, dict) else {}
+        origins = (state or {}).get("translation_origins")
+        self.translation_origins = {name: {k for k in keys if isinstance(k, str)} for name, keys in origins.items()
+                                    if isinstance(keys, list)} if isinstance(origins, dict) else {}
         skipped = (state or {}).get("publication_ignored")
         self.publication_ignored = [k for k in skipped if isinstance(k, str)] if isinstance(skipped, list) else []
         stage = (state or {}).get("stage")

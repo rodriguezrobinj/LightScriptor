@@ -78,12 +78,12 @@ def bind_jobs(ui):
         if book.trouble and not ui.retry_save():  # lo nuevo tampoco se podría guardar
             return False
         if order:
-            base, model = order.base, order.model
-        elif name == ui.engine.currentText():
+            return owner.may_send(privacy.for_order(order, key_of(name)), win)
+        if name == ui.engine.currentText():
             base, model = ui.base.text().strip(), ui.model.currentText().strip()
         else:
             base, model = prefs.get("base") or "", prefs["models"].get(name) or ""
-        return owner.may_send(privacy.translation(name, base, model), win)
+        return owner.may_send(privacy.translation(name, base, model, api_key=key_of(name)), win)
 
     def launch(job, title):
         ui.remember()
@@ -119,9 +119,9 @@ def bind_jobs(ui):
             messagebox.showinfo("Traducir", "Elige en la lista los párrafos que quieres volver a traducir." if again
                                 else "No queda nada pendiente de traducir aquí.", parent=win)
             return
-        if ready(ui.engine.currentText(), "Traducir"):
+        order = order_for("translate")
+        if ready(order.engine, "Traducir", order):
             ui.remember()
-            order = order_for("translate")
             later = bool(prefs.get("deferred")) and not again
             if later and not deferrable(order):
                 if not messagebox.askyesno("Traducir", f"Con {order.engine} · {order.model or 'este modelo'} no hay envíos aplazados.\n\n"
@@ -188,8 +188,9 @@ def bind_jobs(ui):
                                                   "elige dos párrafos o más (lo corregido a mano no se revisa).",
                                 parent=win)
             return
-        if ready(name, "Revisar con IA"):
-            launch(session.Job(book, order_for("review", name), ids, key_of(name), limits_of(prefs)), "Revisando")
+        order = order_for("review", name)
+        if ready(name, "Revisar con IA", order):
+            launch(session.Job(book, order, ids, key_of(name), limits_of(prefs)), "Revisando")
 
     def cancel():
         """Corta también lo que está en camino. Lo guardado se queda; lo cortado quizá se cobre igual."""

@@ -414,6 +414,31 @@ def test_meaning_warns_of_what_reads_well_but_says_another_thing():
         assert not translate.hints(source, text, src), (source, text, translate.hints(source, text, src))
 
 
+def test_voice_hints_are_local_to_the_sentence_and_do_not_trigger_translation():
+    from lnc.motor import translate
+    for source, text, reason in (
+            ("She was wounded.", "Estaba herido.", "género"),
+            ("The king was alone.", "El rey estaba sola.", "género"),
+            ('"I am tired," the girl said.', "—Estoy cansado —dijo la niña.", "género"),
+            ("“I am tired,” said the girl.", "—Estoy cansado —dijo la niña.", "género"),
+            ("I will return.", "Regresé.", "futuro"),
+            ("He left.", "Se irá.", "pasado"),
+            ("We were there yesterday.", "Estamos allí ayer.", "presente"),
+            ("He is sick now.", "Estaba enfermo ahora.", "pasado"),
+            ("You saw me.", "Te vi.", "interlocutor"),
+            ("I saved you.", "Me salvaste.", "interlocutor")):
+        assert any(reason in s for s in translate.hints(source, text, "auto")), (source, text)
+        assert not translate.meaning(source, text) and not translate.hints(source, text, "en", "fr")
+    for source, text in (
+            ("She found him exhausted.", "Lo encontró agotado."), ("She is just a child.", "Es solo una niña."),
+            ("She was ready.", "Estaba lista."), ("The queen was tired.", "La reina estaba cansada."),
+            ("I will protect you.", "Yo te protejo."), ("I will return.", "Regresaré."),
+            ("You saw me.", "Me vio usted."), ("You told me.", "Me dijiste."),
+            ("I helped you.", "Te ayudé."), ("You will see.", "Ya verás."),
+            ("I will wait.", "Todavía esperaré."), ("He was the king.", "Es el rey.")):
+        assert not translate.hints(source, text), (source, text, translate.hints(source, text))
+
+
 def test_translate_doubts_and_second_pass():
     """Una traducción dudosa (sin ¿, con comillas en vez de raya, sin traducir, cortada, sin el término del glosario,
     sin las cursivas) se nota; la IA la repasa una vez con el motivo y solo se cambia si queda mejor."""
