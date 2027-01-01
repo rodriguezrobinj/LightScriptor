@@ -3,12 +3,12 @@ japonés y la página dibujada, también en modo oscuro."""
 import bisect
 import functools
 import itertools
-import re
 
 import pymupdf
 
 from lnc.motor import convert
 from lnc.qt import theme
+from lnc.sesion.page_blocks import match_key
 
 DEVICES = {"Móvil": (300, 560), 'E-reader 6"': (420, 560), "Tablet": (560, 750)}  # página en puntos
 
@@ -178,12 +178,6 @@ def source_plain(block):
     """Texto del bloque como está en el original: el que se leyó de un EPUB (traducido o corregido, el original
     sigue con el de antes); en un PDF, el de ahora."""
     return convert._unhtml(block.orig) if block.orig else convert._plain(block)
-
-
-def match_key(text):
-    """Texto para buscar un párrafo en una página dibujada: solo letras y cifras, en minúsculas (sin espacios,
-    rayas ni comillas, que la tipografía cambia)."""
-    return re.sub(r"\W+", "", text.translate(convert.PREVIEW_TABLE)).lower()
 
 
 def page_pixmap(page, matrix, dark=False, clip=None):

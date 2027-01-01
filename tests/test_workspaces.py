@@ -145,6 +145,7 @@ def test_workspaces_output_matches_exported_pdf():
 
 def test_workspaces_three_views_follow_content():
     from lnc.motor import convert
+    from lnc.ventana.workspaces import THREE, WORD
     from tests.helpers import jpeg
 
     root, app = visible_window()
@@ -161,7 +162,7 @@ def test_workspaces_three_views_follow_content():
         blocks += [convert.Block("heading", 5, "Capítulo Dos"), convert.Block("p", 5, "Fin.")]
         app.show_book(convert.Book("Libro", "", jpeg(500, 700), blocks, [0, 61]))
         app.contents_var.set(True)
-        app.tabs.setCurrentIndex(3)
+        app.show_view(THREE)
         app.tree.selection_set("contents")
         index = ready()
         app.word_step(1)
@@ -175,6 +176,7 @@ def test_workspaces_three_views_follow_content():
         assert end > middle and app.pdf_page == 3
         app.word_step(middle - end)
         assert ready() == middle and app.epub_page < app.epub_pages - 1
+        beside = app.tree.current(), app.pdf_page, app.epub_page
         app.word_step(index - middle)
         assert ready() == index and app.tree.current() == "contents"
         app.word_step(-1)
@@ -184,6 +186,11 @@ def test_workspaces_three_views_follow_content():
         app.tree.selection_set("61")
         app.tree.selection_set("contents")
         assert ready() == index
+        app.show_view(WORD)  # el de salida, solo en su pestaña
+        assert [pane.isHidden() for pane in (app.pdf_pane, app.epub_pane, app.word_pane)] == [True, True, False]
+        app.word_step(middle - ready())
+        seen = ready(), app.tree.current(), app.pdf_page, app.epub_page
+        assert seen == (middle, *beside), (seen, beside)
     finally:
         app.close()
 
@@ -410,32 +417,46 @@ def test_every_tool_says_what_it_is_for():
         app.close()
 
 
-def test_windows_come_back_with_the_size_the_user_left():
-    """El tamaño que se le da a una herramienta y el sitio de la ventana principal siguen al volver a abrirlas; un ajuste
-    imposible (otro monitor, un archivo tocado a mano) no deja la ventana fuera de la vista."""
+def test_secondary_windows_keep_their_size_and_the_main_one_its_place():
+    """Una herramienta no se estira y se abre siempre con su tamaño de fábrica, aunque crece si dentro aparece algo que no
+    cabe; «Editar texto…» (con botón de maximizar) sí se estira. El sitio de la ventana principal sigue al volver a abrirla,
+    salvo que quede fuera de la vista (otro monitor)."""
     from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QInputDialog, QLabel
 
     from lnc.ventana.app import Shell
     full = Qt.WindowState.WindowMaximized
     shell = _shell()
-    for size in ((640, 420), (700, 480)):
-        win, _ = shell.app.dialog("Mi herramienta · Libro")
+
+    def limits(win):
+        return [size.toTuple() for size in (win.minimumSize(), win.size(), win.maximumSize())]
+    for stretch in (False, True, False):
+        win, column = shell.app.dialog("Mi herramienta · Libro")
+        win.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, stretch)
         win.resize(640, 420)
         win.show()
-        wait_for(lambda: False, 0.2)
-        assert (win.width(), win.height()) == size
-        win.resize(700, 480)
+        wait_for(lambda: False, 0.1)
+        opened = limits(win)
+        notice = QLabel("Aviso")
+        notice.setMinimumSize(800, 30)
+        column.addWidget(notice)
+        wait_for(lambda: False, 0.1)
+        grown = limits(win)
         win.close()
+        assert opened[1] == (640, 420) and grown[1][0] > 800, (opened, grown)
+        assert (opened[0] == opened[1] == opened[2] and grown[0] == grown[1] == grown[2]) != stretch, (opened, grown)
+    name = QInputDialog(shell)  # pedir un nombre: el diálogo es de Qt
+    name.show()
+    wait_for(lambda: False, 0.1)
+    asked = limits(name)
+    name.close()
+    assert asked[0] == asked[1] == asked[2], asked
     shell.setWindowState(Qt.WindowState.WindowNoState)
     shell.setGeometry(40, 50, 740, 510)
     shell.close()
     again = Shell()
     box = again.geometry()
     assert not again.windowState() & full and (box.x(), box.y(), box.width(), box.height()) == (40, 50, 740, 510)
-    again.app.settings["window_sizes"]["Mi herramienta"] = ["x", -3]
-    win, _ = again.app.dialog("Mi herramienta")
-    win.show()
-    win.close()
     again.setGeometry(9000, 9000, 740, 510)
     again.close()
     last = Shell()

@@ -123,6 +123,9 @@ Se eligen por nombre de objeto (`_button(texto, acción, nombre)`, `_label(texto
 | `DIALOG["m"]` | 780 × 440 | Una lista o tabla con su vista previa |
 | `DIALOG["l"]` | 980 × 600 | Una herramienta de trabajo: «Traducir», «Glosario y estilo», comparar |
 
+- **Tamaño fijo:** quien usa la aplicación no estira las ventanas secundarias, y se abren siempre igual (`qtk.Dialog`). Solo
+  la principal y «Editar texto…», que tienen botón de maximizar, cambian de tamaño. Si dentro aparece algo que no cabe, la
+  ventana crece sola.
 - Entran en una pantalla de 1366 px con el zoom del 125 % (como «Opciones», 860 × 560). Lo que no cabe se
   desplaza, no se corta.
 - Botones en una fila abajo, con `1` a la izquierda para empujarlos a la derecha. Estándar Windows Fluent: **el botón `primary` va a la izquierda de «Cancelar»** (o de «Cerrar») y lleva el verbo de la acción: «Aceptar», «Reemplazar», «Usar esta forma». Todo diálogo editable lleva «Cancelar» explícito y toda herramienta de consulta lleva «Cerrar».

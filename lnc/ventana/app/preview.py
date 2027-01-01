@@ -25,7 +25,9 @@ from lnc.ventana.pages import (
     page_pixmap as _page_pixmap,
     source_plain as _source_plain,
 )
+from lnc.sesion.page_blocks import page_firsts, page_with
 from lnc.ventana.rows import CUT, DROPPED, LAYOUT, OFF, ON, SEP, SEP_SUB
+from lnc.ventana.workspaces import BOTH, EPUB, PDF, THREE, WORD
 from pathlib import Path
 from .constants import CONTENTS, COVER, INDEX, KIND_TAG, LOG, MARK_TIPS, PREVIEW_BOX, PREVIEW_CHROME, THUMB_HEIGHT
 from .conversion import _toc_page
@@ -54,11 +56,30 @@ class PreviewMixin:
         column.addWidget(view, 1)
         return pane, caption, view
 
+    def shown_view(self):
+        """La vista previa elegida: PDF, EPUB, WORD, BOTH o THREE."""
+        return self.tabs.tabData(self.tabs.currentIndex())
+
+    def show_view(self, view):
+        self.tabs.setCurrentIndex(next(n for n in range(self.tabs.count()) if self.tabs.tabData(n) == view))
+
+    def name_views(self):
+        """Cada pestaña dice qué enseña; el original se llama según el libro abierto."""
+        source = self.source_name()
+        names = {PDF: source, EPUB: "EPUB", WORD: "Word", BOTH: f"{source} y EPUB", THREE: "Todas"}
+        tips = {WORD: "El Word y el PDF que saldrían: llevan el mismo diseño", BOTH: f"{source} y EPUB a la vez",
+                THREE: f"{source}, EPUB y salida a la vez"}
+        for n in range(self.tabs.count()):
+            view = self.tabs.tabData(n)
+            self.tabs.setTabText(n, names[view])
+            self.tabs.setTabToolTip(n, tips.get(view, ""))
+        self.tabs.updateGeometry()
+
     def box_size(self):
         """Tamaño fijo de cada vista previa (proporción 3:4) según el sitio que tienen. No depende de la
         página: así cambiar de dispositivo o de página no mueve el resto de la ventana."""
         if self.views_size is None:
-            shown = {2: 2, 3: 3}.get(self.tabs.currentIndex(), 1)
+            shown = {BOTH: 2, THREE: 3}.get(self.shown_view(), 1)
             room_w = self.pages.width() // shown - (24 if shown > 1 else 20)
             room_h = self.pages.height() - PREVIEW_CHROME - 16
             if self.pages.height() < 60:  # aún sin dibujar: tamaño normal
@@ -86,8 +107,8 @@ class PreviewMixin:
             self.draw_pdf()
             self.draw_epub()
             return
-        self.blank(self.pdf_view, self.idle_text)
-        self.blank(self.epub_view, self.idle_text)
+        for view in (self.pdf_view, self.epub_view, self.word_view):
+            self.blank(view, self.idle_text)
         # Tira vacía: rectángulos tenues en lugar de un hueco; analizando no, que va el esqueleto y salían dobles
         if not self.thumbs and not self.loading:
             self.strip.placeholders(20, int(THUMB_HEIGHT * 0.71), theme.colors(self.dark)["line"])
@@ -136,9 +157,8 @@ class PreviewMixin:
         if image.isNull():
             self.blank(self.epub_view, "El EPUB llevará una portada con el título")
         else:
-            width, height = self.box_size()
-            self.epub_view.show_image((width, height), image.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio,
-                                                                     Qt.TransformationMode.SmoothTransformation))
+            image = image.scaled(*self.box_size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            self.epub_view.show_image(self.box_size(), image)
         self.epub_caption.setText("EPUB · portada")
 
     def toc_page(self):
@@ -379,10 +399,7 @@ class PreviewMixin:
         if self.pdf_doc is not None and pdf_page != self.pdf_page and 0 <= pdf_page < self.pdf_doc.page_count:
             self.pdf_page = pdf_page
             self.draw_pdf()
-        firsts = self.epub_firsts() if k is not None else []
-        # la página donde empieza ese párrafo; si empieza a media página, la última que empieza antes
-        n = next((n for n, first in enumerate(firsts) if first == k), None)
-        n = max((n for n, first in enumerate(firsts) if first <= k), default=0) if n is None else n
+        n = page_with(self.epub_firsts(), k) if k is not None else 0
         if n != self.epub_page:
             self.epub_page = n
             self.draw_epub()
@@ -496,48 +513,15 @@ class PreviewMixin:
             self.draw_pdf()
             self.follow_original()
 
-    # Original y EPUB sincronizados: al pasar página en uno, el otro va a la misma parte del libro
+    # Original, EPUB y PDF de salida (word_view) sincronizados: al pasar página en uno, los otros van a la misma parte del libro
     def epub_firsts(self):
-        """Bloque del libro con que empieza cada página de la vista previa del EPUB (el que sigue de la anterior si
-        no empieza ninguno), buscando el texto de cada párrafo en las páginas, en orden. Una vez por vista previa."""
+        """Bloque del libro con que empieza cada página de la vista previa del EPUB (page_firsts). Una vez por vista previa."""
         doc, shown = self.preview_doc, self.shown_row()
         if not doc or not shown or not self.book or self.epub_cut or self.tree.current() in (COVER, CONTENTS):
             return []
         if len(doc) > 3:
             return doc[3]
-        start, end = self.section_of(shown)
-        blocks, firsts, k = self.book.blocks, [], start
-
-        def where(j, text, alone, at):
-            """(posición, avance) del bloque j en la página, detrás de at: un párrafo repetido («Ｒｅ：ゼロ…１» en
-            奥付) no se toma por el de antes. Sin letras (un separador), corto («Sí.») o una ilustración sola: con lo
-            de antes, sin avanzar. None si no está."""
-            if blocks[j].kind == "image":
-                return (at, 0) if alone else None
-            probe = _match_key(convert._plain(blocks[j]))[:16]
-            if len(probe) < 6:
-                return at, 0
-            spot = text.find(probe, at)
-            return (spot, 1) if spot >= 0 else None
-        for n in doc[2]:
-            page = doc[1].load_page(n)
-            text = _match_key(page.get_text())
-            alone = not text and bool(page.get_image_info())  # una ilustración, sola en su página
-            first, at = None, 0
-            while k < end:
-                spot = where(k, text, alone, at)
-                if spot is None:  # uno que no se encuentra (quitado, renombrado): los de detrás
-                    k = next((j for j in range(k + 1, min(k + 9, end)) if (blocks[j].kind == "image" or len(
-                        _match_key(convert._plain(blocks[j]))) >= 6) and where(j, text, alone, at)), k)
-                    spot = where(k, text, alone, at)
-                    if spot is None:
-                        break
-                at = spot[0] + spot[1]
-                first = k if first is None else first
-                k += 1
-                if alone and blocks[k - 1].kind == "image":  # una ilustración por página
-                    break
-            firsts.append(first if first is not None else max(start, k - 1))
+        firsts = page_firsts(map(doc[1].load_page, doc[2]), self.book.blocks, *self.section_of(shown))
         self.preview_doc = (*doc, firsts)
         return firsts
 
@@ -632,23 +616,26 @@ class PreviewMixin:
             if k is None:
                 return
         self.word_at_block(k)
-        self.epub_at_block(k)
-
-    def epub_at_block(self, k):
-        firsts = self.epub_firsts()
-        n = max((n for n, first in enumerate(firsts) if first <= k), default=0)
-        if firsts and n != self.epub_page:
-            self.epub_page = n
-            self.draw_epub()
+        self.epub_to(k)
 
     def follow_epub(self):
         """El EPUB cambió de página dentro de la sección: el original, a la página de su primer párrafo."""
         firsts = self.epub_firsts()
         if 0 <= self.epub_page < len(firsts):
             self.word_at_block(firsts[self.epub_page])
-            if not self.pdf_doc:
-                return
-            page = self.original_page(firsts[self.epub_page])
+            self.original_to(firsts[self.epub_page])
+
+    def epub_to(self, k):
+        """El EPUB, a la página de la sección con el bloque k."""
+        firsts = self.epub_firsts()
+        if firsts and (n := page_with(firsts, k)) != self.epub_page:
+            self.epub_page = n
+            self.draw_epub()
+
+    def original_to(self, k):
+        """El original, a la página con el bloque k."""
+        if self.pdf_doc:
+            page = self.original_page(k)
             if page != self.pdf_page and 0 <= page < self.pdf_doc.page_count:
                 self.pdf_page = page
                 self.draw_pdf()
@@ -663,6 +650,10 @@ class PreviewMixin:
             self.draw_epub()
             self.follow_epub()
             return
+        self.step_section(delta)
+
+    def step_section(self, delta):
+        """A la sección vecina de la lista: hacia delante, a su primera página; hacia atrás, a la última."""
         selected = self.tree.selection()
         # Los separadores no son secciones: desde uno se sigue con la sección de antes o la de después.
         items = self.reading_rows()

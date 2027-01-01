@@ -7,13 +7,14 @@ from contextlib import contextmanager
 from PySide6.QtCore import QEventLoop, QSignalBlocker, Qt
 from PySide6.QtGui import QDoubleValidator, QTextCursor
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit, QPushButton,
+    QApplication, QComboBox, QDialogButtonBox, QFormLayout, QHBoxLayout, QLineEdit, QPushButton,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout,
 )
 
 from lnc.editor import editor
 from lnc.motor import convert
 from lnc.qt import qtk
+from lnc.qt.qtk import Dialog
 
 from .ribbon_widgets import _FontPreviewDelegate
 from .settings import STYLES
@@ -68,7 +69,7 @@ def _font_family_combo(parent, current_value):
 
 
 def _style_properties(parent, style):
-    dialog = QDialog(parent)
+    dialog = Dialog(parent)
     dialog.setWindowTitle(f"Modificar estilo · {style['name']}")
     form = QFormLayout(dialog)
     current = style["props"]
@@ -374,7 +375,7 @@ class NamedStylesMixin:
             self.on_sheet(self._manage_named_styles)
 
     def _manage_named_styles(self):
-        dialog = QDialog(self.win)
+        dialog = Dialog(self.win)
         dialog.setWindowTitle("Administrar estilos…")
         layout = QVBoxLayout(dialog)
         tree = QTreeWidget(dialog)

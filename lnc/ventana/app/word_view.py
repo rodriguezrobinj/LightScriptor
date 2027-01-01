@@ -1,4 +1,4 @@
-"""Tercer panel de «Los tres»: PDF de salida con el tamaño preferido del libro."""
+"""Vista «Word» y tercer panel de «Todas»: PDF de salida con el tamaño preferido del libro."""
 
 from PySide6.QtGui import QImage
 
@@ -8,10 +8,11 @@ from lnc.sesion.pdf_snapshot import build_live_snapshot
 from lnc.sesion.render import Renderer
 from lnc.sesion.word_page import warm_word, word_preview
 from lnc.ventana.rows import CUT, DROPPED
+from lnc.ventana.workspaces import THREE, WORD
 
 from .constants import CONTENTS, COVER, LOG
 
-SHOWN = 3
+SHOWN = (WORD, THREE)
 
 
 class WordViewMixin:
@@ -36,7 +37,7 @@ class WordViewMixin:
             self.word_block = None
             self.word_navigating = False
             self.word_total = 0
-        if self.closed or self.tabs.currentIndex() != SHOWN:
+        if self.closed or self.shown_view() not in SHOWN:
             return
         item = self.tree.current() if self.book else None
         if item not in (COVER, CONTENTS):
@@ -101,7 +102,7 @@ class WordViewMixin:
             pending, self.word_pending = self.word_pending, None
             self.ask_word(*pending)
             return
-        if self.tabs.currentIndex() != SHOWN or self.word_target is None or self.word_sent is None:
+        if self.shown_view() not in SHOWN or self.word_target is None or self.word_sent is None:
             return
         if error or result is None or result[0] is None:
             self.word_caption.setText("PDF de salida")
@@ -125,7 +126,7 @@ class WordViewMixin:
         self.word_block = block
         self.word_navigating = False
         self.word_total = 0
-        if self.tabs.currentIndex() != SHOWN or self.word_snapshot is None:
+        if self.shown_view() not in SHOWN or self.word_snapshot is None:
             return
         self.word_target = block
         self.ask_word(self.word_snapshot, None)
@@ -151,12 +152,8 @@ class WordViewMixin:
                 self.tree.selection_set(item)
                 self.tree.see(item)
             if isinstance(anchor, int):
-                self.epub_at_block(anchor)
-                if self.pdf_doc:
-                    page = self.original_page(anchor)
-                    if 0 <= page < self.pdf_doc.page_count and page != self.pdf_page:
-                        self.pdf_page = page
-                        self.draw_pdf()
+                self.epub_to(anchor)
+                self.original_to(anchor)
         finally:
             self.syncing_word = False
 
