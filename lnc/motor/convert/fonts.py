@@ -415,8 +415,13 @@ def line_metrics(family):
     faces = _system_font_index().get((family or "").casefold())
     if faces:
         path, face, *_ = min(faces, key=lambda f: (f[3], abs(f[2] - 400)))
+    elif bundled := find_system_font(family):
+        _, _, path, face = min(bundled, key=lambda f: (f[1] == "italic", abs(int(f[0] or 400) - 400)))
+    else:
+        path = None
+    if path is not None:
         try:
-            with TTFont(path, fontNumber=face, lazy=True) as font:
+            with TTFont(path, fontNumber=face & 0xffff, lazy=True) as font:
                 unit, os2, hhea = font["head"].unitsPerEm, font["OS/2"], font["hhea"]
                 rise, fall = os2.usWinAscent, os2.usWinDescent
                 gap = max(0, hhea.lineGap - (rise + fall - (hhea.ascent - hhea.descent)))

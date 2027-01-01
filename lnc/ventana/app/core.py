@@ -498,7 +498,7 @@ class App(
         self.tabs.setExpanding(False)
         for name in ("PDF", "EPUB", "Ambos", "Los tres"):
             self.tabs.addTab(name)
-        self.tabs.setTabToolTip(3, "El original, el EPUB y el Word que saldría, a la vez")
+        self.tabs.setTabToolTip(3, "El original, el EPUB y el PDF de salida al tamaño preferido")
         self.tabs.setCurrentIndex(2)
         self.tabs.currentChanged.connect(lambda _: self.show_panes())
         # otro tamaño de página: el EPUB de la vista previa se rehace con sus ilustraciones a la medida
@@ -519,7 +519,7 @@ class App(
         panes.setSpacing(theme.SPACE["pad"])
         self.pdf_pane, self.pdf_caption, self.pdf_view = self.preview_pane("PDF", self.pdf_step)
         self.epub_pane, self.epub_caption, self.epub_view = self.preview_pane("EPUB", self.epub_step)
-        self.word_pane, self.word_caption, self.word_view = self.preview_pane("Word", self.word_step)
+        self.word_pane, self.word_caption, self.word_view = self.preview_pane("PDF de salida", self.word_step)
         self.word_pane.hide()
         from lnc.editor import webview  # aquí y no arriba: los procesos de trabajo no cargan Chromium
         if webview.available():
@@ -690,7 +690,7 @@ class App(
             self.text_editor.sync_side_dark(self.dark_var.get())
 
     def show_panes(self):
-        mode = self.tabs.currentIndex()  # 0 PDF, 1 EPUB, 2 los dos, 3 también el Word
+        mode = self.tabs.currentIndex()  # 0 original, 1 EPUB, 2 los dos, 3 también el PDF de salida
         self.word_pane.setVisible(mode == 3)
         self.pdf_pane.setVisible(mode != 1)
         self.epub_pane.setVisible(mode != 0)

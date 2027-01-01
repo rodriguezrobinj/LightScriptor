@@ -103,6 +103,91 @@ def test_books_open_when_the_app_died_are_offered_once():
         shell.close()
 
 
+def test_workspaces_output_matches_exported_pdf():
+    import pymupdf
+    from lnc.motor import convert
+    from lnc.sesion.fields import FIELD_DEFAULTS
+    from lnc.sesion.pdf_live import render_pdf_page
+    from lnc.sesion.pdf_snapshot import build_live_snapshot
+    from lnc.sesion.rows import IMG, ON
+    from lnc.sesion.word_page import _LAST, word_page
+    from tests.helpers import jpeg
+
+    blocks = [convert.Block("heading", 1, "Capítulo Uno: Inicio"), convert.Block("image", 1, image=jpeg(600, 900)),
+              convert.Block("p", 2, "El capítulo continúa. " * 220), convert.Block("heading", 3, "Capítulo Dos: Fin"),
+              convert.Block("p", 3, "Llegamos al final.")]
+    book = convert.Book("Libro", "Autora", jpeg(500, 700), blocks, [0, 3])
+    rows = {"0": [ON, blocks[0].html], "1": [IMG, ""], "3": [ON, blocks[3].html]}
+    state = dict(FIELD_DEFAULTS, pdf_size="A6", contents=True, pdf_headers=True, pdf_mirror=True,
+                 template={"reference": {"h1": {"color": "#ff0000", "italic": True}}})
+    snap = build_live_snapshot(book, rows, state)
+    path = TMP / "salida.pdf"
+    convert.write_pdf(snap.book, snap.chapters, path, snap.size, removed=snap.removed, **snap.options)
+    key = snap.content_hash, snap.options_hash
+    size = (210, 290)
+    try:
+        with pymupdf.open(path) as pdf:
+            assert word_page(key, snap, "cover", None, size, False)[1] == 0
+            assert word_page(key, None, "contents", None, size, False)[1] == 1
+            assert word_page(key, None, 0, None, size, False)[1] == 2
+            assert word_page(key, None, 1, None, size, False)[1] == 2
+            assert word_page(key, None, 3, None, size, False)[1] == len(pdf) - 1
+            for n, page in enumerate(pdf):
+                image, current, total = word_page(key, None, 0, n, size, False)
+                assert (current, total) == (n, len(pdf))
+                zoom = min(size[0] / page.rect.width, size[1] / page.rect.height)
+                assert image == render_pdf_page(pdf, n, zoom), n
+    finally:
+        if "doc" in _LAST:
+            _LAST["doc"].close()
+        _LAST.clear()
+
+
+def test_workspaces_three_views_follow_content():
+    from lnc.motor import convert
+    from tests.helpers import jpeg
+
+    root, app = visible_window()
+
+    def ready():
+        assert wait_for(lambda: app.word_total and not app.word_renderer.waiting, 30), app.word_caption.text()
+        return app.word_n
+
+    try:
+        app.pdf = make_novel()
+        blocks = [convert.Block("heading", 2, "Capítulo Uno")]
+        blocks += [convert.Block("p", 2 + n // 20, f"Párrafo número {n} " + "texto de relleno " * 12)
+                   for n in range(60)]
+        blocks += [convert.Block("heading", 5, "Capítulo Dos"), convert.Block("p", 5, "Fin.")]
+        app.show_book(convert.Book("Libro", "", jpeg(500, 700), blocks, [0, 61]))
+        app.contents_var.set(True)
+        app.tabs.setCurrentIndex(3)
+        app.tree.selection_set("contents")
+        index = ready()
+        app.word_step(1)
+        assert ready() == index + 1
+        assert (app.tree.current(), app.pdf_page, app.epub_page) == ("0", 1, 0)
+        app.pdf_step(1)
+        middle = ready()
+        assert middle > index + 1 and app.epub_page > 0
+        app.epub_step(100)
+        end = ready()
+        assert end > middle and app.pdf_page == 3
+        app.word_step(middle - end)
+        assert ready() == middle and app.epub_page < app.epub_pages - 1
+        app.word_step(index - middle)
+        assert ready() == index and app.tree.current() == "contents"
+        app.word_step(-1)
+        assert ready() == 0 and app.tree.current() == "cover"
+        app.show_match(21, 3, "Párrafo número 20")
+        assert ready() == middle and app.pdf_page == 2
+        app.tree.selection_set("61")
+        app.tree.selection_set("contents")
+        assert ready() == index
+    finally:
+        app.close()
+
+
 def test_workspaces_keep_their_panels_and_reset():
     """Cada espacio recuerda su vista, su lista y sus herramientas acopladas; restablecer vuelve a lo de fábrica."""
     from lnc.ventana import workspaces
@@ -122,8 +207,7 @@ def test_workspaces_keep_their_panels_and_reset():
         assert app.left_pane.isHidden() and app.tabs.currentIndex() == 1 and app.strip.isHidden()
         desk.use("Maquetación")
         assert not app.left_pane.isHidden()
-        wait_for(lambda: "aproximado" in app.word_caption.text(), 40)
-        assert "aproximado" in app.word_caption.text(), app.word_caption.text()
+        assert wait_for(lambda: "PDF de salida" in app.word_caption.text() and app.word_total > 0, 40), app.word_caption.text()
 
         app.edit_glossary()
         win = app.glossary_window[0] if isinstance(app.glossary_window, tuple) else app.glossary_window

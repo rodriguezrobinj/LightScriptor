@@ -4,11 +4,11 @@ Se importa al usarlo: ese motor lee m√≥dulos de este paquete, que al cargarse a√
 
 
 def write_docx(book, chapters, out_path, removed=(), typography=False, replacements=(), breaks=(), progress=None,
-               alts=None, include_cover=False, template=None):
+               alts=None, include_cover=False, template=None, pdf_options=None):
     """Exporta el libro como documento Word editable (ver export.write_docx)."""
     from lnc.motor import export
     return export.write_docx(book, chapters, out_path, removed, typography, replacements, breaks, progress, alts,
-                             include_cover, template)
+                             include_cover, template, pdf_options)
 
 
 def write_text(book, chapters, out_path, markdown=False, removed=(), typography=False, replacements=(), breaks=(),

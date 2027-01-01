@@ -146,7 +146,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                toc_sub_style="Según el diseño", toc_reading_format="Junto al título", toc_reading_total=False,
                toc_inc_synopsis=False, toc_inc_credits=False, toc_inc_front_imgs=True, toc_inc_notes=False,
                full_page=False, before=(), template=None, subset_fonts=None, target="epub3", size_budget_mb=0,
-               title_cover=True, rebuild_epub=False):
+               title_cover=True, rebuild_epub=False, pdf_layout=False):
     """Escribe el EPUB. chapters: [(índice de bloque, título)] elegidos por el usuario.
     before: los bloques del libro de antes de book, cuando book es un capítulo suelto (la vista del editor): sus
     imágenes, anclas, notas y marcas de página siguen la numeración del libro entero, como en su EPUB.
@@ -200,7 +200,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
         from lnc.motor import faithful
         if not epub2 and not rebuild_epub:
             options = {k: v for k, v in locals().items()
-                       if k not in ("book", "chapters", "out_path", "faithful", "epub2", "before", "rebuild_epub")}
+                       if k not in ("book", "chapters", "out_path", "faithful", "epub2", "before", "rebuild_epub", "pdf_layout")}
             options.update(dict.fromkeys(restricted_font_options(font, heading_font), ""))
             return faithful.write_faithful(book, chapters, out_path, **options)
         own_cover = faithful.cover_page(book) if rebuild_epub else 0
@@ -274,7 +274,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
             chapter_file.setdefault(title, f"sec{n:03d}.xhtml")
     imported = clean_template(template)
     model = imported.get("reference", {})
-    continuous_title = "h1" in model and "name" not in model and "number" not in imported
+    continuous_title = pdf_layout and "h1" in model and "name" not in model and "number" not in imported
     subtitles = {}  # archivo de la sección -> [(archivo del ancla, ancla, título escapado)]: subentradas del índice
     more, fixed, trimmed = {}, set(), set()  # sección -> [(archivo, xhtml)] tras el suyo; páginas fijas; ya recortadas
     pages, marked = [], {b.page for b in before}  # [(archivo, página)] de la lista de páginas; páginas ya marcadas

@@ -1,14 +1,18 @@
 """Visor nativo Qt para la vista previa PDF en vivo: barra compacta, miniaturas virtualizadas y navegación."""
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QFrame,
     QListWidget,
     QListWidgetItem,
+    QMenu,
+    QProgressBar,
     QScrollArea,
+    QStyle,
+    QStyledItemDelegate,
     QSizePolicy,
     QSpinBox,
     QSplitter,
@@ -48,6 +52,43 @@ from .pdf_surface import (
 )
 
 
+class _ThumbnailDelegate(QStyledItemDelegate):
+    """Reserva espacio para la página y su número antes de recibir la imagen."""
+
+    def __init__(self, viewer):
+        super().__init__(viewer.thumbs)
+        self.viewer = viewer
+
+    def sizeHint(self, option, index):
+        return QSize(THUMB_W_PX + 8, self.viewer.thumbs.iconSize().height() + option.fontMetrics.height() + 18)
+
+    def paint(self, painter, option, index):
+        view = self.viewer
+        painter.save()
+        painter.setClipRect(option.rect)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        palette = option.palette
+        if selected:
+            painter.fillRect(option.rect.adjusted(2, 2, -2, -2), palette.highlight())
+        caption = option.rect.adjusted(0, 0, 0, -5)
+        caption.setHeight(option.fontMetrics.height())
+        caption.moveBottom(option.rect.bottom() - 5)
+        area = option.rect.adjusted(5, 6, -5, 0)
+        area.setBottom(caption.top() - 5)
+        image = view._thumb_cache.get((view._revision, index.row(), "thumb", view.dark))
+        if image is not None:
+            size = image.size().scaled(area.size().boundedTo(view.thumbs.iconSize()), Qt.AspectRatioMode.KeepAspectRatio)
+            page = QRect(QPoint(), size)
+            page.moveCenter(area.center())
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawImage(page, image)
+            painter.setPen(palette.mid().color())
+            painter.drawRect(page.adjusted(0, 0, -1, -1))
+        painter.setPen((palette.highlightedText() if selected else palette.text()).color())
+        painter.drawText(caption, Qt.AlignmentFlag.AlignCenter, index.data())
+        painter.restore()
+
+
 class PdfPreviewWidget(QWidget):
     """Panel completo de la pestaña «PDF»: barra compacta, miniaturas virtualizadas opcionales y superficie PDF."""
 
@@ -85,7 +126,6 @@ class PdfPreviewWidget(QWidget):
         root.setContentsMargins(0, 2, 0, 0)
         root.setSpacing(4)
 
-        # Fila 1 de la barra compacta: tamaño de papel, vista y zoom (cabe al 150 %)
         self.size_combo = QComboBox()
         self.size_combo.setAccessibleName("Tamaño de papel del PDF de salida")
         self.size_combo.setToolTip("Tamaño de página del PDF de salida")
@@ -125,11 +165,6 @@ class PdfPreviewWidget(QWidget):
             self.zoom_combo.addItem(f"{pct} %", pct)
         self.zoom_combo.activated.connect(self._on_zoom_combo)
 
-        row1 = _row(self.size_combo, self.mode_combo, 1,
-                    self.zoom_out_btn, self.zoom_combo, self.zoom_in_btn, spacing=3)
-        root.addLayout(row1)
-
-        # Fila 2: navegación + acciones principales (compacta para caber en 1366 px y al 150 %)
         self.first_btn = _button("|<", lambda: self.goto_page(0))
         self.first_btn.setToolTip("Primera página (Inicio)")
         self.first_btn.setAccessibleName("Primera página del PDF")
@@ -166,11 +201,6 @@ class PdfPreviewWidget(QWidget):
         self.locate_btn.setToolTip("Ir al párrafo del cursor del editor en el PDF")
         self.locate_btn.setAccessibleName("Recuperar posición del cursor en el PDF")
 
-        row2 = _row(self.first_btn, self.prev_btn, self.page_spin, self.total_label, self.next_btn, self.last_btn,
-                    1, self.refresh_btn, self.follow_btn, self.locate_btn, spacing=3)
-        root.addLayout(row2)
-
-        # Fila 3: utilidades (miniaturas, guías, comparación, opciones, ventana y actualización automática)
         self.guides_btn = QToolButton(objectName="tool")
         self.guides_btn.setText("Guías")
         self.guides_btn.setCheckable(True)
@@ -203,19 +233,48 @@ class PdfPreviewWidget(QWidget):
         self.auto_btn.setAccessibleName("Actualización automática del PDF")
         self.auto_btn.toggled.connect(self.auto_toggled.emit)
 
-        row3 = _row(self.thumbs_btn, self.guides_btn, self.compare_btn, self.options_btn,
-                    self.detach_btn, 1, self.auto_btn, spacing=3)
-        root.addLayout(row3)
+        self.more_btn = QToolButton(objectName="tool")
+        self.more_btn.setText("Más")
+        self.more_btn.setAccessibleName("Más herramientas del PDF")
+        self.more_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.tools_menu = QMenu(self.more_btn)
+        self.more_btn.setMenu(self.tools_menu)
+        self.tools_menu.aboutToShow.connect(self._populate_tools)
+        self._tool_groups = (
+            (self.first_btn, self.last_btn, self.locate_btn, self.follow_btn),
+            (self.refresh_btn, self.auto_btn, self.options_btn),
+            (self.guides_btn, self.compare_btn, self.detach_btn),
+        )
+        for group in (*self._tool_groups, (self.size_combo, self.mode_combo)):
+            for control in group:
+                control.setParent(self)
+                control.hide()
+        for button in (self.prev_btn, self.next_btn, self.zoom_out_btn, self.zoom_in_btn):
+            button.setFixedWidth(34)
+        root.addLayout(_row(self.thumbs_btn, 1, self.prev_btn, self.page_spin, self.total_label,
+                            self.next_btn, 1, self.zoom_out_btn, self.zoom_combo, self.zoom_in_btn,
+                            self.more_btn, spacing=3))
 
-        # Barra de estado accesible (siempre con texto explícito, nunca solo color)
         self.status_bar = QFrame(objectName="bar")
         self.status_label = StatusLabel(STATUS_PREPARING, objectName="muted")
         self.status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.status_label.setAccessibleName("Estado de la vista previa PDF")
         self.retry_btn = _button("Reintentar", self.refresh_requested.emit)
         self.retry_btn.hide()
-        st_row = _row(self.status_label, self.retry_btn, margins=(6, 2, 6, 2), spacing=4)
+        self.progress = QProgressBar()
+        self.progress.setAccessibleName("Progreso de actualización del PDF")
+        self.progress.setTextVisible(False)
+        self.progress.setRange(0, 100)
+        self.progress.setMaximumWidth(180)
+        self.progress.setMinimumWidth(64)
+        self.progress_label = _label("")
+        self.progress.hide()
+        self.progress_label.hide()
+        self._refresh_pages = set()
+        st_row = _row(self.status_label, self.progress, self.progress_label, self.retry_btn,
+                      margins=(6, 2, 6, 2), spacing=6)
         st_row.setStretchFactor(self.status_label, 1)
+        st_row.setStretchFactor(self.progress, 1)
         self.status_bar.setLayout(st_row)
         root.addWidget(self.status_bar)
 
@@ -234,18 +293,18 @@ class PdfPreviewWidget(QWidget):
         self.body_split = QSplitter(Qt.Orientation.Horizontal)
         self.thumbs = QListWidget()
         self.thumbs.setAccessibleName("Miniaturas de páginas del PDF")
-        self.thumbs.setViewMode(QListWidget.ViewMode.IconMode)
-        self.thumbs.setFlow(QListWidget.Flow.TopToBottom)
-        self.thumbs.setWrapping(False)
-        self.thumbs.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.thumbs.setMovement(QListWidget.Movement.Static)
+        self.thumbs.setItemDelegate(_ThumbnailDelegate(self))
+        self.thumbs.setUniformItemSizes(True)
+        self.thumbs.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.thumbs.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.thumbs.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.thumbs.setIconSize(QSize(THUMB_W_PX, int(THUMB_W_PX * 1.42)))
-        self.thumbs.setSpacing(6)
+        self.thumbs.setSpacing(0)
         self.thumbs.setMinimumWidth(116)
         self.thumbs.setMaximumWidth(150)
         self.thumbs.currentRowChanged.connect(self._on_thumb_row)
         self.thumbs.verticalScrollBar().valueChanged.connect(lambda _: self._request_visible_thumbs())
+        self.thumbs.verticalScrollBar().rangeChanged.connect(lambda *_: self._request_visible_thumbs())
         self.thumbs.hide()
 
         self.surface = PdfDocumentSurface()
@@ -272,6 +331,28 @@ class PdfPreviewWidget(QWidget):
 
         self.fill_sizes(has_model=False, selected="A5")
 
+    def _populate_tools(self):
+        menu = self.tools_menu
+        menu.clear()
+        for label, combo in (("Vista", self.mode_combo), ("Tamaño de papel", self.size_combo)):
+            submenu = menu.addMenu(label)
+            for i in range(combo.count()):
+                action = submenu.addAction(combo.itemText(i))
+                action.setCheckable(True)
+                action.setChecked(i == combo.currentIndex())
+                def select(checked=False, control=combo, index=i):
+                    control.setCurrentIndex(index)
+                    control.activated.emit(index)
+                action.triggered.connect(select)
+        for group in self._tool_groups:
+            menu.addSeparator()
+            for button in group:
+                action = menu.addAction(button.accessibleName())
+                action.setEnabled(button.isEnabled())
+                action.setCheckable(button.isCheckable())
+                action.setChecked(button.isChecked())
+                action.triggered.connect(button.click)
+
     def fill_sizes(self, has_model=False, selected="A5", extra_labels=None):
         """Rellena los tamaños de papel disponibles sin disparar cambios."""
         self.size_combo.blockSignals(True)
@@ -295,7 +376,28 @@ class PdfPreviewWidget(QWidget):
         self.surface.set_theme(self.dark)
         self._pending_renders.clear()
         self._pending_thumbs.clear()
+        self.thumbs.viewport().update()
+        self._request_visible_thumbs()
         self.request_visible_pages()
+
+    def set_progress(self, percent):
+        """Mantiene visible el avance hasta recibir el dibujo del PDF definitivo."""
+        active = percent is not None
+        if active:
+            self.progress.setValue(percent)
+            self.progress_label.setText(f"{percent} %")
+        if percent != 99:
+            self._refresh_pages.clear()
+        self.progress.setVisible(active)
+        self.progress_label.setVisible(active)
+        self.status_bar.setVisible(active or self._last_status_pair[0] != STATUS_UPDATED)
+
+    def finish_composition(self):
+        """Espera solo los dibujos visibles de esta recarga, sin incluir la precarga ni el zoom posterior."""
+        visible = self.surface.visible_pages(self._viewport_rect_in_surface()) or [self.surface.current_page]
+        self._refresh_pages = {key for key in self._pending_renders if key[1] in visible}
+        if self._refresh_pages:
+            self.set_progress(99)
 
     def set_status(self, state, detail="", *, failed=False):
         """Actualiza el estado textual accesible («Preparando», «Actualizando», «Vista provisional», «PDF actualizado»,
@@ -309,6 +411,10 @@ class PdfPreviewWidget(QWidget):
             self.status_label.style().unpolish(self.status_label)
             self.status_label.style().polish(self.status_label)
         self.retry_btn.setVisible(bool(failed))
+        if failed or state == STATUS_UPDATED:
+            self.set_progress(None)
+        self.status_bar.setVisible(failed or state != STATUS_UPDATED)
+        self.more_btn.setToolTip(text)
 
     def _on_surface_nav(self, action):
         if action == "next":
@@ -339,6 +445,7 @@ class PdfPreviewWidget(QWidget):
         """Carga los metadatos de un PDF recién compuesto preservando el punto de lectura si procede."""
         anchor = self._capture_reading_anchor() if keep_page and self._pages else None
         self._revision = int(revision)
+        self.surface.highlights.clear()
         self._pages = list(pages or ())
         self._pending_renders.clear()
         self._pending_thumbs.clear()
@@ -371,6 +478,7 @@ class PdfPreviewWidget(QWidget):
         self.thumbs.setVisible(bool(on))
         if on:
             self.body_split.setSizes([128, max(240, self.width() - 128)])
+            self._sync_nav_controls()
             self._request_visible_thumbs()
         self._recompute_scale_and_layout()
         self.request_visible_pages()
@@ -561,9 +669,14 @@ class PdfPreviewWidget(QWidget):
         pos = self.surface.mapFrom(self.scroll.viewport(), QPoint(0, 0))
         return QRectF(pos.x(), pos.y(), self.scroll.viewport().width(), self.scroll.viewport().height())
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.request_visible_pages()
+        self._request_visible_thumbs()
+
     def request_visible_pages(self):
         """Pide al trabajador las páginas visibles y un pequeño margen de precarga si no están en la caché."""
-        if not self._pages or not self._revision:
+        if not self.isVisible() or not self._pages or not self._revision:
             return
         vp = self._viewport_rect_in_surface()
         visible = self.surface.visible_pages(vp)
@@ -588,13 +701,12 @@ class PdfPreviewWidget(QWidget):
                 self.status_label.setText(f"{STATUS_UPDATED} · dibujando {len(needed)} pág.…")
 
     def _request_visible_thumbs(self):
-        if self.thumbs.isHidden() or not self._pages or not self._revision:
+        if not self.thumbs.isVisible() or not self._pages or not self._revision:
             return
         vp = self.thumbs.viewport().rect()
-        top_item = self.thumbs.itemAt(QPoint(8, 8))
-        start = self.thumbs.row(top_item) if top_item is not None else 0
-        count = max(6, vp.height() // 120 + 3)
-        end = min(len(self._pages), start + count)
+        height = max(1, self.thumbs.sizeHintForRow(0))
+        start = self.thumbs.verticalScrollBar().value() // height
+        end = min(len(self._pages), start + vp.height() // height + 3)
         needed = []
         for idx in range(max(0, start - 1), end):
             key = (self._revision, idx, "thumb", self.dark)
@@ -609,6 +721,10 @@ class PdfPreviewWidget(QWidget):
         """Recibe un PdfRenderResult para el lienzo principal."""
         key = (result.revision, result.page_index, round(result.scale, 3), result.dark)
         self._pending_renders.discard(key)
+        if key in self._refresh_pages:
+            self._refresh_pages.remove(key)
+            if not self._refresh_pages:
+                self.set_progress(None)
         if result.error:
             return
         self.surface.store_page_image(
@@ -629,12 +745,7 @@ class PdfPreviewWidget(QWidget):
         if img.isNull():
             return
         self._thumb_cache.put(key, img)
-        item = self.thumbs.item(result.page_index)
-        if item is not None:
-            from PySide6.QtGui import QIcon
-            pix = QPixmap.fromImage(img).scaled(
-                self.thumbs.iconSize(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            item.setIcon(QIcon(pix))
+        self.thumbs.viewport().update()
 
     def set_highlights(self, highlights_by_page):
         self.surface.highlights = dict(highlights_by_page or {})
@@ -726,5 +837,6 @@ class PdfPreviewWidget(QWidget):
         self.scroll.verticalScrollBar().setValue(0)
         self.scroll.horizontalScrollBar().setValue(0)
         self.clear_notice()
+        self.set_progress(None)
         self.set_status(STATUS_PREPARING)
         self._sync_nav_controls()

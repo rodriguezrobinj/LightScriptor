@@ -85,6 +85,13 @@ class Picture:
     before: str = ""
     anchors: tuple = ()
     block_index: int | None = None
+    opening: bool = False
+
+    def position(self, segments):
+        if self.opening:
+            return -1, 0
+        return next(((n, s.anchors[self.before]) for n, s in enumerate(segments) if self.before in s.anchors),
+                    (len(segments), 0))
 
 
 @dataclass
@@ -96,6 +103,7 @@ class Section:
     starts: bool = False  # abre capítulo (no es la continuación de otro archivo)
     flow: Flow = None
     pictures: list = field(default_factory=list)
+    first_block: int | None = None
 
 
 @dataclass
@@ -345,7 +353,7 @@ def compose(book, chapters, options, folder, progress=lambda share: None):
     restricted = (restricted_font_options(options.font, options.heading_font)
                   if book.origin and Path(book.origin).is_file() else {})
     epub_options.update(dict.fromkeys(restricted, ""))
-    firsts = write_epub(book, chapters, epub, **epub_options,
+    firsts = write_epub(book, chapters, epub, **epub_options, pdf_layout=True,
                         progress=lambda done, total: progress(0.8 * done / total))
     # En memoria: recién escrito, Windows (el antivirus) a veces no deja abrirlo dos veces
     source = io.BytesIO(epub.read_bytes())
@@ -467,6 +475,8 @@ def _split(z, book, chapters, firsts, options, styles, progress):
             is_chapter = firsts.get(name) in chapters
         section = Section(file, "chapter" if is_chapter or chapter else "front", title if is_chapter else chapter,
                           is_chapter)
+        if firsts is not None:
+            section.first_block = firsts.get(name)
         if index:
             section.kind, section.title, section.starts = "contents", "", False
         elif firsts is not None and name == "notas.xhtml":
@@ -513,11 +523,16 @@ def _split(z, book, chapters, firsts, options, styles, progress):
             if alone:
                 section.kind = "cover"
             text, lifted = _lift(whole, images)
+            opening_art = section.starts
             for image, place, anchors, blk_idx in lifted:
                 src = html_lib.unescape(_IMG_SRC.search(whole, image.start)[2])
                 following = (m[2] for m in _ID_ATTR.finditer(text, place) if m[2] in placed)
                 before = next((ident for ident in following if kinds.get(ident, "img") != "img"), "")
-                section.pictures.append(Picture(z.read(src), before, anchors, blk_idx))
+                # Una portadilla tras el h1 precede a la prosa, incluso si su ancla cae dentro de la primera línea.
+                if opening_art:
+                    prefix = re.sub(r"<h1\b[^>]*>.*?</h1>", "", text[:place], flags=re.I | re.S)
+                    opening_art = not html_lib.unescape(re.sub(r"<[^>]*>", "", prefix)).strip()
+                section.pictures.append(Picture(z.read(src), before, anchors, blk_idx, opening_art))
             whole = text
         section.flow = Flow(wrap(whole[6:-7]), css, kinds, readings, block_ids)
     return document

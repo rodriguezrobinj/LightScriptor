@@ -91,8 +91,7 @@ class Paginator:
         segments = lay_out(flow.html, flow.css, self.document.archive, self.width, self.em, self.height, flow.kinds,
                            flow.readings, flow.block_ids)
         end = len(segments), 0
-        self.pictures = [(next(((n, s.anchors[item.before]) for n, s in enumerate(segments) if item.before in s.anchors),
-                               end), item) for item in section.pictures]
+        self.pictures = [(item.position(segments), item) for item in section.pictures]
         for n, segment in enumerate(segments):
             if segment.atoms:
                 self.call_notes(section.file, segment)

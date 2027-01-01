@@ -211,6 +211,7 @@ class FilesMixin:
         su índice impreso y los JPEG 2000 que arreglar, si ya se calcularon en el proceso de trabajo."""
         self.discard_spare_editor()
         self.book = book
+        qtk.after(200, self.prepare_word)
         # las palabras que revisa la ortografía del editor, ya sacadas al abrirlo (era parte de lo que tardaba). En un hilo: con 3000
         # páginas son 3 s
         def learn(pace):
@@ -461,7 +462,12 @@ class FilesMixin:
             return
         chapters, removed, breaks = self.prepare_output()
         self.status.setText(f"Exportando a {label}…")
-        self.run(write, (self.book, chapters, out, removed, self.write_options(breaks), *extra),
+        options = self.write_options(breaks)
+        if ext == ".docx":
+            state = {name: var.get() for name, var in self.fields().items()}
+            state["replacements"], state["alts"], state["template"] = self.replacements, self.alts, self.template
+            options["pdf_options"] = dict(prepare_pdf_options(state, breaks), size=self.pdf_size_var.get())
+        self.run(write, (self.book, chapters, out, removed, options, *extra),
                  lambda problems: self.saved(out, problems), report=True, busy=f"Exportando a {label}…",
                  partial=[convert.partial_path(out)])
 

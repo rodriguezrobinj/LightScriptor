@@ -105,6 +105,118 @@ def test_export_document_keeps_every_part_of_the_book():
     assert doc.styles[0].name == "Carta del rey" and doc.nodes[6].style_id == doc.styles[0].id
 
 
+def test_docx_picture_sheets_follow_pdf_width():
+    blocks = [Block("p", 1, "Antes"), Block("image", 1, image=_picture("blue", size=(1600, 800))),
+              Block("image", 1, image=_picture("green", size=(800, 1400))),
+              Block("image", 1, image=_picture("purple", size=(400, 2400))), Block("p", 1, "Después")]
+    path = TMP / "laminas.docx"
+    convert.write_docx(Book("Libro", "", COVER, blocks, []), [], path, include_cover=True,
+                       template={"reference": {"footer": {"text": "Pie {page}"}}}, pdf_options={"size": "A5"})
+    with zipfile.ZipFile(path) as z:
+        root = ET.fromstring(z.read("word/document.xml"))
+        rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("word/_rels/document.xml.rels"))}
+        xmls = {n: z.read(n) for n in z.namelist() if n.endswith(".xml")}
+    part_text = lambda rid: "".join(ET.fromstring(xmls["word/" + rels[rid]]).itertext()).strip()
+    sections = list(root.iter(W + "sectPr"))
+    assert len(sections) == 6
+    # La tira extrema (400×2400) supera las 22" de Word (31680) y se acota conservando proporción.
+    for section, height in zip(sections, (12600, 11900, 4200, 14700, 31680, 11900)):
+        size = section.find(W + "pgSz")
+        assert (size.get(W + "w"), size.get(W + "h")) == ("8400", str(height))
+        ftrs = section.findall(W + "footerReference")
+        if height == 11900:
+            assert any("Pie" in part_text(f.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")) for f in ftrs)
+        else:
+            assert section.find(W + "titlePg") is not None
+            assert set(section.find(W + "pgMar").attrib.values()) == {"0"}
+            assert all(not part_text(f.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")) for f in ftrs)
+    anchors = root.findall(".//{*}anchor")
+    assert len(anchors) == 4
+    for anchor, height in zip(anchors[:3], (12600, 4200, 14700)):
+        for axis in ("H", "V"):
+            pos = anchor.find("{*}position" + axis)
+            assert pos.get("relativeFrom") == "page" and pos.findtext("{*}posOffset") == "0"
+        assert anchor.find("{*}extent").attrib == {"cx": str(8400 * 635), "cy": str(height * 635)}
+    # Tira extrema: alto tope 31680, ancho proporcional y centrada horizontalmente
+    tall_ext = anchors[3].find("{*}extent").attrib
+    assert int(tall_ext["cy"]) == 31680 * 635 and int(tall_ext["cx"]) < 8400 * 635
+    assert int(anchors[3].find("{*}positionH").findtext("{*}posOffset")) > 0
+    assert [t.text for t in root.iter(W + "t")] == ["Antes", "Después"]
+
+    # Modo impresión (márgenes en espejo): todas las hojas conservan el alto del papel con la lámina centrada
+    mirror_path = TMP / "laminas-espejo.docx"
+    convert.write_docx(Book("Libro", "", COVER, [Block("image", 1, image=_picture("blue", size=(1600, 800))),
+                                                 Block("p", 1, "Texto")], []), [], mirror_path, include_cover=True,
+                       pdf_options={"size": "A5", "mirror_margins": True})
+    with zipfile.ZipFile(mirror_path) as z:
+        mroot = ET.fromstring(z.read("word/document.xml"))
+    assert [(s.find(W + "pgSz").get(W + "w"), s.find(W + "pgSz").get(W + "h")) for s in mroot.iter(W + "sectPr")] == [
+        ("8400", "11900")] * 3
+    m_anchors = mroot.findall(".//{*}anchor")
+    assert len(m_anchors) == 2 and int(m_anchors[1].find("{*}positionV").findtext("{*}posOffset")) > 0
+
+
+def test_docx_matches_pdf_design_headers_toc_and_fonts():
+    """El Word replica fuentes OFL incrustadas, títulos, adornos, capitular, cabeceras por capítulo, índice y notas finales."""
+    blocks = [
+        Block("heading", 1, "Capítulo 1: El amanecer"),
+        Block("p", 1, "«Ella abrió la puerta» y siguió caminando.<span class=\"nota\">Nota uno.</span>"),
+        Block("break", 1, "* * *"),
+        Block("heading", 1, "Apartado", tag="h2"),
+        Block("image", 1, image=_picture("navy", size=(1200, 600))),
+        Block("p", 1, "Después de la lámina."),
+        Block("heading", 2, "Capítulo 2: La noche"),
+        Block("p", 2, "Texto final."),
+    ]
+    book = Book("Mi Novela", "Autora", COVER, blocks, [0, 6], description="Sinopsis breve.", series="Saga", volume="1")
+    chapters = [(0, "Capítulo 1: El amanecer"), (6, "Capítulo 2: La noche")]
+    out = TMP / f"pdf-paridad-{time_ns()}.docx"
+    tpl = {"color": "#8b3a1a", "opening": "Capitular", "ornament": "✦", "line_height": "Amplio", "paragraph_gap": "Medio"}
+    pdf_opts = dict(size="A5", style="Novela ligera", title_style="Ornamentado", font="Literata", heading_font="Eagle Lake",
+                    separator="Según el estilo", separator_color="#335577", box_style="Pantalla de juego",
+                    running_headers=True, chapter_start="recto", footnote_mode="end",
+                    contents=True, synopsis=True, credits=True, template=tpl)
+    convert.write_docx(book, chapters, out, include_cover=True, template=tpl, pdf_options=pdf_opts)
+    with zipfile.ZipFile(out) as z:
+        names = set(z.namelist())
+        doc_xml = z.read("word/document.xml").decode()
+        styles_xml = z.read("word/styles.xml").decode()
+        settings_xml = z.read("word/settings.xml").decode()
+        font_table = z.read("word/fontTable.xml").decode()
+        endnotes_xml = z.read("word/endnotes.xml").decode()
+        rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("word/_rels/document.xml.rels"))}
+        xmls = {n: z.read(n) for n in z.namelist() if n.endswith(".xml")}
+    part_text = lambda rid: "".join(ET.fromstring(xmls["word/" + rels[rid]]).itertext()).strip()
+    assert "word/endnotes.xml" in names and "Nota uno." in endnotes_xml
+    assert 'w:name="Literata"' in font_table and 'w:name="Eagle Lake"' in font_table
+    assert any(n.startswith("word/fonts/") and n.endswith(".odttf") for n in names)
+    assert "<w:embedTrueTypeFonts/>" in settings_xml and "<w:autoHyphenation/>" in settings_xml
+    assert '<w:type w:val="oddPage"/>' in doc_xml
+    assert "PAGEREF _cap1" in doc_xml and "Sinopsis breve." in doc_xml and "Autor" in doc_xml
+    assert "«E" in doc_xml and "w:dropCap=\"drop\"" in doc_xml  # capitular con signo de apertura
+    assert "335577" in doc_xml and "❖" in doc_xml  # separador coloreado de Novela ligera
+    assert "✦" in doc_xml and 'w:val="AdornoTitulo"' in doc_xml  # adorno de plantilla
+    assert 'w:fill="000000"' in styles_xml and 'w:color="00219b"' in styles_xml  # box_style Pantalla de juego
+    root = ET.fromstring(doc_xml)
+    chapter_sects = [s for s in root.iter(W + "sectPr") if s.find(W + "type") is not None]
+    assert len(chapter_sects) == 2
+    for sect in chapter_sects:
+        assert sect.find(W + "titlePg") is not None
+        first_hdrs = [h for h in sect.findall(W + "headerReference") if h.get(W + "type") == "first"]
+        assert first_hdrs and all(not part_text(h.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")) for h in first_hdrs)
+        def_hdrs = [h for h in sect.findall(W + "headerReference") if h.get(W + "type") == "default"]
+        assert def_hdrs and any("Capítulo" in part_text(h.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")) for h in def_hdrs)
+
+    # Reabrir un Word con adornos de título y capitular conserva los capítulos y no confunde el adorno con separador
+    plain_out = TMP / f"adornos-vuelta-{time_ns()}.docx"
+    convert.write_docx(book, chapters, plain_out, include_cover=True, template={"ornament": "✦", "opening": "Capitular"},
+                       pdf_options={"size": "A5", "style": "Novela ligera", "title_style": "Línea corta"})
+    back = convert.analyze(plain_out)
+    assert [convert._plain(back.blocks[k]) for k in back.candidates] == ["Capítulo 1: El amanecer", "Capítulo 2: La noche"]
+    assert sum(b.kind == "break" for b in back.blocks) == 1
+    assert any("«Ella abrió la puerta»" in convert._plain(b) for b in back.blocks)
+
+
 def test_docx_is_rich_and_comes_back_whole():
     """El Word lleva estilos, notas, furigana, tablas y descripciones de verdad; al reabrirlo el libro sigue entero."""
     book, chapters, alts = _rich_book()
@@ -115,6 +227,7 @@ def test_docx_is_rich_and_comes_back_whole():
         parts = {n: ET.fromstring(z.read(n)) for n in z.namelist() if n.endswith((".xml", ".rels"))}
         media = {n for n in z.namelist() if n.startswith("word/media/")}
     document, notes = parts["word/document.xml"], parts["word/footnotes.xml"]
+    assert not any(table.find(".//" + W + "sectPr") is not None for table in document.iter(W + "tbl"))
     style = next(s for s in parts["word/styles.xml"] if s.find(f"{W}name") is not None
                  and s.find(f"{W}name").get(f"{W}val") == "Carta del rey")
     look = {el.tag.removeprefix(W) for el in style.iter()}

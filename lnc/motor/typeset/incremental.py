@@ -81,7 +81,7 @@ def _section_hash(section, notes):
         h.update(section.flow.html.encode("utf-8"))
         h.update(section.flow.css.encode("utf-8"))
     for pic in section.pictures:
-        h.update(f"|pic:{pic.before}:{pic.block_index}:{pic.anchors}|".encode("utf-8"))
+        h.update(f"|pic:{pic.before}:{pic.block_index}:{pic.anchors}:{pic.opening}|".encode("utf-8"))
         h.update(hashlib.blake2b(pic.data, digest_size=16).digest())
     for (f, nid), nflow in sorted(notes.items()):
         if f == section.file:
@@ -269,7 +269,7 @@ class IncrementalEngine:
         new_page_hashes = {}
         chapter_count = 0
         for idx, meta in enumerate(page_map.pages):
-            if meta.is_chapter_first:
+            if meta.is_chapter_first and meta.kind != "image":
                 chapter_count += 1
             sec_file = meta.section.file if meta.section else ""
             sec_kind = meta.section.kind if meta.section else ""
@@ -348,15 +348,18 @@ class IncrementalEngine:
                     "is_chapter_first": bool(meta.is_chapter_first) if meta else False,
                     "section_file": meta.section.file if meta and meta.section else "",
                 })
+            step(90)
             # Reutilizar fragmentos LivePageMap y guías/diagnósticos de páginas idénticas (0 llamadas rawdict/dict)
             live_map = self._build_or_reuse_live_map(
                 document, options, page_map, pdf, snapshot.origins, reusable_pages,
             )
+            step(94)
             diag_reuse = {
                 idx: (self.prev_guides_by_page[idx], self.prev_diags_by_page.get(idx, []))
                 for idx in reusable_pages if idx in self.prev_guides_by_page
             }
             guides, diagnostics = analyze_pdf_diagnostics(document, options, page_map, pdf, live_map, reuse_pages=diag_reuse)
+            step(98)
             # Guardado rápido sin garbage=3 para vista previa temporal (la exportación definitiva usa garbage=3, deflate=True)
             pdf.save(partial, garbage=0, deflate=False)
             pdf.close()
@@ -432,10 +435,7 @@ class IncrementalEngine:
         paginator.places[section.file, ""] = len(paginator.pages) + 1, 0
         sink, fresh = True, opens
         end = len(segments), 0
-        paginator.pictures = [
-            (next(((n, s.anchors[item.before]) for n, s in enumerate(segments) if item.before in s.anchors), end), item)
-            for item in section.pictures
-        ]
+        paginator.pictures = [(item.position(segments), item) for item in section.pictures]
         for n, segment in enumerate(segments):
             if segment.atoms:
                 # Limpiar notas previas en átomos reutilizados para no duplicarlas entre ediciones
@@ -498,7 +498,7 @@ class IncrementalEngine:
             cache = {}
             count, number, label = 0, None, ""
             for n in range(total):
-                if pages[n].is_chapter_first:
+                if pages[n].is_chapter_first and pages[n].kind != "image":
                     count += 1
                     number, label = chapter_mark(pages[n].chapter_title, count)
                 if n in dirty_slot and pages[n].kind != "image" and not pages[n].is_blank:
@@ -546,7 +546,7 @@ class IncrementalEngine:
         return build_live_page_map(document, options, page_map, pdf_doc, snapshot_origins, reuse_pages=reuse)
 
 
-def compose_provisional_chapter(snapshot, section_span, out_path):
+def compose_provisional_chapter(snapshot, section_span, out_path, *, progress=lambda share: None):
     """Muestra rápida provisional del capítulo activo para libros extensos (Fase 5.5).
 
     No inventa numeración definitiva; siempre se marca provisional=True y se reemplaza por el libro verificado.
@@ -566,8 +566,8 @@ def compose_provisional_chapter(snapshot, section_span, out_path):
     sub_opts = {**snapshot.options, "contents": False, "credits": False, "synopsis": False, "logo": "", "stamp": True}
     options = TypesetOptions.from_options(snapshot.size, **sub_opts)
     with tempfile.TemporaryDirectory(prefix="lnepub-pdfprov-", ignore_cleanup_errors=True) as folder:
-        document = compose(sub_book, sub_chapters, options, folder)
-    pdf, page_map = build_pdf(document, options)
+        document = compose(sub_book, sub_chapters, options, folder, lambda share: progress(0.4 * share))
+    pdf, page_map = build_pdf(document, options, lambda share: progress(0.4 + 0.6 * share))
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     partial = partial_path(out)
@@ -585,7 +585,8 @@ def compose_provisional_chapter(snapshot, section_span, out_path):
                 "is_chapter_first": bool(meta.is_chapter_first) if meta else False,
                 "section_file": meta.section.file if meta and meta.section else "",
             })
-        pdf.save(partial, garbage=1, deflate=True)
+        # El capítulo provisional se descarta al terminar el libro. Evitar comprimirlo en cada edición.
+        pdf.save(partial, garbage=0, deflate=False)
         pdf.close()
         os.replace(partial, out)
     except Exception:

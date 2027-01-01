@@ -4,8 +4,7 @@ Utiliza el mapa real de composición (LivePageMap) basado en identificadores de 
 caracteres del PDF, evitando ciclos de retroalimentación, respetando selecciones e IME, y manejando objetos con editor
 especializado y elementos generados."""
 
-import shiboken6
-from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QRectF, Qt
 from PySide6.QtGui import QColor, QCursor, QTextCursor
 from PySide6.QtWidgets import QMenu
 
@@ -22,10 +21,6 @@ class PdfSyncMixin:
     """Coordina el salto bidireccional cursor del editor ↔ página y coordenada del PDF."""
 
     def _init_pdf_sync(self):
-        self._pdf_flash_timer = QTimer(self.win)
-        self._pdf_flash_timer.setSingleShot(True)
-        self._pdf_flash_timer.setInterval(2200)
-        self._pdf_flash_timer.timeout.connect(self._clear_pdf_flash)
         self._pdf_ime_active = False
         self._pdf_syncing = False
         qtk.watch(self.sheet, self._watch_pdf_ime)
@@ -45,8 +40,6 @@ class PdfSyncMixin:
             return
         if not self.pdf_tab_shown():
             return
-        if self.sheet.textCursor().hasSelection():
-            return
         self.later("pdffollow", 150, self.sync_editor_to_pdf)
 
     def _current_live_map(self):
@@ -60,11 +53,18 @@ class PdfSyncMixin:
         ctrl.live_map_cache = (ctrl.last_result.revision, lmap)
         return lmap
 
-    def _clear_pdf_flash(self):
-        if self.closed:
-            return
+    def _mark_pdf_paragraph(self, hit=None):
+        marks = {}
+        if hit is not None:
+            color = QColor(MARK_COLORS["current"])
+            fragments = self._current_live_map().fragments_for_editor(hit.section, hit.sheet_block, hit.orig_block)
+            for frag in fragments:
+                if frag.block_id != hit.block_id:
+                    continue
+                for x0, y0, x1, y1 in ([line.rect for line in frag.lines] or [frag.rect]):
+                    marks.setdefault(frag.page, []).append((QRectF(x0, y0, x1 - x0, y1 - y0), color, False))
         for view in self._active_pdf_widgets():
-            view.set_highlights({})
+            view.set_highlights(marks)
 
     def _sheet_visible_text(self, block):
         """Texto visible del bloque de la hoja sin caracteres de objeto ni invisibles."""
@@ -83,13 +83,13 @@ class PdfSyncMixin:
         return ""
 
     def sync_editor_to_pdf(self, force=False):
-        """Editor → PDF: localiza el fragmento del cursor, desplaza lo mínimo y lo resalta temporalmente."""
+        """Localiza el cursor y mantiene marcado el párrafo completo, incluso entre páginas."""
         if self.closed or self._pdf_syncing or not hasattr(self, "_pdf_ctrl"):
             return None
         if not force and (not self._pdf_ctrl.follow_enabled or not self.pdf_tab_shown() or self._pdf_ime_active):
             return None
         cursor = self.sheet.textCursor()
-        if not force and cursor.hasSelection():
+        if not force and cursor.hasSelection() and not cursor.block().contains(cursor.anchor()):
             return None
         lmap = self._current_live_map()
         if lmap is None or not self.current:
@@ -100,14 +100,13 @@ class PdfSyncMixin:
         u16_off = max(0, cursor.position() - block.position())
         src_text = self._sheet_visible_text(block)
         hit = lmap.locate_editor(self.current, block.blockNumber(), orig_k, u16_off, src_text)
+        self._mark_pdf_paragraph(hit)
         if hit is None:
             return None
 
         rect_pt = QRectF(hit.rect[0], hit.rect[1], max(6.0, hit.rect[2] - hit.rect[0]),
                          max(8.0, hit.rect[3] - hit.rect[1]))
-        color = QColor(MARK_COLORS["current"])
         for view in self._active_pdf_widgets():
-            view.set_highlights({hit.page: [(rect_pt, color, False)]})
             # Desplazamiento mínimo: solo mover si la página o el rectángulo no están visibles
             need_move = True
             if view.current_page() == hit.page or view.surface.view_mode == "continuous":
@@ -125,8 +124,6 @@ class PdfSyncMixin:
             if need_move:
                 view.goto_page(hit.page, y_pt=rect_pt.top())
 
-        if hasattr(self, "_pdf_flash_timer") and shiboken6.isValid(self._pdf_flash_timer):
-            self._pdf_flash_timer.start()
         return hit
 
     def sync_pdf_click_to_editor(self, page_index, x_pt, y_pt, button):
@@ -222,6 +219,7 @@ class PdfSyncMixin:
                     self.tell("Ubicado en el párrafo (precisión por bloque)")
 
             self.sheet.setTextCursor(cursor)
+            self._mark_pdf_paragraph(hit)
             self.sheet.ensureCursorVisible()
             self.sheet.setFocus()
             self.update_status()

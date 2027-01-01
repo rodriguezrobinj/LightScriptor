@@ -215,7 +215,7 @@ class PrintLayoutWidget(QWidget):
         return False
 
     def request_visible_pages(self):
-        if not self._pages or not self._revision:
+        if not self.isVisible() or not self._pages or not self._revision:
             return
         visible = self.surface.visible_pages(self._viewport_rect()) or [self.surface.current_page]
         ordered = list(visible)
