@@ -70,7 +70,7 @@ def _best_shift(a, b):
     wide = [0] * SHIFT + b + [0] * SHIFT
 
     def error(d):
-        return sum(map(abs, map(sub, a, wide[SHIFT + d:])))
+        return sum(map(abs, map(sub, a, wide[SHIFT + d:], strict=False)))
     return min(range(-SHIFT, SHIFT + 1), key=lambda d: (error(d), abs(d)))
 
 

@@ -218,7 +218,10 @@
    "license": "GPL-2.0-or-later O LGPL-2.1-or-later O MPL-1.1",
    "source": "https://github.com/Kozea/Pyphen/tree/{version}",
    "notices": [
-    "pyphen.txt"
+    "pyphen.txt",
+    "GPL-2.0.txt",
+    "LGPL-2.1.txt",
+    "MPL-1.1.txt"
    ],
    "files": [
     "_internal/pyphen/*"
@@ -229,10 +232,7 @@
    "version": "pyphen",
    "texts": {
     "pyphen.txt": [
-     "LICENSE",
-     "COPYING.LGPL",
-     "COPYING.MPL",
-     "COPYING.GPL"
+     "LICENSE"
     ]
    }
   },
