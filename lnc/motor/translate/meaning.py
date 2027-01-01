@@ -11,6 +11,7 @@ from lnc.motor.convert.markup import TAGS
 
 from .checks import NOTE
 from .polarity import NEGATIVE_EN, NEGATIVE_ES, pair_hints
+from .voice import voice_hints
 
 SCRIPTS = (("ja", re.compile("[\u3040-\u30ff]")), ("ko", re.compile("[\uac00-\ud7a3]")), ("zh", re.compile("[\u4e00-\u9fff]")))
 ENGLISH = re.compile(r"\b(?:the|and|of|to|is|was|you|it|he|she|i|my|we|that|in|a|don|not)\b", re.I)
@@ -407,7 +408,7 @@ def meaning(source, text, src="en", dst="es"):
 
 
 def hints(source, text, src="en", dst="es"):
-    """Indicios que una traducción libre también da (negación, duda): se enseñan al mirar el párrafo, pero no lo marcan."""
+    """Indicios para revisar el sentido, la concordancia y la voz, sin marcar el párrafo como dudoso."""
     return list(_look(source, text, src, dst)[1])
 
 
@@ -450,4 +451,6 @@ def _look(source, text, src, dst):
             continue
         out += [f"{doubt} («{_cut(two)}»)" for doubt in _pair_doubts(one, two, src)]
         weak += [f"{hint} («{_cut(two)}»)" for hint in pair_hints(one, two, src)]
+        if src == "en" and len(a) == len(b) == 1:
+            weak += [f"{hint} («{_cut(two)}»)" for hint in voice_hints(one, two)]
     return tuple(dict.fromkeys(out)), tuple(dict.fromkeys(weak))
