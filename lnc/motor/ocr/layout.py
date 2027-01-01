@@ -66,12 +66,33 @@ def _mask(grey):
     return small.point(lambda v: 255 if v < DARK else 0)
 
 
+def _picture_gap(profile, height, gap):
+    """Separa una franja de dibujo de sus renglones aunque haya motas en el blanco. Solo decide el corte, no borra tinta."""
+    # Ignorar filas con menos del 2 % de tinta y unir los pequeños claros del propio grabado.
+    bands = []
+    for a, b in _runs(profile, 5):
+        if bands and a - bands[-1][1] < min(.45 * gap, .4 * height):
+            bands[-1] = bands[-1][0], b
+        else:
+            bands.append((a, b))
+    bands = [(a, b) for a, b in bands if b - a >= .25 * height]
+    for i, (a, b) in enumerate(bands):
+        if b - a <= 7 * height:  # una mancha sobre dos o tres renglones no justifica aislarlos
+            continue
+        if i and a - bands[i - 1][1] > .7 * height:
+            return (a + bands[i - 1][1]) // 2
+        if i + 1 < len(bands) and bands[i + 1][0] - b > .7 * height:
+            return (b + bands[i + 1][0]) // 2
+    return None
+
+
 def _cut(mask, box, height, gap, out, depth=0):
     """Parte box por su hueco: primero en columnas; si no las hay, por el blanco más alto entre renglones."""
     box = _trim(mask, box)
     if not box or box[2] - box[0] < 3 or box[3] - box[1] < 3:
         return
-    lines = _runs(_profile(mask, box, True))
+    profile = _profile(mask, box, True)
+    lines = _runs(profile)
     if depth < 40:
         if len(lines) > 2:  # en un renglón o dos, un hueco ancho es de un título o un diálogo
             runs = _runs(_profile(mask, box, False))
@@ -84,12 +105,20 @@ def _cut(mask, box, height, gap, out, depth=0):
                 _cut(mask, (x, box[1], box[2], box[3]), height, gap, out, depth + 1)
                 return
         space, y0, y1 = max(((b[0] - a[1], a[1], b[0]) for a, b in zip(lines, lines[1:])), default=(0, 0, 0))
-        if space > max(1.9 * gap, .9 * height):
-            y = box[1] + (y0 + y1) // 2
+        split = (y0 + y1) // 2 if space > max(1.9 * gap, .9 * height) else None
+        if split is None and any(b - a > 7 * height for a, b in lines):
+            split = _picture_gap(profile, height, gap)
+        if split is not None:
+            y = box[1] + split
             _cut(mask, (box[0], box[1], box[2], y), height, gap, out, depth + 1)
             _cut(mask, (box[0], y, box[2], box[3]), height, gap, out, depth + 1)
             return
-    out.append((box, len(lines), max(b - a for a, b in lines)))
+    tallest = max((b - a for a, b in lines), default=0)
+    if tallest > 5 * height:  # el borde oscuro del papel también une renglones de texto
+        clean = _runs(profile, 5)
+        if sum(.55 * height <= b - a <= 1.6 * height for a, b in clean) >= 5:
+            tallest = max(b - a for a, b in clean)
+    out.append((box, len(lines), tallest))
 
 
 def _is_picture(grey, mask, box, tallest, height):

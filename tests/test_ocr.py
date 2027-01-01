@@ -79,6 +79,34 @@ def test_ocr_reads_columns_in_order_on_a_bad_scan():
     assert abs(picture["box"][0] - 32) < 6 and abs(title["box"][1] - 34) < 8  # en su sitio del original, no del enderezado
 
 
+def test_ocr_separates_a_picture_from_lines_joined_by_the_scan_edge():
+    """Un borde negro y motas de papel no convierten un grabado y los párrafos que lo rodean en una sola zona."""
+    im = Image.new("L", (740, 1100), "white")
+    draw = ImageDraw.Draw(im)
+    draw.rectangle((737, 0, 739, 1099), fill=0)
+    for y in (*range(100, 340, 32), *range(735, 1010, 32)):
+        draw.text((70, y), "La noche caía sobre las casas del pueblo.", font=_font(23), fill=0)
+    draw.rectangle((90, 396, 630, 666), fill=60)
+    for y in range(350, 720, 6):
+        draw.point((25 + y % 19, y), fill=0)
+    zones = layout.zones(im)
+    assert [kind for _, kind in zones] == [layout.TEXT, layout.PICTURE, layout.TEXT], zones
+    box = zones[1][0]
+    assert 350 < box[1] <= 396 and 666 <= box[3] < 735, box
+
+
+def test_ocr_preserves_short_headings_inside_speckled_whitespace():
+    """El espacio alrededor de un título no basta para descartarlo. En un dibujo grande se conserva la imagen."""
+    im = Image.new("RGB", (740, 1100), "white")
+    zones = [([0, 0, 740, 160], layout.TITLE), ([0, 300, 740, 940], layout.TEXT)]
+    with pymupdf.open(_pdf("encabezado.pdf", im)) as doc, patch.object(reading, "_image", return_value=im), \
+            patch.object(reading, "zones", return_value=zones), patch.object(reading, "_read", side_effect=[
+                [([220, 65, 520, 90], "LA TORRE", .98)], [([220, 600, 520, 625], "EL MAPA", .99)]]):
+        result = ocr.read_page(doc[0], ocr.clean_settings({}))
+    assert [r["kind"] for r in result["regions"]] == [layout.TITLE, layout.PICTURE]
+    assert ocr.text_of(result) == "LA TORRE"
+
+
 def test_ocr_flattens_the_curve_of_the_spine():
     im, _ = _page(columns=1, picture=False)
     w, h = im.size

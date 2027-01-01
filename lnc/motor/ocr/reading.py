@@ -104,6 +104,12 @@ def _is_title(text):
     return len(text) < 60 and bool(CHAPTER_LABEL.match(text) or CJK_TITLE.match(text))
 
 
+def _heading(lines, width):
+    """Un encabezado en mayúsculas puede ocupar muy poco de su zona si hay manchas en los márgenes."""
+    return any(text.isupper() and sum(c.isalpha() for c in text) >= 6 and box[2] - box[0] >= width / 4
+               for box, text, _ in lines)
+
+
 def _region(kind, box, lines, prepared, points):
     return {"kind": kind, "box": [round(v * points, 2) for v in prepared.back(box)],
             "lines": [{"text": text, "box": [round(v * points, 2) for v in prepared.back(b)]} | ({} if sure is None else {"sure": sure})
@@ -155,7 +161,9 @@ def read_page(page, settings):
         if kind != PICTURE:
             letters = sum(len(t) for _, t, _ in lines[n])
             tall = median(b[3] - b[1] for b, *_ in lines[n]) if letters else 1
-            if letters * tall * tall < .2 * (box[2] - box[0]) * (box[3] - box[1]) and min(box[2] - box[0], box[3] - box[1]) > im.height / 12:
+            width, height = box[2] - box[0], box[3] - box[1]
+            sparse = letters * tall * tall < .2 * width * height and min(width, height) > im.height / 12
+            if sparse and not (height < prepared.image.height / 4 and _heading(lines[n], width)):
                 kind = PICTURE  # grande y casi sin letras: un dibujo a línea
             elif not letters:
                 continue
