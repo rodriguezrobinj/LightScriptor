@@ -95,6 +95,10 @@ def test_package_without_a_required_notice_is_rejected():
     modules = {name for part in licencias.INVENTORY["components"] for name in part["modules"]} | {"json.decoder"}
     assert licencias.problems(sizes, modules) == []
     page = (notices / "index.html").read_text(encoding="utf-8")
+    assert "11.2.2 con LLVM 3.6.2" in page and "BSD-2-Clause" in page
+    assert "University of Illinois" in (notices / "llvm.txt").read_text(encoding="utf-8")
+    assert "Kevin B. Hendricks" in (notices / "kindleunpack.txt").read_text(encoding="utf-8")
+    assert licencias.verified_versions(sizes, lambda name: b"otra DLL")
     required = {n for part in licencias.INVENTORY["components"] for n in part["notices"]}
     assert len(required) > 25 and all(f'href="{n}"' in page for n in required)
     for notice in required | {"index.html"}:
