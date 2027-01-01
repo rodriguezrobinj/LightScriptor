@@ -440,4 +440,4 @@ class View:
             app.open_external(files[0], folder=True)
         parts = (app.book, *self.parts[:2], self.parts[2], self.texts) if kind == "epub" else None
         app.run(engine.deliver, (kind, out, self.where, self.wanted(), cast, meta, self.picture, parts), done, report=True,
-                busy=f"Guardando {engine.KINDS[kind]}…")
+                busy=f"Guardando {engine.KINDS[kind]}…", parent=self.win)

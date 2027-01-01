@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from .model_fonts import keep_fonts
-from .reference import clean_reference
+from .reference import clean_reference, stage
 from .reference_pdf import read_pdf
 from .reference_word import read_word
 from .word_pages import print_word
@@ -27,9 +27,9 @@ def _joined(ref, measured):
     return ref
 
 
-def read_model(path, companion=None, folder=None):
+def read_model(path, companion=None, folder=None, progress=None):
     """(estilo, páginas de muestra: {"start", "even", "odd"}, desde 0, y el PDF donde están; sin páginas si el modelo es un Word que
-    no se puede imprimir). folder: carpeta temporal para las páginas de un Word."""
+    no se puede imprimir). folder: carpeta temporal para las páginas de un Word. progress(hecho, 100)."""
     path, pages = Path(path), {}
     kind = path.suffix.lower()
     if kind not in (".docx", ".pdf"):
@@ -41,7 +41,8 @@ def read_model(path, companion=None, folder=None):
     printed = print_word(path, folder) if folder and kind == ".docx" else None
     if kind == ".pdf" or printed:
         try:
-            measured, pages = read_pdf(printed or path, labels)
+            # imprimir un Word es como la mitad del trabajo, y no dice por dónde va
+            measured, pages = read_pdf(printed or path, labels, stage(progress, 50 if printed else 0, 100))
             ref, path = _joined(ref, measured), printed or path
         except (ValueError, OSError, RuntimeError):
             if not printed:

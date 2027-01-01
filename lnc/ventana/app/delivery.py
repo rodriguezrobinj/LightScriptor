@@ -207,8 +207,8 @@ class DeliveryMixin:
         if is_file and of_book and self.book:
             from lnc.ventana import compare, fidelity, publication
             both = is_pdf and str(self.pdf).lower().endswith(".pdf")
-            rows.addLayout(_row(_button("Comprobar para publicar…", lambda: publication.validate(self, out)),
-                                _button("Comparar con el original…", lambda: fidelity.choose(self, out) if both
+            rows.addLayout(_row(_button("Comprobar para publicar…", lambda: publication.validate(self, out, parent=win)),
+                                _button("Comparar con el original…", lambda: fidelity.choose(self, out, win) if both
                                         else compare.choose(self, out)), 1))
         if is_file and is_epub and not problems and of_book and self.book:
             # Lo pendiente del libro, con el texto de la barra de abajo y una vía directa al informe
@@ -307,7 +307,7 @@ class DeliveryMixin:
             if _calibre():
                 more_menu.addAction("Añadir a Calibre", lambda: self.add_to_calibre(out))
             if not is_pdf:
-                check = more_menu.addAction("Validar con EPUBCheck", lambda: self.validate_epub(out))
+                check = more_menu.addAction("Validar con EPUBCheck", lambda: self.validate_epub(out, win))
                 check.setToolTip("El validador oficial de EPUB del W3C: lo que aceptan las tiendas y los lectores exigentes")
             if more_menu.actions():
                 left.append(_menu_button("Más", more_menu))

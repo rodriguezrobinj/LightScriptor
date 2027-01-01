@@ -1,7 +1,6 @@
 """«Recetas y automatización…»: la cola de recetas (lnc.sesion.recipes) y sus recetas vistas desde la ventana. La cola es una para toda la
 aplicación y trabaja aunque esta ventana se cierre."""
 import html
-import threading
 from pathlib import Path
 
 import shiboken6
@@ -355,7 +354,8 @@ class View:
             self.app.status.setText(f"Simulación de «{Path(item.path).name}» lista: no se ha escrito nada")
             if shiboken6.isValid(self.win):
                 self.renew()
-        self.app.run(engine.look, (item.path, recipe, item.folder, None, self.queue._taken(item), item.outputs), shown, busy="Simulando la receta…")
+        self.app.run(engine.look, (item.path, recipe, item.folder, None, self.queue._taken(item), item.outputs), shown,
+                     busy="Simulando la receta…", parent=self.win)
         self.look()
 
     def open_book(self):
@@ -383,31 +383,19 @@ class View:
         if not self.queue.items:
             messagebox.showinfo(TITLE, "La cola está vacía.", parent=self.win)
             return
+        if self.app.done:
+            messagebox.showinfo(TITLE, "Espera a que termine el trabajo en curso y vuelve a pedir el informe.", parent=self.win)
+            return
         out = filedialog.asksaveasfilename(defaultextension=".html", filetypes=[("Página web", "*.html"), ("JSON", "*.json")],
                                            initialfile="Informe de recetas.html", initialdir=self.app.settings.get("folder"))
         if not out:
             return
-        failed = []
 
-        def work():
-            try:
-                engine.write(list(self.queue.items), out)
-                self.queue.wrote(out)
-            except (OSError, convert.BookError) as e:
-                failed.append(disk_reason(e))
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
-        self.app.status.setText("Preparando el informe…")
-
-        def wait():
-            if thread.is_alive():
-                qtk.after(200, wait)
-            elif failed:
-                messagebox.showerror(TITLE, f"No se pudo guardar el informe: {failed[0]}")
-            else:
-                self.app.status.setText(f"Informe guardado: {Path(out).name}")
-                self.app.open_external(out)
-        qtk.after(200, wait)
+        def saved(_):
+            self.queue.wrote(out)
+            self.app.status.setText(f"Informe guardado: {Path(out).name}")
+            self.app.open_external(out)
+        self.app.run(engine.write, (list(self.queue.items), out), saved, busy="Preparando el informe…", parent=self.win)
 
     # Recetas
     def _recipe_page(self, column):

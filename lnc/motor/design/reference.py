@@ -42,6 +42,11 @@ def band_picture(data, box=(1200, 390), limit=PICTURE):
     return ""
 
 
+def stage(progress, start, end):
+    """progress para una fase que ocupa de start a end (por ciento) de la barra; None si nadie mira."""
+    return progress and (lambda done, total: progress(start + (end - start) * min(done, total) // max(total, 1), 100))
+
+
 def _valid_png(value, box=(1200, 400), limit=PICTURE):
     if not isinstance(value, str) or len(value) > limit:
         return False

@@ -10,6 +10,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, 
 
 from lnc.motor.convert.pdf_headings import CHAPTER_LABEL
 
+from .reference import stage
 from .reference_fonts import EM, like_drawing
 
 SCALE = 72 / 200  # puntos por píxel: las hojas se leen a 200 ppp
@@ -283,13 +284,14 @@ def _draw(page, im, ink, paper, rows, known):
                 page.insert_image(rect, stream=twin[2])
 
 
-def as_text(doc, target):
+def as_text(doc, target, progress=None):
     """Guarda en target las primeras hojas del escaneo, rehechas con texto. False si el OCR no saca nada de ellas."""
     from lnc.motor.convert.pdf_ocr import has_ocr_data
     from lnc.motor.typeset.tight import faces_of, pick
     if not has_ocr_data():
         return False
     known, rows, start = [], [], None
+    reading, matching = stage(progress, 0, 60), stage(progress, 60, 100)
     tall = max(max(page.rect.br) for page in doc.pages(0, min(len(doc), PAGES)))
     zoom = (1 if tall <= REAL else 842 / tall) / SCALE
     with pymupdf.open() as sheets, pymupdf.open() as out:
@@ -310,11 +312,15 @@ def as_text(doc, target):
             rows += read
             if start is None and sum(CHAPTER_LABEL.match(row.text) is not None for row in read) == 1:  # con varios, es el índice
                 start = page.number
+            if reading:  # sin principio a la vista puede llegar a LATE; al encontrarlo, el total baja y la barra solo avanza
+                reading(page.number + 1, min(len(doc), LATE if start is None else max(PAGES, start + BODY)))
         if sum(len(row.text) for row in rows) < LETTERS:
             return False
         groups = _groups(rows, _drawn(pymupdf.Font("tiro")))
         body = _face_of(groups[0], sheets) or ("Times New Roman", False, False)
         for n, group in enumerate(groups):
+            if matching and n <= KINDS:  # buscar la letra de cada grupo tarda casi como leer las hojas
+                matching(n + 1, min(len(groups), KINDS + 1) + 1)
             # de los grupos pequeños del final, casi todos restos mal leídos, no se busca la letra
             face = body if not n or n > KINDS else _face_of(group, sheets, body[0]) or body
             family, bold, italic = face

@@ -346,6 +346,58 @@ def test_window_actions_go_to_the_log():
     assert seen == ["Clic «Generar EPUB» (Prueba)", "Pestaña «EPUB»", "Tecla Ctrl+S (Prueba)"], seen
 
 
+def test_window_work_shows_its_progress_where_it_was_asked():
+    """La barra, el porcentaje y cómo detenerlo salían en la ventana principal, tapada o bloqueada por la que pidió el trabajo
+    («Diseñar plantilla», al leer un modelo). Si esa se cierra antes, el trabajo sigue en la principal."""
+    import time
+
+    from lnc.qt import qtk
+
+    root, window = visible_window()
+    window.show_book(convert.Book("Libro", "", b"", [convert.Block("p", 1, "Una tarde de lluvia.")], []))
+    modal, _ = window.dialog("Modal", modal=True)
+    tool, column = window.dialog("Herramienta")
+    column.addWidget(qtk.label("Un texto"))
+    stopped = []
+
+    def look(win):
+        """(¿barra en la principal?, texto al pie de win, ¿cabe entera dentro?)"""
+        window.report(3, 10)
+        window.poll()
+        root.update()
+        bar = win.findChild(qtk.WorkBar)
+        return (window.progress.isVisible(), bar and bar.text.text(),
+                bool(bar) and bar.isVisible() and win.rect().contains(bar.geometry()))
+
+    try:
+        for win, asked in ((modal, {}), (tool, {"parent": tool})):  # la modal no hace falta decirla
+            win.show()
+            root.update()
+            size, said = win.size(), window.status.text()
+            assert window.run(time.sleep, (30,), lambda _: None, busy="Leyendo…", stopped=lambda: stopped.append(1), **asked)
+            seen = look(win)
+            assert seen == (False, "Leyendo… 30 %", True) and window.status.text() == said, (seen, window.status.text())
+            win.findChild(qtk.WorkBar).stop.click()
+            root.update()
+            assert window.done is None and win.size() == size and not win.findChildren(qtk.WorkBar), (win.size(), size)
+            if win is modal:
+                modal.close()
+        assert stopped == [1, 1]
+        window.run(time.sleep, (30,), lambda _: None, busy="Leyendo…", parent=tool)
+        tool.close()
+        root.update()
+        window.report(4, 10)
+        window.poll()
+        assert window.progress.isVisible() and window.cancel_btn.isVisible() and window.status.text() == "Leyendo… 40 %", window.status.text()
+        window.cancel_work()
+        modal, _ = window.dialog("Modal", modal=True)  # lo que empieza solo, como la carpeta vigilada, no es de la que esté abierta
+        modal.show()
+        window.run(time.sleep, (30,), lambda _: None, parent=window.root)
+        assert window.progress.isVisible() and not modal.findChildren(qtk.WorkBar)
+    finally:
+        window.close()
+
+
 def test_window_error_resets_progress_bar():
     """También el texto: con un trabajo que no dice nada al acabar (la comprobación de una serie), la barra se quedaba
     en «Comprobando los tomos… 100 %»."""

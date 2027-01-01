@@ -229,6 +229,11 @@ def test_window_runs_a_recipe_and_keeps_what_was_edited():
             view = window.show(app).view
             view.table.selection_set(runs.items[1].id)
             assert "Otro.txt" in view.detail.toPlainText(), view.detail.toPlainText()
+            out = folder / "Informe.json"  # en el proceso de trabajo, con la barra en esta ventana
+            with patch.object(window.filedialog, "asksaveasfilename", return_value=str(out)), patch.object(app, "open_external") as opened:
+                view.report()
+                assert view.win.findChild(window.qtk.WorkBar)
+                assert wait_for(lambda: opened.called, 30) and "Otro" in out.read_text(encoding="utf-8")
         finally:
             window.LIVE.clear()
             app.close()

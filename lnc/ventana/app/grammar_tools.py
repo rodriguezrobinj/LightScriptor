@@ -395,7 +395,8 @@ class GrammarMixin:
             if messagebox.askyesno("Gramática", "Para revisar la gramática en este equipo hay que descargar "
                                    f"LanguageTool una vez (unos {grammar.LT_SIZE}, de languagetool.org). "
                                    "¿Descargarlo ahora?", parent=parent):
-                self.run(grammar.download, (str(home),), lambda _: again(), report=True, busy="Descargando LanguageTool…")
+                self.run(grammar.download, (str(home),), lambda _: again(), report=True, busy="Descargando LanguageTool…",
+                         parent=parent)
             return False
         if not self.lt_server or self.lt_server[0].poll() is not None:
             try:
@@ -456,4 +457,4 @@ class GrammarMixin:
 
         self.run(grammar.review, (str(path), base, texts, lang, user, key, grammar.LIMITS[engine], wait, log,
                                   profile), done,
-                 report=True, busy="Revisando gramática…")
+                 report=True, busy="Revisando gramática…", parent=parent)

@@ -143,8 +143,8 @@ def ready(app, ext):
     return not notice or messagebox.askyesno("Créditos de la traducción", notice + "\n\n¿Continuar con la exportación?", careful=True)
 
 
-def validate(app, out, profile=None):
-    """Comprueba el archivo ya escrito, en el proceso de trabajo, y enseña el resultado."""
+def validate(app, out, profile=None, parent=None):
+    """Comprueba el archivo ya escrito, en el proceso de trabajo, y enseña el resultado. parent: la ventana que lo pide."""
     if app.done:
         app.status.setText("Espera a que termine el trabajo en curso")
         return
@@ -167,7 +167,7 @@ def validate(app, out, profile=None):
         win.show()
         app.publication_window = win
 
-    app.run(engine.after, (str(out), profile, source), show, report=True, busy="Comprobando el archivo…")
+    app.run(engine.after, (str(out), profile, source), show, report=True, busy="Comprobando el archivo…", parent=parent)
 
 
 class Panel:

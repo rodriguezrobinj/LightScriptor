@@ -9,7 +9,7 @@ import shiboken6
 from PySide6.QtCore import QEvent, QObject, QPoint, QSize, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QTextEdit, QToolButton, QWidget,
+    QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QSizePolicy, QTextEdit, QToolButton, QWidget,
 )
 
 SRC = QTextFormat.Property.UserProperty + 1  # carácter -> tag src<k> (bloque del que viene)
@@ -483,3 +483,74 @@ class StatusLabel(QLabel):
         painter.setPen(self.palette().color(self.foregroundRole()))
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                          self.fontMetrics().elidedText(self.text(), self.elide, self.width()))
+
+
+class WorkBar(QWidget):
+    """Un trabajo largo al pie de la ventana que lo pidió: barra, «Detener» y qué se está haciendo.
+
+    El sitio sale del margen de abajo de la ventana, que no depende de cómo esté hecha por dentro. La ventana crece lo que
+    ocupa (sin eso, los textos de un cuadro ajustado se cortaban) y al acabar (finish) vuelve a su tamaño."""
+    GAP = 6
+
+    def __init__(self, window, text, stop):
+        super().__init__(window)
+        self.window_ = window
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)  # animada hasta que el trabajo diga cuánto lleva
+        self.bar.setTextVisible(False)
+        self.bar.setFixedWidth(160)
+        self.bar.setAccessibleName("Progreso")
+        self.stop = button("Detener", stop, "link")  # no «Cancelar»: muchos cuadros ya tienen uno, que los cierra
+        self.stop.setAutoDefault(False)  # Intro en un campo del cuadro lo pulsaba
+        self.stop.setToolTip("Detiene el trabajo en curso; lo que estaba a medio escribir se borra")
+        self.text = StatusLabel(text, objectName="muted")
+        self.text.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        box = window.layout()
+        sides = box.contentsMargins() if box else window.contentsMargins()
+        line = row(self.bar, self.stop, self.text, margins=(max(sides.left(), self.GAP), self.GAP, max(sides.right(), self.GAP), self.GAP),
+                   spacing=8)
+        line.setStretchFactor(self.text, 1)
+        self.setLayout(line)
+        self.tall = self.sizeHint().height()
+        self.room = max(0, self.tall - (sides.bottom() if box else 0))  # el margen que ya había también sirve
+        self.grown = 0
+        height = window.height()
+        self._margin(self.room)
+        if window.isWindow() and not window.isMaximized() and not window.isFullScreen():
+            area, frame = window.screen().availableGeometry(), window.frameGeometry()
+            self.grown = max(0, min(self.room, area.height() - frame.height()))
+            window.resize(window.width(), height + self.grown)
+            if (out := frame.bottom() + self.grown - area.bottom()) > 0:
+                window.move(window.x(), window.y() - out)
+        window.installEventFilter(self)
+        self._place()
+        self.show()
+
+    def _margin(self, change):
+        m = self.window_.contentsMargins()
+        self.window_.setContentsMargins(m.left(), m.top(), m.right(), max(0, m.bottom() + change))
+        if self.window_.layout():
+            self.window_.layout().activate()  # ya, o el tamaño mínimo de antes frena el cambio de tamaño
+
+    def _place(self):
+        self.setGeometry(0, self.window_.height() - self.tall, self.window_.width(), self.tall)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Resize:
+            self._place()
+        return False
+
+    def step(self, done, total, text):
+        self.bar.setRange(0, total)
+        self.bar.setValue(done)
+        self.text.setText(text)
+
+    def finish(self):
+        window = self.window_
+        window.removeEventFilter(self)
+        self._margin(-self.room)
+        if self.grown and window.isWindow() and not window.isMaximized() and not window.isFullScreen():
+            window.resize(window.width(), window.height() - self.grown)
+        self.hide()
+        self.setParent(None)
+        self.deleteLater()

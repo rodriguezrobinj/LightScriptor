@@ -672,7 +672,7 @@ def test_window_result_dialog_elides_folder_and_groups_more_menu():
     validated = []
     calibre = app.delivery._calibre
     orig_validate = window.validate_epub
-    window.validate_epub = lambda p: validated.append(p)
+    window.validate_epub = lambda p, parent: validated.append(p)
     try:
         app.delivery._calibre = lambda: "C:/Calibre2/calibre.exe"
         window.result_dialog(str(out))

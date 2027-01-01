@@ -203,7 +203,8 @@ class FilesMixin:
         self.status.setText("Analizando…")  # el resumen del libro anterior no
         self.stack.setCurrentIndex(1)
         work = _analyze_ebook if ebook_kind(path) else _analyze
-        self.run(work, (path, self.echoes_var.get()), lambda result: self.show_book(*result), report=True)
+        self.run(work, (path, self.echoes_var.get()), lambda result: self.show_book(*result), report=True,
+                 parent=self.root)  # el libro se abre aquí, lo pida quien lo pida
 
     def show_book(self, book, twins=None, report=None, memos=None, shown=None):
         """Pone en la ventana un libro analizado. twins, report, memos y shown: sus ilustraciones repetidas, su
@@ -777,7 +778,7 @@ class FilesMixin:
             self.watch_skip.update(ready)  # un PDF que falla no se reintenta en cada vuelta
             options = self.new_book_options()
             self.run(_batch, (ready, options), self.watch_done, report=True, busy="Carpeta vigilada:",
-                     partial=_batch_partials(ready))
+                     partial=_batch_partials(ready), parent=self.root)  # empieza sola: no es de la ventana que esté abierta
 
     def watch_done(self, results):
         """Sin ventanas emergentes: la conversión pasa sola, quizá con el usuario en otra cosa."""
