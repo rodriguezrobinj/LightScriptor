@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 import pymupdf
 
+from lnc.motor.design.reference import contents_look
 from lnc.motor.design.template import clean_template
 from .reference import band_for, chapter_mark, draw_bands, has_number
 
@@ -14,6 +15,7 @@ from .footnotes import MAX_SHARE, NOTE_GAP, RULE_GAP, RULE_SHARE, allot
 from .layout import OWN_ID, Redraw, lay_out
 
 FOOT_ZONE = 0.85  # un subtítulo más abajo de esta parte de la caja pasa a la página siguiente
+LAST_LINES = 3    # las que lleva al menos la última página de un capítulo
 KEEP_PAGES = 400  # desde aquí, el dibujo de cada sección se suelta al paginarla y se rehace al pintarla: un ómnibus pedía 2 GB
 
 
@@ -165,6 +167,8 @@ class Paginator:
             k = self.fit(atoms, i, start, top)
             if k < len(atoms) - 1:
                 k = self.tidy(atoms, i, k, start)
+                if 0 < (short := LAST_LINES - (len(atoms) - 1 - k)) < k - i - LAST_LINES:  # la última página, con una línea sola
+                    k = self.tidy(atoms, i, k - short, start)
             body = top + atoms[k].y1 - start + self.tail(atoms, k)
             self.waiting += self.new_notes(atoms[i:k + 1])
             self.placed.update(key for atom in atoms[i:k + 1] for key in atom.notes)
@@ -255,8 +259,8 @@ class Assembler:
         bleed = self.geometry.bleed_pt
         for n, page in enumerate(pages):  # en orden: cada una cae en su sitio definitivo
             if page.kind == "image":
-                chrome.picture_page(pdf, n, page.picture, sheet.width,
-                                    sheet.height if self.geometry.mirror_margins or bleed else None, bleed)
+                same = self.geometry.mirror_margins or bleed
+                chrome.picture_page(pdf, n, page.picture, sheet.width, chrome.picture_height(page.picture, sheet, same), bleed)
         if self.reference:
             cache = {}
             count, number, label = 0, None, ""
@@ -403,6 +407,8 @@ class Assembler:
         segment, shift = band.segment, box.y0 + band.top - band.y0
         widest = str(len(self.map.pages))
         grid = None
+        row = self.reference.get("toc", {})  # en gris solo sin un modelo que imitar
+        look = {"color": "inherit", "more": "; " + contents_look(self.reference).replace('"', "'")} if "p" in self.reference else {}
         for n, (href, rect) in enumerate(segment.links):
             after = segment.links[n + 1] if n + 1 < len(segment.links) else None
             target = resolve(section.file, href)
@@ -415,11 +421,11 @@ class Assembler:
             if not place or not line:
                 continue
             base = line.base + shift
-            self.painter.write(device, str(place[0]), css, line.size, box.x1, base, "right")
+            self.painter.write(device, str(place[0]), css, line.size, box.x1, base, "right", **look)
             if grid is None:  # de la letra del primer título: un subtítulo, más pequeño, sigue la misma rejilla
-                _, number = self.painter.text(widest, css, line.size)
+                _, number = self.painter.text(widest, css, line.size, **look)
                 grid = box.x1 - (number.x1 - number.x0) - 0.4 * line.size, line.size
-            chrome.leaders(self.painter, device, css, grid[1], box.x0 + line.x1, grid[0], base)
+            chrome.leaders(self.painter, device, css, grid[1], box.x0 + line.x1, grid[0], base, **(look if row else {}))
             self.links.append((folio - 1, pymupdf.Rect(box.x0 + rect.x1, rect.y0 + shift, box.x1, rect.y1 + shift),
                                target))
 

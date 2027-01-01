@@ -234,6 +234,15 @@ def test_subtitles_and_paragraph_lines_do_not_hang_and_contents_is_exact():
             lines = [text for _, text in _lines(page) if not text.isdigit()]
             assert "Abre" not in lines[-1], (page.number, lines[-1])
             assert not re.search(r"Cierra\d+\.$", lines[0]), (page.number, lines[0])
+    # Ni un capítulo que acaba con una sola línea en su última página
+    blocks, chapters = [], []
+    for n in range(20):
+        chapters.append(len(blocks))
+        blocks += [B("heading", 1, f"Capítulo {n + 1}")] + [B("p", 1, f"Línea corta {k}.") for k in range(14 + n)]
+    with _render("finales", blocks, chapters, cover=False, size="e-reader 6″", contents=False) as pdf:
+        ends = [page for _, _, page in pdf.get_toc()][1:] + [len(pdf) + 1]
+        last = [sum("Línea" in text for _, text in _lines(pdf[end - 2])) for end in ends]
+    assert min(last) >= 3, last
 
 
 def _variable_font(path, family="Mi Variable", rights=0):

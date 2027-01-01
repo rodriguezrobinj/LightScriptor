@@ -98,6 +98,7 @@ class ImageNode:
     align: str = ""
     width: int = 0
     height: int = 0
+    em: float = 0       # alto dentro de su párrafo, si es un dibujo pequeño; 0, una lámina
     origin: tuple = ()  # (bloque del libro, página) de donde sale
 
 

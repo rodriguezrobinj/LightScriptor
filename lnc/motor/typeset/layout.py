@@ -9,6 +9,10 @@ from dataclasses import dataclass, field
 
 import pymupdf
 
+from lnc.motor.convert.language import mostly_japanese
+
+from . import japanese
+
 mupdf = pymupdf.mupdf
 _raw = mupdf._mupdf  # las funciones sin envolver: aceptan el color tal como lo da el dispositivo, un puntero
 
@@ -164,9 +168,9 @@ class _Band(mupdf.FzDevice2):
     Un párrafo es un solo objeto de texto en la tira: recortarlo sin repartir sus letras dejaba en cada página el
     párrafo entero, oculto pero copiable y encontrable."""
 
-    def __init__(self, target, lo, hi, cut=None, base=None):
+    def __init__(self, target, lo, hi, cut=None, base=None, stretches=()):
         super().__init__()
-        self.target, self.lo, self.hi, self.cut, self.base = target, lo, hi, cut, base
+        self.target, self.lo, self.hi, self.cut, self.base, self.stretches = target, lo, hi, cut, base, stretches
         for name in ("fill_text", *_FORWARDED):
             getattr(self, "use_virtual_" + name)()
 
@@ -175,11 +179,12 @@ class _Band(mupdf.FzDevice2):
             return
         box = mupdf.ll_fz_bound_text(text, None, ctm)
         moved = self.raised(ctm, self.cut and self.cut.rise(box))
-        if box.y0 >= self.lo and box.y1 <= self.hi:
+        rows = [s for s in self.stretches if box.y0 < s.base < box.y1]
+        if box.y0 >= self.lo and box.y1 <= self.hi and not rows:
             _raw.ll_fz_fill_text(self.target, text, moved, colorspace, color, alpha, params)
             return
         part, span, found = mupdf.FzText(), text.head, False
-        out = part.m_internal
+        out, at, row = part.m_internal, None, None
         while span:
             items, trm = mupdf.FzTextSpan(span), span.trm
             low, high = (self.lo - ctm.f) / ctm.d, (self.hi - ctm.f) / ctm.d
@@ -196,7 +201,10 @@ class _Band(mupdf.FzDevice2):
                     item = items.items(n)
                     y = item.y
                     if low <= y < high:
-                        matrix.e, matrix.f = item.x, y
+                        if rows and y != at:
+                            at, row = y, japanese.find(rows, y * ctm.d + ctm.f)
+                        x = item.x
+                        matrix.e, matrix.f = (row.moved(x * ctm.a + ctm.e) - ctm.e) / ctm.a if row else x, y
                         _raw.ll_fz_show_glyph(out, font, matrix, item.gid, item.ucs, wmode, bidi, markup, language)
                         found = True
             span = span.next
@@ -259,6 +267,7 @@ class Segment:
     sizes: dict    # id de imagen -> (ancho, alto)
     cells: list    # la caja de cada celda de tabla
     block_boxes: list = field(default_factory=list)  # [(block_id, Rect en tira, kind)] para mapa bidireccional
+    stretches: list = field(default_factory=list)  # [japanese.Stretch] de los renglones que se abren hasta el margen
 
     def cut(self, first, last):
         """El Cut de la franja de esos átomos, o None si no parte ninguna celda entre dos líneas que se pisan."""
@@ -305,7 +314,8 @@ class Segment:
             here = Cut(cut.lo + dy, cut.hi + dy, [(cell + (x, dy, x, dy), up) for cell, up in cut.cells])
             band = _Band(target, here.lo, here.hi, here, lambda rect: self.base(rect - (x, dy, x, dy)) + dy)
         else:
-            band = _Band(target, y, y + y1 - y0 if text else y)
+            wide = [s.at(x, y - y0) for s in self.stretches if y0 <= s.base <= y1]
+            band = _Band(target, y, y + y1 - y0 if text else y, stretches=wide)
         mupdf.fz_run_display_list(self.drawing, band, mupdf.FzMatrix(1, 0, 0, 1, x, y - y0), clip, mupdf.FzCookie())
         mupdf.fz_close_device(band)
         mupdf.fz_pop_clip(device.this)
@@ -332,7 +342,7 @@ def strips(html, css, archive, width, em, measured=False):
 
 def lay_out(html, css, archive, width, em, room, kinds=None, readings=None, block_ids=None):
     """[Segment] del cuerpo html en una caja de width puntos. room: alto de la página."""
-    return [_segment(drawing, events, width, em, room, kinds or {}, readings or {}, block_ids or {})
+    return [_segment(drawing, events, width, em, room, kinds or {}, readings or {}, block_ids or {}, japanese.justified(css))
             for drawing, events in strips(html, css, archive, width, em, True)]
 
 
@@ -351,8 +361,8 @@ class Redraw:
             segment.drawing = drawing
 
 
-def _segment(drawing, events, width, em, room, kinds, readings, block_ids=None):
-    lines, spans = [], []
+def _segment(drawing, events, width, em, room, kinds, readings, block_ids=None, justified=False):
+    lines, spans, asian = [], [], set()
     page = pymupdf.TextPage(mupdf.FzStextPage(drawing, mupdf.FzStextOptions()))
     for block in page.extractDICT()["blocks"]:
         for line in block.get("lines", ()):
@@ -363,6 +373,9 @@ def _segment(drawing, events, width, em, room, kinds, readings, block_ids=None):
                 base, size = big["origin"][1], big["size"]
                 lines.append(Line(base - ASCENT * size, base + DESCENT * size, base, size,
                                   inked[0]["bbox"][0], inked[-1]["bbox"][2]))
+                if justified and mostly_japanese(text := "".join(s["text"] for s in inked)):
+                    asian.add(id(lines[-1]))
+                    lines[-1].x1 -= size * (len(text) - len(text.rstrip("\u3000")))  # el espacio de «！　» no llena el renglón
     shapes = []  # [(operación, caja)] de todo lo pintado
     device = pymupdf.JM_new_bbox_device(shapes, False)
     mupdf.fz_run_display_list(drawing, device, mupdf.FzMatrix(), mupdf.FzRect(mupdf.FzRect.Fixed_INFINITE), mupdf.FzCookie())
@@ -389,6 +402,11 @@ def _segment(drawing, events, width, em, room, kinds, readings, block_ids=None):
                 links[-1][1].include_rect(rect)
             else:
                 links.append((href, pymupdf.Rect(rect)))
+    wide = japanese.stretches(lines, asian, [box for ident, box in boxes.items() if kinds.get(ident) == "p"],
+                              images + paths) if asian else []
+    for rect in [rect for _, rect in links] + [part for parts in bases.values() for part in parts] if wide else ():
+        if row := japanese.find(wide, rect.y1 - .25 * rect.height):
+            rect.x0, rect.x1 = row.moved(rect.x0), row.moved(rect.x1)
     shown = []
     for ident, parts in bases.items():
         rect = pymupdf.Rect(parts[0])
@@ -409,7 +427,7 @@ def _segment(drawing, events, width, em, room, kinds, readings, block_ids=None):
                 sw, sh = sizes[ident]
                 block_boxes.append((blk_id, pymupdf.Rect(0, y, sw, y + sh), blk_kind))
         block_boxes.sort(key=lambda item: (item[1].y0, item[1].x0))
-    return Segment(drawing, width, atoms, lines, anchors, links, shown, sizes, cells, block_boxes)
+    return Segment(drawing, width, atoms, lines, anchors, links, shown, sizes, cells, block_boxes, wide)
 
 
 def _atoms(lines, images, boxes, paths, readings, kinds, em, room):

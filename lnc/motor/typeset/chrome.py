@@ -9,6 +9,8 @@ import re
 import pymupdf
 from PIL import Image
 
+from lnc.motor.convert.images import is_strip
+
 from .composer import ILLUSTRATION_SHARE
 from .layout import lay_out
 
@@ -25,13 +27,13 @@ class Painter:
     def __init__(self, archive, em):
         self.archive, self.em, self.cache = archive, em, {}
 
-    def text(self, text, css, size, color="#737373", italic=False):
+    def text(self, text, css, size, color="#737373", italic=False, more=""):
         """(segmento, línea) de un texto de una sola línea, o (None, None) si no hay nada que pintar."""
-        key = text, css, round(size, 2), color, italic
+        key = text, css, round(size, 2), color, italic, more
         if key not in self.cache:
             escaped = text.replace("&", "&amp;").replace("<", "&lt;")
             style = (f"margin: 0; text-indent: 0; text-align: left; white-space: nowrap; line-height: 1.2; "
-                     f"font-size: {size:.2f}pt; color: {color}; font-style: {'italic' if italic else 'normal'}")
+                     f"font-size: {size:.2f}pt; color: {color}; font-style: {'italic' if italic else 'normal'}{more}")
             segment = lay_out(f'<html><body><div style="{style}">{escaped}</div></body></html>', css, self.archive,
                               5000, self.em, 5000)[0]
             self.cache[key] = (segment, segment.lines[0]) if segment.lines else (None, None)
@@ -85,12 +87,13 @@ def folio_place(spec, box, em, height, folio):
     return (box.x1, base, "right") if folio % 2 else (box.x0, base, "left")
 
 
-def leaders(painter, device, css, size, start, end, base):
-    """Puntos guía de start a end, en una rejilla que parte de end: alineados entre las líneas del índice."""
-    gap = 0.55 * size
+def leaders(painter, device, css, size, start, end, base, **look):
+    """Puntos guía de start a end, en una rejilla que parte de end: alineados entre las líneas del índice. look: el de un
+    modelo, que los lleva juntos."""
+    gap = (0.5 if look else 0.55) * size
     x = end - gap
     while x > start + 0.4 * size:
-        painter.write(device, ".", css, size, x, base)
+        painter.write(device, ".", css, size, x, base, **look)
         x -= gap
 
 
@@ -101,6 +104,12 @@ def picture_size(data):
             return image.size
     except (OSError, ValueError, Image.DecompressionBombError):
         return None
+
+
+def picture_height(data, sheet, same=False):
+    """El alto de la hoja de una ilustración para picture_page: el de las demás si tienen que ser iguales (same) o si es un
+    rótulo estrecho, que a lo ancho pediría varios metros; None, el que pida ella."""
+    return sheet.height if same or is_strip(picture_size(data) or (1, 1), sheet.width) else None
 
 
 def picture_page(pdf, number, data, width, height=None, bleed=0):

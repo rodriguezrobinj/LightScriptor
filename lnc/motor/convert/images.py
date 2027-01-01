@@ -183,6 +183,12 @@ def is_wide(data):
     return width > height * 1.15
 
 
+def is_strip(size, width):
+    """¿Es un rótulo alto y estrecho, como el título en vertical de un capítulo japonés? Al ancho de la hoja (width, en puntos) se
+    saldría de ella. size, en píxeles."""
+    return size[0] * .75 < width / 3 and size[1] > 3 * size[0]
+
+
 def _spread(data, layout):
     """Imagen doble preparada para una pantalla vertical: "split", las dos mitades como páginas
     (la derecha primero, como en el libro japonés); "rotate", girada 90° a la derecha."""

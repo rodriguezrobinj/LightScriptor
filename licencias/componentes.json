@@ -374,14 +374,15 @@
   },
   {
    "id": "fonts",
-   "name": "Literata, Bitter, Liberation Serif y Eagle Lake",
+   "name": "Literata, Bitter, Liberation Serif, Eagle Lake y BIZ UDMincho",
    "license": "OFL-1.1",
    "source": "https://fonts.google.com/",
    "notices": [
     "../fonts/OFL-literata.txt",
     "../fonts/OFL-bitter.txt",
     "../fonts/OFL-liberation.txt",
-    "../fonts/OFL-eaglelake.txt"
+    "../fonts/OFL-eaglelake.txt",
+    "../fonts/OFL-bizudmincho.txt"
    ],
    "files": [
     "_internal/fonts/*"

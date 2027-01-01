@@ -488,7 +488,7 @@ class IncrementalEngine:
         for n in dirty:
             if pages[n].kind == "image":
                 chrome.picture_page(dirty_pdf, len(dirty_slot), pages[n].picture, sheet.width,
-                                    sheet.height if options.geometry.mirror_margins else None, 0)
+                                    chrome.picture_height(pages[n].picture, sheet, options.geometry.mirror_margins), 0)
                 dirty_slot[n] = len(dirty_slot)
             else:
                 dirty_slot[n] = len(dirty_slot)

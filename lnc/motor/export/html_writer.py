@@ -154,7 +154,8 @@ class _Page:
 
     def image(self, node):
         side = f" img-{node.align}" if node.align in ("left", "right", "justify") else ""
-        img = f'<img src="{self.source(node.data, node.ext)}" alt="{escape(node.alt)}"/>'
+        small = f' style="height: {node.em:g}em"' if node.em else ""
+        img = f'<img src="{self.source(node.data, node.ext)}" alt="{escape(node.alt)}"{small}/>'
         if node.caption:
             img = f"<figure>{img}<figcaption>{escape(node.caption)}</figcaption></figure>"
         return f'<div class="img{side}">{img}</div>'

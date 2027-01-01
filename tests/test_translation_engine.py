@@ -457,6 +457,10 @@ def test_occurrences_keep_their_identity():
     lost = translate.align(first, [("Otro", "z"), (line, "z"), ("Más", "z")], said)
     assert lost[1].doubt and lost[1].id in said, lost
     assert not translate.align(first, [("Otro", "z"), (line, "z")], dict.fromkeys(said, "Huh?"))[1].doubt
+    # un libro japonés guardado cuando su espacio ancho se leía como uno normal no pierde sus traducciones
+    wide = [(f"「{word}！　もう行くの？」", "a") for word in ("待って", "ねえ", "嘘")]
+    saved = translate.align([], [(text.replace("　", " "), c) for text, c in wide])
+    assert [p.id for p in translate.align(saved, wide, {p.id: "¡Espera!" for p in saved})] == [p.id for p in saved]
     big = [(line if n % 3 == 0 else f"Texto {n}", "c") for n in range(9000)]
     start = time.perf_counter()
     translate.align(translate.align([], big), big)
