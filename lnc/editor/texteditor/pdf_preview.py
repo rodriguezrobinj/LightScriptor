@@ -154,8 +154,6 @@ class PdfPreviewMixin(PdfSyncMixin, PdfOptionsMixin, PdfGuidesMixin, PdfCompareM
             self._pdf_debounce_timer.stop()
         if hasattr(self, "_pdf_poll_timer") and shiboken6.isValid(self._pdf_poll_timer):
             self._pdf_poll_timer.stop()
-        if hasattr(self, "_pdf_flash_timer") and shiboken6.isValid(self._pdf_flash_timer):
-            self._pdf_flash_timer.stop()
 
     def _close_pdf_worker(self):
         ctrl = getattr(self, "_pdf_ctrl", None)
@@ -256,6 +254,7 @@ class PdfPreviewMixin(PdfSyncMixin, PdfOptionsMixin, PdfGuidesMixin, PdfCompareM
             self.refresh_pdf_now()
         else:
             self.pdf_view.request_visible_pages()
+            self._on_sheet_cursor_for_pdf()
 
     def _collect_editor_delta(self):
         """Recoge los cambios sin guardar de todas las secciones abiertas en el editor sin mutar el libro."""
@@ -374,14 +373,20 @@ class PdfPreviewMixin(PdfSyncMixin, PdfOptionsMixin, PdfGuidesMixin, PdfCompareM
                 view.set_status(STATUS_UPDATED, f"{ctrl.last_result.page_count} págs.")
             return
 
-        ctrl.last_snapshot = snapshot
         if self.current and self.current[0] >= 0:
             snapshot.target_section = self.current
+        pending = ctrl.last_snapshot
+        if (ctrl.renderer and ctrl.renderer.busy and pending is not None
+                and pending.content_hash == snapshot.content_hash and pending.options_hash == snapshot.options_hash
+                and pending.target_section == snapshot.target_section and pending.origins == snapshot.origins):
+            return
+        ctrl.last_snapshot = snapshot
 
         state_label = STATUS_PREPARING if ctrl.last_result is None else STATUS_UPDATING
         for view in self._active_pdf_widgets():
             view.clear_notice()
             view.set_status(state_label)
+            view.set_progress(0)
 
         renderer = self._ensure_pdf_renderer()
         renderer.request_compose(
@@ -406,6 +411,9 @@ class PdfPreviewMixin(PdfSyncMixin, PdfOptionsMixin, PdfGuidesMixin, PdfCompareM
         for kind, payload in events:
             if kind == "log":
                 sidefiles.log_error(payload)
+            elif kind == "progress":
+                for view in self._active_pdf_widgets():
+                    view.set_progress(payload)
             elif kind == "composed":
                 self._handle_pdf_composed(payload)
             elif kind == "rendered":
@@ -454,6 +462,8 @@ class PdfPreviewMixin(PdfSyncMixin, PdfOptionsMixin, PdfGuidesMixin, PdfCompareM
         for view in self._active_pdf_widgets():
             view.set_document(result.revision, result.pages, keep_page=not result.provisional)
             view.set_status(status, detail)
+            if not result.provisional and view._pending_renders:
+                view.finish_composition()
             view.status_label.setToolTip(tip)
             if result.provisional:
                 view.show_notice("Vista provisional del capítulo actual: la numeración definitiva se actualizará al terminar.")
@@ -528,6 +538,10 @@ class PdfPreviewMixin(PdfSyncMixin, PdfOptionsMixin, PdfGuidesMixin, PdfCompareM
 
     def _on_pdf_follow_toggled(self, on):
         self._pdf_ctrl.follow_enabled = bool(on)
+        if on:
+            self.sync_editor_to_pdf()
+        else:
+            self._mark_pdf_paragraph()
 
     def _on_pdf_guides_toggled(self, on):
         self._pdf_ctrl.guides_enabled = bool(on)
@@ -583,6 +597,10 @@ class PdfPreviewMixin(PdfSyncMixin, PdfOptionsMixin, PdfGuidesMixin, PdfCompareM
             widget.set_status(STATUS_UPDATED, f"{ctrl.last_result.page_count} págs.")
         else:
             self.refresh_pdf_now()
+
+        if ctrl.renderer and ctrl.renderer.busy:
+            widget.set_status(*self.pdf_view._last_status_pair[:2])
+            widget.set_progress(max(0, self.pdf_view.progress.value()))
 
     def _clear_detached_ref(self, win):
         ctrl = getattr(self, "_pdf_ctrl", None)

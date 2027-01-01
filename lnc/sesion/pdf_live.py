@@ -30,6 +30,7 @@ from lnc.motor.typeset.incremental import IncrementalEngine, compose_provisional
 from lnc.motor.typeset.live_map import build_live_page_map
 from lnc.motor.typeset.paginate import build_pdf
 from lnc.motor.typeset.spec import TypesetOptions
+from lnc.sesion.pdf_bands import draw_dark_band
 from lnc.sesion.work import _kill_tree
 from lnc.util import registro
 
@@ -218,15 +219,26 @@ def render_pdf_page(doc, page_index, scale, dark=False, sheet_hex="#1e1e1e", ink
     safe_scale = min(float(scale), (MAX_PAGE_PIXELS / (w * h)) ** 0.5)
     safe_scale = max(0.05, safe_scale)
     matrix = pymupdf.Matrix(safe_scale, safe_scale)
-    pix = page.get_pixmap(matrix=matrix, colorspace=pymupdf.csRGB, alpha=False)
+    drawing = page.get_displaylist()
+    pix = drawing.get_pixmap(matrix=matrix, colorspace=pymupdf.csRGB, alpha=False)
     if dark:
-        art = pymupdf.Pixmap(pix, 0)
+        images = page.get_image_info()
+        art = pymupdf.Pixmap(pix, 0) if images else None
+        sheet = _parse_hex_rgb(sheet_hex, 0x1E1E1E)
+        ink = _parse_hex_rgb(ink_hex, 0xE6E6E6)
         pix.invert_irect()
         if pix.colorspace and pix.colorspace.n in (1, 3):
-            pix.tint_with(_parse_hex_rgb(sheet_hex, 0x1E1E1E), _parse_hex_rgb(ink_hex, 0xE6E6E6))
-        for info in page.get_image_info():
-            box = (pymupdf.Rect(info["bbox"]) * matrix).irect & pix.irect
-            if not box.is_empty:
+            pix.tint_with(sheet, ink)
+        for info in images:
+            rect = pymupdf.Rect(info["bbox"])
+            box = (rect * matrix).irect & pix.irect
+            if box.is_empty:
+                continue
+            # draw_bands coloca el arte importado a todo el ancho y pegado al borde.
+            if (abs(rect.x0) < .1 and abs(rect.x1 - w) < .1 and rect.height <= .3 * h + .1
+                    and (abs(rect.y0) < .1 or abs(rect.y1 - h) < .1)):
+                draw_dark_band(pix, drawing, matrix, box, sheet, ink)
+            else:
                 pix.copy(art, box)
     return pix.width, pix.height, bytes(pix.samples)
 
@@ -481,12 +493,27 @@ def _live_worker_loop(cmd_queue, evt_queue, session_dir, session_id):
                         inc_engine.reset()
                         last_book_id = book_id
 
+                    # Un evento por porcentaje como máximo, aunque haya miles de páginas.
+                    last_percent = 0
+
+                    def report(value):
+                        nonlocal last_percent
+                        percent = min(98, int(value))
+                        if percent > last_percent:
+                            last_percent = percent
+                            evt_queue.put(("progress", book_id, job_id, percent))
+
                     # Vista provisional rápida del capítulo activo en libros extensos si no hay otra edición en cola
+                    start_percent = 0
                     target_sec = snapshot.target_section
                     if (target_sec and target_sec in snapshot.section_spans
                             and len(snapshot.book.blocks) >= 180 and cmd_queue.empty()):
                         prov_file = rev_dir / "provisional.pdf"
-                        prov_raw = compose_provisional_chapter(snapshot, snapshot.section_spans[target_sec], prov_file)
+                        start_percent = 10
+                        prov_raw = compose_provisional_chapter(
+                            snapshot, snapshot.section_spans[target_sec], prov_file,
+                            progress=lambda share: report(10 * share))
+                        report(start_percent)
                         if prov_raw and cmd_queue.empty():
                             prov_pages = [PdfPageInfo(**p) for p in prov_raw]
                             # La caché y las respuestas tardías nunca deben mezclar capítulo y libro.
@@ -500,7 +527,9 @@ def _live_worker_loop(cmd_queue, evt_queue, session_dir, session_id):
                             )))
 
                     t_inc0 = time.perf_counter()
-                    pages_raw, warnings, page_map_data, inc_rep = inc_engine.compose_incremental(snapshot, pdf_file)
+                    pages_raw, warnings, page_map_data, inc_rep = inc_engine.compose_incremental(
+                        snapshot, pdf_file,
+                        progress=lambda done, total: report(start_percent + (98 - start_percent) * done / total))
                     pages_info = [PdfPageInfo(**p) for p in pages_raw]
                     metrics = PdfComposeMetrics(
                         queue_ms=round(queue_ms, 2),
@@ -762,6 +791,10 @@ class PdfLiveRenderer:
                 registro.replay(event)
             elif kind == "log":
                 out.append(("log", event[1]))
+            elif kind == "progress":
+                _, book_id, job_id, percent = event
+                if self.busy and book_id == self.book_id and job_id == self._last_compose_sent:
+                    out.append(("progress", percent))
             elif kind == "composed":
                 res = event[1]
                 # Descartar estrictamente resultados de otro libro o de una solicitud ya superada

@@ -125,7 +125,7 @@ En **Herramientas** están además **Editor bilingüe** (original y traducción 
 - **Modo sencillo** y **modo avanzado**: el sencillo enseña lo de cada día y guarda lo demás tras «Más opciones» y «Mostrar todas las herramientas». Se cambia en **Espacio ▾** o en Opciones, y no toca el libro.
 - **Asistente de inicio**: abrir, revisar y convertir el primer libro paso a paso. Es opcional y está en **Ayuda**.
 - **Pestañas**: varios libros abiertos a la vez, cada uno con sus trabajos. Tras un cierre inesperado se ofrece recuperarlos.
-- **Espacio ▾**: disposiciones para corregir, traducir o maquetar, y las tuyas. **Los tres** enseña a la vez el original, el EPUB y un Word aproximado.
+- **Espacio ▾**: disposiciones para corregir, traducir o maquetar, y las tuyas. **Los tres** enseña a la vez el original, el EPUB y el PDF de salida con el tamaño preferido de **Opciones → PDF**.
 - **Recorrido inicial**: enseña las partes de la ventana, desde **Ayuda**.
 
 ### Traducción integrada párrafo a párrafo

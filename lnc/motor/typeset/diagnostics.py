@@ -168,7 +168,7 @@ def build_page_guides(options, page_map, pdf_doc, cached_guides=None, page_dicts
         if meta is not None and meta.kind == "text":
             raw = dicts.get(idx)
             if raw is None:
-                raw = dicts[idx] = page.get_text("dict")
+                raw = dicts[idx] = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
             indents = []
             for blk in raw.get("blocks", ()):
                 if blk.get("type") != 0:
@@ -291,13 +291,13 @@ def analyze_pdf_diagnostics(document, options, page_map, pdf_doc, live_map=None,
             continue
         raw_dict = page_dicts.get(idx)
         if raw_dict is None:
-            raw_dict = page.get_text("dict")
+            raw_dict = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
         has_text = any(
             s.get("text", "").strip()
             for blk in raw_dict.get("blocks", ()) if blk.get("type") == 0
             for ln in blk.get("lines", ()) for s in ln.get("spans", ())
         )
-        imgs = page.get_image_info(xrefs=True)
+        imgs = page.get_image_info()
         if not has_text and not imgs and (meta is None or meta.kind != "image"):
             issues.append(PdfDiagnostic(
                 kind="unexpected_blank", severity="warning", page=idx,

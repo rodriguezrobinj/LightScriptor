@@ -382,6 +382,13 @@ def test_table_row_taller_than_a_page_goes_on_at_the_top():
     assert len(tops) > 2 and all(abs(a - b) < 2 for a, b in tops[1:] if a and b), tops
 
 
+def test_pdf_opening_illustration_before_prose():
+    blocks = [B("heading", 1, ONE), B("image", 1, image=jpeg(600, 900)), B("p", 2, "Inicio del texto. " + TEXT * 80)]
+    with _render("portadilla", blocks, (0,), cover=False, contents=False, hyphenate=False) as pdf:
+        assert pdf[0].get_image_info() and "Inicio del texto" not in pdf[0].get_text()
+        assert "Inicio del texto" in pdf[1].get_text()
+
+
 def test_text_fills_its_page_before_an_illustration():
     """El texto no se corta donde hay una ilustración: llena su página y la ilustración va en la siguiente (cada una
     dejaba una página casi vacía delante). Ni el texto ni las ilustraciones cambian de orden ni se pierden: la de antes

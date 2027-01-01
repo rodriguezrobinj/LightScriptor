@@ -340,7 +340,10 @@ class PdfDocumentSurface(QWidget):
                     painter.fillRect(hr, fill)
                 pen = QPen(QColor(h_color), 1.6)
                 painter.setPen(pen)
-                painter.drawRect(hr)
+                if border_only:
+                    painter.drawRect(hr)
+                else:
+                    painter.drawLine(hr.bottomLeft(), hr.bottomRight())
                 painter.restore()
 
             if self.overlay_drawer is not None:

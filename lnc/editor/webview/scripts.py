@@ -461,9 +461,20 @@ GOTO_OVERFLOW_JS = """
 })(%s)
 """
 # Modo oscuro de lector: fondo oscuro y letra clara; ilustraciones, recuadros, tablas diseñadas, resaltados y colores de letra, tal cual
+HEADING_COLORS_JS = r"""
+document.querySelectorAll('h1,h2,h3,h4,h5,h6,h1 *,h2 *,h3 *,h4 *,h5 *,h6 *').forEach(function(el) {
+  const style = getComputedStyle(el);
+  const rgb = style.color.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (rgb && (Math.max(...rgb.slice(1)) - Math.min(...rgb.slice(1)) > 8 ||
+              style.backgroundColor !== 'rgba(0, 0, 0, 0)')) {
+    el.setAttribute('data-lnc-heading-color', '');
+  }
+});
+"""
+
 DARK = """
 html, body { background: #1a1a1a !important; color: #ececec !important; }
-body *:not(img):not(svg):not(image):not(.marco):not(.marco *):not(.brk):not(.brk *):not(.lnc-sep-color):not(.lnc-sep-color *):not(table.lnc-word):not(table.lnc-word *):not(table.tabla.juego):not(table.tabla.juego *):not(table.tabla[style]):not(table.tabla[style] *):not(table.tabla td[style*="background-color"]):not(table.tabla th[style*="background-color"]):not(table.tabla td[style*="background-color"] *):not(table.tabla th[style*="background-color"] *):not(table.tabla td[style*="border-color"]):not(table.tabla th[style*="border-color"]):not(mark):not(mark *):not(span[style*="background"]):not(span[style*="background"] *):not(span[style*="color"]):not(span[style*="color"] *) {
+body *:not([data-lnc-heading-color]):not(img):not(svg):not(image):not(.marco):not(.marco *):not(.brk):not(.brk *):not(.lnc-sep-color):not(.lnc-sep-color *):not(table.lnc-word):not(table.lnc-word *):not(table.tabla.juego):not(table.tabla.juego *):not(table.tabla[style]):not(table.tabla[style] *):not(table.tabla td[style*="background-color"]):not(table.tabla th[style*="background-color"]):not(table.tabla td[style*="background-color"] *):not(table.tabla th[style*="background-color"] *):not(table.tabla td[style*="border-color"]):not(table.tabla th[style*="border-color"]):not(mark):not(mark *):not(span[style*="background"]):not(span[style*="background"] *):not(span[style*="color"]):not(span[style*="color"] *) {
   color: inherit !important; background-color: transparent !important; border-color: #555555 !important; }
 table.lnc-word { color: #1a1a1a; }
 mark, span[style*="background-color"]:not([style*="background-color: transparent"]):not([style*="; color"]):not([style*=";color"]):not([style^="color"]) { color: #1a1a1a !important; }

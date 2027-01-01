@@ -75,6 +75,7 @@ class PreviewMixin:
         """Vuelve a dibujar las vistas previas (al iniciar, al cargar un libro o al cambiar de tamaño)."""
         if self.closed:
             return
+        self.draw_word()
         if self.book and self.tree.current() == COVER:
             self.show_cover()
             return
@@ -286,6 +287,7 @@ class PreviewMixin:
 
     def update_preview(self, _=None):
         """Al seleccionar (o cambiar) un título: su página del PDF y su sección en el EPUB."""
+        self.draw_word(reset=True)
         if getattr(self, "text_editor", None) is not None and not self.text_editor.closed:
             self.text_editor.schedule_pdf_preview(options_changed=True)
         if self.book and self.tree.current() == COVER:
@@ -350,7 +352,7 @@ class PreviewMixin:
                 if key != self.preview_key:  # lo mismo que ya está escrito y maquetado: no se rehace
                     self.preview_key, self.preview_doc = None, self.preview_doc and self.preview_doc[1].close()
                     convert.write_epub(part, chapters, self.preview_path, **options)
-                    self.preview_key, self.preview_part = key, (part, chapters, options)
+                    self.preview_key = key
                     self.preview_faithful = (bool(part.origin) and Path(part.origin).is_file()
                                              and not options["rebuild_epub"])
             except Exception:
@@ -385,6 +387,8 @@ class PreviewMixin:
             self.epub_page = n
             self.draw_epub()
         self.epub_anchor = (k, self.epub_page, item) if k is not None else None
+        if k is not None:
+            self.word_at_block(k)
 
     def draw_pdf(self):
         canvas = self.pdf_view
@@ -460,7 +464,6 @@ class PreviewMixin:
             return
         view.show_image(self.box_size(), image)
         self.epub_caption.setText(f"EPUB · {self.device_var.get()} · {self.epub_page + 1}/{self.epub_pages}")
-        self.draw_word()
 
     def device_image(self, page, dark):
         """Página del EPUB en la pantalla del dispositivo. Una de maquetación fija (Kadokawa: 716×1024, o el doble
@@ -487,6 +490,9 @@ class PreviewMixin:
     def pdf_step(self, delta):
         if self.pdf_doc:
             self.pdf_page = max(0, min(self.pdf_page + delta, self.pdf_doc.page_count - 1))
+            if self.tree.current() in (COVER, CONTENTS) or self.pdf_page in (self.cover_page(), self.toc_page()):
+                self.jump(self.pdf_page)
+                return
             self.draw_pdf()
             self.follow_original()
 
@@ -625,6 +631,10 @@ class PreviewMixin:
             k = self.block_at_original(page)
             if k is None:
                 return
+        self.word_at_block(k)
+        self.epub_at_block(k)
+
+    def epub_at_block(self, k):
         firsts = self.epub_firsts()
         n = max((n for n, first in enumerate(firsts) if first <= k), default=0)
         if firsts and n != self.epub_page:
@@ -634,7 +644,10 @@ class PreviewMixin:
     def follow_epub(self):
         """El EPUB cambió de página dentro de la sección: el original, a la página de su primer párrafo."""
         firsts = self.epub_firsts()
-        if 0 <= self.epub_page < len(firsts) and self.pdf_doc:
+        if 0 <= self.epub_page < len(firsts):
+            self.word_at_block(firsts[self.epub_page])
+            if not self.pdf_doc:
+                return
             page = self.original_page(firsts[self.epub_page])
             if page != self.pdf_page and 0 <= page < self.pdf_doc.page_count:
                 self.pdf_page = page
@@ -723,7 +736,10 @@ class PreviewMixin:
         elif item is None and n == self.toc_page() and self.tree.exists(CONTENTS):
             item = CONTENTS
         if item:
-            self.tree.selection_set(item)
+            if self.tree.current() == item:
+                self.update_preview()
+            else:
+                self.tree.selection_set(item)
             self.tree.see(item)
             return
         if self.tree.current() in (COVER, CONTENTS):  # desde una fila fija, la sección que tiene esa página

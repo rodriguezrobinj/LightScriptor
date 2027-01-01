@@ -172,7 +172,7 @@ def _settings(work, fmt):
     if fmt in ("md", "txt"):
         return options, _export_options(options)
     if fmt == "docx":
-        return options, _export_options(options, "template", "lang")
+        return options, options | {"size": recipe["pdf_size"]}
     return options, options | ({"size": recipe["pdf_size"]} if fmt == "pdf" else {})
 
 

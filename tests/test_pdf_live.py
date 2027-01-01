@@ -17,9 +17,96 @@ from tests.helpers import editor_book, jpeg, visible_window, wait_for
 TMP = None
 
 
+def test_epub_heading_color_and_parts_in_dark_reader():
+    from tests.helpers import js, with_chromium
+
+    title = "Capítulo Uno: Coleccionista de cartas"
+    book = convert.Book("Libro", "", b"", [convert.Block("heading", 1, title), convert.Block("p", 1, "Texto")], [0])
+    path = TMP / "titulo-rojo.epub"
+    convert.write_epub(book, [(0, title)], path, contents=False, preview=True,
+                       template={"reference": {"h1": {"color": "#ff0000", "italic": True}}})
+    root, window = visible_window()
+    try:
+        with with_chromium() as webview:
+            view = webview.EpubView(window.root)
+            view.resize(600, 420)
+            view.show()
+            view.show_file(path.read_bytes(), "OEBPS/sec001.xhtml", None, dark=True)
+            assert wait_for(lambda: view.loads > 0)
+            for part in ("num", "name"):
+                style = js(view, f"getComputedStyle(document.querySelector('h1 .{part}')).color")
+                assert style == "rgb(255, 0, 0)", style
+            assert js(view, "getComputedStyle(document.querySelector('h1 .name')).display") == "block"
+            view.deleteLater()
+            root.update()
+    finally:
+        window.close()
+
+
+def test_pdf_live_title_picture_stays_first_after_edit():
+    from lnc.motor.typeset.incremental import IncrementalEngine
+
+    title = "Capítulo Uno: Cartas"
+    blocks = [convert.Block("heading", 1, title), convert.Block("image", 1, image=jpeg(600, 900)),
+              convert.Block("p", 2, "Primera frase. " * 150)]
+    book = convert.Book("Libro", "", b"", blocks, [0])
+    engine = IncrementalEngine()
+    for n in range(2):
+        snap = build_live_snapshot(book, {"0": [ON, title, ""]}, dict(FIELD_DEFAULTS, contents=False, credits=False))
+        pages, *_ = engine.compose_incremental(snap, TMP / f"portadilla-{n}.pdf")
+        chapter = [page for page in pages if page["chapter_title"] == title]
+        assert [page["kind"] for page in chapter[:2]] == ["image", "text"], pages
+        blocks[-1].html += "Cambio."
+
+
+def test_pdf_live_dark_reference_bands():
+    from PIL import Image
+    from lnc.sesion.pdf_live import render_pdf_page
+
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=200, height=300)
+        band = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 30), False)
+        band.clear_with(255)
+        band.set_rect((10, 0, 15, 30), (255, 90, 0))
+        for y in (0, 270):
+            page.insert_image((0, y, 200, y + 30), pixmap=band)
+            page.draw_rect((30, y + 5, 40, y + 25), fill=(0, 0, 0))
+        page.insert_image((0, 120, 200, 150), pixmap=band)
+        for dark in (False, True):
+            w, h, data = render_pdf_page(doc, 0, 1, dark)
+            im = Image.frombytes("RGB", (w, h), data)
+            for y in (15, 285):
+                assert im.getpixel((90, y)) == im.getpixel((90, 60))
+                assert im.getpixel((12, y)) == (255, 90, 0)
+                assert (im.getpixel((35, y))[0] > 180) == dark
+            assert im.getpixel((90, 135)) == (255, 255, 255)
+
+
 def _pdf_texts(path):
     with pymupdf.open(path) as doc:
         return [page.get_text("text").strip() for page in doc], [(round(p.rect.width, 1), round(p.rect.height, 1)) for p in doc]
+
+
+def test_pdf_live_dark_band_text_matches_native_glyphs():
+    from lnc.sesion.pdf_live import render_pdf_page
+
+    with pymupdf.open() as doc:
+        band = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 40), False)
+        band.clear_with(255)
+        for reference in (False, True):
+            page = doc.new_page(width=200, height=300)
+            if reference:
+                page.draw_rect(page.rect, color=None, fill=(30 / 255,) * 3)
+            for y in (0, 260):
+                if not reference:
+                    page.insert_image((0, y, 200, y + 40), pixmap=band)
+                page.insert_text((12, y + 26), "Capítulo Uno", fontsize=20, fontname="tiit",
+                                 color=(1, 0, 0), fill=(1, 0, 0), render_mode=2, border_width=.15)
+        assert doc[0].get_text().count("Capítulo Uno") == 2
+        for scale in (1, 1.25, 2):
+            actual = render_pdf_page(doc, 0, scale, dark=True)
+            expected = render_pdf_page(doc, 1, scale)
+            assert actual == expected
 
 
 def test_pdf_live_snapshot_isolation_and_export_parity():
@@ -87,11 +174,13 @@ def test_pdf_live_unsaved_edit_undo_and_discard():
         assert ed.side_tabs.tabToolTip(0) != ed.side_tabs.tabToolTip(pdf_idx)
         ed.side_tabs.setCurrentIndex(pdf_idx)
         assert ed.pdf_side_active() and ed.pdf_view.isVisible() and not ed.page_label.isVisible()
+        assert wait_for(lambda: ed.pdf_view.progress.isVisible(), 5)
 
         assert wait_for(lambda: ed._pdf_ctrl.last_result is not None and ed._pdf_ctrl.last_result.page_count >= 1, 20)
         rev0 = ed._pdf_ctrl.last_result.revision
         assert STATUS_UPDATED in ed.pdf_view.status_label.text()
         assert wait_for(lambda: len(ed.pdf_view.surface.cache) >= 1, 10)
+        assert wait_for(lambda: ed.pdf_view.progress.isHidden(), 10)
         texts0, _ = _pdf_texts(ed._pdf_ctrl.last_result.pdf_path)
         assert "AureliaSinGuardar" not in "\n".join(texts0)
         # El archivo temporal vive aislado, nunca junto al libro
@@ -101,6 +190,7 @@ def test_pdf_live_unsaved_edit_undo_and_discard():
         ed.sheet.goto_source(1)
         ed.sheet.moveCursor(QTextCursor.MoveOperation.EndOfBlock)
         ed.sheet.insertPlainText(" AureliaSinGuardar.")
+        assert wait_for(lambda: ed.pdf_view.progress.isVisible(), 5)
         assert wait_for(lambda: ed._pdf_ctrl.last_result is not None and ed._pdf_ctrl.last_result.revision > rev0, 20)
         rev1 = ed._pdf_ctrl.last_result.revision
         texts1, _ = _pdf_texts(ed._pdf_ctrl.last_result.pdf_path)
@@ -311,6 +401,7 @@ def test_pdf_live_concurrency_slow_A_fast_B_book_switch_and_crash():
         root.update()
         assert ed._pdf_ctrl.renderer.compose_count == before_count
         ed.pdf_view.refresh_btn.click()
+        assert ed.pdf_view.progress.isVisible()
         assert wait_for(lambda: ed._pdf_ctrl.last_result.revision > rev_ok, 20)
         assert "ManualSolo" in "\n".join(_pdf_texts(ed._pdf_ctrl.last_result.pdf_path)[0])
 
@@ -321,6 +412,7 @@ def test_pdf_live_concurrency_slow_A_fast_B_book_switch_and_crash():
         assert ed._pdf_ctrl.last_result is last_good
         assert STATUS_FAILED in ed.pdf_view.status_label.text()
         assert ed.pdf_view.retry_btn.isVisible()
+        assert ed.pdf_view.progress.isHidden()
     finally:
         if not ed.closed:
             ed.win.done(0)
@@ -377,7 +469,18 @@ def test_pdf_live_viewer_modes_zoom_navigation_and_lru_cache():
         # Miniaturas virtualizadas
         view.thumbs_btn.setChecked(True)
         assert not view.thumbs.isHidden() and view.thumbs.count() == pages_before
+        first = view.thumbs.visualItemRect(view.thumbs.item(0))
+        assert first.height() > view.thumbs.iconSize().height() + view.thumbs.fontMetrics().height()
         assert wait_for(lambda: len(view._thumb_cache) >= 1, 15)
+        assert view.thumbs.visualItemRect(view.thumbs.item(1)).top() > first.bottom()
+        assert view.status_bar.isHidden()
+        view._populate_tools()
+        view.tools_menu.actions()[0].menu().actions()[1].trigger()
+        assert view.surface.view_mode == VIEW_DOUBLE
+        view.goto_page(pages_before - 1)
+        assert view.thumbs.currentRow() == pages_before - 1
+        assert wait_for(lambda: view._thumb_cache.get(
+            (view._revision, pages_before - 1, "thumb", view.dark)) is not None, 15)
 
         # Zoom repetido (25 %, 150 %, 400 %, ajustar página, ajustar ancho, tamaño real) NO recompone
         view.set_view_mode(VIEW_SINGLE)
@@ -386,6 +489,13 @@ def test_pdf_live_viewer_modes_zoom_navigation_and_lru_cache():
         for mode in (ZOOM_FIT_PAGE, ZOOM_FIT_WIDTH, ZOOM_ACTUAL, ZOOM_FIT_WIDTH):
             view.set_zoom_mode(mode)
         assert wait_for(lambda: len(view.surface.cache) >= 1, 15)
+        ed.side_tabs.setCurrentIndex(ed.side_tab_index("original"))
+        assert not view.isVisible()
+        renders = ed._pdf_ctrl.renderer.render_count
+        view.set_zoom_percent(175)
+        assert ed._pdf_ctrl.renderer.render_count == renders
+        ed.side_tabs.setCurrentIndex(ed.side_tab_index("pdf"))
+        assert wait_for(lambda: view.surface.cache.get(view.surface.cache_key(view.current_page())) is not None, 15)
         assert ed._pdf_ctrl.renderer.compose_count == compose_before
         assert view.page_count() == pages_before
     finally:
@@ -484,6 +594,8 @@ def test_pdf_live_bidirectional_sync_identical_split_note_and_image():
         ed.sheet.moveCursor(QTextCursor.MoveOperation.EndOfBlock)
         hit_end = ed.sync_editor_to_pdf(force=True)
         assert hit_start.page == first_f.page and hit_end.page == last_f.page, (hit_start.page, hit_end.page)
+        assert set(ed.pdf_view.surface.highlights) == {f.page for f in split_frags}
+        assert len(ed.pdf_view.surface.highlights[first_f.page]) == len(first_f.lines)
 
         # Clic en la segunda mitad del párrafo partido coloca el cursor en la segunda mitad del bloque 9
         back_hit = ed.sync_pdf_click_to_editor(last_f.page, (last_f.rect[0] + last_f.rect[2]) / 2.0,
@@ -755,11 +867,15 @@ def test_pdf_live_web_flush_once_and_retry_failed_snapshot():
     editor._ensure_pdf_renderer = lambda: ctrl.renderer
     ctrl.last_result = Obj(page_count=2, provisional=False)
     ctrl.last_content_hash, ctrl.last_options_hash = "old", "A5"
-    snap = Obj(content_hash="new", options_hash="A4")
+    snap = Obj(content_hash="new", options_hash="A4", origins=[])
     editor._capture_live_snapshot = lambda: (snap, "")
     editor._run_pdf_compose()
     assert ctrl.renderer.request_compose.call_count == 1
     assert (ctrl.last_content_hash, ctrl.last_options_hash) == ("old", "A5")
+    ctrl.renderer.busy = True
+    editor._run_pdf_compose(force=True)
+    assert ctrl.renderer.request_compose.call_count == 1
+    ctrl.renderer.busy = False
     PdfPreviewMixin._handle_pdf_composed(editor, Obj(error="fallo"))
     assert ctrl.pending_dirty
     callbacks = []
@@ -819,13 +935,17 @@ def test_pdf_live_provisional_render_and_revision_cleanup():
         for _ in range(2):
             job, rev, _ = renderer.request_compose(snap)
             provisional = final = None
+            progress = []
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline and final is None:
                 for kind, result in renderer.poll():
+                    if kind == "progress":
+                        progress.append(result)
                     if kind != "composed":
                         continue
                     assert not result.error and result.job_id == job, result.error
                     if result.provisional:
+                        assert progress[-1] == 10
                         provisional = result
                         assert result.revision == -rev
                         if previous:
@@ -835,6 +955,7 @@ def test_pdf_live_provisional_render_and_revision_cleanup():
                         final = result
                 time.sleep(0.02)
             assert provisional and final and final.revision == rev
+            assert progress == sorted(set(progress)) and progress[-1] == 98
             assert renderer._provisional_proc.is_alive()
             assert len(list(renderer.session_dir.glob("rev-*"))) == 1
             previous = Path(final.pdf_path).parent

@@ -720,6 +720,8 @@ def read_docx(docx_path, progress=None):
             ppr_el = el.find(W + "pPr")
             ppr, base_rpr, level = styles.para_props(ppr_el)
             style_name = styles.name(ppr.get("pstyle", ""))
+            if ours and style_name == "Adorno Título":
+                continue
             own_frame = OWN_FRAMES.get(style_name)
             if own_frame is not None:  # la letra del recuadro la pone su tipo: aquí, solo lo que cambia el párrafo
                 ppr, base_rpr = _parse_ppr(ppr_el, theme), styles.default_rpr

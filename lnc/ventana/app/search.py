@@ -111,6 +111,8 @@ class SearchMixin:
         self.find_target = None
         self.pdf_page, self.highlight = page - 1, None
         self.draw_pdf()
+        if k is not None:
+            self.word_at_block(k)
         try:
             epub, pages = self.preview_epub()
             found = None

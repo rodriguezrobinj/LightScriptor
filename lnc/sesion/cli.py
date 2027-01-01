@@ -147,6 +147,9 @@ def _options(state, fmt=None, profile=None, asked=None):
 def _write(book, chapters, removed, state, target, options, fmt=None, pdf_size=None):
     """Escribe el libro en el formato pedido. Devuelve los avisos."""
     Path(target).parent.mkdir(parents=True, exist_ok=True)
+    if fmt == "docx":
+        size = pdf_size or state.get("pdf_size")
+        options = dict(options, pdf_options={**options, **_pdf_options(state), "size": size if size in convert.PDF_SIZES else "A5"})
     if fmt in ("docx", "html"):
         return (_write_docx if fmt == "docx" else _write_html)(book, chapters, target, removed, options)
     if fmt in ("txt", "md"):

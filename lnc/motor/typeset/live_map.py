@@ -454,7 +454,7 @@ class LivePageMap:
 
 def _extract_page_lines(page):
     """Extrae una sola vez todas las LineBox de page con su punto medio vertical (evita N llamadas rawdict/página)."""
-    raw = page.get_text("rawdict")
+    raw = page.get_text("rawdict", flags=pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
     out = []
     for blk in raw.get("blocks", ()):
         if blk.get("type") != 0:
@@ -467,7 +467,7 @@ def _extract_page_lines(page):
                     b = ch.get("bbox")
                     if c and b:
                         chars.append(c)
-                        boxes.append(tuple(round(float(v), 2) for v in b))
+                        boxes.append(b)
             raw_joined = "".join(chars)
             text = raw_joined.strip()
             if not text:

@@ -634,9 +634,9 @@ def test_reference_word_export_after_a_lone_title():
             pictures = {z.read(name) for name in z.namelist() if name.startswith("word/media/")}
         return [("pageBreakBefore" in p, "framePr" in p, "<w:drawing>" in p) for p in re.findall(r"<w:p>.*?</w:p>", xml, re.S)[1:]], xml, pictures
     assert body(text, text)[0] == [(True, True, False), (False, False, False), (False, False, False)]
-    assert body(picture, text)[0] == [(True, False, True), (False, False, False)]
+    assert body(picture, text)[0] == [(False, False, True), (False, False, False)]  # la sección ya empieza página
     assert body(replace(text, align="frame"), text)[0] == [(True, False, False), (False, False, False)]
-    assert body(picture, text, hidden=True)[0] == [(False, False, True), (True, False, False)]  # la lámina es el título
+    assert body(picture, text, hidden=True)[0] == [(False, False, True), (False, False, False)]  # la lámina es el título
     # el adorno de encima del título empieza la página, y el título va en ella
     ref["ornament"] = {"image": sheets[0], "height": 10, "above": True}
     second = replace(title, html="Capítulo 2: Final")

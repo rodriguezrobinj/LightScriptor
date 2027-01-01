@@ -19,6 +19,7 @@ from .scripts import (
     DARK,
     FLOW_JS,
     GOTO_OVERFLOW_JS,
+    HEADING_COLORS_JS,
     MARK_JS,
     NOTE_JS,
     OVERFLOW_JS,
@@ -312,6 +313,8 @@ class EpubView(QWebEngineView):
         css = (PAGED if self.paginated else SCROLLED) % {"pad_x": pad_x, "pad_y": pad_y, "pad_x2": pad_x * 2,
                                                           "pad_y2": pad_y * 2}
         css += PLATE + (DARK if self.dark else "")
+        if self.dark:
+            self.page().runJavaScript(HEADING_COLORS_JS, WORLD)
         self.page().runJavaScript(FLOW_JS % json.dumps(self.paginated), WORLD)
         self.page().runJavaScript(SCROLL_JS, WORLD)
         self.page().runJavaScript(CLICK_JS, WORLD)
