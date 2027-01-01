@@ -521,7 +521,7 @@ def test_engine_terms_and_destinations():
         assert card.warning in privacy.translation(name).notice
     free = privacy.translation("DeepL", api_key="prueba-secreta:fx ")
     paid = privacy.translation("DeepL", api_key="prueba-secreta")
-    assert "api-free.deepl.com" in free.to and "api.deepl.com" in paid.to
+    assert (free.to, paid.to) == ("A api-free.deepl.com, por internet.", "A api.deepl.com, por internet.")
     assert free.key != paid.key and "prueba-secreta" not in repr((free, paid))
     assert "60.000" in privacy.translation("DeepSeek").data
     assert "60.000" not in privacy.translation("DeepSeek", data="La sinopsis.", use="sinopsis").notice
@@ -540,6 +540,7 @@ def test_engine_terms_and_destinations():
 def test_applied_credits_persist_and_can_cancel_export():
     """Cambiar de motor, corregir y volver a abrir no borra la procedencia. Un borrador sin aplicar no reclama créditos."""
     from unittest.mock import patch
+    from lnc.motor.translate import conditions
     from lnc.sesion.translation import exchange
     from lnc.ventana import publication
     with translating(FakeTransport()) as (root, window, win, parts):
@@ -554,7 +555,7 @@ def test_applied_credits_persist_and_can_cancel_export():
         pick(root, table, first)
         assert not win.ui.credit.isHidden() and not win.ui.credit.pixmap().isNull()
         pick(root, table, second)
-        assert not win.ui.credit.isHidden() and "DeepL.com" in win.ui.credit.text()
+        assert not win.ui.credit.isHidden() and win.ui.credit.text() == "DeepL · DeepL.com"
         parts["translation"].setPlainText("Sonó la campana.")
         parts["apply"]()
         assert exchange.read(window.pdf)["done"][b]["engine"] == "DeepL"
@@ -565,7 +566,7 @@ def test_applied_credits_persist_and_can_cancel_export():
         window.settings["preflight"] = False
         with patch.object(publication.messagebox, "askyesno", return_value=False) as ask:
             assert not publication.ready(window, ".html")
-            assert "DeepL.com" in ask.call_args.args[1] and "Google Translate" in ask.call_args.args[1]
+            assert all(conditions.ENGINES[name].credit in ask.call_args.args[1] for name in ("DeepL", "Google Cloud (clave)"))
             assert ask.call_args.kwargs["careful"]
         window.undo()
         assert not publication.applied_engines(window)
