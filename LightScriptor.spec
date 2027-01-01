@@ -3,12 +3,16 @@ import os
 import sys
 
 from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks.qt import pyside6_library_info
 
 sys.path.insert(0, os.path.join(SPECPATH, 'installer'))
 import licencias
 
 # Los avisos de licencia de lo que va dentro. Al acabar se comprueba que están todos
 notices = licencias.gather(os.path.join(workpath, 'licencias'))
+
+# La app no usa QML: recorrer sus complementos tardaba 35 s y metía 28 DLL de Qt que nadie carga
+pyside6_library_info.collect_qtqml_files = lambda: ([], [])
 
 a = Analysis(
     ['main.py'],
