@@ -232,3 +232,30 @@ def test_window_runs_a_recipe_and_keeps_what_was_edited():
         finally:
             window.LIVE.clear()
             app.close()
+
+
+def test_recipe_cli_permission_before_sending():
+    """Ni --aprobar ni una clave guardada autorizan por sí solos el envío. La simulación no da permiso."""
+    import json
+    from lnc.motor import privacy
+    from lnc.sesion.recipes import command
+    with place("permisos", Uno=ENGLISH) as (folder, _):
+        mine = folder.parent / "Libro.lnreceta"
+        name = "Google (gratis, sin clave)"
+        data = recipe(stages=["traducir"], engine=name, formats=["txt"], limits={"requests": 10})
+        recipes.export_recipe("Libro", data, mine)
+        argv = ["receta", str(mine), str(folder / "Uno.md")]
+        with patch.object(recipes.Runs, "_translate", side_effect=AssertionError("salió texto")) as send:
+            assert cli.main([*argv, "--simular"]) == 0
+            assert cli.main([*argv, "--aprobar"]) == 1
+            send.assert_not_called()
+        order, secret = recipes.engine_for({}, data)
+        sidefiles.SETTINGS.write_text(json.dumps({"sends": [privacy.translation(name).key]}), encoding="utf-8")
+        command._authorize(order, secret)
+        sidefiles.SETTINGS.write_text("{", encoding="utf-8")
+        try:
+            command._authorize(order, secret)
+        except BookError as error:
+            assert "permiso" in str(error)
+        else:
+            raise AssertionError("guardó el permiso de otro tomo")

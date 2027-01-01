@@ -18,7 +18,7 @@ FILLS = (FLAT, SMOOTH, KEEP)
 ALIGNS = ("izquierda", "centro", "derecha")
 # De fábrica. size 0: la mayor que quepa. ink: cuánto se aparta del fondo lo que se tapa; grow: píxeles que se ensancha la máscara;
 # strokes: [[x, y, radio, 1 tapa o 0 deja]] a mano. Las medidas de la zona van en partes de la imagen, de 0 a 1
-ZONE = {"box": [0, 0, 1, 1], "source": "", "text": "", "font": "Bitter", "size": 0, "align": "centro", "vertical": False, "color": "#000000",
+ZONE = {"box": [0, 0, 1, 1], "source": "", "text": "", "engine": "", "font": "Bitter", "size": 0, "align": "centro", "vertical": False, "color": "#000000",
         "outline": 0, "outline_color": "#ffffff", "fill": FLAT, "ink": 48, "grow": 3, "strokes": []}
 MIN_SIZE, MAX_SIZE = 6, 400
 LEAD = 1.12  # interlineado

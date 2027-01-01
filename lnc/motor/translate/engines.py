@@ -3,7 +3,7 @@
 # Nombre visible -> tipo de API, URL base y modelo por defecto (los modelos se pueden cambiar en la ventana)
 ENGINES = {
     "Google (gratis, sin clave)": {"kind": "google"},
-    "Google Cloud (clave)": {"kind": "gcloud", "key": True},  # la API oficial: no bloquea, 500.000 caracteres gratis
+    "Google Cloud (clave)": {"kind": "gcloud", "key": True},
     "DeepL": {"kind": "deepl", "key": True},
     "OpenAI (ChatGPT)": {"kind": "openai", "base": "https://api.openai.com/v1", "model": "gpt-4.1-mini", "key": True},
     # «deepseek-chat» ya no sale en la lista de modelos de DeepSeek (noviembre de 2026): flash y v4-pro
@@ -46,3 +46,8 @@ CHAPTER = 60000  # letras del capítulo original que la IA puede ver entero; uno
 AI = ("openai", "anthropic", "opencode", "cli")
 
 VARIANTS = {"": "Sin preferencia", "es-419": "Latinoamérica (neutro)", "es-ES": "España"}
+
+
+def deepl_host(api_key):
+    """Mismo destino para el aviso de privacidad y la petición."""
+    return "api-free.deepl.com" if api_key.strip().endswith(":fx") else "api.deepl.com"

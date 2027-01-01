@@ -3,6 +3,18 @@
 Guía de la ventana «Traducir…» desde el motor nuevo (diciembre de 2026). Explica qué sale del equipo, qué se guarda y dónde,
 cómo se recupera un trabajo cortado y cómo volver a la forma de guardar anterior.
 
+## Condiciones y créditos
+
+En **Ayuda → Motores de traducción y condiciones de uso** hay una ficha por motor. Puedes leerla sin conexión. Los enlaces abren las fuentes oficiales. La fecha corresponde a la revisión del resumen. Las condiciones pueden cambiar según el país, el plan o el modelo. Comprueba también que puedes compartir el original, traducirlo y distribuir el resultado.
+
+- **Antes del envío**, revisa el destino y la cuota. Según el perfil, una IA puede recibir un capítulo completo de hasta 60.000 caracteres, nombres, fichas, notas y ejemplos de otros tomos. El permiso para la sinopsis es independiente. Si la revisión automática implica otro destino, se indica en el aviso. Esta actualización vuelve a pedir los permisos de traducción. Puedes revocarlos desde **Ayuda → Qué sale del equipo**.
+- **En una receta**, la simulación permite revisar el envío sin autorizarlo. La consola vuelve a comprobar el permiso guardado al empezar la traducción de cada tomo, incluso al vigilar carpetas. La opción de aprobar una revisión no concede ese permiso. La cola deja los avisos de créditos en el registro de cada tomo.
+- **Google sin clave** usa una vía no oficial. Verifica si se permite automatizarla. Puede bloquearse.
+- **Google Cloud** utiliza Google Translate mediante [Cloud Translation](https://cloud.google.com/translate). Una [cuota agotada](https://docs.cloud.google.com/translate/quotas) puede interrumpir el trabajo. Consulta las [reglas de atribución](https://docs.cloud.google.com/translate/attribution) y el [marcado de HTML indexable](https://docs.cloud.google.com/translate/markup) para resultados automáticos sin modificar.
+- **DeepL** usa [destinos distintos según la clave](https://developers.deepl.com/docs/getting-started/auth). El [contrato de EE. UU.](https://www.deepl.com/en/pro-license_embedded?region=us) limita la conexión de herramientas de traducción asistida a la API de pago (§3.2.5) y establece condiciones de identificación para aplicaciones que muestran resultados sin modificar a usuarios finales (§8.3.3). Comprueba el [contrato de tu región](https://www.deepl.com/en/pro-license).
+
+**Al exportar desde la ventana**, LightScriptor recuerda los motores de las traducciones aplicadas y permite cancelar para revisar los créditos. La revisión guarda huellas del texto, sin claves de acceso. Si cambias el párrafo después de aplicarlo, falta la revisión o trabajas con traducciones antiguas o externas, puede faltar el aviso. Una frase idéntica en otro lugar también puede activar el recordatorio. Comprueba el archivo final. El programa no inserta créditos, logotipos ni marcado de traducción automática en el libro.
+
 ## 1. Qué hace un trabajo
 
 1. Cada párrafo del libro recibe un identificador propio. Dos personajes que dicen «—¿Listo?» son dos párrafos: pueden tener
@@ -149,7 +161,7 @@ En «Plan y presupuesto…», apagado por defecto. Entrega todos los lotes de un
 
 - La cuenta de tokens es aproximada. Con un modelo que cuente más del doble, una petición podría pasarse del tope.
 - Un cobro solo se sabe si el proveedor contesta. Lo cortado se cuenta por lo máximo.
-- El género, el trato y los cambios de sentido no se detectan sin una IA que revise.
+- **Posibles cambios de sentido** reúne indicios locales de negación y certeza. Del inglés al español también compara algunos adjetivos con el sujeto o quien habla, el pasado con el futuro y la primera persona con la segunda. Abre la fila para ver el motivo. No cambia el texto ni gasta otra petición. Una traducción libre puede activar el aviso. Los nombres por sí solos no determinan el género, y hacen falta ojos humanos para el trato, las frases ambiguas y los cambios de hablante que dependen del contexto.
 - Cada petición cuesta de 30 a 90 ms de disco por las tres escrituras seguras: más cuanto más largo es el capítulo. No se nota
   frente a los segundos de un modelo.
 - El modelo que trae Gemini de serie, `gemini-2.5-flash`, no tiene precio conocido aquí y razona antes de contestar: con un tope de

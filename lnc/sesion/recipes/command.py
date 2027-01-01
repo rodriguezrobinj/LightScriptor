@@ -5,12 +5,12 @@ import sys
 import time
 from pathlib import Path
 
-from lnc.motor import convert, translate
+from lnc.motor import convert, privacy, translate
 from lnc.util import sidefiles
 
 from ..translation.store import Busy
 from . import model, report, stages, watch
-from .queue import DONE, FAILED, PARTIAL, PAUSED, REVIEW, Runs, cost
+from .queue import DONE, FAILED, PARTIAL, PAUSED, REVIEW, Runs, cost, engine_for
 
 EACH = 10  # segundos entre dos vistazos a la carpeta vigilada
 
@@ -32,12 +32,19 @@ def _here(work, *args, stop):
     return None if stop.is_set() else work(*args)
 
 
-def _prefs():
+def _setting(name, kind):
     try:
-        saved = json.loads(sidefiles.SETTINGS.read_text(encoding="utf-8")).get("translate")
-        return saved if isinstance(saved, dict) else {}
+        saved = json.loads(sidefiles.SETTINGS.read_text(encoding="utf-8")).get(name)
+        return saved if isinstance(saved, kind) else kind()
     except (OSError, ValueError, AttributeError):
-        return {}
+        return kind()
+
+
+def _authorize(order, secret):
+    """Se comprueba cada tomo, también al reanudar y al vigilar. Aprobar una revisión no autoriza envíos."""
+    flow = privacy.for_order(order, secret)
+    if not privacy.allowed(flow, _setting("sends", list)):
+        raise convert.BookError(f"Falta permiso para enviar a {order.engine}. Revisa el destino en la ventana de Recetas. {flow.to}")
 
 
 def preview(path, recipe, folder, taken, prefs):
@@ -49,6 +56,9 @@ def preview(path, recipe, folder, taken, prefs):
         out.append("  Arreglos: " + ", ".join(f"{names[k][0].lower()} ({n})" for k, n in seen["fixes"].items()))
     if seen["waiting"] is not None:
         out.append("  Traducir: " + cost(seen["waiting"], recipe, prefs))
+        if seen["waiting"]:
+            order, secret = engine_for(prefs, recipe)
+            out.append(privacy.for_order(order, secret).notice)
     out += [f"  Saldría: {o['path']}" + (" (lo reemplaza)" if o["replaces"] else "") for o in seen["outputs"]]
     return out + [f"  AVISO: {note}" for note in seen["notes"]], seen
 
@@ -71,6 +81,8 @@ def _follow(runs):
         for item in list(runs.items):
             if item.id not in told and item.state in (DONE, PARTIAL, FAILED, REVIEW):
                 told.add(item.id)
+                if notice := next((text for _, text in reversed(item.log) if text.startswith("Créditos de la traducción.")), ""):
+                    print(notice, flush=True)
                 files = ", ".join(Path(o["path"]).name for o in item.outputs.values())
                 bad = item.state in (PARTIAL, FAILED)
                 print(f"{'ERROR' if bad else 'OK' if item.state == DONE else 'REVISAR'}: {Path(item.path).name}: "
@@ -113,9 +125,9 @@ def run(args):
         raise convert.BookError("El nombre de la cola solo lleva letras, números y guiones, y no puede ser «cola».")
     if gone := next((e for e in args.entradas if not Path(e).exists()), None):
         raise convert.BookError(f"No existe «{gone}».")
-    prefs, folder = _prefs(), args.salida or recipe["out"]
+    prefs, folder = _setting("translate", dict), args.salida or recipe["out"]
     try:
-        runs = Runs(args.cola, _here)
+        runs = Runs(args.cola, _here, authorize=_authorize)
     except Busy:
         raise convert.BookError(f"La cola «{args.cola}» la tiene otra orden: espera o usa otra con --cola.") from None
     try:
@@ -139,7 +151,7 @@ def run(args):
             try:
                 while True:
                     if watcher.poll(runs):
-                        runs.start(prefs)
+                        runs.start(_setting("translate", dict))
                         _follow(runs)
                     time.sleep(EACH)
             except KeyboardInterrupt:

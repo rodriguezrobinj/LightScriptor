@@ -27,6 +27,8 @@ def clean(v, src, dst):
     if not isinstance(v, dict) or not str(v.get("text") or "").strip():
         return None
     entry = {"text": str(v["text"]), "hand": bool(v.get("hand")), "src": str(v.get("src") or src), "dst": str(v.get("dst") or dst)}
+    if isinstance(v.get("engine"), str) and v["engine"]:
+        entry["engine"] = v["engine"][:160]
     if v.get("source"):
         entry["source"] = str(v["source"])
     if v.get("memory"):
@@ -70,7 +72,7 @@ def read(pdf):
     """Traducciones guardadas de este libro: {"src", "dst", "done": {id: {"text", "hand", "src", "dst"}}}. El id de un
     párrafo es la clave de su original (translate.key), con «-2», «-3»… en las repeticiones que tienen traducción propia. Cada
     una lleva sus idiomas: se puede haber traducido parte a otro por error. Además, si los tiene: "source" (el original),
-    "memory" (viene de otro tomo) y "review" (lo que dijo la IA revisora: {"for": clave de la traducción que miró, y "ok" o
+    "engine" (motor de origen), "memory" (viene de otro tomo) y "review" (lo que dijo la IA revisora: {"for": clave de la traducción que miró, y "ok" o
     "problem" y "fix"}). "backup": la copia del archivo, si estaba dañado. OSError si otro programa lo tiene bloqueado:
     tomarlo por vacío borraba lo corregido a mano al guardar el párrafo siguiente."""
     from . import service  # el servicio usa este módulo
@@ -96,11 +98,13 @@ def fingerprint(entry):
     if entry is None:
         return ""
     said = [entry["text"], entry["hand"], entry.get("src"), entry.get("dst"), bool(entry.get("memory")), entry.get("review")]
+    if entry.get("engine"):
+        said.append(entry["engine"])
     return hashlib.sha1(json.dumps(said, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:12]
 
 
 def same(a, b):
-    return (a["text"], a["hand"], a.get("src"), a.get("dst")) == (b["text"], b["hand"], b.get("src"), b.get("dst"))
+    return all(a.get(field) == b.get(field) for field in ("text", "hand", "src", "dst", "engine"))
 
 
 def arrange(entries, places):
@@ -205,6 +209,8 @@ def known_elsewhere(book, memory, ids, dst):
         known = memory.get(key(book.text[k]))
         if known and known["dst"] == dst and len(known.get("variants", ())) < 2 and k not in book.version:
             found[k] = {"text": known["text"], "hand": False, "src": known["src"], "dst": dst, "memory": True, "source": book.text[k]}
+            if known.get("engine"):
+                found[k]["engine"] = known["engine"]
     return found
 
 

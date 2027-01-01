@@ -45,6 +45,7 @@ from lnc.qt.qtk import (
 from lnc.sesion import series as series_jobs
 from lnc.util.sidefiles import APP_NAME
 from lnc.ventana import translation
+from lnc.ventana.attribution import Credit
 from lnc.ventana.series_check import SeriesCheck
 from lnc.ventana.rows import ON
 from pathlib import Path
@@ -250,6 +251,9 @@ class MetadataMixin:
     @description.setter
     def description(self, text):
         self._description = text
+        from lnc.motor.translate import flat, key
+        fingerprint = key(flat(text))
+        self.synopsis_credit.display({name for name, keys in self.translation_origins.items() if fingerprint in keys})
         if self.synopsis.toPlainText() != text:
             self.synopsis.blockSignals(True)
             self.synopsis.setPlainText(text)
@@ -307,6 +311,7 @@ class MetadataMixin:
         subjects = self.subjects_var.entry(QLineEdit(placeholderText="separados por comas"))
         grid.addWidget(subjects, 6, 1, 1, 3)
         grid.addWidget(QLabel("Sinopsis:"), 7, 0, Qt.AlignmentFlag.AlignTop)
+        self.synopsis_credit = Credit()
         self.synopsis = QPlainTextEdit()
         self.synopsis.setMinimumHeight(62)  # crece con el sitio que dejan las vistas previas
         self.synopsis.textChanged.connect(lambda: (  # solo lo escrito a mano: description bloquea las señales
@@ -322,7 +327,7 @@ class MetadataMixin:
         # Reemplazos y Glosario son herramientas del libro, no metadatos: viven en el menú Herramientas
         grid.addLayout(_row(_button("Portada…", self.choose_cover), self.titles_btn,
                             _button("Más datos…", self.edit_more_data),
-                            _button("Traducir sinopsis", self.translate_synopsis), 1), 8, 0, 1, 4)
+                            _button("Traducir sinopsis", self.translate_synopsis), self.synopsis_credit, 1), 8, 0, 1, 4)
         grid.addLayout(_row(self.cover_label, 1, _button("RanobeDB (volumen)…", self.search_ranobedb),
                             _button("Open Library / Google Books…", self.search_books),
                             _button("Buscar en internet (AniList)…", self.search_online)),
@@ -686,15 +691,17 @@ class MetadataMixin:
         prefs = self.settings.get("translate") or {}
 
         chosen = str(prefs.get("engine") or "")
-        name, _, model, base = synopsis_engine(prefs)
-        if not self.may_send(privacy.translation(name, base, model, "La sinopsis.", "sinopsis")):
+        name, api_key, model, base = synopsis_engine(prefs)
+        if not self.may_send(privacy.translation(name, base, model, "La sinopsis.", "sinopsis", api_key=api_key)):
             return
 
         def apply_translated(result):
             text, engine = result
             if text:
+                from lnc.ventana.publication import remember_translations
                 self.description = text
-                self.autosave()
+                self.synopsis_credit.display({engine})
+                remember_translations(self, [(engine, text)])
                 # el texto salió a Google sin que el usuario lo eligiera: que lo sepa
                 self.status.setText("Sinopsis traducida" if engine == chosen else
                                     f"Sinopsis traducida con {engine}: "

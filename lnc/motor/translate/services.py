@@ -8,7 +8,7 @@ import urllib.parse
 from lnc.motor import convert
 
 from . import transport
-from .engines import ENGINES
+from .engines import ENGINES, deepl_host
 from .segments import LIMITS
 from .transport import TranslateError, _request
 
@@ -101,7 +101,7 @@ def _gcloud(texts, src, dst, api_key):
 def _deepl(texts, src, dst, api_key, context):
     if not api_key:
         raise TranslateError("Falta la clave de DeepL.")
-    host = "api-free.deepl.com" if api_key.strip().endswith(":fx") else "api.deepl.com"  # las gratuitas acaban en :fx
+    host = deepl_host(api_key)
     body = {"text": [_markup(t, "<x>", "</x>") for t in texts],
             "target_lang": DEEPL_TARGET.get(dst, dst.upper()), "tag_handling": "xml"}
     if any(OPEN in t for t in texts):

@@ -215,7 +215,7 @@ class Translation:
     def _entry(self, k, text, request):
         source = self.text.get(k) or next((p.text for p in self.places if p.id == k), "")
         return {"text": text, "hand": False, "src": request.get("src", self.src), "dst": request.get("dst", self.dst),
-                "source": source}
+                "source": source, **({"engine": request["engine"]} if request.get("engine") else {})}
 
     # Los párrafos del libro
     def place(self, sections):

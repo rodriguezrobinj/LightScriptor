@@ -2,15 +2,17 @@
 import re
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QTextLayout
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPixmap, QTextLayout
 from PySide6.QtWidgets import QComboBox, QLabel, QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from lnc.motor import convert, translate
 from lnc.qt import qtk
 from lnc.qt.qtk import messagebox
+from lnc.ventana.attribution import BADGE, GOOGLE
 
 
 MARKUP = re.compile(r"</?(?:i|b|sup|sc)>")  # cursiva y negrita de section_text: en la lista no se leen las etiquetas
+ENGINE_ROLE = Qt.ItemDataRole.UserRole + 9
 LANG_ROLE = Qt.ItemDataRole.UserRole + 7  # («EN → ES», otro destino que el elegido) de una fila de «Traducir»
 WARN_ROLE = Qt.ItemDataRole.UserRole + 8  # avisos de español de la traducción de una fila de «Traducir»
 DONE_STATES = ("Traducido", "Revisado", "Aplicado")  # estados de «Traducir» que junta el filtro «Traducidos»
@@ -43,6 +45,7 @@ class _Cards(QStyledItemDelegate):
 
     def __init__(self, tree, colors):
         super().__init__(tree)
+        self.google = QPixmap(BADGE)
         self.colors = colors  # () -> (colores del tema, de los estados): cambian al cambiar de tema
 
     def sizeHint(self, option, index):
@@ -71,7 +74,14 @@ class _Cards(QStyledItemDelegate):
             blocks = [(original, head, tones["muted"]),
                       (MARKUP.sub("", translation), head, tones["ink"]) if translation
                       else ("Sin traducir", hint, tones["muted"])]
-            parts = [(font, color, [p for p in _two_lines(text, font, box.width()) if p]) for text, font, color in blocks]
+            engine = index.data(ENGINE_ROLE)
+            badge = self.google if engine == GOOGLE else None
+            width = box.width() - (badge.width() + 12 if badge else 0)
+            parts = [(font, color, [p for p in _two_lines(text, font, max(width, 1)) if p]) for text, font, color in blocks]
+            if badge:
+                x, top = box.right() - badge.width(), box.center().y() - badge.height() // 2
+                painter.fillRect(x - 4, top - 4, badge.width() + 8, badge.height() + 8, Qt.GlobalColor.white)
+                painter.drawPixmap(x, top, badge)
             # Los dos juntos y en el centro de la fila: un original de una línea no deja hueco antes de su traducción
             y = option.rect.top() + (option.rect.height() - step * sum(len(p) for *_, p in parts) - self.PAD // 2) // 2
             for font, color, lines in parts:

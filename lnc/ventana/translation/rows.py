@@ -15,7 +15,7 @@ from lnc.qt.qtk import messagebox
 from lnc.sesion.translation import remember_series, service
 from lnc.sesion.translation.exchange import known_elsewhere
 
-from .views import DONE_STATES, LANG_ROLE, MARKUP, lang_code
+from .views import DONE_STATES, ENGINE_ROLE, LANG_ROLE, MARKUP, lang_code
 
 TO_DECIDE = (service.LATE, service.OTHER, service.TWIN)  # otras versiones que piden mirarlas; las demás son historia
 
@@ -164,6 +164,7 @@ def bind_rows(ui):
             batch.append((iid, (("# " if prefix == "# " else "") + text, done.get(k, {}).get("text", ""), state[iid]), ()))
         table.insert_batch("", batch)
         for iid, pair in spoken.items():
+            table.rows[iid].setData(0, ENGINE_ROLE, done.get(rows[iid][0], {}).get("engine"))
             if pair:
                 table.rows[iid].setData(2, LANG_ROLE, spoken_mark(pair))
         pick()
@@ -245,6 +246,7 @@ def bind_rows(ui):
         for k in ids:
             for iid in index.get(k, ()):
                 text, new, pair = done.get(k, {}).get("text", ""), state_of(k, rows[iid][2], glossary), langs(k)
+                table.rows[iid].setData(0, ENGINE_ROLE, done.get(k, {}).get("engine"))
                 if table.set(iid, "trans") != text:
                     table.set(iid, "trans", text)
                 if new != state[iid]:
@@ -273,6 +275,9 @@ def bind_rows(ui):
 
     def show_text(text):
         """Pone un texto en el cuadro sin que parezca escrito a mano."""
+        iid = work["shown"]
+        engine = done.get(rows[iid][0], {}).get("engine", "") if iid in rows else ""
+        ui.credit.display({engine})
         work["loaded"] = text
         if box.toPlainText() != text:
             box.setPlainText(text)
@@ -296,6 +301,8 @@ def bind_rows(ui):
         old = done.get(k, {})
         entry = {"text": new, "hand": True, "src": old.get("src", ui.src.currentData()),
                  "dst": old.get("dst", ui.dst.currentData()), "source": rows[iid][2]} if new else None
+        if entry and (origin := old.get("engine") or (new == work.get("similar") and work.get("similar_engine"))):
+            entry["engine"] = origin
         # Escrita de una vez aunque se guarde en varias: solo la primera deja la de antes en «Otras versiones»
         put({k: entry}, why=None if work["edited"] == k else service.BEFORE)
         work["loaded"], work["edited"], view.held = box.toPlainText(), k, None
@@ -314,6 +321,7 @@ def bind_rows(ui):
         if found and found[0].startswith("Dudoso"):
             status.setText(found[0])
         near = translate.similar(rows[iid][2], ui.sources) if iid and ui.sources and state[iid] == "Pendiente" else None
+        work["similar_engine"] = ui.memory[ui.sources[near[0]]].get("engine") if near else None
         work["similar"] = ui.memory[ui.sources[near[0]]]["text"] if near else None
         ui.similar_row.setVisible(bool(near))
         if near:
@@ -489,6 +497,9 @@ def bind_rows(ui):
             messagebox.showerror("Traducir", "No se pudo guardar la versión «Antes de traducir»: el libro queda "
                                              "como estaba.", parent=win)
             return
+        if changed:
+            from lnc.ventana.publication import remember_translations
+            remember_translations(owner, ((done[blocks[n][0]].get("engine", ""), text) for n, text in texts.items()))
         fill()
         threading.Thread(target=book.export, daemon=True).start()  # la copia junto al libro, al día con lo aplicado
         said = (f"{convert.counted(changed, 'párrafo cambiado', 'párrafos cambiados')} en el libro; el idioma "

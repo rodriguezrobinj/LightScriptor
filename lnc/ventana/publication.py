@@ -7,8 +7,9 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QHeaderView, QLineEdit, QMenu, QSpinBox, QTreeWidget,
                                QTreeWidgetItem)
 
-from lnc.motor import convert, publication as engine
+from lnc.motor import convert, publication as engine, translate
 from lnc.motor.publication import FORMATS
+from lnc.motor.translate.conditions import publication_notice
 from lnc.qt import qtk, theme
 from lnc.qt.qtk import filedialog, messagebox
 from lnc.sesion import translation
@@ -104,11 +105,42 @@ def review(app, ext=None):
     return accepted
 
 
+def remember_translations(app, entries):
+    """Solo al aplicar. Las propuestas sin usar y el motor seleccionado no son créditos del libro."""
+    for name, text in entries:
+        if text:
+            app.translation_origins.setdefault(name, set()).add(translate.key(translate.flat(text)))
+    app.autosave()
+
+
+def applied_engines(app):
+    """Si se deshizo la traducción, su texto ya no está en la edición que se exporta."""
+    origins = app.translation_origins
+    lettering = set()
+    if app.art_recipes:
+        for block in app.book.blocks:
+            if block.kind != "image" or not block.image:
+                continue
+            recipe = app.art_recipes.get(convert.image_key(block.image), {}).get("recipe", [])
+            for step in recipe:
+                if isinstance(step, (list, tuple)) and len(step) == 2 and step[0] == "lettering" and isinstance(step[1], dict):
+                    from lnc.motor.artwork.lettering import clean
+                    lettering.update(z["engine"] for z in clean(step[1].get("zones")) if z["text"] and z["engine"])
+    if not origins:
+        return lettering
+    current = {translate.key(translate.flat(t)) for _, _, t in translate.units(app.book, 0, len(app.book.blocks))}
+    current.add(translate.key(translate.flat(app.description)))
+    return lettering | {name for name, keys in origins.items() if not keys.isdisjoint(current)}
+
+
 def ready(app, ext):
     """Antes de cada exportación: con la revisión previa encendida, la enseña. False si se cancela."""
     ours = _active.get()
     app.publish_profile = ours[1] if ours and ours[0] is app else None
-    return bool(app.publish_profile) or not app.settings.get("preflight") or review(app, ext)
+    if not (app.publish_profile or not app.settings.get("preflight") or review(app, ext)):
+        return False
+    notice = publication_notice(applied_engines(app))
+    return not notice or messagebox.askyesno("Créditos de la traducción", notice + "\n\n¿Continuar con la exportación?", careful=True)
 
 
 def validate(app, out, profile=None):

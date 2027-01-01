@@ -52,8 +52,8 @@ def start(app):
 
 def flow_of(app, recipe):
     """A dónde va el texto de los libros que traduce esa receta. BookError si le falta algo para traducir."""
-    order, _ = engine.engine_for(app.settings.get("translate"), recipe)
-    return privacy.translation(order.engine, order.base, order.model)
+    order, secret = engine.engine_for(app.settings.get("translate"), recipe)
+    return privacy.for_order(order, secret)
 
 
 def start_alone(app, queue):
@@ -308,25 +308,26 @@ class View:
             self.look()
             return
         waiting = [i for i in self.queue.items if i.state == engine.WAITING]
-        paid = {}
+        paid = []
         for item in waiting:
             if "traducir" in item.recipe["stages"]:
                 try:
-                    order, _ = engine.engine_for(self.app.settings.get("translate"), item.recipe)
+                    order, secret = engine.engine_for(self.app.settings.get("translate"), item.recipe)
                 except convert.BookError as e:
                     messagebox.showerror(TITLE, f"«{item.name}»: {e}", parent=self.win)
                     return
-                paid[item.name] = (order, item.recipe)
+                paid.append((item.name, order, item.recipe, secret))
         if paid:
             lines, flows = [], {}
-            for name, (order, recipe) in paid.items():
+            for name, order, recipe, secret in paid:
                 caps = [f"{recipe[k][kind]:g} {unit}" for k in ("limits", "total") for kind, unit in (
                     ("requests", "peticiones"), ("tokens", "tokens"), ("usd", "USD")) if recipe[k].get(kind)]
                 lines.append(f"«{name}» traduce con {order.engine}{f' · {order.model}' if order.model else ''}."
                              f" Topes: {', '.join(caps) or 'ninguno'}.")
-                flow = privacy.translation(order.engine, order.base, order.model)
+                flow = privacy.for_order(order, secret)
                 flows[flow.key] = flow
-            if not messagebox.askyesno(TITLE, "\n\n".join([*lines, *(flow.notice for flow in flows.values()), "¿Empezar?"]), parent=self.win):
+            question = "\n\n".join([*lines, *(flow.notice for flow in flows.values()), "¿Empezar?"])
+            if not messagebox.askyesno(TITLE, question, parent=self.win, careful=True):
                 return
             for flow in flows.values():
                 self.app.allow(flow)
@@ -669,7 +670,7 @@ class View:
                 return
             if not messagebox.askyesno(
                     TITLE, "Esta receta traduce: cada libro que llegue a la carpeta se enviará sin preguntar, hasta agotar los topes de la receta."
-                           f"\n\n{flow.notice}\n\n¿Vigilarla?", parent=self.win):
+                           f"\n\n{flow.notice}\n\n¿Vigilarla?", parent=self.win, careful=True):
                 return
             self.app.allow(flow)
         self.set_watch(folder)

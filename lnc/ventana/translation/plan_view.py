@@ -19,10 +19,10 @@ from .deferred import TERMS
 SAME = "El mismo que traduce"
 
 
-def destination(name, base, model=""):
+def destination(name, base, model="", api_key=""):
     """A dónde va el texto del libro con ese motor, qué cuesta y qué se guarda, en un párrafo."""
-    flow = privacy.translation(name, base, model)
-    return f"Se envía: {flow.data} {flow.to} {flow.cost} {flow.kept}"
+    flow = privacy.translation(name, base, model, api_key=api_key)
+    return f"Se envía: {flow.data} {flow.to} {flow.cost} {flow.warning} {flow.kept}"
 
 
 def limits_line(name, model, base=""):
@@ -173,8 +173,8 @@ def show_plan(ui):
         name, data = ui.engine.currentText(), translate.PROFILES[profile.currentData()]
         ai = translate.ENGINES[name]["kind"] in translate.AI
         about.setText(data.about if ai else f"{name} traduce frase a frase: no usa el perfil. {data.about}")
-        where.setText(" ".join(filter(None, (destination(name, ui.base.text().strip(), ui.model.currentText().strip()), limits_line(name, ui.model.currentText().strip(),
-                                                                                                          ui.base.text().strip())))))
+        base, model = ui.base.text().strip(), ui.model.currentText().strip()
+        where.setText(" ".join(filter(None, (destination(name, base, model, ui.api_key.text()), limits_line(name, model, base)))))
         able = deferrable(ui.order_for("translate", chosen=chosen()))
         deferred.setEnabled(able or deferred.isChecked())
         later.setText(TERMS + (" Se pregunta antes de cada entrega." if able else " Con el motor elegido no lo hay.")

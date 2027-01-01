@@ -393,6 +393,43 @@ def test_window_series_queue_translates_what_the_window_shows():
         win.parts["close"]()
 
 
+def test_permission_follows_the_provider_and_the_server():
+    """Cambiar de destinatario invalida el permiso incluso dentro del mismo motor y en las recetas sin nadie delante."""
+    from lnc.motor import privacy
+    from lnc.ventana.app.privacy import PrivacyMixin
+
+    owner = PrivacyMixin()
+    name = "OpenCode (mis proveedores)"
+    custom = next(k for k, v in translate.ENGINES.items() if v.get("custom"))
+    site = "https://uno.ejemplo/v1"
+    first = privacy.translation(name, model="uno/modelo")
+    other = privacy.translation(name, model="dos/modelo")
+    assert "«uno»" in first.to and "«dos»" in other.to
+    owner.settings = {"sends": [first.key, privacy.translation(custom, site).key, privacy.grammar_check("custom", site).key]}
+    assert owner.allowed(privacy.translation(name, model="uno/otro"))
+    assert not owner.allowed(other)
+    order = translate.Order(engine=name, model="uno/modelo", reviewer="dos/modelo", src="en", dst="es")
+    both = privacy.for_order(order)
+    assert not owner.allowed(both) and "«uno»" in both.to and "«dos»" in both.to
+    local_order = translate.Order(engine=custom, base="http://localhost:11434/v1", model="local", reviewer="otro-cloud", src="en", dst="es")
+    assert not owner.allowed(privacy.for_order(local_order))
+    assert not owner.allowed(privacy.translation(name, model="uno/modelo", use="sinopsis"))
+    free = "OpenCode (gratuitos)"
+    assert privacy.translation(free, model="opencode/a-free").key != privacy.translation(free, model="opencode/b-free").key
+    assert owner.allowed(privacy.translation(custom, "https://UNO.ejemplo:443/v1/"))
+    for url in ("http://uno.ejemplo/v1", "https://uno.ejemplo:8443/v1", "https://uno.ejemplo/v2"):
+        assert not owner.allowed(privacy.translation(custom, url))
+        assert not owner.allowed(privacy.grammar_check("custom", url))
+    remote = privacy.translation(custom, "https://usuario-934:clave-459@[2001:db8::1]:8080/privado-821?dato=secreto-572")
+    assert "https://[2001:db8::1]:8080" in remote.to
+    assert all(word not in remote.key + remote.notice for word in ("usuario-934", "clave-459", "privado-821", "secreto-572"))
+    for url in ("http://[", "https://uno.ejemplo:pendiente"):
+        assert not owner.allowed(privacy.translation(custom, url))
+    assert privacy.translation(custom, "http://localhost:3001").key != privacy.translation(custom, "http://localhost:20128").key
+    owner.settings = {"sends": [f"libro|{name}|", f"libro|{custom}|uno.ejemplo"]}
+    assert not owner.allowed(first) and not owner.allowed(privacy.translation(custom, site))
+
+
 def test_window_nothing_leaves_for_a_new_destination_without_asking():
     """La primera vez que el texto va a un servicio se pregunta, con a dónde va, qué cuesta y su política. Decir que no no envía nada, cambiar
     de motor vuelve a preguntar, y un modelo de este equipo no pregunta. Permitir el libro en uno no lo permite en otro ni sin nadie delante."""
@@ -449,6 +486,11 @@ def test_window_nothing_leaves_for_a_new_destination_without_asking():
         assert "No sale de él" in use(parts, local, "http://localhost:11434/v1") and run()[0] == 0
         assert "nube" in use(parts, local, "http://localhost:11434/v1", "gpt-oss:120b-cloud") and run() == (1, 0)
         assert "servidor.ejemplo" in use(parts, local, "https://servidor.ejemplo/v1") and run() == (1, 0)
+        window.allow(privacy.translation(local, "https://servidor.ejemplo/v1"))
+        assert ":8443" in use(parts, local, "https://servidor.ejemplo:8443/v1") and run() == (1, 0)
+        window.allow(privacy.translation("OpenCode (mis proveedores)", model="uno/prueba"))
+        assert "«dos»" in use(parts, "OpenCode (mis proveedores)", model="dos/prueba") and run() == (1, 0)
+        use(parts, local, "https://servidor.ejemplo/v1")
         # La cola de recetas, por horario o carpeta vigilada: con un motor sin permitir, espera
         item = type("Item", (), {"state": recipes.engine.WAITING, "recipe": {"stages": ["traducir"]}})
         queue, started = type("Queue", (), {"items": [item]}), []
@@ -464,3 +506,70 @@ def test_window_nothing_leaves_for_a_new_destination_without_asking():
         window.privacy_window.close()
         use(parts, "DeepSeek")
         assert run() == (1, 0)
+
+
+def test_engine_terms_and_destinations():
+    """Las fichas viajan con la aplicación y el permiso se refiere al destino real, sin repetir secretos."""
+    from PySide6.QtWidgets import QComboBox, QTextBrowser
+    from lnc.motor import privacy
+    from lnc.motor.translate import conditions
+    built_in = {name for name, info in translate.ENGINES.items() if not info["kind"].startswith(translate.PLUGIN)}
+    assert built_in == set(conditions.ENGINES)
+    for name, card in conditions.ENGINES.items():
+        assert all((card.use, card.cost, card.credit, card.data, card.terms, card.warning))
+        assert all(link.startswith("https://") for _, link in card.sources)
+        assert card.warning in privacy.translation(name).notice
+    free = privacy.translation("DeepL", api_key="prueba-secreta:fx ")
+    paid = privacy.translation("DeepL", api_key="prueba-secreta")
+    assert "api-free.deepl.com" in free.to and "api.deepl.com" in paid.to
+    assert free.key != paid.key and "prueba-secreta" not in repr((free, paid))
+    assert "60.000" in privacy.translation("DeepSeek").data
+    assert "60.000" not in privacy.translation("DeepSeek", data="La sinopsis.", use="sinopsis").notice
+    assert "60.000" not in free.data
+    with translating(FakeTransport()) as (_, window, _, _):
+        window.show_engine_terms()
+        win = window.engine_terms_window
+        choose, page = win.findChild(QComboBox), win.findChild(QTextBrowser)
+        for name, card in conditions.ENGINES.items():
+            choose.setCurrentText(name)
+            assert card.warning in page.toPlainText() and conditions.REVIEWED in page.toPlainText()
+            assert card.terms in page.toHtml()
+        win.close()
+
+
+def test_applied_credits_persist_and_can_cancel_export():
+    """Cambiar de motor, corregir y volver a abrir no borra la procedencia. Un borrador sin aplicar no reclama créditos."""
+    from unittest.mock import patch
+    from lnc.sesion.translation import exchange
+    from lnc.ventana import publication
+    with translating(FakeTransport()) as (root, window, win, parts):
+        table = parts["table"]
+        first, second = [i for i in table.get_children() if window.book.blocks[int(i)].kind == "p"][:2]
+        a, b = (win.ui.rows[i][0] for i in (first, second))
+        book = win.ui.book
+        book.languages(win.ui.src.currentData(), win.ui.dst.currentData())
+        win.ui.put({a: book._entry(a, "El viento del norte.", {"engine": "Google Cloud (clave)"}),
+                    b: book._entry(b, "La campana.", {"engine": "DeepL"})})
+        assert not publication.applied_engines(window)
+        pick(root, table, first)
+        assert not win.ui.credit.isHidden() and not win.ui.credit.pixmap().isNull()
+        pick(root, table, second)
+        assert not win.ui.credit.isHidden() and "DeepL.com" in win.ui.credit.text()
+        parts["translation"].setPlainText("Sonó la campana.")
+        parts["apply"]()
+        assert exchange.read(window.pdf)["done"][b]["engine"] == "DeepL"
+        assert publication.applied_engines(window) == {"DeepL", "Google Cloud (clave)"}
+        saved = json.loads(json.dumps(window.review_state()))
+        assert set(saved["translation_origins"]) == {"DeepL", "Google Cloud (clave)"}
+        assert "campana" not in str(saved["translation_origins"])
+        window.settings["preflight"] = False
+        with patch.object(publication.messagebox, "askyesno", return_value=False) as ask:
+            assert not publication.ready(window, ".html")
+            assert "DeepL.com" in ask.call_args.args[1] and "Google Translate" in ask.call_args.args[1]
+            assert ask.call_args.kwargs["careful"]
+        window.undo()
+        assert not publication.applied_engines(window)
+        parts["close"]()
+        window.translation_origins.clear()
+        assert window.load_review(saved)
+        assert publication.applied_engines(window) == {"DeepL", "Google Cloud (clave)"}
