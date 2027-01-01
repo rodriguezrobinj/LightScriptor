@@ -1,0 +1,9 @@
+Google Translate es una marca de Google. Se incluye el distintivo oficial sin modificaciones
+para identificar resultados automáticos de Cloud Translation. La licencia de LightScriptor
+no se aplica a esta marca ni implica respaldo de Google.
+
+Directrices de atribución
+https://docs.cloud.google.com/translate/attribution
+
+Archivo original png/color-regular.png
+https://docs.cloud.google.com/static/translate/images/google-translate-attribution.zip

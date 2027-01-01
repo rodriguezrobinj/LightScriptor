@@ -47,10 +47,15 @@ En *Settings → Secrets and variables → Actions* del repositorio. Las claves 
    servicio en la nube, así que lo normal será la vía de `SIGN_ARGUMENTOS` y no un `.pfx`.
 2. **Conectar el servicio elegido.** Si es en la nube, añadir a `release.yml` el paso que instala su biblioteca y da acceso a GitHub.
    Esta vía **no está probada**: depende del proveedor.
-3. **Rellenar los secretos y variables** de la tabla y ejecutar `release.yml` con un tag de prueba (`v0.8.0-rc1`).
-4. **Comprobar lo publicado** en un Windows limpio: *Propiedades → Firmas digitales* del `.exe`, del instalador y del desinstalador;
-   instalar, actualizar desde la versión anterior y desinstalar.
+3. **Rellenar los secretos y variables** de la tabla. Para ensayar, ejecutar manualmente el flujo sobre una etiqueta existente que ya incluya estos cambios. Crear y subir una etiqueta nueva inicia una publicación.
+4. **Comprobar los artefactos de prueba** en un Windows limpio. Revisar *Propiedades → Firmas digitales* del programa, del instalador y del desinstalador. Probar la instalación, la actualización desde la versión anterior y la desinstalación.
 5. Quitar de `README.md` y `portable/LEEME.txt` la frase de que las versiones no van firmadas y poner el nombre del editor.
+
+## Ensayar sin publicar
+
+En la [ejecución manual de GitHub Actions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow), una rama genera artefactos sin firmar. Una etiqueta `v*` que contiene esta versión del flujo exige certificado y editor, incluso si `PUBLICAR_SIN_FIRMA` vale `si`. La ejecución manual no publica la versión, no la atestigua ni actualiza WinGet. Una etiqueta antigua ejecutaría el flujo antiguo.
+
+Una opción que el responsable puede evaluar es la [solicitud para proyectos de código abierto de SignPath Foundation](https://signpath.org/apply.html). Hay que comprobar sus [condiciones](https://signpath.org/terms), identificar a los responsables y obtener la aprobación del proyecto. Esta vía requiere integrar el servicio de firma en el flujo. No se ha solicitado el alta ni configurado un proveedor.
 
 ## Probar los pasos sin certificado
 

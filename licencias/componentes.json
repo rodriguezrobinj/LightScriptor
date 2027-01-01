@@ -1,6 +1,16 @@
 {
  "components": [
   {
+   "id": "google-translate",
+   "name": "Distintivo de Google Translate",
+   "license": "Marca de Google. Uso sujeto a sus directrices de atribución.",
+   "source": "https://docs.cloud.google.com/translate/attribution",
+   "notices": ["google-translate.txt", "google-translate.png"],
+   "files": ["_internal/licencias/google-translate.*"],
+   "modules": [],
+   "version": "color-regular.png"
+  },
+  {
    "id": "lightscriptor",
    "name": "LightScriptor",
    "license": "AGPL-3.0-only",
@@ -45,9 +55,9 @@
   },
   {
    "id": "msvc",
-   "name": "Bibliotecas de ejecución de Microsoft Visual C++ 2015-2022",
-   "license": "Propietaria, redistribuible",
-   "source": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+   "name": "Bibliotecas de ejecución de Microsoft Visual C++ v14",
+   "license": "Propietaria de Microsoft",
+   "source": "https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files",
    "notices": [],
    "files": [
     "_internal/vcruntime140*.dll",
@@ -59,7 +69,7 @@
    ],
    "modules": [],
    "version": "14",
-   "review": "No son libres. Vienen con Python y Qt; se redistribuyen según los términos de Visual Studio. Falta confirmar que valen junto a un programa AGPL, por la excepción de «bibliotecas del sistema»."
+   "review": "Confirmar los derechos de redistribución de las DLL de Python y Qt y si les corresponde la excepción de bibliotecas del sistema de la AGPL."
   },
   {
    "id": "pyinstaller",
@@ -99,22 +109,24 @@
    ],
    "modules": [],
    "version": "pyside6-webengine",
-   "review": "Chromium lleva códecs y patentes de vídeo que dependen del país. Los avisos salen de la documentación de Qt para 6.12, no del propio binario."
+   "review": "Confirmar los códecs habilitados en esta compilación y los derechos de distribución aplicables. Los avisos proceden de la documentación de Qt 6.12."
   },
   {
    "id": "mesa",
    "name": "Mesa 3D (opengl32sw.dll), con LLVM",
-   "license": "MIT y Apache-2.0 WITH LLVM-exception",
-   "source": "https://docs.mesa3d.org/",
+   "license": "MIT (núcleo de Mesa) y NCSA (LLVM 3.6.2)",
+   "source": "https://archive.mesa3d.org/older-versions/11.x/11.2.2/",
    "notices": [
-    "mesa.txt"
+    "mesa.txt",
+    "llvm.txt"
    ],
    "files": [
     "_internal/PySide6/opengl32sw.dll"
    ],
    "modules": [],
-   "version": "la de Qt {pyside6-essentials}",
-   "review": "Qt no dice en el paquete qué versión de Mesa reparte."
+   "version": "11.2.2 con LLVM 3.6.2",
+   "sha256": "18aedc7a4b610f53bcc7b7a5c5ed9293c7e86f030e3273ad54ed3bb1ebd36702",
+   "note": "Versiones identificadas en la biblioteca de Qt. Fuentes de LLVM en https://releases.llvm.org/3.6.2/."
   },
   {
    "id": "qt",
@@ -227,10 +239,11 @@
   {
    "id": "mobi",
    "name": "mobi (KindleUnpack)",
-   "license": "GPL-3.0-only",
+   "license": "GPL-3.0-only y BSD-2-Clause",
    "source": "https://github.com/iscc/mobi/tree/v{version}",
    "notices": [
     "mobi.txt",
+    "kindleunpack.txt",
     "GPL-3.0.txt"
    ],
    "files": [],
@@ -243,7 +256,7 @@
      "LICENSE"
     ]
    },
-   "review": "GPL-3.0 y AGPL-3.0 se combinan por el artículo 13 de ambas. Conviene que lo confirme una persona especialista, porque parte de KindleUnpack lleva avisos BSD y otra no dice de quién es."
+   "note": "Se mantienen las licencias de cada parte conforme al artículo 13 de GPLv3 y AGPLv3. Los avisos BSD de compatibility_utils.py y unipath.py están en kindleunpack.txt."
   },
   {
    "id": "loguru",

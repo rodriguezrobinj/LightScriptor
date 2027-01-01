@@ -5,6 +5,7 @@
 El inventario es licencias/componentes.json. Cada archivo y cada módulo del paquete tiene que ser de un componente, y cada componente
 presente tiene que llevar sus avisos: si falta uno, sobra un archivo sin dueño o entra algo prohibido, LightScriptor.spec y release.yml
 se paran. Es una comprobación técnica, no una revisión legal."""
+import hashlib
 import html
 import importlib.metadata
 import json
@@ -103,12 +104,16 @@ def gather(target):
     return target
 
 
+def belongs_to(name, part):
+    return any(fnmatch(name.lower(), pattern.lower()) for pattern in part["files"])
+
+
 def problems(sizes, modules):
     """Lo que está mal en un paquete. sizes: {ruta con «/»: bytes}; modules: los módulos de Python que lleva el .exe."""
     out, present = [], []
     owned = set()
     for part in INVENTORY["components"]:
-        mine = {name for name in sizes.keys() - owned if any(fnmatch(name.lower(), pattern.lower()) for pattern in part["files"])}
+        mine = {name for name in sizes.keys() - owned if belongs_to(name, part)}
         owned |= mine
         if mine or any(name.split(".")[0] in part["modules"] for name in modules):
             present.append(part)
@@ -134,15 +139,27 @@ def modules_of(exe):
     return {module for name in archive.toc if name.endswith(".pyz") for module in archive.open_embedded_archive(name).toc}
 
 
+def verified_versions(sizes, read):
+    """Los binarios cuya versión se identificó a mano necesitan otra revisión cuando cambian."""
+    out = []
+    for part in INVENTORY["components"]:
+        if "sha256" in part:
+            for name in sizes:
+                if belongs_to(name, part) and hashlib.sha256(read(name)).hexdigest() != part["sha256"]:
+                    out.append(f"cambió {name}: revisa la versión y los avisos de {part['name']}")
+    return out
+
+
 def check(path):
     """Los problemas de una carpeta (la compilada, o una instalación) o de un zip portable."""
     path = Path(path)
     if path.is_dir():
         sizes = {p.relative_to(path).as_posix(): p.stat().st_size for p in path.rglob("*") if p.is_file()}
-        return problems(sizes, modules_of(path / "LightScriptor.exe"))
+        return problems(sizes, modules_of(path / "LightScriptor.exe")) + verified_versions(sizes, lambda name: (path / name).read_bytes())
     with zipfile.ZipFile(path) as z, tempfile.TemporaryDirectory(prefix="lnepub-licencias-") as tmp:
         sizes = {i.filename.partition("/")[2]: i.file_size for i in z.infolist() if not i.is_dir()}
-        return problems(sizes, modules_of(z.extract("LightScriptor/LightScriptor.exe", tmp)))
+        return problems(sizes, modules_of(z.extract("LightScriptor/LightScriptor.exe", tmp))) + verified_versions(
+            sizes, lambda name: z.read(f"LightScriptor/{name}"))
 
 
 if __name__ == "__main__":

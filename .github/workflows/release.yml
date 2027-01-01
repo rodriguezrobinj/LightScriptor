@@ -53,6 +53,9 @@ jobs:
           "firmar=$("$sign".ToLower())" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           if ($sign -and -not $env:SIGN_PUBLISHERS) { throw 'Falta la variable SIGN_PUBLISHERS: el actualizador no sabría de quién fiarse.' }
           if (-not $sign -and $env:GITHUB_REF -like 'refs/tags/v*') {
+            if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+              throw 'Para probar la firma sobre un tag hace falta el certificado. Elige una rama para compilar sin firma.'
+            }
             if ($env:SIN_FIRMA -ne 'si') {
               throw 'No hay certificado de firma y no se publica sin él. Ver docs/firma-y-publicacion.md.'
             }
@@ -189,7 +192,7 @@ jobs:
           [System.IO.File]::WriteAllLines((Join-Path (Get-Location) "SHA256SUMS.txt"), $lines, [System.Text.UTF8Encoding]::new($false))
           Get-Content SHA256SUMS.txt
       - name: Atestación criptográfica de procedencia (build provenance)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
@@ -210,7 +213,7 @@ jobs:
             LightScriptor-portable.zip
             SHA256SUMS.txt
       - name: Publicar la release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -228,7 +231,7 @@ jobs:
   winget:
     needs: release
     # Solo se ejecuta en etiquetas estables (sin guion) y si el secreto WINGET_TOKEN está configurado
-    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
     runs-on: windows-latest
     # A nivel de job: el `if` de un paso no ve el `env` de ese mismo paso, y los secretos no valen en `if`
     env:
