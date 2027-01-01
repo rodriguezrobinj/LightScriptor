@@ -410,6 +410,7 @@ def test_review_field_lists_agree():
         fields = app.App.fields
         text_editor = None  # sin editor abierto, como la ventana recién creada
         book = convert.Book("", "", b"", [], [])
+        translation_origins = {"DeepL": {"huella"}}
 
         def __getattr__(self, name):
             return types.SimpleNamespace(get=lambda: name)
