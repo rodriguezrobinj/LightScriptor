@@ -542,7 +542,7 @@ def test_applied_credits_persist_and_can_cancel_export():
     from unittest.mock import patch
     from lnc.motor.translate import conditions
     from lnc.sesion.translation import exchange
-    from lnc.ventana import publication
+    from lnc.ventana import publication, versions
     with translating(FakeTransport()) as (root, window, win, parts):
         table = parts["table"]
         first, second = [i for i in table.get_children() if window.book.blocks[int(i)].kind == "p"][:2]
@@ -563,6 +563,8 @@ def test_applied_credits_persist_and_can_cancel_export():
         saved = json.loads(json.dumps(window.review_state()))
         assert set(saved["translation_origins"]) == {"DeepL", "Google Cloud (clave)"}
         assert "campana" not in str(saved["translation_origins"])
+        compared = "".join(text for line in versions._data_changes({}, saved) for text, _ in line)
+        assert "DeepL (1), Google Cloud (clave) (1)" in compared, compared
         window.settings["preflight"] = False
         with patch.object(publication.messagebox, "askyesno", return_value=False) as ask:
             assert not publication.ready(window, ".html")

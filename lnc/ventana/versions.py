@@ -52,6 +52,7 @@ FIELD_LABELS = {"title": "Título", "author": "Autor", "series": "Serie", "volum
                 "autocase": "Mayúsculas del español al abrir", "replacements": "Reemplazos",
                 "words": "Diccionario de la serie", "glossary": "Glosario", "tr_glossary": "Glosario de traducción",
                 "tr_notes": "Personajes y estilo de traducción", "tr_cards": "Fichas de términos y personajes",
+                "translation_origins": "Textos aplicados de cada motor de traducción",
                 "snippets": "Fragmentos", "grammar_rules": "Reglas de gramática",
                 "ignored": "Avisos ignorados", "comments": "Comentarios", "marks": "Marcadores",
                 "alts": "Descripciones de ilustraciones", "art_recipes": "Limpieza de ilustraciones", "css_overrides": "CSS personalizado", "extra_files": "Archivos añadidos manualmente", "word_goal": "Meta de palabras",
@@ -101,6 +102,8 @@ def _shown(key, value):
         return names[kind]() if kind in names else "la del PDF"
     if key == "separator_color":
         return str(value).upper() if str(value or "").strip() else "automático (del texto)"
+    if key == "translation_origins":  # las huellas de los textos no dicen nada a quien compara
+        return ", ".join(f"{name} ({len(keys)})" for name, keys in sorted((value or {}).items())) or "(vacío)"
     if isinstance(value, bool):
         return "sí" if value else "no"
     if isinstance(value, list):
