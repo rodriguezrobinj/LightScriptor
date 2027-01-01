@@ -8,8 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPalette, QPen, QTransform
-from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QBoxLayout, QComboBox, QFormLayout,
-                               QGridLayout, QLabel, QLineEdit, QPlainTextEdit, QProxyStyle, QSlider, QStyle, QTextEdit, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QBoxLayout, QComboBox, QDialog, QFormLayout,
+                               QGridLayout, QLabel, QLayout, QLineEdit, QPlainTextEdit, QProxyStyle, QSlider, QStyle, QTextEdit, QWidget)
 
 from lnc.util.row_colors import KINDS  # colores de fila fuera del tema, sin importar Qt
 
@@ -627,6 +627,11 @@ class _Shown(QObject):
             _name_field(obj)
         elif obj.windowType() in (Qt.WindowType.Window, Qt.WindowType.Dialog):
             title_bar(obj, bool(QApplication.instance().property("theme_dark")))
+            # Los diálogos de Qt (pedir un nombre) tampoco se estiran; los de qtk.Dialog se ocupan ellos
+            if isinstance(obj, QDialog) and not hasattr(obj, "caption"):
+                if obj.layout():  # si no, volvía a soltar el ancho
+                    obj.layout().setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+                obj.setFixedSize(obj.size())
         elif obj.metaObject().className() == "QComboBoxPrivateContainer" and obj.parentWidget():
             _round_popup(obj)
             combo = obj.parentWidget()

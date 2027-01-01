@@ -434,7 +434,9 @@ def confirm_name(chosen, final, parent=None):
 
 class Dialog(QDialog):
     """QDialog que pregunta a on_reject antes de cerrarse con Esc o con la X de la ventana, y que al
-    abrirse cabe en la pantalla (con el zoom de Windows a 125 % en 1366x768 solo quedan 1093x582)."""
+    abrirse cabe en la pantalla (con el zoom de Windows a 125 % en 1366x768 solo quedan 1093x582). Quien lo usa no lo
+    estira, salvo que tenga botón de maximizar («Editar texto…»); la aplicación sí, con resize."""
+    fixed = False
     on_reject = None
     caption = None
     closing = asked = False  # dentro de closeEvent; on_reject pidió cerrar ahí dentro
@@ -457,6 +459,29 @@ class Dialog(QDialog):
     def nativeEvent(self, kind, message):
         handled, result = caption_event(self, kind, message)
         return (handled, result) if handled else super().nativeEvent(kind, message)
+
+    def resize(self, *size):
+        self.setFixedSize(*size) if self.fixed else super().resize(*size)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.fixed and self.size() != self.maximumSize():  # Win+flecha: Windows le suma sus bordes invisibles (14 px)
+            QTimer.singleShot(0, self, lambda: self.fixed and QDialog.resize(self, self.maximumSize()))
+
+    def event(self, event):
+        done = super().event(event)
+        if self.fixed and event.type() == QEvent.Type.LayoutRequest and self.layout():
+            size = self.maximumSize().expandedTo(self.layout().totalMinimumSize())  # un aviso que aparece dentro no se corta
+            if size != self.maximumSize():
+                self.resize(size)
+        return done
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if self.fixed:  # se mide otra vez al enseñarlo, o lo ajusta el panel donde se acopla
+            self.fixed = False
+            self.setMinimumSize(0, 0)
+            self.setMaximumSize(16777215, 16777215)  # el de Qt: sin tope
 
     def showEvent(self, event):
         # Tamaño automático (sin resize() propio): Qt lo midió sin la barra. Al ponerla, la ventana solo crecía hasta su
@@ -486,6 +511,9 @@ class Dialog(QDialog):
         y = max(area.y(), min(box.y(), area.bottom() - box.height() + 1))
         if (x, y) != (box.x(), box.y()):
             self.move(x, y)
+        if not self.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint:
+            self.fixed = True
+            self.setFixedSize(self.size())
 
     def reject(self):
         if self.on_reject:

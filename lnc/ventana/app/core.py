@@ -47,6 +47,7 @@ from lnc.util import registro, sidefiles
 from lnc.util.sidefiles import APP_NAME
 from lnc.ventana import assistant, options, tour, translation, workspaces
 from lnc.ventana.pages import DEVICES
+from lnc.ventana.workspaces import BOTH, EPUB, PDF, THREE, WORD
 from pathlib import Path
 from .backups import BackupMixin
 from .chapters import ChapterMixin
@@ -495,21 +496,22 @@ class App(
         views = QVBoxLayout(self.views)
         views.setContentsMargins(6, 0, 0, 0)
         views.setSpacing(6)
-        self.tabs = QTabBar()
+        self.tabs = QTabBar(objectName="narrowTabs")  # cinco nombres, también en la ventana más estrecha
         self.tabs.setUsesScrollButtons(False)
         self.tabs.setExpanding(False)
-        for name in ("PDF", "EPUB", "Ambos", "Los tres"):
-            self.tabs.addTab(name)
-        self.tabs.setTabToolTip(3, "El original, el EPUB y el PDF de salida al tamaño preferido")
-        self.tabs.setCurrentIndex(2)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideRight)  # con un panel al lado: enteros no dejarían sitio
+        for view in (PDF, EPUB, WORD, BOTH, THREE):
+            self.tabs.setTabData(self.tabs.addTab(""), view)
+        self.name_views()
+        self.show_view(BOTH)
         self.tabs.currentChanged.connect(lambda _: self.show_panes())
         # otro tamaño de página: el EPUB de la vista previa se rehace con sus ilustraciones a la medida
-        device = self.device_box = _combo(self.device_var, list(DEVICES), 10, changed=self.device_changed)
+        device = self.device_box = _combo(self.device_var, list(DEVICES), 7, changed=self.device_changed)
         device.setAccessibleName("Aparato de la vista previa")
         # «Vistas en oscuro», no «Modo oscuro»: el tema oscuro de la ventana es otra cosa (Opciones → Apariencia)
         dark = qtk.Var.check(self.dark_var, QCheckBox("Vistas en oscuro"))
-        dark.setToolTip("Las vistas previas del PDF y del EPUB con fondo oscuro, como el modo noche de los lectores")
-        dark.toggled.connect(lambda _: self.book and (self.draw_pdf(), self.draw_epub()))  # las dos vistas
+        dark.setToolTip("Las vistas previas con fondo oscuro, como el modo noche de los lectores")
+        dark.toggled.connect(lambda _: self.book and self.redraw())
         self.dark_var.listeners.append(self.sync_dark_views)  # el panel «Original» del editor sigue este ajuste
         self.views_head = QWidget()  # se oculta con «Editar datos», que ocupa el sitio de las vistas
         self.views_head.setLayout(_row(self.tabs, 1, device, dark, _button("Editar texto…", self.edit_text),
@@ -692,10 +694,10 @@ class App(
             self.text_editor.sync_side_dark(self.dark_var.get())
 
     def show_panes(self):
-        mode = self.tabs.currentIndex()  # 0 original, 1 EPUB, 2 los dos, 3 también el PDF de salida
-        self.word_pane.setVisible(mode == 3)
-        self.pdf_pane.setVisible(mode != 1)
-        self.epub_pane.setVisible(mode != 0)
+        view = self.shown_view()
+        self.pdf_pane.setVisible(view in (PDF, BOTH, THREE))
+        self.epub_pane.setVisible(view in (EPUB, BOTH, THREE))
+        self.word_pane.setVisible(view in (WORD, THREE))
         self.views_size = None
         self.redraw()
 
@@ -838,7 +840,6 @@ class App(
         m = theme.SPACE["section"]
         column.setContentsMargins(m, m, m, m)
         column.setSpacing(theme.SPACE["pad"])
-        workspaces.remember_size(self, win)
         if not modal and parent is None:
             self.desk.offer(win)
         return win, column

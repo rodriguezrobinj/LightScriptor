@@ -130,6 +130,7 @@ AREAS = [
     ("lnc/ventana/app/session", "test_workspaces"),
     ("lnc/ventana/app/word_view", "test_workspaces"),
     ("lnc/sesion/word_page", "test_workspaces"),
+    ("lnc/sesion/page_blocks", "test_workspaces,test_window_*,test_faithful_epub,test_docx_input"),
     ("lnc/motor/bilingual", "test_bilingual,test_architecture"),
     ("lnc/ventana/bilingual", "test_bilingual"),
     ("lnc/motor/ocr", "test_ocr,test_architecture"),

@@ -422,7 +422,8 @@ def test_window_opens_docx_and_sources_include_docx():
         assert not win.tabs.usesScrollButtons(), "QTabBar no debe sacar botones fantasma al cambiar PDF -> Word"
         win.open_path(str(docx))
         assert helpers.wait_for(lambda: win.book is not None and not win.done, 15.0)
-        assert win.source_name() == "Word"
+        names = [win.tabs.tabText(n) for n in range(win.tabs.count())]
+        assert names == ["Original", "EPUB", "Word", "Original y EPUB", "Todas"], names  # no dos «Word»
         assert win.pdf_doc is not None and win.pdf_doc.page_count >= 1
         assert getattr(win.pdf_doc, "docx_pages", None) is not None
         assert win.book.series == "Novela" and win.book.volume == "2"

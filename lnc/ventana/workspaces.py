@@ -15,7 +15,7 @@ from lnc.ventana.options_table import FULL, LEVELS, SIMPLE  # noqa: F401
 from lnc.ventana.palette import AWAY, fire
 
 GENERAL = "General"
-PDF, EPUB, BOTH, THREE = range(4)  # vistas previas: el orden de las pestañas de App.tabs
+PDF, EPUB, BOTH, THREE, WORD = VIEWS = range(5)  # vistas previas: el dato de cada pestaña de App.tabs, que se guarda
 # view: vista previa; list y strip: ¿se ven la lista y las miniaturas?; docked: herramientas acopladas; actions: barra rápida
 SPACES = {
     GENERAL: {"view": BOTH, "list": True, "strip": True, "docked": [], "actions": []},
@@ -52,39 +52,13 @@ def plain(text):
     return text.replace("&", "").split("\t")[0].strip().removesuffix("…").strip()
 
 
-def remember_size(app, win):
-    """La herramienta se abre con el tamaño que le dejó el usuario. El de fábrica no se guarda: puede cambiar de una versión a otra."""
-    opened = []
-
-    def seen(event):
-        kind = event.type()
-        if kind not in (QEvent.Type.Show, QEvent.Type.Hide) or not shiboken6.isValid(win):
-            return False
-        if not win.isWindow() or win.windowState() & Qt.WindowState.WindowMaximized:  # acoplada, o a toda pantalla
-            return False
-        sizes = app.settings.get("window_sizes")
-        sizes = sizes if isinstance(sizes, dict) else {}
-        key = plain(win.windowTitle().split(" · ")[0])
-        if kind == QEvent.Type.Show and not opened:
-            size = sizes.get(key)
-            if isinstance(size, list) and len(size) == 2 and all(type(n) is int and 0 < n < 20000 for n in size):
-                win.resize(*size)  # la ventana ya se encarga de caber en la pantalla
-            opened.append(None)
-            qtk.after(0, lambda: shiboken6.isValid(win) and opened.__setitem__(0, win.size()))
-        elif kind == QEvent.Type.Hide and opened and opened[0] not in (None, win.size()):
-            app.settings["window_sizes"] = {**sizes, key: [win.width(), win.height()]}
-            app.save_settings()
-        return False
-    qtk.watch(win, seen)
-
-
 def clean(value):
     """Lo guardado de un espacio, sin lo que esté mal escrito en el archivo."""
     if not isinstance(value, dict):
         return {}
     kinds = {"view": int, "list": bool, "strip": bool, "docked": list, "actions": list, "state": str}
     found = {key: value[key] for key, kind in kinds.items() if type(value.get(key)) is kind}
-    if found.get("view", BOTH) not in range(4):
+    if found.get("view", BOTH) not in VIEWS:
         del found["view"]
     for key in ("docked", "actions"):
         if key in found:
@@ -97,13 +71,19 @@ class _Dock(QDockWidget):
 
     def __init__(self, title, win):
         super().__init__(title)
-        self.win = win
+        self.win, self.loose = win, win.size()
         self.setObjectName(title)  # con él guarda y repone Qt su sitio
+        self.topLevelChanged.connect(self.fix)
         room = QScrollArea()  # las herramientas piden de 600 a 1250 px: sin él, la ventana crecía fuera de la pantalla
         room.setFrameShape(QScrollArea.Shape.NoFrame)
         room.setWidgetResizable(True)
         room.setWidget(win)
         self.setWidget(room)
+
+    def fix(self, loose):
+        """Sacada del panel vuelve a ser una ventana, con el tamaño fijo que tenía; dentro, la ajusta el panel."""
+        self.setMinimumSize(self.loose if loose else QSize(0, 0))
+        self.setMaximumSize(self.loose if loose else QSize(*[16777215] * 2))  # el de Qt: sin tope
 
     def closeEvent(self, event):
         if shiboken6.isValid(self.win) and self.win.close() is not False and shiboken6.isValid(self.win):
@@ -192,7 +172,7 @@ class Desk:
         if not self.app.book:
             return
         docked = [key for key, dock in self.docks.items() if shiboken6.isValid(dock) and not dock.isHidden()]
-        value = {**self.layout(self.name), "view": self.app.tabs.currentIndex(), "docked": docked,
+        value = {**self.layout(self.name), "view": self.app.shown_view(), "docked": docked,
                  "list": not self.app.left_pane.isHidden(), "strip": self.app.strip_on}
         value.pop("state", None)
         if docked:
@@ -227,7 +207,7 @@ class Desk:
             app.strip.setVisible(app.strip_on)
         app.left_pane.setVisible(layout["list"])
         if app.pdf_doc is not None or layout["view"] == EPUB:
-            app.tabs.setCurrentIndex(layout["view"])
+            app.show_view(layout["view"])
         for key, dock in list(self.docks.items()):
             if shiboken6.isValid(dock) and key not in layout["docked"]:
                 dock.hide()

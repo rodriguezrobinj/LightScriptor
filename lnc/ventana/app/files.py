@@ -23,6 +23,7 @@ from lnc.ventana.pages import number_source as _number_source
 from lnc.ventana.publication import FORMATS, ready, validate
 from lnc.ventana.rows import CUT, DROPPED, plan as _plan
 from lnc.ventana.series_check import book_lock_key, failed_text, lock_revision, new_book_lock
+from lnc.ventana.workspaces import EPUB
 from pathlib import Path
 from .constants import BLOCK_TOOLS, BOOK_FIELDS, BOOK_TOOLS, LOG, OUT_NAMES, RECENT, SERIES_VOCAB
 from .conversion import (
@@ -130,22 +131,22 @@ class FilesMixin:
         self.open_path(out)
 
     def source_name(self):
-        """Nombre del original en pestañas y leyendas."""
+        """Nombre del original en pestañas y leyendas: «Original» si su formato es también el de otra vista previa."""
+        kind = self.source_kind()
+        return "Original" if kind in ("EPUB", "Word") else kind
+
+    def source_kind(self):
+        """Formato del original para el usuario."""
         if not self.pdf:
             return "PDF"
         if self.pdf.is_dir():
             return "Texto"
         suffix = self.pdf.suffix.lower()
         if suffix == ".epub":
-            return "Original"
+            return "EPUB"
         if suffix in (".docx", ".doc"):
             return "Word"
         return ebook_kind(self.pdf) or ("Texto" if suffix in convert.TEXT_EXTS else "PDF")
-
-    def source_kind(self):
-        """Formato del original para el usuario."""
-        name = self.source_name()
-        return "EPUB" if name == "Original" else name
 
     def open_path(self, path):
         """Abre un libro compatible o una carpeta de capítulos."""
@@ -182,8 +183,7 @@ class FilesMixin:
         self.fill_recent()
         self.pdf, self.book, self.history = Path(path), None, []  # Ctrl+Z mientras se analiza deshacía en el anterior
         self.root.setWindowTitle(f"{self.pdf.name} — {APP_NAME}")  # ya mientras se analiza
-        self.tabs.setTabText(0, self.source_name())
-        self.tabs.updateGeometry()
+        self.name_views()
         self.pdf_caption.setText(self.source_name())
         self.tree.delete(*self.tree.get_children())
         # Nada del libro anterior bajo el esqueleto: sus miniaturas, sus leyendas y su recuento de revisados
@@ -267,8 +267,8 @@ class FilesMixin:
         self.words, self.ignored, self.unknown = [], [], set()
         self.cover_choice, self.cover_lost = None, False
         self.cover_label.setText(f"Portada: la del {self.source_kind()}")
-        if self.pdf_doc is None and self.tabs.currentIndex() != 1:
-            self.tabs.setCurrentIndex(1)  # la vista previa del Word falló: abrir directamente en la del EPUB
+        if self.pdf_doc is None:
+            self.show_view(EPUB)  # la vista previa del Word falló: abrir directamente en la del EPUB
         self.edits, self.analyzed = [], len(book.blocks)
         self.quality_due = True  # el botón de calidad, con la lista llena y el informe del proceso ya guardado
         try:
@@ -295,8 +295,8 @@ class FilesMixin:
         if self.autocase_var.get() and _all_caps([self.tree.set(i, "title") for i in heads]):
             self.fix_case()
         self.idle_text = "Selecciona un título en la lista"
-        self.blank(self.pdf_view, self.idle_text)
-        self.blank(self.epub_view, self.idle_text)
+        for view in (self.pdf_view, self.epub_view, self.word_view):
+            self.blank(view, self.idle_text)
         self.start_thumbs()
         # Después de este turno: Qt no suelta el GIL al leer una lámina y la primera vista previa esperaba a cada una
         qtk.after(300, threading.Thread(target=warm_pictures, daemon=True, name="láminas", args=(

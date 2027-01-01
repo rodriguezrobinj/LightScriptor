@@ -1,4 +1,4 @@
-"""PDF de salida de «Los tres», compuesto en otro proceso con el motor de exportación."""
+"""PDF de salida de la vista previa «Word», compuesto en otro proceso con el motor de exportación."""
 
 import tempfile
 
