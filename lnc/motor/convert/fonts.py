@@ -37,6 +37,9 @@ READER_FONTS = {  # Familias genéricas de las vistas del editor en Windows.
 
 HEADING_FONTS = {"Eagle Lake": "eaglelake.ttf"}  # fuentes de títulos libres (OFL) en la carpeta fonts
 HEADING_FONT_CHOICES = ["La del texto"] + list(HEADING_FONTS)
+JAPANESE_FACES = "MS Mincho", "MS Gothic"  # las de Word, con remates y sin ellos
+JAPANESE_FONT = FONT_DIR / "bizudmincho.ttf"  # BIZ UDMincho (OFL): la de un PDF, que no puede contar con las de Word
+JAPANESE_LINE = .97, .33, 1.3  # a una letra japonesa, Word nunca le da menos (medido en Word)
 _BUNDLED_FAMILIES = frozenset(name.casefold() for name in (*FONTS, *HEADING_FONTS))
 
 _GENERIC_FAMILIES = frozenset({
@@ -403,8 +406,20 @@ def _system_font_index(now=False):
     if stamp != _FONT_STAMP:
         _add_fonts(_SYSTEM_INDEX, [p for p in model_font_dir().glob("*.?tf") if p.suffix in _FONT_EXTS])
         line_metrics.cache_clear()
+        japanese_face.cache_clear()
         _FONT_STAMP = stamp
     return _SYSTEM_INDEX
+
+
+def _regular_face(family):
+    """(archivo, número dentro de él) de la cara normal de una familia, o None sin ella en el equipo."""
+    if faces := _system_font_index().get((family or "").casefold()):
+        path, face, *_ = min(faces, key=lambda f: (f[3], abs(f[2] - 400)))
+    elif bundled := find_system_font(family):
+        _, _, path, face = min(bundled, key=lambda f: (f[1] == "italic", abs(int(f[0] or 400) - 400)))
+    else:
+        return None
+    return path, face & 0xffff
 
 
 @lru_cache(maxsize=256)
@@ -412,24 +427,37 @@ def line_metrics(family):
     """(alto sobre la línea base, bajo ella, alto de una línea sencilla de Word) de una letra, en partes de su tamaño.
     Sin la letra en el equipo, lo de una normal."""
     from fontTools.ttLib import TTFont, TTLibError
-    faces = _system_font_index().get((family or "").casefold())
-    if faces:
-        path, face, *_ = min(faces, key=lambda f: (f[3], abs(f[2] - 400)))
-    elif bundled := find_system_font(family):
-        _, _, path, face = min(bundled, key=lambda f: (f[1] == "italic", abs(int(f[0] or 400) - 400)))
-    else:
-        path = None
-    if path is not None:
+    if found := _regular_face(family):
         try:
-            with TTFont(path, fontNumber=face & 0xffff, lazy=True) as font:
+            with TTFont(found[0], fontNumber=found[1], lazy=True) as font:
                 unit, os2, hhea = font["head"].unitsPerEm, font["OS/2"], font["hhea"]
                 rise, fall = os2.usWinAscent, os2.usWinDescent
                 gap = max(0, hhea.lineGap - (rise + fall - (hhea.ascent - hhea.descent)))
+                if os2.ulCodePageRange1 >> 17 & 1 and rise + fall + gap < JAPANESE_LINE[2] * unit:
+                    return JAPANESE_LINE
                 if rise + fall:
                     return rise / unit, fall / unit, (rise + fall + gap) / unit
         except (OSError, KeyError, AttributeError, TTLibError):
             pass
-    return .9, .25, 1.15
+    return JAPANESE_LINE if family in JAPANESE_FACES else (.9, .25, 1.15)
+
+
+@lru_cache(maxsize=256)
+def japanese_face(family):
+    """La letra con que Word escribe lo japonés de un texto en family: la misma si lo trae; si no, una de Word, con remates o
+    sin ellos como la suya. Sin decírsela, Word la elige por su cuenta y corta mal los renglones."""
+    from fontTools.ttLib import TTFont, TTLibError
+    serif, sans = JAPANESE_FACES
+    if found := _regular_face(family):
+        try:
+            with TTFont(found[0], fontNumber=found[1], lazy=True) as font:
+                if 0x3042 in (font.getBestCmap() or ()):  # «あ»
+                    return family
+                look = font["OS/2"].panose
+                return sans if look.bFamilyType == 2 and 11 <= look.bSerifStyle <= 15 else serif
+        except (OSError, KeyError, AttributeError, TTLibError):
+            pass
+    return serif
 
 
 def _pick_faces(entries):

@@ -238,11 +238,19 @@ def _rel(base, target):
     return urllib.parse.quote(posixpath.relpath(target, posixpath.dirname(base) or "."))
 
 
+SPACES = re.compile(r"[^\S\u3000]+")
+
+
+def _one_line(text):
+    """text en una línea: el editor trabaja con un párrafo por línea. El espacio japonés de «！　» es una letra más, no se junta."""
+    return SPACES.sub(" ", text.strip())
+
+
 def _normal(inner):
     """html de un bloque: <em>/<strong> como <i>/<b>, que el editor y las herramientas entienden."""
     inner = re.sub(r"<(/?)em\b[^>]*>", r"<\1i>", inner)
     inner = re.sub(r"<(/?)strong\b[^>]*>", r"<\1b>", inner)
-    return convert.double_quoted(" ".join(inner.split()))  # una línea: el editor trabaja con un párrafo por línea
+    return convert.double_quoted(_one_line(inner))
 
 
 EMPHASIS = re.compile(r"<(/?)(em|strong|i|b)\b[^>]*>")
@@ -299,6 +307,7 @@ def _start_tag(tag):
 
 
 PICTURE = re.compile(r"<(?:\w+:)?(?:img|image)\b[^>]*>")
+SMALL_PICTURE = 8  # em: hasta este alto, un dibujo va en la línea de su párrafo
 ICON_SIDE = 120  # px: hasta aquí, un dibujo dentro de un párrafo es un icono del texto; más grande, una lámina
 
 
@@ -411,6 +420,23 @@ def with_pictures(book):
                 if large and b.kind == "p":
                     b = replace(b, image=large[0] if len(large) == 1 else _stacked(large))
             out.blocks.append(b)
+    return out
+
+
+def picture_heights(book):
+    """{bloque: alto en em} de los dibujos que el CSS del EPUB deja pequeños dentro de su párrafo: un logotipo no es una lámina."""
+    from .reader import book_style  # reader importa este módulo
+    try:
+        stat = Path(book.origin).stat()
+    except OSError:
+        return {}
+    out, props = {}, book_style(book.origin, (stat.st_mtime_ns, stat.st_size)).props
+    for k, b in enumerate(book.blocks):
+        if b.src and b.kind == "p" and len(tags := PICTURE.findall(b.html)) == 1:
+            own = _decls(_attr(tags[0], "style"))
+            tall = own.get("height") or props("img", tuple(_attr(tags[0], "class").split())).get("height", "")
+            if (m := re.match(r"([\d.]+)em\b", tall)) and 0 < float(m[1]) <= SMALL_PICTURE:
+                out[k] = float(m[1])
     return out
 
 
@@ -656,7 +682,7 @@ def _flat(inner, br=" ", link=lambda href: "", keep_ruby=False, orig="", table=F
         return out
 
     inner = TOKEN.sub(tag, inner)
-    return " ".join((inner + "".join(f"</{name}>" for name, kept in reversed(opened) if kept)).split())
+    return _one_line(inner + "".join(f"</{name}>" for name, kept in reversed(opened) if kept))
 
 
 # ---------------------------------------------------------------- cambios en una etiqueta

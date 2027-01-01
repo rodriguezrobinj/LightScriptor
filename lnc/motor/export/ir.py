@@ -5,6 +5,7 @@ párrafo van en em; None es «lo del estilo»."""
 
 import html
 import re
+from dataclasses import replace
 
 from lnc.motor.artwork import raster
 from lnc.motor.convert.images import _spread, image_key
@@ -77,6 +78,7 @@ class _Builder:
         self.nodes, self.notes = [], []
         self.anchors, self.chapters = {}, {}  # ancla emitida -> último sufijo; título de capítulo -> su ancla
         self.linked = []  # fragmentos con un enlace a otro capítulo, por resolver al final
+        self.heights = {}  # bloque -> alto en em de su dibujo, si es pequeño
 
     def fix(self, text, dashes=False):
         """Reemplazos y tipografía, en el mismo orden que write_epub."""
@@ -123,7 +125,10 @@ class _Builder:
         # el título de la fila es texto; si dice lo mismo que el bloque, el del bloque, con su formato y sus notas
         same = b.kind == "heading" and "<" in b.html and words in (" ".join(_plain(b).split()), body_text(b))
         source = b.html if same else html.escape(title, quote=False)
-        node = self.heading(1, self.runs(self.fix(source)), b.kind == "heading" and b.opening == HIDDEN_TITLE)
+        # un título que solo está en el índice del EPUB no se ve sobre su ilustración, que ya suele traerlo escrito
+        following = next(iter(self.book.blocks[k + 1:k + 2]), None)
+        unseen = b.src and b.src[1] < 0 and following and (following.image or following.kind == "image")
+        node = self.heading(1, self.runs(self.fix(source)), b.kind == "heading" and bool(b.opening == HIDDEN_TITLE or unseen))
         self.chapters.setdefault(title, node.anchor)
 
     def image(self, b):
@@ -201,7 +206,7 @@ class _Builder:
             else:
                 self.paragraph(b)
             if b.kind == "p" and b.image and not table:  # lámina dentro de un párrafo de un EPUB
-                self.nodes.append(image_node(b.image))
+                self.nodes.append(replace(image_node(b.image), em=self.heights.get(k, 0)))
             for node in self.nodes[first:]:
                 node.origin = (k, b.page)
         for run in self.linked:  # el capítulo puede ir después del enlace, o ya no estar
@@ -215,15 +220,16 @@ def build_document(book, chapters, removed=(), breaks=(), replacements=(), typog
     """ExportDocument del libro con lo que decidió el usuario: capítulos [(bloque, título)], secciones quitadas,
     títulos que pasan a separador, reemplazos, tipografía y descripciones de las ilustraciones ({image_key: texto}).
     cover: el archivo lleva ya la portada, así que la página de portada de un EPUB no se repite."""
-    gone = set()
+    gone, heights = set(), {}
     if book.origin:
         from lnc.motor import faithful
         page = range(faithful.cover_page(book))  # su título, «Cubierta», solo está en el índice del EPUB: no es un capítulo
         gone = {k for k in page if cover or book.blocks[k].kind == "heading"}
+        heights = faithful.picture_heights(book)
         book, notes = faithful.with_notes(faithful.with_pictures(faithful.with_css(book)))
         gone |= notes
     builder = _Builder(book, list(chapters or ()), removed or (), breaks or (), replacements or (), typography, alts)
-    builder.skip = set(builder.skip) | gone
+    builder.skip, builder.heights = set(builder.skip) | gone, heights
     nodes = builder.build()
     return ExportDocument(
         book.title, book.author, book.series, book.volume, book.translator, book.language or "es", book.description,

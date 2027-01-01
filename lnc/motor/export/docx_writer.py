@@ -4,34 +4,33 @@ Lo que aquí se escribe lo vuelve a leer convert.docx_input; los nombres de esti
 OWN_TABLES) están en docx_styles. El orden de los elementos de cada propiedad es el del esquema: Word lo exige."""
 
 import base64
-from datetime import datetime
 import re
 import unicodedata
 import zipfile
 from dataclasses import replace
 from itertools import groupby
-from pathlib import Path
 
 from lnc.motor.convert.docx_styles import A_NS, OWN_ANCHOR, OWN_BREAK, OWN_ICON, OWN_ORNAMENT, R_NS, W_NS
-from lnc.motor.convert.epub_render import _links, _rich, chapter_parts
+from lnc.motor.convert.epub_render import chapter_parts
 from lnc.motor.convert.fonts import line_metrics
-from lnc.motor.convert.images import _gray, _trim, image_key
+from lnc.motor.convert.images import _gray, _trim, is_strip
+from lnc.motor.convert.language import mostly_japanese
 from lnc.motor.convert.markup import style_colors
 from lnc.motor.convert.svg import trace_svg
 from lnc.motor.design.reference import on_paper
 
 from . import docx_parts as parts
 from .docx_fonts import font_files
+from .docx_front import FrontSections
 from .docx_model import page_of, pdf_reference, spaced
+from .docx_parts import EMU, _props
 from .files import atomic, escape
-from .inline import parse_inline
-from .ir import build_document, image_node
+from .ir import build_document, image_node, plain_text
 from .nodes import BreakNode, FrameNode, HeadingNode, ImageNode, InlineRun, ListNode, ParagraphNode, TableNode
 from .tables import SIDES, default_border
 
 WP_NS = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
 PIC_NS = "http://schemas.openxmlformats.org/drawingml/2006/picture"
-EMU = 635  # por vigésima de punto
 PIXEL = 9525
 MAX_PAGE_TWIPS = 31680  # límite de 22 pulgadas de Word
 MAX_IMAGE = 5_040_000, 7_200_000  # 14 × 20 cm
@@ -43,10 +42,6 @@ def _new_page(xml):
     """El bloque con su primer párrafo al empezar una página."""
     return re.sub(r"<w:p>(?:(<w:pPr>(?:<w:pStyle [^>]*/>|<w:keepNext/>)*)|)", lambda m: "<w:p>" + (
         f"{m[1]}<w:pageBreakBefore/>" if m[1] else "<w:pPr><w:pageBreakBefore/></w:pPr>"), xml, count=1)
-
-
-def _props(tag, body):
-    return f"<w:{tag}>{body}</w:{tag}>" if body else ""
 
 
 def _initial_span(text):
@@ -64,32 +59,7 @@ def _initial_span(text):
     return end if found else 0
 
 
-def _svg_to_png(svg_text, color=""):
-    """Convierte un icono SVG de separador en PNG nítido para incrustarlo en Word; b'' si no se puede."""
-    import pymupdf
-
-    if not svg_text:
-        return b""
-    svg = svg_text.replace('fill="currentColor"', f'fill="{color or "#000000"}"')
-    try:
-        with pymupdf.open("svg", svg.encode("utf-8")) as doc:
-            if not len(doc):
-                return b""
-            pix = doc[0].get_pixmap(matrix=pymupdf.Matrix(4, 4), alpha=True)
-            return pix.tobytes("png")
-    except Exception:
-        return b""
-
-
-def _fit_header_text(text, max_chars=72):
-    """Recorta una cabecera muy larga con «…» para que no salte a dos renglones."""
-    text = " ".join((text or "").split())
-    if len(text) <= max_chars:
-        return text
-    return text[:max_chars - 1].rstrip(" …,.:;—-") + "…"
-
-
-class _Writer:
+class _Writer(FrontSections):
     def __init__(self, doc, reference=None, layout=None, book=None):
         self.doc, self.book = doc, book
         reference = reference or {}
@@ -103,6 +73,8 @@ class _Writer:
         self.note_size = max(2, round(self.body_size * 0.82)) if self.design else 18
         self.use_endnotes = bool(self.design and self.design["footnote_mode"] == "end" and doc.notes)
         self.first_indent = self.ref.get("p", {}).get("first_indent")
+        self.japanese = mostly_japanese("".join(
+            plain_text(node.runs) for node in doc.nodes if isinstance(node, (HeadingNode, ParagraphNode))))
         self.column = self.page[0] - self.margins["left"] - self.margins["right"]
         room = self.page[1] - self.margins["top"] - self.margins["bottom"]
         self.limits = min(MAX_IMAGE[0], self.column * EMU), min(MAX_IMAGE[1], round(room * .9) * EMU)
@@ -141,11 +113,11 @@ class _Writer:
         self.rels.append((ident, f"{parts.OFFICE}/{kind}", target, external))
         return ident
 
-    def run_props(self, run, size, hidden=False, bold=False):
+    def run_props(self, run, size, hidden=False, bold=False, japanese=False):
         color, link = run.color, bool(run.href)
         return _props("rPr", "".join((
             '<w:rStyle w:val="Hyperlink"/>' if link else "",
-            parts.fonts(parts.MONO if run.mono else run.font_family),
+            parts.fonts(parts.MONO if run.mono else run.font_family, japanese),
             "<w:b/>" if run.bold or bold else "", "<w:i/>" if run.italic else "",
             "<w:smallCaps/>" if run.small_caps else "", "<w:strike/>" if run.strike else "",
             "<w:vanish/>" if hidden else "", f'<w:color w:val="{color[1:]}"/>' if color else "",
@@ -153,7 +125,7 @@ class _Writer:
             '<w:u w:val="single"/>' if run.underline else "", parts.shade(run.highlight),
             f'<w:vertAlign w:val="{"superscript" if run.sup else "subscript"}"/>' if run.sup or run.sub else "")))
 
-    def run(self, run, size, hidden, bold):
+    def run(self, run, size, hidden, bold, japanese=False):
         if run.line_break:
             return "<w:r><w:br/></w:r>"
         if run.footnote_id:
@@ -164,7 +136,7 @@ class _Writer:
                     f'<w:footnoteReference w:id="{run.footnote_id}"/></w:r>')
         if run.image:
             return self.drawing(image_node(run.image), OWN_ICON, height=ICON_HEIGHT)
-        props = self.run_props(run, size, hidden, bold)
+        props = self.run_props(run, size, hidden, bold, japanese)
         if run.ruby:
             base, reading = run.ruby
             half = max(2, round(size * run.size / 2))
@@ -177,9 +149,9 @@ class _Writer:
 
     def runs(self, runs, size=None, hidden=False, bold=False):
         size = self.body_size if size is None else size
-        out = []
+        out, japanese = [], mostly_japanese(plain_text(runs))
         for href, group in groupby(runs, key=lambda run: run.href):
-            body = "".join(self.run(run, size, hidden, bold) for run in group)
+            body = "".join(self.run(run, size, hidden, bold, japanese) for run in group)
             if href.startswith("#"):
                 body = f'<w:hyperlink w:anchor="{self.anchors[href[1:]]}">{body}</w:hyperlink>'
             elif href:
@@ -362,7 +334,10 @@ class _Writer:
         style = style or (named.id if named else "Cita" if node.quote else "")
         size = parts.named_size(named, self.body_size) if named else self.body_size
         ppr = f'<w:pStyle w:val="{style}"/>' if style else ""
-        ppr += before_spacing + parts.spacing(node.space_before, node.space_after, size * 10)
+        main, line = self.ref.get("p", {}), 0
+        if "leading" in main and (japanese := mostly_japanese(plain_text(node.runs))) != self.japanese:
+            line = parts.line_height(main["leading"], main.get("family") or parts.FONT, japanese)
+        ppr += before_spacing + parts.spacing(node.space_before, node.space_after, size * 10, line)
         indent = node.indent
         if indent is None and not style:
             if node.align in ("center", "right") and self.ref.get("p", {}).get("indent"):
@@ -415,12 +390,12 @@ class _Writer:
             if sep == "Espacio en blanco":
                 return f'<w:p><w:pPr><w:spacing w:before="{round(em_twips * 1.5)}" w:after="0" w:line="20" w:lineRule="exact"/><w:ind w:firstLine="0"/></w:pPr></w:p>'
             if sep == "Icono propio" and self.design["separator_icon"]:
-                if png := _svg_to_png(self.design["separator_icon"], color):
+                if png := parts.svg_to_png(self.design["separator_icon"], color):
                     content = self.drawing(image_node(png, "* * *"), OWN_BREAK, height=BREAK_HEIGHT)
                     return f'<w:p><w:pPr><w:spacing w:before="{em_twips}" w:after="{em_twips}"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>{content}</w:p>'
                 sep = "Según el estilo"
             if sep == "Icono del original" and node.image:
-                if color and (svg := trace_svg(node.image)) and (png := _svg_to_png(svg, color)):
+                if color and (svg := trace_svg(node.image)) and (png := parts.svg_to_png(svg, color)):
                     content = self.drawing(image_node(png, "* * *"), OWN_BREAK, height=BREAK_HEIGHT)
                 else:
                     content = self.drawing(node.image, OWN_BREAK, height=BREAK_HEIGHT)
@@ -509,9 +484,10 @@ class _Writer:
         """Como picture_page del PDF: el ancho manda (y en modo impresión con espejo mantiene la hoja uniforme)."""
         node = self._processed_image(node, is_cover)
         width = self.page[0]
-        if self.mirror:
+        strip = is_strip((node.width, node.height), width / 20)
+        if self.mirror or strip:
             page_h = self.page[1]
-            scale = min(width / max(1, node.width), page_h / max(1, node.height))
+            scale = min(width / max(1, node.width), page_h / max(1, node.height), *(15,) * strip)  # 15: a su tamaño
             cx = max(PIXEL, round(node.width * scale * EMU))
             cy = max(PIXEL, round(node.height * scale * EMU))
             x_off = max(0, round((width * EMU - cx) / 2))
@@ -534,149 +510,6 @@ class _Writer:
                    '<w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0" w:header="0" w:footer="0" w:gutter="0"/>'
                    '<w:titlePg/></w:sectPr>')
         return paragraph, section
-
-    def _synopsis_section(self):
-        lines = _rich(self.doc.description)
-        if not lines:
-            return None
-        out = ['<w:p><w:pPr><w:pStyle w:val="FrontTitle"/></w:pPr><w:r><w:t>Sinopsis</w:t></w:r></w:p>']
-        for line in lines:
-            for runs, _ in parse_inline(line, lambda _: 0, []):
-                out.append(self.paragraph(ParagraphNode(runs)))
-        return "".join(out), self.sect_pr("front")
-
-    def _credits_sections(self):
-        if not self.book:
-            return
-        book = self.book
-        title_img = self.design["title_image"]
-        if title_img:
-            data = next((b.image for b in book.blocks if b.kind == "image" and b.image and image_key(b.image) == title_img), b"")
-            if data:
-                yield self.picture_sheet(image_node(data), "Ilustración de título")
-        em = self.body_pt
-        out = []
-        title_sz = round(em * 1.6 * 2)
-        sub_sz = round(em * 1.6 * 0.7 * 2)
-        title_runs = f'<w:r><w:rPr><w:b/><w:sz w:val="{title_sz}"/><w:szCs w:val="{title_sz}"/></w:rPr><w:t>{escape(book.title)}</w:t></w:r>'
-        if getattr(book, "subtitle", "").strip():
-            title_runs += (f'<w:r><w:br/></w:r><w:r><w:rPr><w:sz w:val="{sub_sz}"/><w:szCs w:val="{sub_sz}"/></w:rPr>'
-                           f'<w:t>{escape(book.subtitle.strip())}</w:t></w:r>')
-        out.append(f'<w:p><w:pPr><w:spacing w:before="{round(em * 1.5 * 20)}" w:after="{round(em * 0.3 * 20)}"/>'
-                   f'<w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>{title_runs}</w:p>')
-        vol_sz = round(em * 1.15 * 2)
-        vol_runs = ""
-        if book.volume:
-            vol_runs += f'<w:r><w:rPr><w:sz w:val="{vol_sz}"/></w:rPr><w:t>Volumen {escape(book.volume)}</w:t></w:r><w:r><w:br/></w:r>'
-        kind = getattr(book, "book_type", "").strip() or "Novela ligera"
-        vol_runs += f'<w:r><w:rPr><w:sz w:val="{round(em * 0.95 * 2)}"/></w:rPr><w:t>[{escape(kind)}]</w:t></w:r>'
-        out.append(f'<w:p><w:pPr><w:spacing w:before="0" w:after="{round(em * 1.5 * 20)}"/>'
-                   f'<w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>{vol_runs}</w:p>')
-        serie = f"{book.series}, volumen {book.volume}" if book.series and book.volume else book.series
-        def person_runs(name, native):
-            if not name.strip():
-                return ""
-            if native.strip():
-                return self.run(InlineRun(native.strip(), ruby=(native.strip(), name.strip())), self.body_size, False, False)
-            return f'<w:r><w:t xml:space="preserve">{escape(name.strip())}</w:t></w:r>'
-        groups = [
-            [("Autor", person_runs(book.author, getattr(book, "author_native", ""))),
-             ("Ilustraciones", person_runs(getattr(book, "illustrator", ""), getattr(book, "illustrator_native", "")))],
-            [("Título original", escape(getattr(book, "original_title", "").strip())),
-             ("Serie", escape(serie.strip()))],
-            [("Traducción intermedia", escape(getattr(book, "relay", "").strip())),
-             ("Traducción", escape(book.translator.strip())),
-             ("Corrección", escape(getattr(book, "proofreader", "").strip())),
-             ("Edición", escape(getattr(book, "editor", "").strip()))],
-            [("Maquetación", escape(getattr(book, "epub_by", "").strip())),
-             ("Grupo", escape(getattr(book, "publisher", "").strip())),
-             ("Distribuye", escape(getattr(book, "distributor", "").strip()))],
-        ]
-        for group in groups:
-            rows = [(label, val) for label, val in group if val]
-            for i, (label, val) in enumerate(rows):
-                before = round(em * 20) if i == 0 else round(em * 0.2 * 20)
-                val_xml = val if val.startswith("<w:r") else f'<w:r><w:t xml:space="preserve">{val}</w:t></w:r>'
-                out.append(f'<w:p><w:pPr><w:spacing w:before="{before}" w:after="{round(em * 0.2 * 20)}"/>'
-                           f'<w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>'
-                           f'<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{escape(label)}: </w:t></w:r>{val_xml}</w:p>')
-        link_rows = _links(getattr(book, "links", ""))
-        for i, (label, url) in enumerate(link_rows):
-            before = round(em * 20) if i == 0 else round(em * 0.2 * 20)
-            content = self.runs([InlineRun(label, href=url)]) if url else f'<w:r><w:t>{escape(label)}</w:t></w:r>'
-            out.append(f'<w:p><w:pPr><w:spacing w:before="{before}" w:after="{round(em * 0.2 * 20)}"/>'
-                       f'<w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>{content}</w:p>')
-        dates = ([("Última corrección", getattr(book, "revised", "").strip())] if getattr(book, "revised", "").strip() else [])
-        dates.append(("", f"Documento creado el {datetime.now():%d/%m/%Y}"))
-        for i, (label, val) in enumerate(dates):
-            before = round(em * 20) if i == 0 else round(em * 0.2 * 20)
-            prefix = f'<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{escape(label)}: </w:t></w:r>' if label else ""
-            out.append(f'<w:p><w:pPr><w:spacing w:before="{before}" w:after="{round(em * 0.2 * 20)}"/>'
-                       f'<w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>{prefix}<w:r><w:t>{escape(val)}</w:t></w:r></w:p>')
-        yield "".join(out), self.sect_pr("front")
-
-    def _logo_section(self):
-        logo_path = self.design["logo"]
-        if not logo_path or not Path(logo_path).is_file():
-            return None
-        try:
-            data = Path(logo_path).read_bytes()
-        except OSError:
-            return None
-        if not (data[:4] == b"\x89PNG" or data[:3] == b"\xff\xd8\xff"):
-            return None
-        node = image_node(data, "Logo")
-        top_space = round(self.page[1] * 0.28)
-        drawing = self.drawing(node, "Logo", fixed_width=round(self.column * 0.54 * EMU))
-        p = f'<w:p><w:pPr><w:spacing w:before="{top_space}" w:after="0"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr>{drawing}</w:p>'
-        return p, self.sect_pr("front")
-
-    def _toc_section(self):
-        headings = [n for n in self.doc.nodes if isinstance(n, HeadingNode)
-                    and (n.level == 1 or (self.design["toc_subtitles"] and n.level == 2))]
-        if not any(n.level == 1 for n in headings):
-            return None
-        toc_style = self.design["toc_style"]
-        h_align = self.design["toc_heading_align"]
-        align_val = ("left" if h_align == "Izquierda" else "center" if h_align == "Centrado"
-                     else "center" if toc_style in ("Clásico", "Novela ligera", "Editorial") else "left")
-        out = [f'<w:p><w:pPr><w:pStyle w:val="TOCHeading"/><w:jc w:val="{align_val}"/></w:pPr>'
-               f'<w:r><w:t>{escape(self.design["toc_title"])}</w:t></w:r></w:p>']
-        sub_style = self.design["toc_sub_style"]
-        sub_layout = self.design["toc_sub_layout"]
-        for node in headings:
-            bm = self.anchors[node.anchor]
-            is_sub = node.level > 1
-            st_id = "TOC2" if is_sub else "TOC1"
-            ppr_extra = ""
-            rpr_extra = ""
-            if not is_sub:
-                if toc_style == "Editorial":
-                    rpr_extra += "<w:b/>"
-                elif toc_style == "Con líneas":
-                    ppr_extra += '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="4" w:color="cccccc"/></w:pBdr>'
-                elif toc_style == "Tarjetas":
-                    ppr_extra += '<w:pBdr><w:left w:val="single" w:sz="18" w:space="6" w:color="888888"/></w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="f5f5f5"/>'
-            else:
-                if toc_style in ("Clásico", "Con líneas") and sub_layout == "Según el diseño":
-                    ppr_extra += '<w:pBdr><w:left w:val="single" w:sz="4" w:space="6" w:color="999999"/></w:pBdr>'
-                if sub_style in ("Cursiva", "Cursiva y tenue") or (sub_style == "Según el diseño" and toc_style in ("Novela ligera", "Editorial")):
-                    rpr_extra += "<w:i/>"
-                if sub_style in ("Tenue (gris)", "Cursiva y tenue") or (sub_style == "Según el diseño" and toc_style in ("Numerado", "Minimalista", "Compacto")):
-                    rpr_extra += '<w:color w:val="666666"/>'
-            prefix = ("— " if sub_layout == "Con raya (—)" else "• " if sub_layout == "Con viñeta (•)" else "") if is_sub else ""
-            rpr = _props("rPr", rpr_extra)
-            page_field = (f'<w:r>{rpr}<w:fldChar w:fldCharType="begin"/></w:r>'
-                          f'<w:r>{rpr}<w:instrText xml:space="preserve"> PAGEREF {bm} \\h </w:instrText></w:r>'
-                          f'<w:r>{rpr}<w:fldChar w:fldCharType="separate"/></w:r>'
-                          f'<w:r>{rpr}<w:t>1</w:t></w:r>'
-                          f'<w:r>{rpr}<w:fldChar w:fldCharType="end"/></w:r>')
-            out.append(
-                f'<w:p><w:pPr><w:pStyle w:val="{st_id}"/>{ppr_extra}'
-                f'<w:tabs><w:tab w:val="right" w:leader="dot" w:pos="{self.column}"/></w:tabs></w:pPr>'
-                f'<w:hyperlink w:anchor="{bm}"><w:r>{rpr}<w:t xml:space="preserve">{escape(prefix + node.text)}</w:t></w:r>'
-                f'<w:r>{rpr}<w:tab/></w:r>{page_field}</w:hyperlink></w:p>')
-        return "".join(out), self.sect_pr("front")
 
     # Secciones y cuerpo
 
@@ -763,7 +596,10 @@ class _Writer:
         for n in range(start_idx + 1, len(nodes) + 1):
             node = nodes[n - 1]
             jump, self.alone = self.alone, False
-            if isinstance(node, ImageNode):
+            if isinstance(node, ImageNode) and node.em and out and out[-1].endswith("</w:p>"):
+                small = self.drawing(node, f"Ilustración {self.drawings + 1}", height=round(node.em * self.body_pt * 20) * EMU)
+                out[-1] = out[-1].removesuffix("</w:p>") + small + "</w:p>"
+            elif isinstance(node, ImageNode):
                 # El marcador del título oculto pertenece a la lámina, sin una página vacía delante.
                 title = ""
                 if n > start_idx + 1 and isinstance(nodes[n - 2], HeadingNode) and nodes[n - 2].hidden:
@@ -879,13 +715,15 @@ class _Writer:
 
         if has_header and not (self.design and self.design["has_ref_header"]):
             for prefix, variant in (("", "default"), ("even_", "even"))[:1 + even]:
-                # En preliminares no va la cabecera corriente, pero sí el folio si está en «Arriba al exterior»
+                # En preliminares no va la cabecera corriente, pero sí el fondo de la hoja y el folio de «Arriba al exterior»
                 folio_row = ref.get(prefix + "header3", ref.get("header3"))
-                if folio_row:
+                sheet = ref.get(prefix + "page", ref.get("page", {})).get("image")
+                if folio_row or sheet:
                     fname = f"{prefix}front_header.xml"
                     frid = self.relation("header", fname)
                     self.extra_overrides.append((fname, "header"))
-                    self.extra_files[fname] = self._build_band_part([folio_row], "header", "hdr", prefix, part_name=fname)
+                    self.extra_files[fname] = self._build_band_part(
+                        [folio_row] if folio_row else [], "header", "hdr", prefix, sheet=sheet, part_name=fname)
                     front_refs = f'<w:headerReference w:type="{variant}" r:id="{frid}"/>' + front_refs
                 else:
                     front_refs = f'<w:headerReference w:type="{variant}" r:id="{blank_hdr}"/>' + front_refs
@@ -949,7 +787,7 @@ class _Writer:
         out = ""
         for token in re.split(r"(\{\w+\})", text):
             if token == "{chapter}" and chapter_title is not None:
-                out += f'<w:r>{props}<w:t xml:space="preserve">{escape(_fit_header_text(chapter_title))}</w:t></w:r>'
+                out += f'<w:r>{props}<w:t xml:space="preserve">{escape(parts.fit_header_text(chapter_title))}</w:t></w:r>'
             elif token in fields:
                 # campo por partes: en un fldSimple, Word olvida la letra y el color al calcularlo
                 mark = lambda kind: f'<w:r>{props}<w:fldChar w:fldCharType="{kind}"/></w:r>'
@@ -977,13 +815,13 @@ class _Writer:
         rendered_notes = [(note.id, self.runs(note.runs, self.note_size)) for note in self.doc.notes]
         notes = parts.footnotes_xml([] if self.use_endnotes else rendered_notes)
         endnotes = parts.endnotes_xml(rendered_notes) if self.use_endnotes else ""
-        styles = parts.styles_xml(self.doc, self.ref)
+        styles = parts.styles_xml(self.doc, self.ref, self.japanese)
         shared = [rel for rel in self.rels[self.base_rel_count:] if rel[1].endswith(("/hyperlink", "/image"))]
         extra_fonts = self.design["custom_fonts"] if self.design else ()
         embedded = font_files("".join((document, styles, notes, endnotes, *self.extra_files.values())), extra_fonts)
         hyphenate = bool(self.design and self.design["hyphenate"])
         settings = parts.settings_xml(self.mirror, self.even_headers, bool(embedded), hyphenate,
-                                      "docEnd" if self.use_endnotes else "")
+                                      "docEnd" if self.use_endnotes else "", " PAGEREF " in document)
         if embedded:
             self.extra_files |= embedded
             self.extra_overrides.append(("fontTable.xml", "fontTable"))

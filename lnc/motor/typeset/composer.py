@@ -10,6 +10,7 @@ import re
 import unicodedata
 import zipfile
 import posixpath
+from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -20,16 +21,18 @@ import pymupdf
 from lnc.motor.convert.epub_output import write_epub
 from lnc.motor.convert.epub_paths import resolve
 from lnc.motor.convert.fonts import (
-    READER_FONTS, _sfnt_family_name, embedded_system_fonts, find_system_font, font_data, restricted_font_options,
+    JAPANESE_FONT, READER_FONTS, _sfnt_family_name, embedded_system_fonts, find_system_font, font_data, restricted_font_options,
     screen_epub_fonts,
 )
+from lnc.motor.convert.images import is_strip
 from lnc.motor.convert.named_styles import clean_named_styles
 from lnc.motor.convert.storage import decode_xml
 from lnc.motor.design.compile_css import degrade
 from lnc.motor.design.cssrules import luminance
-from lnc.motor.design.reference import ALONE, MARKS, ROLES, THICK, on_paper
+from lnc.motor.design.reference import ALONE, MARKS, ROLES, THICK, contents_look, on_paper
 from lnc.motor.design.template import clean_template
 
+from . import japanese
 from .footnotes import NOTE_CSS, extract_notes
 from .glyphs import adapted
 from .layout import OWN_ID, lay_out, mark
@@ -55,7 +58,10 @@ SERIF = "Charis SIL"  # la letra con remates de MuPDF, que sí las tiene
 
 _BODY = re.compile(r"<body\b([^>]*)>(.*)</body>", re.S | re.I)
 _LANG = re.compile(r"""<html\b[^>]*?\blang\s*=\s*["']([^"']+)["']""", re.I)
+_HTML_CLASS = re.compile(r"""<html\b[^>]*?\bclass\s*=\s*["']([^"']+)["']""", re.I)
 _CSS_LINK = re.compile(r"<link\b[^>]*>", re.I)
+_MIDDLE = re.compile(r"(\bimg\b[^{}]*\{[^}]*?vertical-align\s*:\s*)middle\b", re.I)  # MuPDF no le hace sitio: pisa la línea siguiente
+_IMPORT = re.compile(r"""@import\s+(?:url\(\s*)?["']?([^"')\s;]+)["']?[^;]*;""", re.I)
 _STYLE = re.compile(r"<style\b[^>]*>(.*?)</style>", re.S | re.I)
 _URL = re.compile(r"""url\(\s*["']?([^"')]+)["']?\s*\)""", re.I)
 _SVG_IMAGE = re.compile(r"""<svg\b(?:(?!</svg>).)*?<(?:\w+:)?image\b[^>]*?\bhref\s*=\s*["']([^"']+)["'](?:(?!</svg>).)*</svg>""",
@@ -145,7 +151,9 @@ def _contents_of(z, items, ncx_id):
             return out
     from lnc.motor.faithful.reader import toc_labels
     labels = toc_labels(z, items, "")
-    return [(2 if "#" in key else 1, title, *key.partition("#")[::2]) for key, title in labels.items()]
+    # un índice que lleva a un punto del archivo nombra también el archivo: es la misma entrada
+    return [(2 if "#" in key else 1, title, *key.partition("#")[::2]) for key, title in labels.items()
+            if "#" not in key or labels.get(key.partition("#")[0]) != title]
 
 
 def _style_sheet(z, file, head, cache, absent):
@@ -154,6 +162,17 @@ def _style_sheet(z, file, head, cache, absent):
     def rooted(css, base):
         return _URL.sub(lambda m: m[0] if m[1].startswith("data:") else f'url("{resolve(base, m[1])[0]}")'
                         if resolve(base, m[1]) else m[0], css)
+    def sheet(path, seen=()):
+        """Una hoja con las que importa en su sitio: la principal de un EPUB japonés solo importa las demás."""
+        css = re.sub(r"/\*.*?\*/", "", decode_xml(z.read(path)), flags=re.S)
+
+        def imported(m):
+            target = resolve(path, m[1])
+            try:
+                return sheet(target[0], (*seen, path)) if target and target[0] not in (*seen, path) else ""
+            except KeyError:
+                return ""
+        return "".join(map(imported, _IMPORT.finditer(css))) + rooted(_MIDDLE.sub(r"\1baseline", _IMPORT.sub("", css)), path)
     out = []
     for link in _CSS_LINK.findall(head):
         href = re.search(r"""\bhref\s*=\s*["']([^"']+)["']""", link)
@@ -162,7 +181,7 @@ def _style_sheet(z, file, head, cache, absent):
         if target:
             if target[0] not in cache:
                 try:
-                    cache[target[0]] = rooted(decode_xml(z.read(target[0])), target[0])
+                    cache[target[0]] = sheet(target[0])
                 except KeyError:
                     cache[target[0]] = ""
                     absent[target[0]] = file
@@ -396,7 +415,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
     ref = clean_template(options.template).get("reference", {})
     if ref.get("p", {}).get("paper_width") and not options.hyphenate:
         own_css += "p { -webkit-hyphens: none; hyphens: none; }\n"
-    families = {ref[k]["family"] for k in ROLES + MARKS if "family" in ref.get(k, {})}
+    families = {ref[k]["family"] for k in (*ROLES, *MARKS, "toc") if "family" in ref.get(k, {})}
     for role, selector in _SELECTORS.items():
         row = ref.get(role, {})
         thick = row.get("thick") and find_system_font(row.get("family", ""))
@@ -411,7 +430,16 @@ def _split(z, book, chapters, firsts, options, styles, progress):
         color = ref.get(role, {}).get("color")
         if color and (luminance(color) < .8 or "page" in ref or role in ("h1", "name") and "opening_page" in ref):
             own_css += f"{selector} {{ color: {color}; }}\n"
+    if book.origin and main.get("indent"):  # el CSS de un EPUB japonés la quita con «div > p», que gana a la regla del modelo
+        own_css += f"body p {{ text-indent: {main['indent'] / main.get('size', geometry.fontsize):.4g}em; }}\n"
+    if "toc" in ref:
+        own_css += f"ol.toc > li {{ {contents_look(ref)} font-size: {ref['toc'].get('size', geometry.fontsize)}pt; margin: 0; padding: 0; }}\n"
     archive.add(BLANK, "lnc-reader/blank.png")
+    archive.add(JAPANESE_FONT.read_bytes(), japanese.FONT)
+    signs = defaultdict(set)  # archivo del EPUB -> signos de sus separadores de escena
+    for b in book.blocks if main else ():
+        if b.kind == "break" and b.src and (sign := html_lib.unescape(re.sub(r"<[^>]*>", "", b.html)).strip()):
+            signs[b.src[0]].add(sign)
     kern = main.get("kern", True)  # las parejas de letras (AV, To): Word no las junta, y MuPDF siempre si la letra trae sus tablas
     imported_faces = "".join(_reader_faces(name, archive, kern=kern) for name in sorted(families))
     for role, selector in _SELECTORS.items():
@@ -432,7 +460,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
         # MuPDF no lee rgba(): las tablas salían sin el fondo de su cabecera ni de sus filas alternas
         defaults = "".join(reader_faces(generic) for generic in READER_FONTS
                            if not (generic == "serif" and "CharisSIL" in families) and re.search(rf"font-family\s*:\s*{generic}(?=[\s,;}}])", css, re.I))
-        return degrade(defaults + imported_faces + css + "\n" + _caps_css(css, z, styles) + own_css, "preview")
+        return degrade(defaults + imported_faces + japanese.CSS + css + "\n" + _caps_css(css, z, styles) + own_css, "preview")
 
     # Primero las notas de todos los archivos: en un EPUB de entrada pueden ir en otro que sus llamadas
     for ident in order:
@@ -446,9 +474,13 @@ def _split(z, book, chapters, firsts, options, styles, progress):
             continue
         css = full_css(_style_sheet(z, file, text[:found.start()], sheets, absent))
         lang = (_LANG.search(text) or ("", book.language or "es"))[1]
+        # las clases de <html>, que usan las reglas de un EPUB japonés; el PDF va en horizontal
+        classes = f' class="{m[1].replace("vrtl", "hltr")}"' if (m := _HTML_CLASS.search(text)) else ""
+        root = f'<html lang="{lang}"{classes}>'
         body = _LOOSE_MARK.sub(r"\2\1", found[2])  # suelta entre dos títulos, MuPDF sumaría sus márgenes
         body = _SVG_IMAGE.sub(lambda m: f'<img src="{m[1]}" alt=""/>', body)
         body = _IMG_SRC.sub(lambda m: f'{m[1]}"{html_lib.escape((resolve(file, html_lib.unescape(m[2])) or ("",))[0])}"', body)
+        body = japanese.dress(japanese.center_breaks(body, signs[file]), japanese.in_mincho(css), bool(main.get("indent")))
         opening = f"<body{found[1]}>"
         # El índice que escribe la app (contenido.xhtml, en un EPUB de entrada) o su nav, si se lee como una página más
         index = posixpath.basename(file) in ("contents.xhtml", "contenido.xhtml") or "nav" in props.split()
@@ -459,13 +491,13 @@ def _split(z, book, chapters, firsts, options, styles, progress):
                 bodies[file] = extracted
             if not index:
                 called.update(resolve(file, href) for href in links)
-        pages.append((file, css, lang, opening, body, index))
+        pages.append((file, css, root, opening, body, index))
 
     document = TypesetDocument([], toc, notes, archive,
                                {"title": book.title, "author": book.author, "series": book.series,
                                 "subjects": book.subjects}, [], locked, absent=absent)
     chapter = ""  # el que corre: un archivo sin entrada en el índice es la continuación del anterior
-    for n, (file, css, lang, opening, body, index) in enumerate(pages):
+    for n, (file, css, root, opening, body, index) in enumerate(pages):
         progress(0.8 + 0.2 * n / len(pages))
         name = posixpath.basename(file)
         title = titles.get(file, "")
@@ -491,7 +523,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
                 if (file, key) in called:
                     whole = whole[:start] + whole[end:]
                     marked, kinds, readings = mark(note)
-                    notes[file, key] = Flow(f'<html lang="{lang}">{opening}{marked}</body></html>', css, kinds, readings)
+                    notes[file, key] = Flow(f"{root}{opening}{marked}</body></html>", css, kinds, readings)
             body = whole[len("<body>"):-len("</body>")]
         else:
             _collect_note_owners(file, body, document.note_owners)
@@ -505,7 +537,7 @@ def _split(z, book, chapters, firsts, options, styles, progress):
                            main.get("tracking", 0), main.get("first_indent"))
         block_ids = {}
         marked, kinds, readings = mark(body, block_ids=block_ids)
-        wrap = lambda part: f'<html lang="{lang}">{opening}{part}</body></html>'
+        wrap = lambda part: f"{root}{opening}{part}</body></html>"
         whole = f"<body>{marked}</body>"
         images = _images(parse(whole)) if "<img" in marked else []
         if images:
@@ -518,7 +550,8 @@ def _split(z, book, chapters, firsts, options, styles, progress):
 
             def large(node):
                 width, height = sizes.get(_ID_ATTR.search(node.attrs)[2], (0, 0))
-                return width * height > limit
+                # un rótulo alto y estrecho no cabe en la caja del texto: también va en su hoja
+                return width * height > limit or height > box.height / 2 and is_strip((width / .75, height / .75), geometry.width)
             images = [(node, parents) for node, parents in images if large(node)]
             if alone:
                 section.kind = "cover"

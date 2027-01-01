@@ -412,6 +412,11 @@ def source_language(declared, blocks):
     return declared if not found or LANGUAGE_3.get(base, base) == found else found
 
 
+def mostly_japanese(text):
+    """¿Es japonés un párrafo? Con más de un tercio de sus letras basta: los nombres y las cifras pueden ir en las nuestras."""
+    return 3 * len(CJK.findall(text)) > len(text)
+
+
 def word_count(text):
     """Palabras de text. El japonés no lleva espacios (un párrafo era una palabra y un capítulo, «1 min»): se lee
     a unas 500 letras por minuto, así que cada 2,2 letras cuentan como una de las 230 palabras por minuto."""

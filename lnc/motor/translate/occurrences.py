@@ -84,6 +84,9 @@ def align(old, units, translated=None, ordered=True):
         return out
 
     match(group((key(p.text), p) for p in old), group((k, n) for n, k in enumerate(keys)), False)
+    # el mismo original con otros espacios: los de un EPUB japonés se guardaron sin su espacio ancho
+    match(group((key(flat(p.text)), p) for p in old if p.id not in used),
+          group((key(flat(units[n][0])), n) for n in range(len(units)) if found[n] is None), False)
     for applied in (now_key, done_key):  # lo que tenía puesto la última vez y, si no, su traducción de ahora
         rest = group((key(flat(units[n][0])), n) for n in range(len(units)) if found[n] is None)
         match(group((applied[p.id], p) for p in old if p.id in applied and p.id not in used), rest, True)

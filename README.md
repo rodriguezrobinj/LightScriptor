@@ -450,7 +450,7 @@ Cada paquete lleva los avisos de lo que incluye en `_internal\licencias` (**Ayud
 - [**mobi**](https://github.com/iscc/mobi) (abre Kindle y Mobipocket) — GNU GPL v3.
 - [**Pillow**](https://python-pillow.org/), [**fontTools**](https://github.com/fonttools/fonttools), [**loguru**](https://github.com/Delgan/loguru), [**segno**](https://github.com/heuer/segno), [**spylls**](https://github.com/zverok/spylls) y [**Pyphen**](https://pyphen.org/) — licencias libres de cada proyecto; versiones en [`requirements.txt`](requirements.txt).
 - [**Python**](https://www.python.org/) y [**PyInstaller**](https://pyinstaller.org/) — PSF y GPL v2 con excepción para lo que empaqueta.
-- **Tipografías incluidas** ([`fonts/`](fonts/)): **Literata**, **Bitter**, **Liberation Serif** y **Eagle Lake** — SIL Open Font License 1.1.
+- **Tipografías incluidas** ([`fonts/`](fonts/)): **Literata**, **Bitter**, **Liberation Serif**, **Eagle Lake** y **BIZ UDMincho** (el japonés de los PDF) — SIL Open Font License 1.1.
 - **Diccionarios de español** ([`dict/`](dict/)): diccionario ortográfico `es_ES` de [**RLA-ES**](https://github.com/sbosio/rla-es) (GPL v3 / LGPL v3 / MPL 1.1) y tesauro de sinónimos **OpenThesaurus** (LGPL v2.1) — ver [`dict/LICENSE.md`](dict/LICENSE.md).
 - **Datos OCR** ([`tessdata/`](tessdata/)): modelo `spa` de [**Tesseract `tessdata_fast`**](https://github.com/tesseract-ocr/tessdata_fast) — Apache License 2.0.
 - [**EPUBCheck**](https://github.com/w3c/epubcheck) (W3C, licencia BSD) — validador opcional descargado bajo demanda por el usuario.

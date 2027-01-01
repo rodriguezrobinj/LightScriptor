@@ -22,6 +22,8 @@ from .reference_marks import Marks, line_runs
 
 SAMPLE = 80    # páginas que se analizan: con menos, hay libros sin un solo capítulo dentro
 MEASURED = 40  # páginas de texto que se miden
+INDEX_PAGES = 12  # el índice va en las primeras, o antes del primer capítulo
+LEADERS = re.compile(r"(?:[.·…‥]\s?){6,}\s*\d{1,4}$")  # «Capítulo 1 ......... 9»
 EDGE = .2      # parte de la hoja, arriba y abajo, donde puede haber una cabecera o un pie
 FIELD = re.compile(r"\{\w+\}")
 # MuPDF corta los nombres largos: «TimesNewRomanPS-BoldItal»
@@ -712,7 +714,22 @@ class _Reader(Marks):
             ref.update(self.measure_break())
             ref.update(self.measure_initial())
             ref.update(self.measure_ornament(ref))
+            ref.update(self.measure_contents())
         return ref | self.measure_sheets() | self.measure_bands()
+
+    def measure_contents(self):
+        """Las líneas del índice del modelo, las que acaban en puntos guía y un número: su letra y su interlineado."""
+        rows = [(n, ln) for n in range(min(len(self.doc), max(INDEX_PAGES, *self.openings, 0)))
+                for ln in self.lines_of(n) if LEADERS.search(ln.text)]
+        if len(rows) < 3:
+            return {}
+        lines = [ln for _, ln in rows]
+        found = common([(ln.props, len(ln.text)) for ln in lines])
+        row = {key: found[key] for key in ("size", "family", "bold", "italic", "color", "thick") if key in found}
+        gaps = [b.y - a.y for (n, a), (m, b) in zip(rows, rows[1:]) if n == m and 0 < b.y - a.y < 4 * row["size"]]
+        if gaps:
+            row["leading"] = typical(gaps) / row["size"]
+        return {"toc": self.fit_font(row, lines)}
 
     def samples(self):
         """Páginas del modelo para compararlas: principio de capítulo, una par y una impar, desde 0."""

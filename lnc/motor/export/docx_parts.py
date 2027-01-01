@@ -4,7 +4,8 @@ import re
 from datetime import datetime, timezone
 
 from lnc.motor.convert.docx_styles import HEADING_ID, MONO, OWN_FRAMES, OWN_TABLES, R_NS, W_NS
-from lnc.motor.convert.fonts import line_metrics
+from lnc.motor.convert.fonts import japanese_face, line_metrics
+from lnc.motor.convert.language import mostly_japanese
 from lnc.motor.design.reference import on_paper
 from lnc.util.sidefiles import APP_NAME
 
@@ -15,6 +16,7 @@ XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PACKAGE = "http://schemas.openxmlformats.org/package/2006"
 MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+EMU = 635      # por vigésima de punto
 EM = 220       # un em del texto normal (11 pt) en vigésimas de punto
 BASE_SIZE = 22  # el mismo, en medios puntos
 FONT = "Georgia"
@@ -46,6 +48,10 @@ NUMBERING = {  # estilo de lista -> (formato de Word, texto de la marca)
 }
 
 
+def _props(tag, body):
+    return f"<w:{tag}>{body}</w:{tag}>" if body else ""
+
+
 def style_id(name):
     """Identificador de un estilo propio, como lo haría Word: su nombre sin espacios."""
     return name.replace(" ", "")
@@ -64,9 +70,20 @@ def shade(color):
     return f'<w:shd w:val="clear" w:color="auto" w:fill="{color.lstrip("#")}"/>' if color else ""
 
 
-def fonts(family):
-    name = escape(FAMILIES.get(family, family))
-    return f'<w:rFonts w:ascii="{name}" w:hAnsi="{name}" w:cs="{name}"/>' if family else ""
+def fonts(family, japanese=False):
+    """japanese: el texto lo es, y los signos que comparte con el nuestro («…», «―») van también en su letra."""
+    hint = ' w:hint="eastAsia"' * japanese
+    if not family:
+        return f"<w:rFonts{hint}/>" * japanese
+    family = FAMILIES.get(family, family)
+    name = escape(family)
+    return f'<w:rFonts{hint} w:ascii="{name}" w:hAnsi="{name}" w:eastAsia="{escape(japanese_face(family))}" w:cs="{name}"/>'
+
+
+def line_height(leading, family, japanese=False):
+    """Interlineado de Word para leading, en partes de la letra: multiplica el alto propio de la letra, no su tamaño."""
+    natural = max(line_metrics(name)[2] for name in ([family, japanese_face(family)] if japanese else [family]))
+    return max(120, round(leading / natural * 240))
 
 
 def frame_look(kind, colors=None, edge="", base_override=None):
@@ -83,9 +100,10 @@ def frame_look(kind, colors=None, edge="", base_override=None):
     return (f"<w:pBdr>{inner}</w:pBdr>" if inner else "") + shade(colors.get("fondo") or base.get("fill", ""))
 
 
-def spacing(before=None, after=None, em=EM):
+def spacing(before=None, after=None, em=EM, line=0):
+    """line: interlineado propio (w:line); 0, el de su estilo."""
     attrs = "".join(f' w:{name}="{max(0, round(value * em))}"' for name, value in (("before", before), ("after", after))
-                    if value is not None)
+                    if value is not None) + (f' w:line="{line}" w:lineRule="auto"' if line else "")
     return f"<w:spacing{attrs}/>" if attrs else ""
 
 
@@ -163,8 +181,9 @@ def reference_run(row):
     return xml
 
 
-def reference_paragraph(row, family=""):
-    """family: la letra del párrafo si la suya no está en row. Orden estricto del esquema: pBdr, shd, spacing, ind, jc."""
+def reference_paragraph(row, family="", japanese=False):
+    """family: la letra del párrafo si la suya no está en row; japanese: el libro está en japonés. Orden estricto del
+    esquema: pBdr, shd, spacing, ind, jc."""
     p_bdr = ""
     if borders := row.get("borders"):
         pv, ph = row.get("pad_v", 6), row.get("pad_h", 8)
@@ -175,9 +194,7 @@ def reference_paragraph(row, family=""):
     attrs = "".join(f' w:{edge}="{max(0, round(row["space_" + edge] * 20))}"' for edge in ("before", "after")
                     if "space_" + edge in row)
     if "leading" in row:
-        # Word multiplica el alto propio de la letra, no su tamaño
-        natural = line_metrics(row.get("family") or family or FONT)[2]
-        attrs += f' w:line="{max(120, round(row["leading"] / natural * 240))}" w:lineRule="auto"'
+        attrs += f' w:line="{line_height(row["leading"], row.get("family") or family or FONT, japanese)}" w:lineRule="auto"'
     xml = p_bdr + shade(row.get("background", "")) + (f"<w:spacing{attrs}/>" if attrs else "")
     ind = ""
     if "inset_left" in row:
@@ -193,8 +210,8 @@ def reference_paragraph(row, family=""):
     return xml
 
 
-def styles_xml(doc, reference=None):
-    """word/styles.xml: los estilos de la app y uno de verdad por cada estilo con nombre del libro."""
+def styles_xml(doc, reference=None, japanese=False):
+    """word/styles.xml: los estilos de la app y uno de verdad por cada estilo con nombre del libro. japanese: está en japonés."""
     lang = escape(_language(doc.language))
     reference = reference or {}
     design = reference.get("_design")
@@ -202,7 +219,7 @@ def styles_xml(doc, reference=None):
     default_font = design["body_family"] if design else FONT
     base_pt = normal.get("size", BASE_SIZE / 2) if design else (BASE_SIZE / 2)
     base_half = max(2, round(base_pt * 2))
-    body_style = (f"<w:pPr><w:widowControl/>{reference_paragraph(normal, default_font)}</w:pPr>"
+    body_style = (f"<w:pPr><w:widowControl/>{reference_paragraph(normal, default_font, japanese)}</w:pPr>"
                   f"<w:rPr>{reference_run(normal)}</w:rPr>" if normal else "")
     default_after = "0" if design else "120"
     parts = [
@@ -223,7 +240,7 @@ def styles_xml(doc, reference=None):
         defaults_p = {"space_before": 12, "space_after": 8, **({"indent": 0} if normal.get("indent") else {})}
         if design and level > 2:
             defaults_p.update(space_before=1.2 * default_sz, space_after=0.6 * default_sz, align="left")
-        spacing_xml = reference_paragraph({**defaults_p, **row}, body_family)
+        spacing_xml = reference_paragraph({**defaults_p, **row}, body_family, japanese)
         run_defaults = {"size": default_sz}
         if design and level > 2:
             run_defaults["bold"] = not design.get("heading_family")
@@ -241,7 +258,7 @@ def styles_xml(doc, reference=None):
     # Estilos de preliminares e índice: aspecto de título sin outlineLvl (no alteran STYLEREF 1 ni el panel de navegación)
     if design:
         h1_visual = on_paper(reference.get("h1", {}))
-        front_p = reference_paragraph({**h1_visual, "indent": 0}, body_family)
+        front_p = reference_paragraph({**h1_visual, "indent": 0}, body_family, japanese)
         front_r = reference_run(h1_visual)
         parts.append(_style("paragraph", "FrontTitle", "Front Title",
                             f"<w:pPr><w:keepNext/><w:keepLines/>{front_p}</w:pPr><w:rPr>{front_r}</w:rPr>",
@@ -249,8 +266,10 @@ def styles_xml(doc, reference=None):
         parts.append(_style("paragraph", "TOCHeading", "TOC Heading",
                             f"<w:pPr><w:keepNext/><w:keepLines/>{front_p}</w:pPr><w:rPr>{front_r}</w:rPr>",
                             "Normal", ' w:customStyle="1"'))
-        parts.append(_style("paragraph", "TOC1", "toc 1",
-                            f'<w:pPr><w:spacing w:before="60" w:after="60"/><w:ind w:firstLine="0"/></w:pPr>', "Normal"))
+        entry = on_paper(reference.get("toc", {}))
+        toc_p = reference_paragraph({"space_before": 0 if entry else 3, "space_after": 0 if entry else 3, "indent": 0, **entry},
+                                    body_family, japanese)
+        parts.append(_style("paragraph", "TOC1", "toc 1", f"<w:pPr>{toc_p}</w:pPr><w:rPr>{reference_run(entry)}</w:rPr>", "Normal"))
         parts.append(_style("paragraph", "TOC2", "toc 2",
                             f'<w:pPr><w:spacing w:before="30" w:after="30"/><w:ind w:left="{round(base_pt * 24)}" w:firstLine="0"/></w:pPr>'
                             f'<w:rPr><w:sz w:val="{max(2, round(base_half * 0.9))}"/></w:rPr>', "Normal"))
@@ -308,11 +327,12 @@ def numbering_xml(lists):
     return f'{XML}<w:numbering xmlns:w="{W_NS}">{abstract}{nums}</w:numbering>'
 
 
-def settings_xml(mirror=False, even=False, fonts=False, hyphenate=False, endnotes_pos=""):
+def settings_xml(mirror=False, even=False, fonts=False, hyphenate=False, endnotes_pos="", contents=False):
     """word/settings.xml: sin el modo de compatibilidad de Word 2007 y con los separadores de las notas. mirror: los
-    márgenes de las páginas pares, al revés; even: tienen su propia cabecera; fonts: lleva letras dentro."""
-    pages = ("<w:embedTrueTypeFonts/>" * fonts + "<w:mirrorMargins/>" * mirror
-             + "<w:evenAndOddHeaders/>" * even + "<w:autoHyphenation/>" * hyphenate)
+    márgenes de las páginas pares, al revés; even: tienen su propia cabecera; fonts: lleva letras dentro; contents: un
+    índice, cuyos números de página solo sabe Word: pregunta al abrir y los pone."""
+    pages = ("<w:embedTrueTypeFonts/>" * fonts + "<w:mirrorMargins/>" * mirror + "<w:autoHyphenation/>" * hyphenate
+             + "<w:evenAndOddHeaders/>" * even + "<w:strictFirstAndLastChars/>" + '<w:updateFields w:val="true"/>' * contents)
     end_pr = (f'<w:endnotePr><w:pos w:val="{endnotes_pos}"/><w:endnote w:id="-1"/><w:endnote w:id="0"/></w:endnotePr>'
               if endnotes_pos else "")
     return (f'{XML}<w:settings xmlns:w="{W_NS}">{pages}<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>'
@@ -384,3 +404,28 @@ def core_xml(doc):
             'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
             f'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">{fields}'
             f'<dcterms:created xsi:type="dcterms:W3CDTF">{now}</dcterms:created></cp:coreProperties>')
+
+
+def svg_to_png(svg_text, color=""):
+    """Convierte un icono SVG de separador en PNG nítido para incrustarlo en Word; b'' si no se puede."""
+    import pymupdf
+
+    if not svg_text:
+        return b""
+    svg = svg_text.replace('fill="currentColor"', f'fill="{color or "#000000"}"')
+    try:
+        with pymupdf.open("svg", svg.encode("utf-8")) as doc:
+            if not len(doc):
+                return b""
+            pix = doc[0].get_pixmap(matrix=pymupdf.Matrix(4, 4), alpha=True)
+            return pix.tobytes("png")
+    except Exception:
+        return b""
+
+
+def fit_header_text(text, max_chars=72):
+    """Recorta una cabecera muy larga con «…» para que no salte a dos renglones."""
+    text = " ".join((text or "").split())
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars - 1].rstrip(" …,.:;—-") + "…"

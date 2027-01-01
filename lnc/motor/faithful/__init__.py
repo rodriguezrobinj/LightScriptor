@@ -15,7 +15,7 @@ from lnc.util import registro
 from .markup import (
     EMPTY_MARK, HEADINGS, IMAGES, INLINE_TAGS, OPENING_TAG, TEXT_LEAVES, TOKEN, TRAILING_MARKS,
     Node, _attr, _descendants, _drawn, _flat, _local, _normal, _plain, _rel, _resolve, _set_attr, _start_tag, _tree,
-    _with_css, app_pages, cover_page, file_shell, flattened, hidden_titles, leaves, parse, shell_span,
+    _with_css, app_pages, cover_page, file_shell, flattened, hidden_titles, leaves, parse, picture_heights, shell_span,
     table_pictures, with_css, with_pictures,
 )
 from .notes import with_notes

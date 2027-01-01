@@ -7,6 +7,7 @@ from PIL import Image
 
 from .cssrules import luminance
 
+TOC = ("toc",)  # las líneas del índice
 ROLES = ("p", "h1", "name", "h2")  # name: el nombre del capítulo, cuando va en otra línea que su número (h1)
 MARKS = ("break", "cap", "ornament")  # separador de escena, inicial del capítulo y dibujo junto a su título
 SHEETS = ("page", "even_page", "opening_page")  # el fondo de la hoja
@@ -86,7 +87,7 @@ def clean_reference(raw):
         row = raw.get(role)
         if isinstance(row, dict) and _valid_png(row.get("image"), *SHEET):
             out[role] = {"image": row["image"], **({"opening": False} if row.get("opening") is False else {})}
-    for role in ROLES + MARKS + BANDS:
+    for role in ROLES + TOC + MARKS + BANDS:
         row = raw.get(role)
         if not isinstance(row, dict):
             continue
@@ -180,6 +181,16 @@ def declarations(row):
         if key in row:
             result.append(f"{prop}: {yes if row[key] else no};")
     return result
+
+
+def contents_look(ref):
+    """La letra de las líneas de «Contenido» de un PDF con ese modelo: la de su índice o, si no se midió, la tinta del texto."""
+    from lnc.motor.convert.fonts import find_system_font
+    row = on_paper(ref.get("toc", {}))
+    ink = row.get("color") or on_paper(ref.get("p", {})).get("color", "#000000")
+    thick = f" -webkit-text-stroke-width: {THICK}em; -webkit-text-stroke-color: {ink};" if (
+        row.get("thick") and find_system_font(row.get("family", ""))) else ""
+    return " ".join(declarations({**row, "color": ink})) + thick
 
 
 def reference_css(ref):
