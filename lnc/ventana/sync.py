@@ -117,23 +117,31 @@ def opened(app):
     ask(app.root, sync.sync, told, key)
 
 
-def bring(app, key, version=None):
-    """Pone en el libro abierto la versión del servidor: la actual, o una anterior, que pasará a ser la nueva."""
+def bring(app, key, version=None, panel=None):
+    """Pone en el libro abierto la versión del servidor: la actual, o una anterior, que pasará a ser la nueva. panel: la ventana de
+    sincronizar, si se pide desde ella."""
     if app.done or not app.save_review():
         return
     source, copy = app.pdf, Path(tempfile.mkdtemp(prefix="lnepub-nube-")) / "libro.lncproj"
     book = app.book
-    app.status.setText("Bajando de la nube…")
+
+    def tell(text):
+        if panel and shiboken6.isValid(panel.win):
+            panel.wait(text)
+        else:
+            app.status.setText(text)
+    tell("Bajando de la nube…")
 
     def got(name, why):
         if why or app.book is not book or app.done:
             shutil.rmtree(copy.parent, ignore_errors=True)
-            app.status.setText(f"No se trajo nada: {why or 'el libro ya no está abierto'}")
+            tell(f"No se trajo nada: {why or 'el libro ya no está abierto'}")
             return
+        tell("")
         app.release_book()
         app.run(_errors, (sync.adopt, source, name, copy, app.settings.get("backups"), bool(version)),
                 lambda _: (shutil.rmtree(copy.parent, ignore_errors=True), app.open_path(str(source))), busy="Poniendo la versión de la nube…",
-                partial=[copy.parent])
+                partial=[copy.parent], parent=panel and panel.win)
 
     def work():
         now = sync.current(key)
@@ -298,7 +306,7 @@ class View:
     def there(self):
         if self.picked() and not self.busy and messagebox.askyesno(
                 TITLE, "Se cambia lo de este equipo por lo de la nube. Antes se guarda una copia, en «Copias automáticas…».", parent=self.win):
-            bring(self.app, self.picked())
+            bring(self.app, self.picked(), panel=self)
 
     def drop(self):
         if self.picked() and not self.busy:
@@ -330,7 +338,7 @@ class View:
             chosen = next(iter(table.selection()), None)
             win.close()
             if chosen:
-                bring(self.app, key, chosen)
+                bring(self.app, key, chosen, self)
         column.addLayout(qtk.row(1, qtk.button("Cancelar", win.close), qtk.button("Volver a esta versión", go, "primary")))
         win.resize(*theme.DIALOG["s"])
         win.show()
@@ -376,7 +384,7 @@ class View:
             if version and not self.app.done:
                 self.app.run(_errors, (_arrive, copy, folder, original, version),
                              lambda path: (shutil.rmtree(copy.parent, ignore_errors=True), self.app.open_path(path)), busy="Preparando el libro…",
-                             partial=[copy.parent])
+                             partial=[copy.parent], parent=self.win)
         ask(self.win, sync.download, got, key, copy)
 
     # Lo que se ve

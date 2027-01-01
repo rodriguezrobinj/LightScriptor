@@ -231,9 +231,9 @@ class ReferencePanel:
                 self.show_pages()
                 done(result)
 
-        if self.owner.run(jobs.compare, (jobs.sample(self.owner.book), options, path, companion, letters), finished, busy=busy):
+        if self.owner.run(jobs.compare, (jobs.sample(self.owner.book), options, path, companion, letters), finished, report=True,
+                          busy=busy, parent=self.designer.win):
             self._enable(False)
-            self.note.setText(busy)
             qtk.after(300, self._watch)
 
     def _watch(self):

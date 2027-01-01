@@ -13,7 +13,7 @@ import unicodedata
 
 import pymupdf
 
-from .reference import PICTURE, band_picture
+from .reference import PICTURE, band_picture, stage
 from .reference_fonts import like_drawing, like_letters
 from .reference_lines import letter_spacing, line_habits
 from .reference_scan import as_text, is_scan
@@ -136,7 +136,7 @@ def page_lines(page):
     rows = []
     for y, rect, spans in pieces:
         last, size = rows[-1] if rows else None, spans[0]["size"]
-        gap = rect.x0 - last[1].x1 if last and abs(last[0] - y) < 1 else 99
+        gap = rect.x0 - last[1].x1 if last and abs(last[0] - y) < 1 else float("inf")  # otra línea, por grande que sea la letra
         # en una cabecera, dos textos vecinos de otra letra o color son dos cosas
         alike = last and all(last[2][-1][k] == spans[0][k] for k in ("font", "color", "size"))
         if -1 <= gap < (1.8 if alike else .9) * size:
@@ -222,7 +222,7 @@ def _title_parts(lines, title):
 
 
 class _Reader(Marks):
-    def __init__(self, doc, total, book, labels, name):
+    def __init__(self, doc, total, book, labels, name, progress=None):
         self.doc, self.total, self.book = doc, total, book
         self.names = [_letters(n) for n in (name, book and book.title, doc.metadata.get("title")) if n]
         self.pages, self.body, self.titles, self.heads = {}, [], [], []
@@ -232,10 +232,10 @@ class _Reader(Marks):
         self.fonts, self.falls = {}, {}  # letra que no se puede usar -> su parecida; página de un título -> lo que baja en la hoja
         if book:
             promote_titles(book, self.lines_of)
-        self.choose_pages()
+        self.choose_pages(progress)
         self.assign(labels or {})
 
-    def choose_pages(self):
+    def choose_pages(self, progress=None):
         """Las páginas de texto del tamaño normal: láminas, desplegables, créditos e índice no enseñan el estilo."""
         from lnc.motor.convert.structure import is_subpart
         blocks = self.book.blocks if self.book else []
@@ -254,7 +254,10 @@ class _Reader(Marks):
         inside = [n for n in same if not self.openings or n >= min(self.openings)] or same
         # los principios de capítulo se miden todos: son pocos y los únicos con título
         keep = sorted(set(inside[:MEASURED]) | self.openings & regular)
-        self.pages = {n: self.lines_of(n) for n in keep}
+        for count, n in enumerate(keep, 1):  # lo lento de medir
+            self.pages[n] = self.lines_of(n)
+            if progress:
+                progress(count, len(keep))
         self.titled = [blocks[i] for i in candidates if blocks[i].rect and blocks[i].page - 1 in self.pages]
         title = ""
         starts = {blocks[i].page - 1: blocks[i].html for i in candidates if blocks[i].rect}
@@ -789,7 +792,7 @@ def textless(page, area, box, limit):
         return band_picture(copy.get_pixmap(clip=area, matrix=pymupdf.Matrix(scale, scale), alpha=False).tobytes("png"), box, limit)
 
 
-def read_pdf(path, labels=None):
+def read_pdf(path, labels=None, progress=None):
     """(estilo medido, páginas de muestra) de un PDF. Las páginas, desde 0: principio de capítulo, par e impar."""
     path = Path(path)
     with tempfile.TemporaryDirectory(prefix="lnepub-modelo-") as scan:
@@ -798,12 +801,13 @@ def read_pdf(path, labels=None):
                 raise ValueError("El PDF está protegido con contraseña.")
             readable = True
             if is_scan([*doc.pages(0, min(len(doc), SAMPLE))]):
-                if readable := as_text(doc, Path(scan) / path.name):
+                if readable := as_text(doc, Path(scan) / path.name, stage(progress, 0, 70)):
                     path = Path(scan) / path.name
-        return _read(path, labels, readable)
+                progress = stage(progress, 70, 100)
+        return _read(path, labels, readable, progress)
 
 
-def _read(path, labels, readable=True):
+def _read(path, labels, readable=True, progress=None):
     """readable: False en un escaneo del que el OCR no sacó texto; analizarlo sería leerlo otra vez."""
     from lnc.motor import convert
     with pymupdf.open(path) as doc, tempfile.TemporaryDirectory(prefix="lnepub-modelo-") as folder:
@@ -821,8 +825,8 @@ def _read(path, labels, readable=True):
                 piece.save(part)
             doc.select(range(SAMPLE))
         try:
-            book = convert.analyze(part) if readable else None
+            book = convert.analyze(part, stage(progress, 0, 45)) if readable else None
         except convert.BookError:  # sin texto: quedan sus dibujos
             book = None
-        reader = _Reader(doc, total, book, labels, path.stem)
+        reader = _Reader(doc, total, book, labels, path.stem, stage(progress, 45, 90))
         return reader.read(), reader.samples()

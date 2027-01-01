@@ -25,7 +25,7 @@ from .application import (
     drop_caption, pump, use_caption,
 )
 from .controls import (
-    ASTRAL, BASE, SRC, STEP, Box, StatusLabel, TextBox, Var, _Filter, ask_other, attach, button,
+    ASTRAL, BASE, SRC, STEP, Box, StatusLabel, TextBox, Var, WorkBar, _Filter, ask_other, attach, button,
     fill_choices, label, lock, menu_button, row, set_choice, u16, from_u16, watch,
 )
 from .views import (

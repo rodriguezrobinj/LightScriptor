@@ -99,9 +99,13 @@ def _window(owner, path, report, sizes):
         rules = [entry for key, entry in selected if key == "rules"]
         remove.setEnabled(False)  # hasta que vuelva la lista nueva: un segundo clic no repite la limpieza
         listing.setEnabled(False)
-        if not owner.run(_unused_listing, (str(path), files, rules), cleaned, busy="Quitando archivos sin uso…"):
-            listing.setEnabled(True)
-            update_button()
+
+        def again():
+            if shiboken6.isValid(win):
+                listing.setEnabled(True)
+                update_button()
+        if not owner.run(_unused_listing, (str(path), files, rules), cleaned, busy="Quitando archivos sin uso…", stopped=again):
+            again()
 
     remove = qtk.button("Quitar seleccionados", clean, "primary")
     listing.itemChanged.connect(update_button)

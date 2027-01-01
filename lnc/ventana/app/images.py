@@ -235,7 +235,7 @@ class ImageMixin:
                                    f"una vez (unos {upscale.ESR_SIZE}, de GitHub). Funciona con la tarjeta gráfica del "
                                    "equipo. ¿Descargarlo ahora?", parent=parent):
                 self.run(upscale.download, (str(home),), lambda _: self.improve_images(ks, parent, then), report=True,
-                         busy="Descargando Real-ESRGAN…")
+                         busy="Descargando Real-ESRGAN…", parent=parent)
             return
         images = {k: self.book.blocks[k].image for k in ks}
 
@@ -250,7 +250,7 @@ class ImageMixin:
                 self.improve_images([k for k, _ in failed], parent, then)
 
         self.run(upscale.upscale_many, (str(home), list(images.items()), self.upscale_target()), done, report=True,
-                 busy="Mejorando ilustraciones…")
+                 busy="Mejorando ilustraciones…", parent=parent)
 
     def not_improved(self, failed, total):
         """El aviso de «Mejorar» con las ilustraciones [(bloque, porqué)] que se quedaron como estaban."""
@@ -312,7 +312,7 @@ class ImageMixin:
             if then:
                 then(len(changes) if fresh else None)
 
-        return self.run(artwork.apply_recipes, (items,), done, report=True, busy="Limpiando ilustraciones…")
+        return self.run(artwork.apply_recipes, (items,), done, report=True, busy="Limpiando ilustraciones…", parent=parent)
 
     def letter_image(self, k, original, recipe):
         """La ilustración k rehecha desde original con recipe, sus rótulos incluidos, en un paso de deshacer. La original se guarda, y
@@ -361,7 +361,7 @@ class ImageMixin:
             if then:
                 then()
 
-        return self.run(artwork.stitch_orders, halves, done, busy="Uniendo la lámina…")
+        return self.run(artwork.stitch_orders, halves, done, busy="Uniendo la lámina…", parent=parent)
 
     def weight_parts(self):
         """(portada, {bloque: imagen}, peso de lo demás) del EPUB que saldría ahora, para calcular su peso sin

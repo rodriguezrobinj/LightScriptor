@@ -38,8 +38,9 @@ class EpubCheckMixin:
             return f"{total} {'archivo o regla' if total == 1 else 'archivos o reglas'} sin uso"
         return ""
 
-    def validate_epub(self, out):
-        """«Validar con EPUBCheck»: necesita Java; el programa se descarga una vez si el usuario quiere."""
+    def validate_epub(self, out, parent=None):
+        """«Validar con EPUBCheck»: necesita Java; el programa se descarga una vez si el usuario quiere. parent: la ventana
+        que lo pide."""
         if not shutil.which("java"):
             messagebox.showinfo("EPUBCheck", "EPUBCheck necesita Java, que no está instalado en este equipo.\n\n"
                                 "Instálalo gratis desde java.com y vuelve a pulsar «Validar con EPUBCheck».")
@@ -48,13 +49,12 @@ class EpubCheckMixin:
         if not jar.is_file():
             if messagebox.askyesno("EPUBCheck", "EPUBCheck es el validador oficial de EPUB del W3C. Hay que "
                                    "descargarlo una vez (33 MB, desde GitHub).\n\n¿Descargarlo ahora?"):
-                self.run(_download_epubcheck, (str(sidefiles.SETTINGS.parent),), lambda _: self.validate_epub(out),
-                         busy="Descargando EPUBCheck…")
+                self.run(_download_epubcheck, (str(sidefiles.SETTINGS.parent),), lambda _: self.validate_epub(out, parent),
+                         busy="Descargando EPUBCheck…", parent=parent)
             return
-        self.status.setText("Validando con EPUBCheck…")
         copy = jar.with_name(f"lnepub-epubcheck-{os.getpid()}.epub")
         self.run(_epubcheck, (str(jar), str(out), str(copy)), lambda found: self.show_epubcheck(out, found),
-                 busy="Validando con EPUBCheck…", partial=[copy, copy.with_suffix(".json")])
+                 busy="Validando con EPUBCheck…", partial=[copy, copy.with_suffix(".json")], parent=parent)
 
     def show_epubcheck(self, out, found):
         """Lo que dijo EPUBCheck: errores y advertencias con su archivo, o que el EPUB cumple el estándar."""

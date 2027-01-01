@@ -18,7 +18,7 @@ MODE_TIPS = {fidelity.TOLERANT: "Tolerante: no cuenta el suavizado de las letras
              fidelity.STRICT: "Estricta: cuenta cualquier cambio, también los que no se ven a simple vista"}
 
 
-def choose(app, result=None):
+def choose(app, result=None, parent=None):
     original = str(app.pdf) if result and app.pdf and str(app.pdf).lower().endswith(".pdf") else ""
     original = original or qtk.filedialog.askopenfilename([("PDF", "*.pdf")], title="PDF original")
     if not original:
@@ -26,7 +26,7 @@ def choose(app, result=None):
     result = result or qtk.filedialog.askopenfilename([("PDF", "*.pdf")], title="PDF resultante")
     if result:
         app.run(fidelity.audit, (original, str(result)), lambda data: display(app, original, str(result), data),
-                report=True, busy="Comparando páginas…")
+                report=True, busy="Comparando páginas…", parent=parent)
 
 
 def summary(report):
@@ -327,7 +327,7 @@ def display(app, original, result, report):
                                                 initialfile=f"Fidelidad - {Path(result).stem}.html", parent=win)
         if path and not app.run(fidelity.export, (report, path, original, result),
                                 lambda where: app.status.setText(f"Informe guardado en {where}"), report=True,
-                                busy="Guardando el informe…"):
+                                busy="Guardando el informe…", parent=win):
             status.setText("Espera a que termine el trabajo en curso")
 
     for one, other in (views, views[::-1]):

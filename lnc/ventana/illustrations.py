@@ -258,7 +258,8 @@ def show_weight(owner, parent=None):
         asked, options = target(), owner.write_options()
         cover, images, rest = owner.weight_parts()
         if owner.run(artwork.preview_budget, (cover, images, asked, rest, int(options["shrink"] or 0), options["gray"]),
-                     lambda answer: measured(answer, asked), report=True, busy="Calculando el peso…"):
+                     lambda answer: measured(answer, asked), report=True, busy="Calculando el peso…",
+                     parent=win, stopped=lambda: shiboken6.isValid(win) and result.setText("Pulsa «Calcular» para saber cuánto pesaría.")):
             if not apply_btn.isEnabled():
                 result.setText("Calculando…")
         else:

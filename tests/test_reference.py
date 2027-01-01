@@ -193,6 +193,15 @@ def test_reference_copies_decorated_titles_and_initials():
         assert sum(x > initial[0] + 20 for y, x in beside.items() if y < initial[1] + 2) == 3, (initial, beside)
 
 
+def test_reference_reads_a_page_that_opens_with_a_huge_letter():
+    """Una letra de más de 110 pt (un título enorme, o una mancha que el OCR lee como letra) paraba la lectura del modelo."""
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=440, height=640)
+        page.insert_text((60, 200), "Re", fontsize=150)
+        page.insert_text((60, 300), "El viento empujaba la lluvia.", fontsize=12)
+        assert [line.text for line in reference_pdf.page_lines(page)] == ["Re", "El viento empujaba la lluvia."]
+
+
 def test_reference_reads_a_scan():
     """Un escaneo torcido y con papel amarillento: las hojas son fotos y el OCR dice dónde está cada palabra, y cuál va en negrita."""
     clean, path = TMP / "limpio.pdf", TMP / "escaneo.pdf"
@@ -215,8 +224,8 @@ def test_reference_reads_a_scan():
     known = [face for face in reference_fonts._candidates() if face[0] in ("times new roman", "arial", "mongolian baiti", "georgia")]
     bold, as_text = [], reference_pdf.as_text
 
-    def read(doc, target):
-        done = as_text(doc, target)
+    def read(doc, target, progress):
+        done = as_text(doc, target, progress)
         with pymupdf.open(target) as out:
             bold.extend(s["text"].split() for page in out for b in page.get_text("dict")["blocks"] for line in b.get("lines", ())
                         for s in line["spans"] if "Bold" in s["font"])
@@ -318,7 +327,9 @@ def test_reference_dialog():
     try:
         window.pdf = path
         window.show_book(_book())
-        window.run = lambda work, args, done, **_: qtk.after(0, lambda: done(work(*args))) or True  # sin otro proceso
+        steps = []
+        window.run = lambda work, args, done, **_: qtk.after(  # sin otro proceso
+            0, lambda: done(work(*args, progress=lambda done, total: steps.append(done / total)))) or True
         dlg = window.design_template()
         panel = dlg.reference
         dlg.tabs.setCurrentWidget(panel.tab)
@@ -326,6 +337,8 @@ def test_reference_dialog():
             panel.read(False)
         wait_for(lambda: not panel.busy)
         assert not panel.model_page.pixmap().isNull() and not panel.result_page.pixmap().isNull(), panel.note.text()
+        # la barra dice cuánto falta: avanza mientras se lee el modelo, sin retroceder, y acaba llena
+        assert steps == sorted(steps) and steps[-1] == 1 and sum(0 < step < .85 for step in steps) > 4, steps
         before = panel.result["odd"]
         panel.edit_band("header", "Página {page}")
         panel.refresh()

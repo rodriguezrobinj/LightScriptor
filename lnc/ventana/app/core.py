@@ -193,6 +193,8 @@ class App(
         self.history = []                      # para deshacer: [(fila, tipo, título) de antes] o copia antes de editar texto
         self.busy = ""                         # qué dice la barra de estado mientras avanza el trabajo
         self.status_before = ""                # y qué decía antes de empezar
+        self.work_bar = None                   # la barra del trabajo, si está en la ventana que lo pidió (qtk.WorkBar)
+        self.stopped = None                    # a quién se avisa si se cancela o falla
         self.edits, self.analyzed = [], 0      # textos editados [(inicio, fin, texto)] y bloques del análisis
         self.anchor_cache = {}  # libro de trabajo de las anclas de la revisión (review_migrate._edit_anchors)
         self.find_target = None                # (página, texto) que la vista previa debe mostrar tras buscar
@@ -700,8 +702,8 @@ class App(
     def update_chrome(self):
         """Sin libro abierto, solo lo que sirve para empezar: Herramientas, Opciones y la pantalla de inicio (Abrir y
         Convertir ya están en el centro). Las opciones del EPUB, Generar, Calidad, Buscar y Recientes llegan con el
-        libro; la barra de progreso y Cancelar solo salen mientras hay un trabajo en curso."""
-        has, busy = self.book is not None, self.done is not None
+        libro; la barra de progreso y Cancelar solo salen mientras hay un trabajo en curso que no enseña otra ventana."""
+        has, busy = self.book is not None, self.done is not None and self.work_bar is None
         self.root.setProperty("has_book", has)
         for widget in (self.open_btn, self.batch_btn, self.options_row, self.quality_btn, self.recent_btn, self.find_btn):
             widget.setVisible(has)

@@ -399,7 +399,7 @@ class Letters:
             self.tell(f"{convert.counted(len(texts) - empty, 'zona leída', 'zonas leídas')}{f'; en {empty} no se entiende nada: escríbelas a mano' if empty else ''}. "
                       "Repasa lo leído antes de traducir.")
         if self.app.run(reading.read_boxes, (raster.png(raster.flatten(self.picture)), boxes, [self.langs.currentData()], lost), done,
-                        busy="Leyendo el texto de la ilustración…"):
+                        busy="Leyendo el texto de la ilustración…", stopped=lambda: shiboken6.isValid(self.win) and self.tell("")):
             self.tell("Leyendo…")
 
     def translate(self):

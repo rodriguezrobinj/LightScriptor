@@ -189,7 +189,7 @@ def show(app):
     def probe():
         p = chosen()
         if p:
-            app.run(plugins.probe, (p,), lambda said: told(p, said), busy=f"Probando {p.name}…")
+            app.run(plugins.probe, (p,), lambda said: told(p, said), busy=f"Probando {p.name}…", parent=win)
 
     def told(p, said):
         app.progress.setValue(0)

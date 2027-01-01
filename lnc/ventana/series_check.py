@@ -167,9 +167,9 @@ class SeriesCheck(QWidget):
                 done(result)
                 self.enable()
 
-        if self.owner.run(work, args, finished, report=report, busy=busy):
+        if self.owner.run(work, args, finished, report=report, busy=busy, parent=self.win):
             self.busy = True
-            self.note.setText(busy + " El avance está en la barra de la ventana principal.")
+            self.note.setText(busy)
             self.enable()
             qtk.after(300, self._watch)
 
