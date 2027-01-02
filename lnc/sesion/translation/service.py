@@ -263,7 +263,7 @@ class Translation:
                     self._commit(changed, late)
             return found
 
-    def chapters(self, wanted, dst, near=5, repeats=True, review=False):
+    def chapters(self, wanted, dst, near=5, repeats=True, review=False, include_context=False):
         """[Chapter] con los párrafos de wanted (ids). repeats: un texto corto repetido se pide una vez para todos; los largos,
         siempre."""
         with self.lock:
@@ -279,7 +279,7 @@ class Translation:
         for n, (title, ids) in enumerate(layout):
             units = tuple(Unit(k, texts[k], tuple(twins.get(k, ())), entries[k]["text"] if review else "")
                           for k in ids if k in wanted and k not in taken and (k in entries or not review))
-            if units:
+            if units or include_context:
                 out.append(Chapter(str(n), title, units, tuple((k, texts[k]) for k in ids), tuple(before[-near:]),
                                    {k: said[k] for k in ids if k in said and (review or k not in wanted)}))
             before += [(texts[k], said[k]) for k in ids if k in said and k not in wanted][-near:]

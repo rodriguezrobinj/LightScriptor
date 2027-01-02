@@ -1,14 +1,14 @@
 """Ejecuta un Plan: varios capítulos a la vez, cada uno con sus lotes en orden. No sabe dónde se guarda nada ni quién mira:
 se lo cuenta todo a un Sink."""
 import collections
+import dataclasses
 import threading
 import time
 import traceback
 
 from .budget import Budget, Gate
-from .context import chapter_text, digest
 from .extras import count_tokens, set_cancel_event, set_gate, set_usage_sink
-from .plan import lot_inputs, needs_summary
+from .plan import consecutive, extract, lot_inputs, summary_parts
 from .tasks import attempt, review, summarize
 from .transport import RETRIES, TranslateCancelled, TranslateError, failure
 
@@ -75,6 +75,18 @@ class Runner:
         self.errors, self.same, self.closed = [], collections.Counter(), False
         self.lock, self.waiting = threading.Lock(), collections.deque(plan.lanes)
         self.summary_locks = collections.defaultdict(threading.Lock)
+        self.prior, self.ready, self.memory = {}, {}, {}
+        last = None
+        for lane in plan.lanes:
+            chapter = lane[0].chapter
+            if chapter.id in self.ready:
+                continue
+            if chapter.id in plan.contexts and last and consecutive(last, chapter):
+                self.prior[chapter.id] = last
+            self.ready[chapter.id] = threading.Event()
+            if chapter.id not in plan.contexts:
+                self.ready[chapter.id].set()
+            last = chapter
         self.known = {}  # id -> traducción, para el contexto de los lotes que siguen
 
     def run(self):
@@ -108,7 +120,11 @@ class Runner:
                     return
                 lane = self.waiting.popleft()
             try:
-                self._lane(lane)
+                try:
+                    self._lane(lane)
+                finally:
+                    # También si ya no queda trabajo o falla el capítulo anterior.
+                    self.ready[lane[0].chapter.id].set()
             except TranslateCancelled:
                 with self.lock:
                     self.waiting.appendleft(lane)
@@ -168,25 +184,49 @@ class Runner:
 
     def _summary(self, lot):
         order, chapter = self.order, lot.chapter
-        if not order.ai or not order.rules.summary:
+        if chapter.id not in self.plan.contexts:
             return ""
-        with self.summary_locks[chapter.id]:  # dos tramos del mismo capítulo: se pide una vez
-            found = self.sink.summary(chapter)
-            if found:
+        with self.summary_locks[chapter.id]:
+            if chapter.id in self.memory:
+                return self.memory[chapter.id]
+            prior = self.prior.get(chapter.id)
+            if prior:
+                while not self.ready[prior.id].wait(0.1):
+                    if self.stop.is_set():
+                        raise TranslateCancelled("Traducción pausada.")
+                previous = self.memory.get(prior.id) or extract(order, prior)
+                chapter = dataclasses.replace(chapter, previous=previous)
+            result = self._prepare_summary(order, chapter)
+            self.memory[chapter.id] = result
+            self.ready[chapter.id].set()
+            return result
+
+    def _prepare_summary(self, order, chapter):
+        found = self.sink.summary(chapter)
+        if found:
+            return found
+        parts = summary_parts(order, chapter)
+        left = self.budget.left("requests")
+        if parts and left is not None and left <= len(parts):
+            self.sink.say(f"Se usa un extracto local de «{chapter.title}» para reservar peticiones para traducir.")
+            return extract(order, chapter)
+        if parts:
+            try:
+                found = chapter.previous
+                for index, part in enumerate(parts):
+                    if self.stop.is_set():
+                        raise TranslateCancelled("Traducción pausada.")
+                    found = summarize(order.engine, part, order.src, self.key, order.model, order.base,
+                                      previous=found, partial=bool(index))
+                self.sink.keep_summary(chapter, found)
                 return found
-            lines = chapter.texts
-            if order.mode == "translate" and needs_summary(order, chapter):
-                try:
-                    found = summarize(order.engine, chapter_text(lines), order.src, self.key, order.model, order.base)
-                    self.sink.keep_summary(chapter, found)
-                    return found
-                except TranslateCancelled:
+            except TranslateCancelled:
+                raise
+            except TranslateError as error:
+                if error.everywhere and error.kind != "presupuesto":
                     raise
-                except TranslateError as error:
-                    if error.everywhere:
-                        raise
-                    self.sink.say(f"No se pudo resumir «{chapter.title}»: se usa un extracto hecho en tu equipo.")
-            return digest(lines, order.style.get("names") or ())
+                self.sink.say(f"No se pudo resumir «{chapter.title}» y se usa un extracto hecho en tu equipo.")
+        return extract(order, chapter)
 
     def _translate(self, lot, summary):
         order = self.order

@@ -17,6 +17,7 @@ from lnc.sesion import translation as session
 from lnc.sesion.translation.exchange import DAMAGED
 from lnc.util.system import disk_reason
 
+from .blind import compare_profiles
 from .deferred import bind_deferred
 from .glossary_view import show_glossary
 from .history_view import show_history
@@ -272,6 +273,7 @@ def show(owner):
     cancel_btn.setToolTip("Corta también lo que está en camino, aunque quizá se cobre. Lo guardado se queda")
     resume_btn = qtk.button("Continuar", lambda: ui.resume_last())
     more = QMenu(win)
+    more.addAction("Comparar perfiles a ciegas…", lambda: compare_profiles(win))
     more.addAction("Historial de trabajos…", lambda: show_history(ui))
     more.addAction("Guardar una copia de la traducción…", lambda: save_copy())
     more.addAction("Recuperar de una copia…", lambda: load_copy())
@@ -310,7 +312,7 @@ def show(owner):
              "gcloud": "Google Translate proporciona esta traducción automática. Se aplican cuotas y puede interrumpirse."
                        + again + ", y gasta esos caracteres.",
              "deepl": "Comprueba si tu contrato admite traducción asistida y exige créditos." + again + ", y gasta esos caracteres.",
-             "openai": "La IA traduce varios capítulos a la vez con hasta 60.000 caracteres del capítulo, el glosario y la ficha de "
+             "openai": "La IA traduce varios capítulos a la vez con el capítulo o su resumen por partes, el glosario y la ficha de "
                        "personajes de «Glosario y estilo…», y repasa sola lo dudoso.",
              "custom": "Un modelo en tu equipo (Ollama, LM Studio) va lento sin una buena tarjeta gráfica.",
              "cli": "",

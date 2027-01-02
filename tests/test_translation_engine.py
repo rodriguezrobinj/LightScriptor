@@ -396,7 +396,7 @@ def test_huge_chapter_goes_in_stretches_only_where_the_profile_allows():
     fake = FakeTransport(lambda *call: time.sleep(0.02) or talk(*call), say=spanish)
     state, sink, _ = run(chapters_of(book), fake, wanted=order(profile="equilibrado"))
     assert state == "terminado" and len(sink.done) == 701 and fake.peak > 1, (state, len(sink.done), fake.peak)
-    assert sum(not c["paragraphs"] for c in fake.calls) == 1, "el resumen se pide una vez para todos los tramos"
+    assert sum(not c["paragraphs"] for c in fake.calls) == 2, "los dos bloques se resumen una vez para todos los tramos"
 
 
 def test_context_only_brings_what_the_batch_needs():
@@ -546,3 +546,34 @@ def test_seeded_errors_are_found_without_false_alarms():
     # A la persona, además, casi todo lo que falta o sobra
     seen, alarms = bench.measure(people=True)
     assert not alarms and all(seen[w][0] >= .85 * seen[w][1] for w in ("frase que falta", "frase de más", "frase repetida")), (seen, alarms)
+
+
+def test_long_chapters_keep_the_middle_and_chain_memory():
+    """Al pasar de 60.000 caracteres se incorpora el centro y la memoria llega al capítulo siguiente."""
+    def respond(n, texts, body):
+        if not texts:
+            return {"summary": f"Memoria {n}."}
+
+    for size in (60000, 60001):
+        chapter = chapters_of([("X", ["x" * 999] * 59 + ["z" * (size - 59002)])])[0]
+        assert len("\n".join(chapter.texts)) == size
+        assert bool(translate.build(order(), [chapter]).summaries) == (size > 60000)
+    lines = ["A short line. " * 65] * 70 + ["THE MIDDLE"] + ["Another sentence. " * 50] * 70
+    chapters = chapters_of([("One", lines), ("Two", lines)])
+    fake = FakeTransport(respond, say=spanish)
+    state, sink, job = run(chapters, fake, wanted=order(workers=3), polish=False)
+    calls = [str(c["body"]) for c in fake.calls if not c["paragraphs"]]
+    assert state == "terminado" and len(calls) == job.plan.summaries == 6
+    assert "THE MIDDLE" in calls[1] and "Memoria 0." in calls[1]
+    assert "Summary of the previous chapter" in calls[3] and sink.summaries["c0"] in calls[3]
+    assert all("Summary of this chapter" in str(c["body"]) for c in fake.calls if c["paragraphs"])
+
+
+def test_complete_keeps_local_context_with_only_one_request_left():
+    """Una sola petición disponible se dedica al párrafo y lleva el extracto local."""
+    c = chapters_of([("One", ["The watch ended. " * 40] * 100 + ["She came back."])])[0]
+    chapter = translate.Chapter(c.id, c.title, c.units[-1:], c.lines)
+    fake = FakeTransport(talk, say=spanish)
+    state, sink, _ = run([chapter], fake, budget=translate.Budget(requests=1), polish=False)
+    assert state == "terminado" and len(fake.calls) == 1 and sink.done
+    assert "Summary of this chapter" in str(fake.calls[0]["body"]) and sink.said

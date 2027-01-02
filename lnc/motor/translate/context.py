@@ -3,10 +3,9 @@ import collections
 import dataclasses
 import re
 
-from .engines import CHAPTER
 from .segments import CJK, LETTER
 
-VERSION = 1  # de las instrucciones del resumen: al cambiarlas, los guardados ya no valen
+VERSION = 2  # de las instrucciones del resumen: al cambiarlas, los guardados ya no valen
 
 
 @dataclasses.dataclass(frozen=True)
@@ -29,16 +28,16 @@ class Profile:
 
 
 PROFILES = {
-    "completo": Profile("Completo", "El capítulo original entero en cada petición, si cabe. Es lo de siempre: entiende mejor "
-                                    "y gasta más texto de entrada.", chapter=True, thinks=True),
+    "completo": Profile("Completo", "El capítulo original entero si cabe. Si es demasiado largo, "
+                                    "se usa un resumen o un extracto local.", chapter=True, thinks=True),
     "literario": Profile("Literario", "Resumen del capítulo, más párrafos alrededor, todo el glosario y una revisión de la IA "
                                       "al acabar cada lote. Es el que más peticiones hace.", near=12, after=8, summary=True,
                          repeats=False, review=True, thinks=True),
     "equilibrado": Profile("Equilibrado", "Resumen del capítulo, los personajes y términos que salen y los párrafos vecinos. "
                                           "Mucho menos texto de entrada que Completo.", after=3, summary=True, relevant=True,
                            windows=True, repeats=False),
-    "economico": Profile("Económico", "Solo los párrafos vecinos y los términos que salen. El más barato; se equivoca más con "
-                                      "quién habla.", near=3, after=2, relevant=True, windows=True),
+    "economico": Profile("Económico", "Solo los párrafos vecinos y los términos que salen. Reduce el texto de entrada y "
+                                      "omite el resumen.", near=3, after=2, relevant=True, windows=True),
 }
 
 
@@ -86,8 +85,8 @@ def relevant_notes(notes, text, glossary=()):
 def lot_context(profile, glossary, style, lines, start, end, summary=""):
     """(glosario, style) para traducir lines[start:end], los párrafos del capítulo en orden."""
     after = lines[end:end + profile.after]
-    style = style | {"near": profile.near, "after": after, "chapter": "", "summary": summary if profile.summary else ""}
-    if profile.chapter:
+    style = style | {"near": profile.near, "after": after, "chapter": "", "summary": summary if profile.summary or profile.chapter else ""}
+    if profile.chapter and not summary:
         style["chapter"] = "\n".join(lines)
     if profile.relevant:
         seen = "\n".join([*lines[max(0, start - profile.near):end], *after])
@@ -110,13 +109,24 @@ def digest(lines, names=()):
         low = collections.Counter(words)
     people = ", ".join(f"{name} ({n})" for name, n in low.most_common(8) if n > 1)
     prose = [line for line in lines if LETTER.search(line)]
-    first = " ".join(s.strip() for s in SENTENCE.findall(" ".join(prose[:3]))[:3])
-    last = " ".join(s.strip() for s in SENTENCE.findall(" ".join(prose[-3:]))[-2:])
-    return " ".join(part for part in (people and f"People and names most mentioned: {people}.", first and f"It opens: {first}",
-                                      last and f"It ends: {last}") if part)[:1200]
+    first = " ".join(s.strip() for s in SENTENCE.findall(" ".join(prose[:3])[:1500])[:3])
+    last = " ".join(s.strip() for s in SENTENCE.findall(" ".join(prose[-3:])[-1500:])[-2:])
+    result = " ".join(part for part in (people and f"People and names most mentioned: {people}.", first and f"It opens: {first}",
+                                        last and f"It ends: {last}") if part)
+    return result[:1200] or text[:600] + text[max(600, len(text) - 600):]
 
 
-def chapter_text(lines):
-    """El capítulo para resumirlo: entero o, si es enorme, su principio y su final."""
-    text = "\n".join(lines)
-    return text if len(text) <= CHAPTER else text[:CHAPTER * 2 // 3] + "\n[…]\n" + text[-CHAPTER // 3:]
+def chapter_parts(lines, limit):
+    """Conserva también el centro del capítulo. Solo parte un párrafo si él solo supera el límite."""
+    group, size = [], 0
+    for line in lines:
+        if group and size + len(line) + 1 > limit:
+            yield "\n".join(group)
+            group, size = [], 0
+        while len(line) > limit:
+            yield line[:limit]
+            line = line[limit:]
+        size += len(line) + bool(group)
+        group.append(line)
+    if group:
+        yield "\n".join(group)

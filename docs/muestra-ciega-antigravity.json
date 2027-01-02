@@ -1,0 +1,76 @@
+{
+  "model": "gemini-4-neon-medium",
+  "original": [
+    "The brass key was still warm.",
+    "“I thought you were dead,” Mira whispered.",
+    "“So did I.”",
+    "For once the captain bowed to her.",
+    "She tucked the letter into her sleeve.",
+    "Only then did he call her by her name.",
+    "“Still wearing it?” he asked.",
+    "“Only when I have to lie.”",
+    "Mira had never seen him laugh like that.",
+    "The captain took a step back.",
+    "“Then tell me, Captain. Who is my brother?”",
+    "“You have been looking at him all night.”"
+  ],
+  "profiles": {
+    "equilibrado": [
+      "La llave de latón todavía estaba tibia.",
+      "—Creí que estabas muerto —susurró Mira.",
+      "—Yo también.",
+      "Por una vez, el capitán le hizo una reverencia.",
+      "Ella guardó la carta en la manga.",
+      "Solo entonces la llamó por su nombre.",
+      "—¿Todavía lo llevas puesto? —preguntó él.",
+      "—Solo cuando tengo que mentir.",
+      "Mira nunca lo había visto reír así.",
+      "El capitán dio un paso atrás.",
+      "—Entonces dígame, capitán. ¿Quién es mi hermano?",
+      "—Llevas toda la noche mirándolo."
+    ],
+    "literario": [
+      "La llave de latón todavía estaba tibia.",
+      "—Creí que estabas muerto —susurró Mira.",
+      "—Yo también.",
+      "Por una vez, el capitán le hizo una reverencia.",
+      "Ella se guardó la carta en la manga.",
+      "Solo entonces la llamó por su nombre.",
+      "—¿Todavía lo llevas puesto? —preguntó él.",
+      "—Solo cuando tengo que mentir.",
+      "Mira nunca lo había visto reír así.",
+      "El capitán dio un paso atrás.",
+      "—Entonces dígame, capitán. ¿Quién es mi hermano?",
+      "—Llevas toda la noche mirándolo."
+    ],
+    "completo": [
+      "La llave de latón todavía estaba tibia.",
+      "—Creí que estabas muerto —susurró Mira.",
+      "—Yo también.",
+      "Por una vez, el capitán le hizo una reverencia.",
+      "Ella se guardó la carta en la manga.",
+      "Solo entonces la llamó por su nombre.",
+      "—¿Todavía lo llevas puesto? —preguntó él.",
+      "—Solo cuando tengo que mentir.",
+      "Mira nunca lo había visto reír así.",
+      "El capitán dio un paso atrás.",
+      "—Entonces dígame, capitán. ¿Quién es mi hermano?",
+      "—Lo has estado mirando toda la noche."
+    ],
+    "economico": [
+      "La llave de latón seguía tibia.",
+      "—Creí que estabas muerto —susurró Mira.",
+      "—Yo también.",
+      "Por una vez, el capitán se inclinó ante ella.",
+      "Ella se guardó la carta en la manga.",
+      "Solo entonces la llamó por su nombre.",
+      "—¿Todavía lo llevas puesto? —preguntó él.",
+      "—Solo cuando tengo que mentir.",
+      "Mira nunca lo había visto reír así.",
+      "El capitán dio un paso atrás.",
+      "—Entonces dime, capitán. ¿Quién es mi hermano?",
+      "—Lo has estado mirando toda la noche."
+    ]
+  },
+  "context": "Chapter 1 (1–6). Captain Rowan was Mira’s elder brother. She did not know. Her silver ring turned blue whenever she lied.\\nChapter 2 (7–12). Rowan pointed to the silver ring on her hand. In public she always addressed him formally."
+}

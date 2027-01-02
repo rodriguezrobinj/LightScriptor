@@ -8,12 +8,11 @@ import types
 from lnc.motor.translate import Budget, Order, Unit, extract_cache, extract_usage, failure, key
 from lnc.motor.translate import remote as service
 from lnc.motor.translate.budget import cost
-from lnc.motor.translate.context import digest
 from lnc.motor.translate.extras import count_tokens
 from lnc.util.system import disk_reason
 
 from . import store
-from .jobs import plan_for, stamp_of
+from .jobs import plan_for
 
 
 @dataclasses.dataclass
@@ -51,11 +50,7 @@ def prepare(book, order, wanted, limits=None):
     lots = [lot for lot in plan.lots if lot.requests == 1][:service.MOST_LOTS]
     if not lots:
         raise failure("No hay nada que se pueda aplazar: lo que falta no cabe en una sola petición o ya está enviado.", "contenido")
-    summaries = {lot.chapter.id: book.store.summary(lot.chapter.id, stamp_of(order, lot.chapter)) for lot in lots
-                 } if order.rules.summary else {}
-    for lot in lots if order.rules.summary else ():  # aquí no se pide ninguno: el que falte se hace en este equipo
-        if not summaries[lot.chapter.id]:
-            summaries[lot.chapter.id] = digest(lot.chapter.texts, order.style.get("names") or ())
+    summaries = plan.contexts  # guardados o locales, sin pedir nada al proveedor
     requests = [service.request_of(order, lot, str(n), summaries.get(lot.chapter.id, "")) for n, lot in enumerate(lots)]
     costs, budget = _worst(order, requests), Budget(**{k: v for k, v in (limits or {}).items() if v is not None})
     for tokens, usd in costs:

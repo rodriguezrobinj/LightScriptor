@@ -7,7 +7,7 @@ cómo se recupera un trabajo cortado y cómo volver a la forma de guardar anteri
 
 En **Ayuda → Motores de traducción y condiciones de uso** hay una ficha por motor. Puedes leerla sin conexión. Los enlaces abren las fuentes oficiales. La fecha corresponde a la revisión del resumen. Las condiciones pueden cambiar según el país, el plan o el modelo. Comprueba también que puedes compartir el original, traducirlo y distribuir el resultado.
 
-- **Antes del envío**, revisa el destino y la cuota. Según el perfil, una IA puede recibir un capítulo completo de hasta 60.000 caracteres, nombres, fichas, notas y ejemplos de otros tomos. El permiso para la sinopsis es independiente. Si la revisión automática implica otro destino, se indica en el aviso. Esta actualización vuelve a pedir los permisos de traducción. Puedes revocarlos desde **Ayuda → Qué sale del equipo**.
+- **Antes del envío**, revisa el destino y la cuota. Según el perfil, una IA puede recibir el capítulo completo, incluso en varios envíos para resumirlo, el resumen anterior, nombres, fichas, notas y ejemplos de otros tomos. El permiso para la sinopsis es independiente. Si la revisión automática implica otro destino, se indica en el aviso. Esta actualización vuelve a pedir los permisos de traducción. Puedes revocarlos desde **Ayuda → Qué sale del equipo**.
 - **En una receta**, la simulación permite revisar el envío sin autorizarlo. La consola vuelve a comprobar el permiso guardado al empezar la traducción de cada tomo, incluso al vigilar carpetas. La opción de aprobar una revisión no concede ese permiso. La cola deja los avisos de créditos en el registro de cada tomo.
 - **Google sin clave** usa una vía no oficial. Verifica si se permite automatizarla. Puede bloquearse.
 - **Google Cloud** utiliza Google Translate mediante [Cloud Translation](https://cloud.google.com/translate). Una [cuota agotada](https://docs.cloud.google.com/translate/quotas) puede interrumpir el trabajo. Consulta las [reglas de atribución](https://docs.cloud.google.com/translate/attribution) y el [marcado de HTML indexable](https://docs.cloud.google.com/translate/markup) para resultados automáticos sin modificar.
@@ -33,10 +33,14 @@ Nada de esto cambia el libro. «Aplicar al libro» sí: crea antes la versión �
 
 | Perfil | Qué acompaña a cada lote | Para qué |
 |---|---|---|
-| Completo | El capítulo original entero, si cabe | Lo de siempre y lo que viene por defecto. El que más entiende y más gasta |
+| Completo | El capítulo entero si cabe, o su resumen | Perfil predeterminado |
 | Literario | Resumen, 12 párrafos antes y 8 después, todo el glosario; la IA revisa cada lote | El más cuidado: el doble de peticiones |
 | Equilibrado | Resumen, los personajes y términos que salen, los párrafos vecinos | Mucho menos texto de entrada |
-| Económico | Solo los párrafos vecinos y los términos que salen | El más barato; se equivoca más con quién habla |
+| Económico | Solo los párrafos vecinos y los términos que salen | Reduce el contexto enviado |
+
+Si el capítulo supera 60.000 caracteres, la ventana es menor de 16.000 tokens o el original ocupa más del 65 % de la ventana estimada, Completo usa un resumen. Los resúmenes largos se actualizan por bloques consecutivos de hasta 60.000 caracteres, incluidos los pasajes centrales. Cada bloque cuenta como una petición. Cuando hay un resumen anterior disponible se incluye al preparar el siguiente. Cambiar ese contexto invalida el resumen dependiente.
+
+Los envíos aplazados, las revisiones independientes y los motores personalizados reutilizan resúmenes disponibles o un extracto local. También puede usarse el extracto si la respuesta es inválida o el tope impide pedir el resumen. Este extracto recoge nombres y pasajes del inicio y del final. Un error de autenticación o de cuota sigue deteniendo el trabajo.
 
 El perfil solo afecta a las IA. Google y DeepL traducen frase a frase.
 
@@ -46,8 +50,15 @@ razone el modelo», porque esa parte no se puede calcular antes. Con un tope pue
 para que quepa; si el tope no da para eso, la petición no sale. Con un tope pequeño y DeepSeek, usa Equilibrado o Económico.
 
 Con 240 párrafos de 200 letras y un proveedor simulado, la entrada fue: Completo 110.214 tokens, Literario 78.259, Equilibrado
-36.559 y Económico 20.272. Son tokens contados sobre los mensajes, no una factura. Falta comparar a ciegas la calidad de los
-cuatro con modelos reales y una persona; por eso el perfil por defecto no ha cambiado.
+36.559 y Económico 20.272. Son tokens contados sobre los mensajes, no una factura. Estas cifras preceden al cambio de contexto.
+
+### Comparar perfiles a ciegas
+
+En «Traducir → Más → Comparar perfiles a ciegas…» abre [la muestra de Antigravity](muestra-ciega-antigravity.json) sin leer antes el archivo. Se muestran cuatro versiones en orden aleatorio. Puntúa cada una de 1 a 5, marca errores graves por separado y copia el informe final antes de cerrar. La comparación es local y no modifica el libro.
+
+La muestra contiene doce párrafos ficticios de dos capítulos, traducidos del inglés al español con Antigravity CLI y Gemini Neon Medium. Se seleccionaron los mismos seis párrafos finales de cada capítulo, con el registro del puerto como texto de fondo y una pista intermedia por capítulo. Se desactivó la reparación opcional para los cuatro perfiles y se mantuvo la revisión propia de Literario. Es una prueba piloto. Falta la puntuación humana y ampliar la muestra antes de recomendar un perfil por calidad.
+
+Para otra muestra, prepara un JSON UTF-8 con `original` (lista de párrafos), `context` (texto opcional) y `profiles` (objeto con `completo`, `literario`, `equilibrado` y `economico`, cada uno con una lista de traducciones del mismo tamaño y en el mismo orden).
 
 ## 3. Presupuesto
 
