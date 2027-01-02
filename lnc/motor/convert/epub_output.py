@@ -77,6 +77,7 @@ from .markup import (
     HEADING_TAGS,
     HIDDEN_TITLE,
     ICON,
+    IMAGE_ALIGNS,
     LIST_STYLES,
     NOTE,
     OPENING,
@@ -404,7 +405,7 @@ def write_epub(book, chapters, out_path, lang=None, removed=(), typography=False
                         continue
                     images[src] = data
                     sized = "" if b.align == "justify" else (_fit_style(data, fit) if fit else "")
-                    cls = f"img img-{b.align}" if b.align in ("left", "right", "justify") else "img"
+                    cls = f"img img-{b.align}" if b.align in IMAGE_ALIGNS else "img"
                     parts.append(f'<div class="{cls}"><img src="{src}" alt="{html.escape(alt)}"{sized}/></div>')
             elif b.kind == "break" or k in breaks:
                 if "break" in model and separator_choice(separator) == "Según el estilo" and not (b.kind == "break" and is_rule(b)):

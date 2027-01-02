@@ -373,10 +373,10 @@ def faithful_css(style=ORIGINAL, title_style="", font="", heading_font="", box_s
     """(CSS que write_faithful añade a un EPUB de entrada, {ruta: fuente}): solo si se eligió otro aspecto o un estilo de
     títulos propio. markup: con algo escrito en el editor (versalitas, recuadros), cuyas reglas no trae el original."""
     css = "" if style in (ORIGINAL, "", None) else BASE_CSS + STYLES.get(style, "")
-    if title_style and title_style != "Según el estilo":
-        css += TITLE_STYLES.get(title_style, "")
     if not css and markup:
         css = MARKUP_CSS
+    if title_style and title_style != "Según el estilo":
+        css += TITLE_STYLES.get(title_style, "")
     faces, fonts = _faithful_faces(font, heading_font)
     return css + faces + BOX_STYLES.get(box_style, "") + template_css(template), fonts
 

@@ -29,11 +29,11 @@ TABLE_OPENING = re.compile(r'<p class="tabla((?: [\w-]+)*)"(?: style="([^"<>]*)"
 TABLE_CSS_PROPS = FRAME_CSS_PROPS | {"width", "margin", "border-style"}
 CODE_LINE = re.compile(r'<(p|h[1-6]|li|div|blockquote|dd|dt|pre|table)((?:\s+[\w:.-]+="[^"<>]*")*)\s*>(.*)</\1>', re.S)
 CODE_TOKEN = re.compile(r"<!--\s*((?:<(?:izquierda|derecha|justificado|center)>)?\[[^\]]+\])\s*-->")  # como las escribía antes (y la hoja web): se siguen leyendo
-_IMG_ALIGN_ATTR = re.compile(r'\bclass="img-(left|right|justify)"')
+_IMG_ALIGN_ATTR = re.compile(r'\bclass="img-(left|center|right|justify)"')
 _SUB_ATTR = re.compile(r'\bdata-subtitulo="([^"<>]*)"')
 # Ilustraciones, imágenes nuevas y separadores en el código, como etiquetas: <img> y <hr> (antes un comentario, que
 # parecía texto). Su archivo no es el del EPUB: el nombre lleva el número del bloque, para volver a su marca
-CODE_OBJECT = re.compile(r'<img(?:\s+class="img-(?:left|right|justify)")?\s+src="(?:ilustracion-(\d+)\.jpg|([0-9a-f]{16}\.jpg))"[^<>]*?/?>'
+CODE_OBJECT = re.compile(r'<img(?:\s+class="img-(?:left|center|right|justify)")?\s+src="(?:ilustracion-(\d+)\.jpg|([0-9a-f]{16}\.jpg))"[^<>]*?/?>'
                          r'|<hr\s+class="separador"\s+id="separador-(\d+)"(?:\s+data-subtitulo="[^"<>]*")?\s*/?>'
                          r'|<img\s+class="separador"\s+src="([0-9a-f]{16}\.jpg)"[^<>]*?/?>')
 # etiqueta empezada y sin su «>»; también «<» o «</» solos al final, la primera letra de «<hr>»

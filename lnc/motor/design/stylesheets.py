@@ -21,6 +21,8 @@ div.img { text-align: center; margin: 0; page-break-before: always; page-break-a
 div.img img { max-width: 100%; max-height: 95vh; }
 body.pagina { margin: 0; padding: 0; }
 div.img.img-left, div.img.img-left > p, div.img.img-left > div { text-align: left; }
+div.img.img-center, span.img.img-center { display: block; text-align: center; text-indent: 0; }
+div.img.img-center > img, span.img.img-center > img, span.img.img-center > svg { float: none; margin-left: auto; margin-right: auto; }
 div.img.img-right, div.img.img-right > p, div.img.img-right > div { text-align: right; }
 div.img.img-justify img { width: 100%; height: auto; max-height: none; }
 h1.imagen { border: 0; padding: 0; text-align: center; background-color: transparent; }
@@ -117,7 +119,7 @@ def paragraph_indent(css):
 MARKUP_CSS = "".join(rule.strip() + "\n" for rule in re.findall(r"[^{}]+\{[^}]*\}", BASE_CSS)
                      if re.match(r"\s*(?:p\.center|p\.right|small\.sc|img\.icono|div\.marco|div\.img\.img-|\.lista|table\.tabla)\b",
                                  rule))
-MARKUP_CLASS = re.compile(r'class="(?:[^"]* )?(?:sc|center|right|marco|icono|lista|tabla|img-(?:left|right|justify))(?: [^"]*)?"')
+MARKUP_CLASS = re.compile(r'class="(?:[^"]* )?(?:sc|center|right|marco|icono|lista|tabla|img-(?:left|center|right|justify))(?: [^"]*)?"')
 STYLES = {  # nombre en la ventana -> CSS propio del estilo
     "Clásico": """body { font-family: serif; }
 p { text-indent: 1.5em; text-align: justify; }

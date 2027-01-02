@@ -829,6 +829,7 @@ def test_table_mark_epub_hr_invisible_and_image_alignment():
     assert '<tr data-lnc="4">' in xhtml
 
     root, win, ed = helpers.editor_on(blocks, [0])
+    side_web, web_shown = ed.side_web, ed.web_shown
     try:
         marks = []
 
@@ -900,18 +901,20 @@ def test_table_mark_epub_hr_invisible_and_image_alignment():
         ed.sheet.undo()
         assert "<derecha>[Ilustración 5]" in ed.sheet.content()
 
-        # Centro devuelve la marca limpia sin prefijo
+        # Centro conserva la elección incluso si el original tenía otra alineación.
         ed.sheet.set_align("center")
         ed.update_tools()
         assert ed.center_btn.isChecked()
-        assert "\n\n[Ilustración 5]" in ed.sheet.content()
+        assert "\n\n<center>[Ilustración 5]" in ed.sheet.content()
     finally:
-        ed.win.close()
-        root.destroy()
+        ed.side_web, ed.web_shown = side_web, web_shown
+        ed.win.done(0)
+        win.close()
 
     # 4. Ida y vuelta en Código HTML, Hoja web y EPUB válido para las 4 alineaciones de imagen
     for align_code, prefix, expected_cls in (
         ("left", "<izquierda>", 'img-left'),
+        ("center", "<center>", 'img-center'),
         ("right", "<derecha>", 'img-right'),
         ("justify", "<justificado>", 'img-justify'),
         ("", "", ""),
@@ -941,7 +944,7 @@ def test_table_mark_epub_hr_invisible_and_image_alignment():
         assert websheet.lines_of(dumped_web) == f"# Capítulo 1\n\n{line}"
 
         # EPUB
-        out = TMP / f"img_align_{align_code or 'center'}.epub"
+        out = TMP / f"img_align_{align_code or 'original'}.epub"
         convert.write_epub(book, [(0, "Capítulo 1")], out)
         assert convert.check_epub(out) == []
         with zipfile.ZipFile(out) as z:

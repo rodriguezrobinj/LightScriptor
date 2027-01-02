@@ -139,15 +139,14 @@ def break_prefix(title=""):
     """Prefijo de un separador con subtítulo manual («<separador subtitulo="…">»); sin subtítulo, BREAK."""
     title = (title or "").strip()
     return f'<separador subtitulo="{html.escape(title)}">' if title else BREAK
-# Alineación de una ilustración/imagen en section_text (centrada es la de siempre, sin prefijo). «A la derecha» usa
-# el mismo prefijo que un párrafo (RIGHT): split_image_token mira antes si tras él viene una marca de ilustración
-IMAGE_ALIGNS = {"left": "<izquierda>", "right": RIGHT, "justify": "<justificado>"}
-_IMAGE_PREFIXES = (*((prefix, align) for align, prefix in IMAGE_ALIGNS.items()), (CENTER, ""))
+# Sin prefijo se respeta el EPUB original, que puede dejar la ilustración a un lado.
+IMAGE_ALIGNS = {"left": "<izquierda>", "center": CENTER, "right": RIGHT, "justify": "<justificado>"}
+_IMAGE_PREFIXES = tuple((prefix, align) for align, prefix in IMAGE_ALIGNS.items())
 
 
 def split_image_token(line):
     """Si line es una marca de ilustración/imagen (con o sin prefijo de alineación), (align, token_match, pic_match).
-    align: 'left' | 'right' | 'justify' | '' (centrada). Si no es una imagen, ('', None, None)."""
+    align: 'left' | 'center' | 'right' | 'justify' | '' (original). Si no es una imagen, ('', None, None)."""
     bare = line.strip()
     align = ""
     for prefix, code in _IMAGE_PREFIXES:

@@ -160,7 +160,7 @@ def read_segment(text, old=None, unit=None, images=None, kept=()):
         if not re.search(r">[^<\s]", text):
             return "<hr/>" if text == "<hr/>" else "* * *"
     elif re.search(r"<(?:img|svg|image)\b", text) and not re.search(r">[^<]*[^\s<][^<]*<", text):
-        side = re.search(r'class="img img-(left|right|justify)"', text)
+        side = re.search(r'class="img img-(left|center|right|justify)"', text)
         prefix = convert.IMAGE_ALIGNS.get(side[1], "") if side else ""
         src = SOURCE.search(text)
         if src and images and src[1] in images:

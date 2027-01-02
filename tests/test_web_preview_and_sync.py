@@ -241,6 +241,49 @@ def test_web_preview_paginates_with_the_whole_css():
     assert color == "rgb(236, 236, 236)", color  # la letra clara del tema oscuro
 
 
+def test_window_center_illustration_overrides_epub_alignment():
+    """Centrar desde la cinta debe mover la lámina aunque el EPUB original la deje a la izquierda."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtTest import QTest
+    from lnc.ventana import app
+
+    offset = """(function () {
+        var i = document.images[0];
+        if (!i || !i.naturalWidth) return null;
+        var r = i.getBoundingClientRect();
+        return (r.left + r.right - innerWidth) / 2;
+    })()"""
+    with with_chromium():
+        root, window = visible_window()
+        window.pdf = sigil_epub(TMP / "Centrar una lámina.epub")
+        window.show_book(convert.analyze(window.pdf))
+        k = window.book.candidates[2]
+        window.settings["editor_web"] = False
+        ed = app.TextEditor(window, str(k), *window.section_bounds(k))
+        try:
+            ed.side_tabs.setCurrentIndex(ed.side_tab_index("epub"))
+            image = next(b for b in ed.blocks() if "Ilustración" in " ".join(editor_objects(b)))
+            ed.sheet.setTextCursor(QTextCursor(image))
+            root.update()
+            wait_for(lambda: ed.side_web.pages and isinstance(js(ed.side_web, offset), (int, float)))
+            before = js(ed.side_web, offset)
+            ed.center_btn.click()
+            root.update()
+            wait_for(lambda: isinstance(x := js(ed.side_web, offset), (int, float)) and abs(x) < 1, 4)
+            after = js(ed.side_web, offset)
+            checked = ed.center_btn.isChecked()
+            ed.left_btn.click()
+            QTest.keyClick(ed.sheet, Qt.Key.Key_E, Qt.KeyboardModifier.ControlModifier)
+            # el atajo no mueve el cursor: la cinta seguía marcando «Izquierda»
+            shortcut = wait_for(lambda: ed.center_btn.isChecked() and not ed.left_btn.isChecked(), 2)
+        finally:
+            ed.win.done(0)
+            window.close()
+    assert before < -10 and abs(after) < 1 and checked, (before, after, checked)
+    assert shortcut, "Ctrl+E no marcó «Centrar» en la cinta"
+
+
 def test_editor_epub_tab_follows_what_is_written():
     """En el editor, la pestaña «EPUB» del panel dibuja el capítulo como saldrá, con lo escrito y sin guardar."""
     from lnc.ventana import app

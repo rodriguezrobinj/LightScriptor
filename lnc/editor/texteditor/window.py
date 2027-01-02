@@ -413,6 +413,8 @@ class TextEditor(
         sheet.textChanged.connect(lambda: self.code.isVisible() and not self.applying_code
                                   and self.later("coderefresh", 100, self.refresh_code))
         sheet.cursorPositionChanged.connect(self.update_tools)
+        # Ctrl+E, Ctrl+D y deshacer cambian el párrafo sin mover el cursor
+        sheet.textChanged.connect(lambda: self.later("tools", 50, self.update_tools))
         # Un clic o una tecla en la hoja mientras se lee: la voz se calla, como al pulsar Parar
         sheet.cursorPositionChanged.connect(lambda: self.reading is not None and not self.web_on
                                             and self.sheet.textCursor().position() != self.reading.position()

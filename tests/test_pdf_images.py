@@ -276,12 +276,16 @@ def test_pdf_midpage_illustration_stays_between_paragraphs():
     page.insert_image(pymupdf.Rect(100, 220, 500, 580), pixmap=art, keep_proportion=False)
     path = TMP / "ilustracion-entre-parrafos.pdf"
     doc.save(path)
-    blocks = convert.analyze(path).blocks
+    book = convert.analyze(path)
+    blocks = book.blocks
     assert [(b.kind, plain(b.html), b.keep) for b in blocks[1:]] == [
         ("p", "El grupo cruzo el valle.", True), ("image", "", True),
         ("p", "La marcha continuo al amanecer.", True)]
     pix = pymupdf.Pixmap(blocks[2].image)
     assert (pix.width, pix.height) == (60, 60)  # se conserva la imagen original
+    # El centrado elegido en la hoja se distingue de una imagen sin editar al reabrir la sección.
+    convert.edit_section(book, 2, 3, "<center>[Ilustración 2]", exact=True)
+    assert convert.section_text(book, 2, 3) == "<center>[Ilustración 2]"
 
 
 def test_pdf_caption_is_separate_from_following_prose():

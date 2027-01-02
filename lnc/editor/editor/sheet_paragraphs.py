@@ -536,7 +536,7 @@ class ParagraphMixin:
         return blocks
 
     def _apply_image_align(self, edit, blocks, align):
-        """Aplica align ('left'|''|'right'|'justify') a bloques de imagen dentro de edit (ya en beginEditBlock)."""
+        """Aplica la alineación a los bloques de imagen dentro del paso de edición abierto."""
         doc = self.document()
         qt_align = {"left": Qt.AlignmentFlag.AlignLeft,
                     "right": Qt.AlignmentFlag.AlignRight}.get(align, Qt.AlignmentFlag.AlignHCenter)
@@ -586,7 +586,7 @@ class ParagraphMixin:
             if not tables:
                 QApplication.beep()
             return
-        img_align = {"center": "", "right": "right"}.get(how, "left")
+        img_align = how or "left"
         img_changes = [b for b in images if (b.blockFormat().property(IMG_ALIGN) or "") != img_align]
         changes = []
         for block in blocks:
@@ -623,8 +623,12 @@ class ParagraphMixin:
         edit.endEditBlock()
 
     def toggle_center(self):
-        """Ctrl+E: centra el párrafo o imagen (carta, cartel) o lo devuelve a la izquierda."""
-        self.set_align(None if self.is_centered() else "center")
+        """Ctrl+E: centra una imagen o alterna el centrado de un párrafo."""
+        # La hoja dibuja centradas también las imágenes sin editar, aunque el EPUB las alinee a un lado.
+        if self._is_image_block(self.textCursor().block()):
+            self.set_align("center")
+        else:
+            self.set_align(None if self.is_centered() else "center")
 
     def toggle_right(self):
         """Ctrl+D, como Word en español: el párrafo o imagen a la derecha (firma, fecha) o a la izquierda."""
@@ -635,7 +639,7 @@ class ParagraphMixin:
             return self.cell_align() == "c"
         block = self.textCursor().block()
         if self._is_image_block(block):
-            return (block.blockFormat().property(IMG_ALIGN) or "") == ""
+            return (block.blockFormat().property(IMG_ALIGN) or "") in ("", "center")
         f = block.blockFormat()
         return self.paragraph_css("text-align") == "center" if f.property(OPENING) or inherited_of(f) else bool(f.property(CENTERED))
 
