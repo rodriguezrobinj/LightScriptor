@@ -308,7 +308,10 @@ def bind_jobs(ui):
         busy(False)
         ui.notes()
         left = work["total"] - work["count"]
-        if job.order.mode == "review":
+        if state == "bloqueado":
+            ui.resume_btn.hide()
+            status.setText("Envíos detenidos por las políticas del proveedor. Se conserva lo ya traducido.")
+        elif job.order.mode == "review":
             bad = ui.states["Con fallos"]
             found = (f"{convert.counted(bad, 'párrafo')} con fallos."
                      + (" Están en el filtro «Con fallos»; elige uno para ver qué le pasa." if bad else ""))

@@ -107,7 +107,10 @@ def results(order, key, batch):
         try:
             data = json.loads(line)
             result = data["result"]
-            out.append((str(data["custom_id"]), str(result["type"]), result.get("message")))
+            kind = str(result["type"])
+            if kind == "errored" and transport.refusal(result):
+                kind = "politica"
+            out.append((str(data["custom_id"]), kind, result.get("message")))
         except (ValueError, KeyError, TypeError, AttributeError):
             continue  # ese lote queda sin resultado, y así se dice
     return out
@@ -119,7 +122,7 @@ def read(texts, message, name):
         return [None] * len(texts), dict.fromkeys(range(len(texts)), f"{name} devolvió una respuesta que no se entiende.")
     reply = Reply(_text(message.get("content")), FINISH.get(str(message.get("stop_reason")).lower(), "stop"))
     found = found_in(reply, len(texts))
-    why = (f"{name} se negó a traducir un párrafo por su contenido. Tradúcelo a mano o prueba otro modelo."
-           if finish_of(reply) == "refused" else f"{name} no devolvió la traducción de un párrafo.")
+    why = (str(transport.policy_error(name)) if transport.refusal(message) or finish_of(reply) == "refused"
+           else f"{name} no devolvió la traducción de un párrafo.")
     out = [_fix(text, found[n]) if n in found else None for n, text in enumerate(texts)]
     return out, {n: why for n, text in enumerate(out) if not text}

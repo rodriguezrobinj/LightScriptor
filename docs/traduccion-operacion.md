@@ -29,6 +29,12 @@ En **Ayuda → Motores de traducción y condiciones de uso** hay una ficha por m
 
 Nada de esto cambia el libro. «Aplicar al libro» sí: crea antes la versión «Antes de traducir», y un solo Ctrl+Z lo deshace.
 
+### Bloqueo por políticas de contenido
+
+Ante la primera negativa de contenido reconocida, LightScriptor detiene los nuevos envíos de ese trabajo y la cola de la serie que lo inició. También se aplica al resumen, al repaso y a la revisión. El trabajo queda «bloqueado» en el historial y no se ofrece con «Continuar». Se conservan las traducciones válidas. Consulta el aviso y las condiciones del proveedor. No vuelvas a enviar el material rechazado.
+
+El programa no puede retirar peticiones que ya salieron, incluidos los lotes aplazados. Al recoger estos últimos conserva las respuestas válidas y avisa de las negativas. El bloqueo no se extiende a otros trabajos ni a nuevas órdenes manuales. Un fallo de red puede tener reintentos limitados. La medida depende de las señales que devuelva el proveedor y no garantiza que una cuenta quede libre de sanciones.
+
 ## 2. Perfiles: qué ve la IA
 
 | Perfil | Qué acompaña a cada lote | Para qué |

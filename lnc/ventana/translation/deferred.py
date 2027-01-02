@@ -131,6 +131,12 @@ def bind_deferred(ui):
                 offer_remote()
                 ui.offer_resume()
                 bad, late = sum(got["failed"].values()), len(got["late"])
+                if got["state"] == "bloqueado":
+                    status.setText("Envío bloqueado por las políticas del proveedor. Se guardaron los resultados disponibles.")
+                    messagebox.showwarning(TITLE, "El proveedor rechazó contenido de un lote ya enviado. No se reintentará. "
+                                           "Revisa sus políticas antes de iniciar otro trabajo.", parent=win)
+                    then()
+                    return
                 status.setText(f"Recogido: {convert.counted(len(got['put']), 'párrafo traducido', 'párrafos traducidos')}"
                                + (f", {late} en «Por decidir» porque los cambiaste mientras tanto" if late else "")
                                + (f", {bad} sin traducir ({'; '.join(got['failed'])}): «Continuar» los pide de la forma normal"

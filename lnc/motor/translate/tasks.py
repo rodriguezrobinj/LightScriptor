@@ -6,9 +6,10 @@ import re
 from lnc.util import registro
 
 from . import cli, opencode, transport
-from .chat import _chat, _json, _Mismatch, finish_of, found_in
+from .chat import Reply, _chat, _json, _Mismatch, _text, finish_of, found_in
 from .checks import damage, faults
 from .engines import AI, CONTEXT, ENGINES, GATEWAY_TIP, LANG_NAMES
+from .extras import gate
 from .machine import machine
 from .prompts import DATA_ONLY, review_messages, translate_messages
 from .segments import _fix, batches, cut_up, pieces, whole
@@ -49,6 +50,10 @@ class _Asker:
             try:
                 reply, found = self.ask([part[n] for n in group], near)
             except TranslateError as e:
+                if e.kind == "politica":
+                    content = _text(getattr(e, "content", ""))
+                    for n, text in found_in(Reply(content, "refused"), len(group)).items():
+                        out[group[n]] = text
                 if e.kind != "tamaño" or len(group) == 1:
                     e.got = out
                     raise
@@ -56,12 +61,13 @@ class _Asker:
             for n, text in found.items():
                 out[group[n]] = text
             missing = [n for n in group if out[n] is None]
+            if finish_of(reply) == "refused":
+                error = transport.policy_error(self.name)
+                error.got = out
+                raise error
             if not missing:
                 continue
-            if finish_of(reply) == "refused":  # partirlo no la convence y se paga cada vez
-                self.problems |= dict.fromkeys(missing, f"{self.name} se negó a traducir un párrafo por su contenido. "
-                                                        f"Tradúcelo a mano o prueba otro modelo.")
-            elif found:
+            if found:
                 waiting.insert(0, missing)
             elif len(group) == 1:
                 self.problems[first] = f"{self.name} no devolvió la traducción de un párrafo. Prueba otro modelo."
@@ -93,6 +99,9 @@ def _polish(asker, texts, out, context, dst, glossary, note, first=None, letters
     except TranslateCancelled:
         return  # pausado: la primera traducción vale
     except TranslateError as e:
+        if e.kind == "politica":
+            e.got = out
+            raise
         if note:
             note(f"No se pudo repasar lo dudoso de un lote: {e}")
         return
@@ -140,6 +149,8 @@ def attempt(name, texts, src, dst, api_key="", model="", base="", glossary=(), c
         if mine and all(got[i] for i in mine):
             out[n] = _fix(texts[n], whole([got[i] for i in mine], [gaps[i] for i in mine], dst))
     if stopped:
+        if stopped.kind == "politica" and gate() is None and not all(out):
+            return out, {n: str(stopped) for n, text in enumerate(out) if not text}
         stopped.got = out if any(out) else None
         raise stopped
     if polish and asker and any(out):
@@ -192,7 +203,7 @@ def review(name, pairs, src, dst, api_key="", model="", base="", glossary=(), st
         reply = asker.chat(review_messages(part, src, dst, glossary, style))
         why = finish_of(reply)
         if why == "refused":
-            return [False] * len(part)
+            raise transport.policy_error(name)
         try:
             if why == "length":
                 raise _Mismatch()
@@ -212,7 +223,12 @@ def review(name, pairs, src, dst, api_key="", model="", base="", glossary=(), st
         half = len(part) // 2  # con menos de golpe suele responder bien
         return run(part[:half]) + run(part[half:])
 
-    return run(list(pairs))
+    try:
+        return run(list(pairs))
+    except TranslateError as error:
+        if error.kind == "politica" and gate() is None:
+            return [False] * len(pairs)
+        raise
 
 
 def summary_messages(text, src, previous="", partial=False):

@@ -11,7 +11,7 @@ import time
 
 from .cli_process import _check, run
 from .extras import gate
-from .transport import TranslateError, failure
+from .transport import POLICY_DETAIL, TranslateError, failure, policy_error, refusal
 
 FREE = re.compile(r"opencode/[a-z0-9][a-z0-9._-]*-free")
 _LOCK = threading.Lock()
@@ -87,6 +87,8 @@ def _answer(code, output, provider):
             kind, part = event["type"], event.get("part", {})
             if kind == "error":
                 error = event["error"]
+                if POLICY_DETAIL.search(str(error)):
+                    raise policy_error("OpenCode")
                 if error.get("status") == 429 or error.get("type") == "provider.free-limit":
                     delay = error.get("retryAfterMs") or 60000
                     _retry[provider] = time.time() + max(1, int(delay) / 1000)
@@ -98,6 +100,8 @@ def _answer(code, output, provider):
                 text.append(part["text"])
             if kind == "step_finish":
                 finish = part.get("reason", "")
+                if refusal({"finish": finish}):
+                    raise policy_error("OpenCode")
                 tokens = part.get("tokens", {})
                 usage = {"input_tokens": int(tokens.get("input", 0)), "output_tokens": int(tokens.get("output", 0))}
             if kind in ("tool_use", "tool_call"):
@@ -135,8 +139,11 @@ def ask(name, model, messages, configured):
             if door:
                 door.leave(ticket, free=exc.kind == "cuota", error=exc.kind, fatal=exc.everywhere)
             raise
+        blocked = refusal(data)
         if door:
-            door.leave(ticket, data)
+            door.leave(ticket, data, fatal=blocked)
+        if blocked:
+            raise policy_error(name)
         return data
     finally:
         _LOCK.release()

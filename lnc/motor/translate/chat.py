@@ -23,17 +23,13 @@ class Reply(str):
 
 
 FINISH = {"length": "length", "max_tokens": "length", "model_context_window_exceeded": "length",
-          "content_filter": "refused", "refusal": "refused", "safety": "refused", "recitation": "refused",
-          "prohibited_content": "refused"}
-# Una negativa escrita, sin JSON: volver a pedirlo en trozos solo gasta más
-REFUSAL = re.compile(r"\b(?:can(?:no|['’])t|unable to|won['’]t) (?:\w+ )?(?:help|assist|comply|continue|translate|provide|"
-                     r"process|fulfill)|\bno puedo (?:ayudar|traducir|continuar|procesar)", re.I)
+          **dict.fromkeys(transport.POLICY_CODES, "refused")}
 
 
 def finish_of(reply):
     """Por qué acabó la respuesta. Una negativa sin JSON cuenta como tal aunque la API diga que acabó bien."""
     why = getattr(reply, "finish", "stop")
-    return "refused" if why == "stop" and "{" not in reply and REFUSAL.search(reply) else why
+    return "refused" if why == "stop" and "{" not in reply and transport.REFUSAL.search(reply) else why
 
 
 def _strict(pairs):
@@ -75,7 +71,7 @@ def found_in(reply, count):
     wanted = {str(n + 1): n for n in range(count)}
     if set(data) - set(wanted):
         return {}
-    if finish != "length" and count > 1 and str(count) not in data:
+    if finish not in ("length", "refused") and count > 1 and str(count) not in data:
         return {}
     return {wanted[k]: t for k, t in data.items() if isinstance(t, str) and t.strip()}
 

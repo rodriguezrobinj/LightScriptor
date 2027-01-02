@@ -189,6 +189,8 @@ class Job:
             state = "fallido"
             errors.append(failure(f"Fallo inesperado al traducir: {e or type(e).__name__}"))
             errors[-1].trace = traceback.format_exc()
+        if any(e.kind == "politica" for e in errors):
+            state = "bloqueado"
         self.error = "\n".join(dict.fromkeys(str(e) for e in errors))
         self.fatal = any(e.everywhere and (e.kind != "presupuesto" or e.detail) for e in errors)
         try:

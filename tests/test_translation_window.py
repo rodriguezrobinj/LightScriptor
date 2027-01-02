@@ -601,3 +601,21 @@ def test_window_blind_profiles_reveals_only_after_scoring():
             root.update()
         assert "Completo" in page.toPlainText() and "4,00" in page.toPlainText()
         dialog.close()
+
+
+def test_window_refusal_stops_and_does_not_offer_resume():
+    """Al reabrir, el bloqueo no se presenta como un trabajo pendiente de reanudar."""
+    from unittest.mock import patch
+    from lnc.qt.qtk import messagebox
+    from tests.translation_tools import reply
+
+    fake = FakeTransport(lambda *args: reply("", finish="content_filter"))
+    with translating(fake) as (root, window, win, parts), patch.object(messagebox, "showerror") as warning:
+        window.settings["translate"]["workers"] = 1
+        parts["run"]()
+        wait_translation(root, win)
+        assert len(fake.calls) == 1 and "políticas" in str(warning.call_args)
+        assert "detenidos" in parts["status"].text()
+        parts["close"]()
+        win = window.translate_book()
+        assert win.parts["resume_btn"].isHidden() and len(fake.calls) == 1

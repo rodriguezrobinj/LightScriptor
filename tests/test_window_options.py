@@ -1798,6 +1798,8 @@ def test_openrouter_rate_limit_during_model_checks():
         return list(events.queue)
 
     good = {"choices": [{"message": {"content": '{"1":"La luna brilla."}'}}]}
+    events = check([{"choices": [{"finish_reason": "content_filter", "message": {"content": ""}}]}, good, good])
+    assert [k for k, _ in events].count("start") == 1 and "políticas" in events[-1][1]
     events = check([limited("temporarily rate-limited upstream"), good, good])
     assert [value[1] is None for kind, value in events if kind == "check"] == [False, True, True]
     events = check([limited("free-models-per-day", {"Retry-After": "3600"})])
