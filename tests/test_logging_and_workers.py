@@ -347,39 +347,51 @@ def test_window_actions_go_to_the_log():
 
 
 def test_window_work_shows_its_progress_where_it_was_asked():
-    """La barra, el porcentaje y cómo detenerlo salían en la ventana principal, tapada o bloqueada por la que pidió el trabajo
-    («Diseñar plantilla», al leer un modelo). Si esa se cierra antes, el trabajo sigue en la principal."""
+    """El progreso ocupa el hueco entre botones, sin moverlos. Solo la principal permite detener el trabajo."""
     import time
+    from PySide6.QtWidgets import QAbstractButton
 
     from lnc.qt import qtk
 
     root, window = visible_window()
     window.show_book(convert.Book("Libro", "", b"", [convert.Block("p", 1, "Una tarde de lluvia.")], []))
-    modal, _ = window.dialog("Modal", modal=True)
+    modal, body = window.dialog("Modal", modal=True)
+    modal.resize(540, 360)
+    body.addStretch(1)
+    load = qtk.button("Importar estilos…", lambda: None)
+    apply = qtk.button("Aplicar al libro", modal.close)
+    body.addLayout(qtk.row(load, 1, apply))
     tool, column = window.dialog("Herramienta")
+    tool.setMinimumWidth(320)
     column.addWidget(qtk.label("Un texto"))
+    measure = qtk.button("Calcular", lambda: None)
+    close = qtk.button("Cerrar", tool.close)
+    column.addLayout(qtk.row(measure, 1, close))
     stopped = []
 
-    def look(win):
-        """(¿barra en la principal?, texto al pie de win, ¿cabe entera dentro?)"""
-        window.report(3, 10)
-        window.poll()
-        root.update()
-        bar = win.findChild(qtk.WorkBar)
-        return (window.progress.isVisible(), bar and bar.text.text(),
-                bool(bar) and bar.isVisible() and win.rect().contains(bar.geometry()))
-
     try:
-        for win, asked in ((modal, {}), (tool, {"parent": tool})):  # la modal no hace falta decirla
+        for win, left, right, asked in ((modal, load, apply, {}), (tool, measure, close, {"parent": tool})):
             win.show()
             root.update()
-            size, said = win.size(), window.status.text()
-            assert window.run(time.sleep, (30,), lambda _: None, busy="Leyendo…", stopped=lambda: stopped.append(1), **asked)
-            seen = look(win)
-            assert seen == (False, "Leyendo… 30 %", True) and window.status.text() == said, (seen, window.status.text())
-            win.findChild(qtk.WorkBar).stop.click()
+            before = win.geometry(), left.geometry(), right.geometry()
+            said = window.status.text()
+            assert window.run(time.sleep, (30,), lambda _: None, busy="Leyendo «Un nombre largo.pdf»…",
+                              stopped=lambda: stopped.append(1), **asked)
+            window.report(3, 10)
+            window.poll()
             root.update()
-            assert window.done is None and win.size() == size and not win.findChildren(qtk.WorkBar), (win.size(), size)
+            bar = win.findChild(qtk.WorkBar)
+            assert bar and bar.isVisible() and bar.bar.isVisible() and bar.bar.value() == 3
+            assert left.geometry().right() < bar.x() and bar.geometry().right() < right.x(), bar.geometry()
+            assert abs(bar.geometry().center().y() - right.geometry().center().y()) <= 1
+            assert not bar.findChildren(QAbstractButton)
+            assert bar.text.text() == "Leyendo 30 %" and bar.text.width() >= bar.text.fontMetrics().horizontalAdvance(bar.text.text())
+            assert not window.progress.isVisible() and window.status.text() == said
+            assert before == (win.geometry(), left.geometry(), right.geometry())
+            window.cancel_work()
+            root.update()
+            assert window.done is None and not win.findChildren(qtk.WorkBar)
+            assert before == (win.geometry(), left.geometry(), right.geometry())
             if win is modal:
                 modal.close()
         assert stopped == [1, 1]
@@ -389,7 +401,8 @@ def test_window_work_shows_its_progress_where_it_was_asked():
         window.report(4, 10)
         window.poll()
         assert window.progress.isVisible() and window.cancel_btn.isVisible() and window.status.text() == "Leyendo… 40 %", window.status.text()
-        window.cancel_work()
+        window.cancel_btn.click()
+        assert window.done is None
         modal, _ = window.dialog("Modal", modal=True)  # lo que empieza solo, como la carpeta vigilada, no es de la que esté abierta
         modal.show()
         window.run(time.sleep, (30,), lambda _: None, parent=window.root)

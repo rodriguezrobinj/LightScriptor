@@ -486,71 +486,129 @@ class StatusLabel(QLabel):
 
 
 class WorkBar(QWidget):
-    """Un trabajo largo al pie de la ventana que lo pidió: barra, «Detener» y qué se está haciendo.
+    """Progreso en el hueco elástico de la fila de botones, sin cambiar el tamaño de ningún control."""
 
-    El sitio sale del margen de abajo de la ventana, que no depende de cómo esté hecha por dentro. La ventana crece lo que
-    ocupa (sin eso, los textos de un cuadro ajustado se cortaban) y al acabar (finish) vuelve a su tamaño."""
-    GAP = 6
-
-    def __init__(self, window, text, stop):
+    def __init__(self, window, text):
         super().__init__(window)
         self.window_ = window
+        self.action = text.strip().partition(" ")[0].rstrip("…:.") or "Trabajando"
+        self.percent = ""
+        self.compact = False
         self.bar = QProgressBar()
-        self.bar.setRange(0, 0)  # animada hasta que el trabajo diga cuánto lleva
+        self.bar.setRange(0, 0)
         self.bar.setTextVisible(False)
-        self.bar.setFixedWidth(160)
         self.bar.setAccessibleName("Progreso")
-        self.stop = button("Detener", stop, "link")  # no «Cancelar»: muchos cuadros ya tienen uno, que los cierra
-        self.stop.setAutoDefault(False)  # Intro en un campo del cuadro lo pulsaba
-        self.stop.setToolTip("Detiene el trabajo en curso; lo que estaba a medio escribir se borra")
-        self.text = StatusLabel(text, objectName="muted")
-        self.text.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        box = window.layout()
-        sides = box.contentsMargins() if box else window.contentsMargins()
-        line = row(self.bar, self.stop, self.text, margins=(max(sides.left(), self.GAP), self.GAP, max(sides.right(), self.GAP), self.GAP),
-                   spacing=8)
-        line.setStretchFactor(self.text, 1)
+        self.bar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.text = StatusLabel(objectName="muted")
+        line = row(self.bar, self.text, spacing=8)
+        line.setSizeConstraint(line.SizeConstraint.SetNoConstraint)
         self.setLayout(line)
-        self.tall = self.sizeHint().height()
-        self.room = max(0, self.tall - (sides.bottom() if box else 0))  # el margen que ya había también sirve
-        self.grown = 0
-        height = window.height()
-        self._margin(self.room)
-        if window.isWindow() and not window.isMaximized() and not window.isFullScreen():
-            area, frame = window.screen().availableGeometry(), window.frameGeometry()
-            self.grown = max(0, min(self.room, area.height() - frame.height()))
-            window.resize(window.width(), height + self.grown)
-            if (out := frame.bottom() + self.grown - area.bottom()) > 0:
-                window.move(window.x(), window.y() - out)
+        self.setToolTip(text)
+        self.host = self.title = None
+        self.reposition = QTimer(self, singleShot=True)
+        self.reposition.timeout.connect(self._place)
         window.installEventFilter(self)
         self._place()
         self.show()
 
-    def _margin(self, change):
-        m = self.window_.contentsMargins()
-        self.window_.setContentsMargins(m.left(), m.top(), m.right(), max(0, m.bottom() + change))
-        if self.window_.layout():
-            self.window_.layout().activate()  # ya, o el tamaño mínimo de antes frena el cambio de tamaño
+    def _gap(self):
+        """De las filas visibles, también dentro de pestañas, la más baja que tenga sitio."""
+        window = self.window_
+        best = None
+        for line in window.findChildren(QHBoxLayout):
+            parent = line.parentWidget()
+            if not parent or not parent.isVisible() or parent.window() != window.window():
+                continue
+            items = [line.itemAt(i) for i in range(line.count())]
+            if not any(isinstance(w := item.widget(), (QPushButton, QToolButton)) and w.isVisible() for item in items):
+                continue
+            for i, item in enumerate(items):
+                if not item.spacerItem() or not line.stretch(i):
+                    continue
+                rect = item.geometry().translated(parent.mapTo(window, QPoint()))
+                if rect.width() < 44 or rect.height() < self.text.fontMetrics().height() or not window.rect().contains(rect):
+                    continue
+                if not best or rect.bottom() > best[1].bottom():
+                    best = parent, rect
+        return best
 
     def _place(self):
-        self.setGeometry(0, self.window_.height() - self.tall, self.window_.width(), self.tall)
+        window = self.window_
+        if not window.isVisible():
+            return
+        gap = self._gap()
+        parent = gap[0] if gap else window
+        if self.host != parent:
+            if self.host and self.host != window and shiboken6.isValid(self.host):
+                self.host.removeEventFilter(self)
+            self.host = parent
+            if parent != window:
+                parent.installEventFilter(self)
+        if not gap:
+            # Sin hueco ni siquiera para el porcentaje, usar el título sin tapar botones.
+            self.resize(0, 0)
+            if self.title is None:
+                self.title = window.windowTitle()
+            self._show_title()
+            return
+        self._restore_title()
+        rect = gap[1]
+        metrics = self.text.fontMetrics()
+        width = metrics.horizontalAdvance(self.action + " 100 %") + 2
+        self.compact = rect.width() < width + 36
+        if self.compact and self.percent:
+            width = metrics.horizontalAdvance("100 %") + 2
+        self.text.setText(self._label())
+        self.text.setFixedWidth(min(width, rect.width()))
+        self.bar.setVisible(rect.width() >= width + 24)
+        center = rect.center()
+        rect.setWidth(min(rect.width(), 160 + 8 + width))
+        rect.moveCenter(center)
+        self.setGeometry(rect)
+        self.raise_()
+
+    def _show_title(self):
+        window = self.window_
+        status = self.percent or self.action + "…"
+        title = f"{status} · {self.title}"
+        if window.caption:
+            label = window.caption.title
+            title = label.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, label.width())
+        window.setWindowTitle(title)
+
+    def _label(self):
+        if self.compact and self.percent:
+            return self.percent
+        return f"{self.action} {self.percent}" if self.percent else self.action + "…"
+
+    def _restore_title(self):
+        if self.title is not None:
+            self.window_.setWindowTitle(self.title)
+            self.title = None
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.Resize:
-            self._place()
+        if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize, QEvent.Type.Hide):
+            self.reposition.start(0)  # medir cuando Qt haya colocado los botones
         return False
 
-    def step(self, done, total, text):
+    def step(self, done, total):
         self.bar.setRange(0, total)
         self.bar.setValue(done)
-        self.text.setText(text)
+        first = not self.percent
+        self.percent = f"{done * 100 // total} %"
+        if self.title is not None:
+            self._show_title()
+        elif first:
+            self._place()
+        else:
+            self.text.setText(self._label())
 
     def finish(self):
-        window = self.window_
-        window.removeEventFilter(self)
-        self._margin(-self.room)
-        if self.grown and window.isWindow() and not window.isMaximized() and not window.isFullScreen():
-            window.resize(window.width(), window.height() - self.grown)
+        self.reposition.stop()
+        self.window_.removeEventFilter(self)
+        if self.host and shiboken6.isValid(self.host):
+            self.host.removeEventFilter(self)
+        self._restore_title()
         self.hide()
         self.setParent(None)
         self.deleteLater()

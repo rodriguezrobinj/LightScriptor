@@ -113,7 +113,7 @@ class WorkerMixin:
         self.status_before = self.status.text()
         place = parent or QApplication.activeModalWidget()
         if isinstance(place, qtk.Dialog) and shiboken6.isValid(place) and place.isVisible():
-            self.work_bar = qtk.WorkBar(place, busy, self.cancel_work)
+            self.work_bar = qtk.WorkBar(place, busy)
         else:
             self.status.setText(busy)
         self.progress.setRange(0, 0)  # barra animada mientras arranca el proceso o en tareas sin porcentaje
@@ -209,8 +209,10 @@ class WorkerMixin:
             done, total = latest
             self.progress.setRange(0, total)  # también sin verse: de aquí sale el avance en el nombre de la pestaña
             self.progress.setValue(done)
-            text = f"{self.busy} {done * 100 // total} %"
-            self.work_bar.step(done, total, text) if self.work_bar else self.status.setText(text)
+            if self.work_bar:
+                self.work_bar.step(done, total)
+            else:
+                self.status.setText(f"{self.busy} {done * 100 // total} %")
 
     def drop_work_bar(self):
         bar, self.work_bar = self.work_bar, None
