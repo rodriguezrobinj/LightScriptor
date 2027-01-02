@@ -144,7 +144,7 @@ class TextEditor(
         sheet.route_undo = True  # Ctrl+Z y Ctrl+Y por do(): con «Todo el libro», también lo de otros capítulos
         sheet.tags = theme.editor_tags(app.dark)
         sheet.mark_current = True
-        # Una ilustración o un separador dibujado pegados desde otro capítulo llegan con su imagen (Sheet.adopt)
+        sheet.stepped.connect(self.restore_picture_step)
         sheet.foreign = lambda k: (
             (app.book.blocks[k].kind, app.book.blocks[k].image) if self.current and 0 <= k < len(app.book.blocks)
             and not self.current[0] <= k < self.current[1] and app.book.blocks[k].image else None)

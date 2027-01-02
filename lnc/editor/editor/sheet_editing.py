@@ -137,6 +137,7 @@ class EditingMixin:
         (el historial de otras veces, la vista de código), y el primer Ctrl+Z tras reabrir el editor cambiaba
         un párrafo sin que se viera."""
         spans, doc = [], self.document()
+        before = doc.availableUndoSteps()
 
         def seen(pos, removed, added):
             spans.append((pos, max(pos, pos + added - 1)))  # sin el salto de párrafo del final
@@ -145,6 +146,7 @@ class EditingMixin:
             self.whole_step(doc, run)
         finally:
             doc.contentsChange.disconnect(seen)
+        self.stepped.emit(before, doc.availableUndoSteps())
         for a, b in spans:
             block = doc.findBlock(a)
             while block.isValid() and block.position() <= b:

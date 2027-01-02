@@ -94,6 +94,39 @@ def test_editor_picture_trims_only_if_there_are_white_borders():
         assert ed.note.text() == "No hay bordes blancos que recortar"
         assert window.book.blocks[1].image == cropped
         assert len(window.history) == history + 1 and len(window.edits) == edits + 1
+        ed.undo_btn.click()
+        assert window.book.blocks[1].image == data and ed.sheet.pictures[1].width() == 100
+        assert len(window.history) == history and len(window.edits) == edits
+        ed.redo_btn.click()
+        assert window.book.blocks[1].image == cropped and ed.sheet.pictures[1].width() == 84
+        assert len(window.history) == history + 1 and len(window.edits) == edits + 1
+
+
+def test_editor_picture_crop_undo_follows_text_and_survives_accept():
+    """Ctrl+Z primero quita lo escrito, luego el recorte. Al reabrir también queda la imagen anterior."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    data = painted(120, 90, (30, 60, 90)).tobytes("png")
+    with picture_editor(data) as (window, ed):
+        with patch.object(illustrations, "ask_crop", return_value=(10, 5, 70, 45)):
+            menu_action(picture_menu(ed), "Recortar…").trigger()
+        cropped = window.book.blocks[1].image
+        assert illustrations.image_size(cropped) == (60, 40)
+        ed.sheet.moveCursor(QTextCursor.MoveOperation.End)
+        ed.sheet.insertPlainText(" Dos.")
+        QTest.keyClick(ed.sheet, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        assert ed.sheet.dumped().endswith("Uno.") and window.book.blocks[1].image == cropped
+        QTest.keyClick(ed.sheet, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        assert window.book.blocks[1].image == data and ed.sheet.pictures[1].width() == 120
+        QTest.keyClick(ed.sheet, Qt.Key.Key_Y, Qt.KeyboardModifier.ControlModifier)
+        assert window.book.blocks[1].image == cropped and ed.sheet.pictures[1].width() == 60
+        ed.save(stay=True)
+        ed.reload_book("0")
+        assert ed.undo_btn.isEnabled()
+        ed.undo_btn.click()
+        ed.save()
+        assert window.book.blocks[1].image == data
 
 
 def test_editor_picture_exports_and_saves_alt_text():

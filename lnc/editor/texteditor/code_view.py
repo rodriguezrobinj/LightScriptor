@@ -513,6 +513,8 @@ class CodeViewMixin:
             return
         if page := self.pages.get(key):
             page["mark"] = None  # deshacer uno y escribir otro deja los mismos pasos: keep_history lo saltaba
+            if "picture_steps" in page:
+                page["picture_steps"] = [step for step in page["picture_steps"] if step.applied]
         if self.named_style_busy:
             return
         self.named_style_redo.clear()

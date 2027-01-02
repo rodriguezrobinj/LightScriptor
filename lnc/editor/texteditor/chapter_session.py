@@ -721,7 +721,7 @@ class ChapterSessionMixin:
             if start < 0 or page.get("mark") == _steps(doc):
                 continue
             loaded = "\n\n".join(line for _, line in page["lines"])
-            versions, at = undo_versions(doc, self.sheet.dumped)
+            versions, at = undo_versions(doc, self.picture_history(page))
             read = self.chapter_key(start, loaded)
             old = history_entry(self.app.editor_history, loaded, read) if read else None
             keep = self.kept_objects(versions[at])

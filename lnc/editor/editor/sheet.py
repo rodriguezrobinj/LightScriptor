@@ -98,6 +98,7 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
             LinkMixin, PainterMixin, EditingMixin, TableMixin, QTextEdit):
     """La hoja: un QTextEdit con atajos de Word en español, pegar solo texto de fuera y objetos únicos."""
     command = Signal(str)  # atajos que resuelve la ventana: "link" (Ctrl+Alt+K), "find" (Ctrl+F), "replace" (Ctrl+H)
+    stepped = Signal(int, int)  # posición en el historial antes y después de deshacer o rehacer
     released = Signal()    # al soltar el botón izquierdo del ratón en la hoja (brocha de copiar formato)
 
     def __init__(self, parent=None):
@@ -399,21 +400,31 @@ class Sheet(DrawingMixin, DocumentMixin, PictureMixin, FormattingMixin, Paragrap
         if fresh:
             document.clearUndoRedoStacks()
 
-    def refresh_picture(self, n, picture):
-        """La ilustración del bloque n cambió: la nueva imagen, con su tamaño, en todas las hojas que la tienen."""
+    def refresh_picture(self, n, picture, *, restoring=False):
+        """Actualiza la miniatura. Al deshacer, Qt ya recuperó el tamaño pero no los píxeles del recurso."""
         self.pictures[n] = picture
+        changed = set()
         for document in list(self.origins):
+            if restoring:
+                document.addResource(QTextDocument.ResourceType.ImageResource, QUrl(f"bloque:{n}"), picture)
+                continue
+            cursor = None
             block = document.firstBlock()
             while block.isValid():
                 if f"Ilustración {n}" in objects_of(block):
-                    cursor = QTextCursor(block)
+                    if cursor is None:
+                        cursor = QTextCursor(block)
+                        cursor.beginEditBlock()  # también las copias de la ilustración en un solo paso
+                    cursor.setPosition(block.position())
                     cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
-                    cursor.beginEditBlock()
                     cursor.removeSelectedText()
                     _insert_object(cursor, "Ilustración", n, self.pictures, self.color)
-                    cursor.endEditBlock()  # el texto no cambia (misma marca): no cuenta como cambio al aceptar
                 block = block.next()
+            if cursor is not None:
+                cursor.endEditBlock()
+                changed.add(document)
         self.viewport().update()
+        return changed
 
     def set_draft(self, lines, text, levels):
         """Pone text (un borrador de dump) en la hoja, ya cargada con lines, en un solo deshacer: lo de otras veces

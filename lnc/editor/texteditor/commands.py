@@ -167,7 +167,7 @@ class CommandsMixin:
         cambió."""
         if not self.app.replace_image(k, parent=parent or self.win):
             return False
-        self.refresh_illustration(k)
+        self.refresh_illustration(k, same=False)
         return True
 
     def paste_plain_web(self):

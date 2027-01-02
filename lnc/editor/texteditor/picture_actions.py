@@ -2,6 +2,7 @@
 
 import hashlib
 import posixpath
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
@@ -36,6 +37,19 @@ def warm_pictures(memo, images):
                 memo[key] = image
 
 
+@dataclass
+class _PictureStep:
+    """El paso de Qt recuerda el tamaño. La revisión del libro guarda la imagen completa."""
+    end: int
+    index: int
+    before: bytes
+    after: bytes
+    path: str
+    change: dict
+    same: bool
+    applied: bool = True
+
+
 class PictureActionsMixin:
     def picture_menu(self, menu, k, on_web=False):
         """La hoja web sincroniza el capítulo antes de actuar sobre la ilustración."""
@@ -51,11 +65,18 @@ class PictureActionsMixin:
                 item.setToolTip("Para moverla, córtala (Ctrl+X) y pégala donde vaya")
         menu.addSeparator()
 
-    def refresh_illustration(self, k):
+    def refresh_illustration(self, k, *, restoring=False, same=True):
         """La marca de la hoja conserva el número, así que hay que renovar la imagen en cada vista."""
         pictures = self.pictures(k, k + 1)
         if k in pictures:
-            self.sheet.refresh_picture(k, pictures[k])
+            changed = self.sheet.refresh_picture(k, pictures[k], restoring=restoring)
+            for page in self.pages.values():
+                doc = page["doc"]
+                if doc in changed and self.app.history and self.app.edits and self.app.edits[-1][:2] == ["image", k]:
+                    change = self.app.history[-1]
+                    step = _PictureStep(doc.availableUndoSteps(), k, change["blocks"][k].image,
+                                        self.app.book.blocks[k].image, self.app.edits[-1][2], change, same)
+                    page.setdefault("picture_steps", []).append(step)
         self.drawn = None
         self.draw_source()
         if self.web is not None:
@@ -64,6 +85,57 @@ class PictureActionsMixin:
                 self.refresh_web()
         self.files_written = False
         self.draw_web()
+
+    def restore_picture_step(self, before, after):
+        """Solo al cruzar el paso de la imagen, nunca al recorrer versiones para guardar el historial."""
+        for step in self.pages.get(self.current, {}).get("picture_steps", ()):
+            if not min(before, after) < step.end <= max(before, after):
+                continue
+            k = step.index
+            step.applied = after > before
+            if not step.applied and self.app.history and self.app.history[-1] is step.change:
+                self.app.undo()
+            else:
+                # Si se editó otro capítulo después, deshacer solo esta imagen, sin tocar aquel cambio.
+                data = step.after if step.applied else step.before
+                path = step.path if step.applied else sidefiles.store_image(data, "." + illustrations.image_ext(data))
+                self.app.replace_images([(k, data, path)], same=step.same)
+                if step.applied:
+                    step.change = self.app.history[-1]
+            self.refresh_illustration(k, restoring=True)
+
+    def picture_history(self, page):
+        """Para la revisión, las versiones distintas de la actual llevan archivo propio, como las imágenes pegadas."""
+        steps = page.get("picture_steps")
+        if not steps:
+            return self.sheet.dumped
+        # Escribir antes de recorrer el historial: si falla el disco la hoja sigue en el paso actual.
+        files = {}
+        for step in steps:
+            for data in (step.before, step.after):
+                if data != self.app.book.blocks[step.index].image and data not in files:
+                    files[data] = Path(sidefiles.store_image(data, ".jpg", editor.objects.IMAGES)).name
+
+        def dump(doc):
+            text = self.sheet.dumped(doc)
+            at = doc.availableUndoSteps()
+            images = {}
+            for step in steps:
+                if step.end <= at:
+                    images[step.index] = step.after
+                else:
+                    images.setdefault(step.index, step.before)
+            old = {k: files[data] for k, data in images.items() if data != self.app.book.blocks[k].image}
+            if not old:
+                return text
+            lines = text.split("\n\n")
+            for i, line in enumerate(lines):
+                if "[Ilustración " in line:
+                    _, token, _ = convert.split_image_token(line)
+                    if token and (name := old.get(int(token[2]))):
+                        lines[i] = line.replace(token[0], f"[Imagen {name}]")
+            return "\n\n".join(lines)
+        return dump
 
     def version_web_pictures(self, files, objects):
         """La URL cambia con la imagen para que Chromium descarte su copia anterior."""
@@ -75,7 +147,7 @@ class PictureActionsMixin:
                 objects[mark] = version, data
 
     def transform_picture(self, k, *, rotate):
-        """Guarda el resultado con la revisión para deshacerlo desde la ventana principal."""
+        """Guarda el resultado en la revisión y en el historial de la hoja."""
         original = self.app.book.blocks[k].image
         image = QImage.fromData(original)
         suffix = ".jpg"
@@ -90,19 +162,16 @@ class PictureActionsMixin:
             self.tell("No hay bordes blancos que recortar")
             QApplication.beep()
             return
-        self.app.replace_images([(k, data, sidefiles.store_image(data, suffix))])
-        alt = self.app.alts.get(convert.image_key(original))
-        if alt:
-            self.app.alts.setdefault(convert.image_key(data), alt)  # conserva también el texto al deshacer
+        self.app.replace_images([(k, data, sidefiles.store_image(data, suffix))], same=True)
         self.refresh_illustration(k)
         done = "Ilustración girada" if rotate else "Ilustración recortada"
-        self.tell(f"{done} · Ctrl+Z en la ventana principal para deshacer")
+        self.tell(f"{done} · Ctrl+Z para deshacer")
 
     def crop_picture(self, k):
         """«Recortar…»: la parte de la ilustración que elige el usuario (App.crop_image), ya en la hoja."""
         if self.app.crop_image(k, self.win):
             self.refresh_illustration(k)
-            self.tell("Ilustración recortada · Ctrl+Z en la ventana principal para deshacer")
+            self.tell("Ilustración recortada · Ctrl+Z para deshacer")
 
     @staticmethod
     def rotated_png(image):
