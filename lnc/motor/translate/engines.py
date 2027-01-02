@@ -41,7 +41,7 @@ LANG_NAMES = {"auto": "the original language (detect it)", "es": "Spanish", "en"
               "ru": "Russian"}
 
 CONTEXT = 5  # párrafos anteriores que ve la IA: el tono y quién habla no se pierden entre lotes
-CHAPTER = 60000  # letras del capítulo original que la IA puede ver entero; uno más largo va sin él
+CHAPTER = 60000  # letras del capítulo original que la IA puede ver entero; uno más largo se resume
 
 AI = ("openai", "anthropic", "opencode", "cli")
 

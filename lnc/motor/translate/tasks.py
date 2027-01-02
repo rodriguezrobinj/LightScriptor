@@ -215,20 +215,24 @@ def review(name, pairs, src, dst, api_key="", model="", base="", glossary=(), st
     return run(list(pairs))
 
 
-def summary_messages(text, src, previous=""):
+def summary_messages(text, src, previous="", partial=False):
     system = (f"You prepare the translation of a light novel written in {LANG_NAMES.get(src, src)}. Summarize this chapter in "
               f"English for the translator, in 200 words at most: who appears, each one's gender and who speaks to whom and how "
-              f"(formal or informal), what happens in order, where, and the tone. Only what the text says; do not invent. "
+              f"(formal or informal), what happens in order, where, and the tone. Use prior context only to resolve references and relationships. "
+              "Keep uncertainty, distinguish facts from guesses. Do not invent. "
               + DATA_ONLY + ' Reply only with a JSON object with a single key "summary".')
+    if partial:
+        system += " This is a continuation of the SAME chapter. Update the running summary, retaining earlier events and changes in relationships."
+        return system, "", f"Running summary:\n{previous}\n\nNext part:\n{text}"
     return system, "", (f"Summary of the previous chapter:\n{previous}\n\n" if previous else "") + "Chapter:\n" + text
 
 
-def summarize(name, text, src, api_key="", model="", base="", previous=""):
+def summarize(name, text, src, api_key="", model="", base="", previous="", partial=False):
     """Resumen de un capítulo original para los perfiles que no lo mandan entero. TranslateError si no se puede."""
     engine = ENGINES[name]
     if engine["kind"] not in AI:
         raise TranslateError("Solo una IA puede resumir un capítulo.")
-    system, _, user = summary_messages(text, src, previous)
+    system, _, user = summary_messages(text, src, previous, partial)
     try:
         found = _json(_chat(name, engine, system, user, api_key, model or engine.get("model", ""),
                             base or engine["base"])).get("summary")

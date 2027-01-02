@@ -576,3 +576,28 @@ def test_applied_credits_persist_and_can_cancel_export():
         window.translation_origins.clear()
         assert window.load_review(saved)
         assert publication.applied_engines(window) == {"DeepL", "Google Cloud (clave)"}
+
+
+def test_window_blind_profiles_reveals_only_after_scoring():
+    """La hoja se abre desde Traducir y mantiene el anonimato hasta la última valoración."""
+    from unittest.mock import patch
+    from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QPushButton, QSpinBox, QTextBrowser
+    sample = TMP / "muestra.json"
+    sample.write_text(json.dumps({"original": ["Hello"], "profiles": {k: ["Hola"] for k in translate.PROFILES}}), "utf-8")
+    with translating(FakeTransport()) as (root, window, win, parts):
+        action = next(a for menu in win.findChildren(QMenu) for a in menu.actions() if "a ciegas" in a.text())
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(sample), "")):
+            action.trigger()
+        root.update()
+        dialog = win.findChild(QDialog, "blindProfiles")
+        page = dialog.findChild(QTextBrowser)
+        button = dialog.findChild(QPushButton, "nextRating")
+        for _ in range(4):
+            assert "Hola" in page.toPlainText() and "Completo" not in page.toPlainText()
+            assert not button.isEnabled()
+            for box in dialog.findChildren(QSpinBox):
+                box.setValue(4)
+            button.click()
+            root.update()
+        assert "Completo" in page.toPlainText() and "4,00" in page.toPlainText()
+        dialog.close()

@@ -5,7 +5,7 @@ import functools
 
 from .budget import cost
 from .capabilities import PRICES_DATE, capabilities, character_price
-from .context import PROFILES, chapter_text, digest, lot_context
+from .context import PROFILES, chapter_parts, digest, lot_context
 from .engines import AI, CHAPTER, ENGINES
 from .extras import count_tokens
 from .prompts import review_messages, translate_messages
@@ -40,6 +40,7 @@ class Chapter:
     lines: tuple = ()
     before: tuple = ()
     known: dict = dataclasses.field(default_factory=dict, hash=False)
+    previous: str = ""
 
     @functools.cached_property
     def texts(self):
@@ -133,6 +134,7 @@ class Plan:
     problems: dict  # id -> por qué no se puede enviar
     summaries: int = 0
     summary_input: int = 0
+    contexts: dict = dataclasses.field(default_factory=dict)
 
     @property
     def lots(self):
@@ -213,11 +215,35 @@ def lot_inputs(order, lot, summary="", known=None):
     return glossary, [*lot.chapter.before, *before][-near:], style
 
 
-def needs_summary(order, chapter):
-    """¿Hay que pedir el resumen de este capítulo? No si se va a traducir de una vez ni si no cabe en el modelo."""
-    size = sum(len(text) for _, text in chapter.lines)
-    return (order.ai and order.rules.summary and not ENGINES[order.engine].get("custom")
-            and size > LIMITS[order.kind][1] and min(size, CHAPTER) / 3.8 < order.capabilities.window * 0.7)
+def uses_summary(order, chapter):
+    """La misma decisión para la estimación, la ejecución y los envíos aplazados."""
+    if not order.ai or not order.rules.chapter:
+        return order.ai and order.rules.summary
+    text = "\n".join(chapter.texts)
+    return (len(text) > CHAPTER or order.capabilities.window < 16_000
+            or _count(text) > order.capabilities.window * 0.65)
+
+
+def summary_parts(order, chapter):
+    """Reserva espacio para la memoria anterior, instrucciones y respuesta incluso en japonés."""
+    if order.mode != "translate" or ENGINES[order.engine].get("custom"):
+        return ()
+    if sum(map(len, chapter.texts)) <= LIMITS[order.kind][1] and not order.rules.chapter:
+        return ()
+    room = int(order.capabilities.window * 0.7) - 3000
+    if room < 1000:
+        return ()
+    limit = CHAPTER if _count("\n".join(chapter.texts)) <= room else min(CHAPTER, int(room / 1.15))
+    return tuple(chapter_parts(chapter.texts, limit))
+
+
+def consecutive(left, right):
+    """No confundir una selección discontinua con capítulos vecinos."""
+    return not (left.id.isdigit() and right.id.isdigit()) or int(right.id) == int(left.id) + 1
+
+
+def extract(order, chapter):
+    return digest(chapter.texts, order.style.get("names") or ())
 
 
 def build(order, chapters, summaries=None):
@@ -227,14 +253,20 @@ def build(order, chapters, summaries=None):
         if not chapter.units:
             continue
         place = {k: n for n, (k, _) in enumerate(chapter.lines)}
-        whole = chapter.texts
-        summary = summaries.get(chapter.id, "")
-        if order.ai and order.rules.summary and not summary:
-            summary = digest(whole, order.style.get("names") or ())
-            if order.mode == "translate" and needs_summary(order, chapter):
-                system, _, user = summary_messages(chapter_text(whole), order.src)
-                plan.summaries += 1
-                plan.summary_input += _count(system) + count_tokens(user)
+        summary = ""
+        if uses_summary(order, chapter):
+            summary = summaries.get(chapter.id, "")
+            if not summary:
+                summary = extract(order, chapter)
+                previous = chapter.previous
+                if plan.lanes and consecutive(prior := plan.lanes[-1][0].chapter, chapter):
+                    previous = plan.contexts.get(prior.id) or extract(order, prior)
+                for index, part in enumerate(summary_parts(order, chapter)):
+                    system, _, user = summary_messages(part, order.src, previous, bool(index))
+                    plan.summaries += 1
+                    plan.summary_input += _count(system) + count_tokens(user)
+                    previous = summary
+            plan.contexts[chapter.id] = summary
         lots = _review_lots(order, chapter, summary) if order.mode == "review" else _lots(order, chapter, place, summary,
                                                                                            plan.problems)
         # Tramos de un capítulo enorme, cada uno por su lado: solo con un contexto que no depende del tramo anterior

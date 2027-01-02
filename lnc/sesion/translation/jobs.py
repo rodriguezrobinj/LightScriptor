@@ -1,5 +1,6 @@
 """Un trabajo de traducir o revisar, guardado paso a paso: cada envío se apunta antes de hacerlo y cada resultado se confirma
 junto con lo que costó. Cuenta lo que pasa en events, que la ventana lee cuando quiere."""
+import dataclasses
 import hashlib
 import json
 import queue
@@ -11,6 +12,7 @@ from lnc.motor.translate import Budget, Order, Runner, Sink, abort_requests, bui
 from lnc.motor.translate.budget import KINDS
 from lnc.motor.translate.context import VERSION
 from lnc.motor.translate.engines import ENGINES
+from lnc.motor.translate.plan import consecutive, extract, summary_parts, uses_summary
 from lnc.util.system import disk_reason
 
 from . import store
@@ -32,19 +34,30 @@ def order_from(prefs, name, model, base, src, dst, mode="translate"):
 
 def stamp_of(order, chapter):
     """Lo que tiene que seguir igual para que un resumen valga: el texto del capítulo, el modelo, el idioma y cómo se pide."""
-    said = [VERSION, order.engine, order.model, order.src, chapter.texts]
+    said = [VERSION, order.engine, order.model, order.src, order.base, order.window, chapter.previous, chapter.texts]
     return hashlib.sha1(json.dumps(said, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
 def plan_for(book, order, wanted):
     """El Plan de traducir o revisar esos párrafos: el mismo que se enseña y que se ejecuta."""
-    chapters = book.chapters(wanted, order.dst, order.rules.near, order.rules.repeats or not order.ai, order.mode == "review")
+    chapters = book.chapters(wanted, order.dst, order.rules.near, order.rules.repeats or not order.ai, order.mode == "review",
+                             include_context=order.ai and (order.rules.summary or order.rules.chapter))
+    # Al reanudar, el capítulo anterior puede estar ya traducido por completo.
+    chapters = chapters[:max((i + 1 for i, c in enumerate(chapters) if c.units), default=0)]
     summaries = {}
-    if order.ai and order.rules.summary:
-        for chapter in chapters:
-            found = book.store.summary(chapter.id, stamp_of(order, chapter))
-            if found:
+    prior, previous = None, ""
+    for index, chapter in enumerate(chapters):
+        if uses_summary(order, chapter):
+            linked = prior and consecutive(prior, chapter)
+            chapter = chapters[index] = dataclasses.replace(chapter, previous=previous if linked else "")
+            # Si falta el resumen anterior, aún no se conoce la clave de este.
+            found = book.store.summary(chapter.id, stamp_of(order, chapter)) if not linked or previous else ""
+            if found and chapter.units:
                 summaries[chapter.id] = found
+            previous = found or ("" if not chapter.units or summary_parts(order, chapter) else extract(order, chapter))
+        elif order.ai and order.rules.chapter:
+            previous = extract(order, chapter) if chapter.units else ""
+        prior = chapter
     return build(order, chapters, summaries)
 
 

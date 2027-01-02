@@ -439,3 +439,19 @@ def test_nothing_secret_is_written():
             assert word in job.error, job.error
             assert secret not in said and secret.encode() not in files, "la clave se escapó"
         assert exchange.VERSION == 2
+
+
+def test_resume_reuses_only_matching_narrative_memory():
+    """El segundo resumen depende del primero incluso al retomar solo el segundo capítulo."""
+    with place("memoria") as pdf:
+        lines = ["The harbour was quiet that morning. " * 12 + str(i) for i in range(30)]
+        book = opened(pdf, [("One", lines), ("Two", ["Later " + line for line in lines])])
+        wanted = order(profile="equilibrado", workers=2)
+        ids = [group[0] for _, group in book.layout]
+        fake = FakeTransport(lambda n, texts, body: None if texts else {"summary": f"Chapter memory {n}"}, say=spanish)
+        job = translated(book, fake, ids=ids, wanted=wanted)
+        assert job.state == "terminado", job.error
+        plan = jobs.plan_for(book, wanted, ids[1:])
+        assert plan.summaries == 0 and plan.contexts["1"].startswith("Chapter memory")
+        book.text[ids[0]] = "A different beginning."
+        assert jobs.plan_for(book, wanted, ids[1:]).summaries == 1
