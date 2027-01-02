@@ -9,6 +9,7 @@ from lnc.motor.translate import Budget, Order, Unit, extract_cache, extract_usag
 from lnc.motor.translate import remote as service
 from lnc.motor.translate.budget import cost
 from lnc.motor.translate.extras import count_tokens
+from lnc.motor.translate.transport import policy_error, refusal
 from lnc.util.system import disk_reason
 
 from . import store
@@ -77,7 +78,7 @@ def send(book, order, wanted, api_key, limits=None):
         refs = book.store.refs(job)
         for n in range(len(lots)):
             book.store.finish(job, n, store.UNKNOWN if lost else store.FAILED, str(error), [_answer(refs[n], costs[n], free=not lost)])
-        book.store.end_job(job, "fallido", str(error))
+        book.store.end_job(job, "bloqueado" if getattr(error, "kind", "") == "politica" else "fallido", str(error))
         raise
     try:
         book.store.handed_over(job, batch)
@@ -132,10 +133,15 @@ def collect(book, job, api_key):
             whole = all(lot["state"] == store.SAVED for lot in book.store.lots(job["id"]))
             book.store.end_job(job["id"], "terminado" if whole else "parcial")
         return found | {"put": put, "late": late, "failed": {}, "state": ""}
+    blocked = False
     for lot in lots:
         kind, message = arrived.get(str(lot["n"]), ("", None))
+        blocked |= kind == "politica" or refusal(message)
         if kind != "succeeded":
-            why = service.FAILED.get(kind, "el servicio no devolvió su resultado")
+            if kind == "politica":
+                kind, why = "errored", str(policy_error(order.engine))
+            else:
+                why = service.FAILED.get(kind, "el servicio no devolvió su resultado")
             failed[why] += len(lot["units"])
             book.store.finish(job["id"], lot["n"], store.FAILED if kind in service.FAILED else store.UNKNOWN, why,
                               [_answer(refs[lot["n"]], free=kind in service.FAILED, error=kind)])
@@ -143,7 +149,7 @@ def collect(book, job, api_key):
         done, gone = _deliver(book, job, order, lot, message, refs[lot["n"]], price, failed)
         put |= done
         late |= gone
-    state = "terminado" if not failed else "parcial"
+    state = "bloqueado" if blocked else "terminado" if not failed else "parcial"
     book.store.end_job(job["id"], state, ". ".join(why[:1].upper() + why[1:] for why in failed))
     return found | {"put": put, "late": late, "failed": dict(failed), "state": state}
 

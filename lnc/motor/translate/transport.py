@@ -23,7 +23,7 @@ TOTAL = 600  # segundos que puede tardar una respuesta entera: el tope de urlope
 class TranslateError(Exception):
     """Fallo que la ventana muestra tal cual: el mensaje va en español."""
     code, detail = 0, ""  # del error HTTP: _chat mira si la API rechazó un parámetro opcional
-    kind = ""  # "clave", "saldo", "cuota", "red", "modelo", "tamaño", "contenido", "presupuesto"
+    kind = ""  # "clave", "saldo", "cuota", "red", "modelo", "tamaño", "contenido", "presupuesto", "politica"
     retry_at = 0.0  # con "cuota": cuándo se puede volver a pedir
     got = None  # lo que el lote ya tenía traducido al fallar (tasks.attempt): está pagado
     lost = False  # salió y no se sabe si llegó: quizá se cobró (remote)
@@ -32,7 +32,7 @@ class TranslateError(Exception):
     @property
     def everywhere(self):
         """¿Le pasaría lo mismo a cualquier otro capítulo?"""
-        return self.kind in ("clave", "saldo", "cuota", "red", "modelo", "presupuesto", "disco")
+        return self.kind in ("clave", "saldo", "cuota", "red", "modelo", "presupuesto", "disco", "politica")
 
 
 def failure(message, kind="", code=0, detail=""):
@@ -127,6 +127,46 @@ CREDIT = re.compile(r"insufficient[_ ](?:quota|balance|credit|funds)|exceeded yo
 TOO_LONG = re.compile(r"context[_ ]length|maximum context|too (?:long|many tokens|large)|reduce the length|prompt is too", re.I)
 
 
+POLICY_CODES = {"content_filter", "content_filtered", "refusal", "refused", "safety", "recitation",
+                "prohibited_content", "blocked_reason", "blocklist", "image_safety", "spii", "content_policy_violation"}
+POLICY_DETAIL = re.compile(r"\b(?:content[_ -]filter(?:ed)?|content[_ -]policy[_ -]violation|responsibleaipolicyviolation|"
+                           r"prohibited_content|safety[_ -]filter|blocked by (?:the )?(?:safety|content) policy)\b", re.I)
+REFUSAL = re.compile(r"\b(?:can(?:no|['’])t|unable to|won['’]t) (?:\w+ )?(?:help|assist|comply|continue|translate|provide|"
+                     r"process|fulfill)|\bno puedo (?:ayudar|traducir|continuar|procesar)", re.I)
+
+
+def policy_error(name):
+    return failure(f"{name} se negó a procesar la petición por sus políticas de contenido. Se detuvieron los nuevos envíos. "
+                   "Se conserva lo ya traducido. No vuelvas a enviar el contenido rechazado. Revisa las políticas del proveedor.",
+                   "politica")
+
+
+def response_message(data):
+    choices = data.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    message = choice.get("message") or data
+    return choice, message if isinstance(message, dict) else {}
+
+
+def refusal(data):
+    """Detecta la negativa antes de ceder el turno a otro lote. No examina el diálogo dentro del JSON traducido."""
+    if not isinstance(data, dict):
+        return False
+    choice, message = response_message(data)
+    reason = choice.get("finish_reason") or data.get("stop_reason") or data.get("finish")
+    feedback = data.get("promptFeedback")
+    if str(reason).lower() in POLICY_CODES or isinstance(feedback, dict) and feedback.get("blockReason"):
+        return True
+    if data.get("error") and POLICY_DETAIL.search(str(data["error"])):
+        return True
+    content = message.get("content")
+    if isinstance(content, list):
+        if any(p.get("type") == "refusal" for p in content if isinstance(p, dict)):
+            return True
+        content = "".join(str(p.get("text") or "") for p in content if isinstance(p, dict))
+    return bool(message.get("refusal") or isinstance(content, str) and "{" not in content and REFUSAL.search(content))
+
+
 def _refusal_of(name, error, model, tip, secret=""):
     """El TranslateError de una respuesta HTTP que repetir no arregla, o None si hay que esperar y repetir. secret: la clave,
     por si el servidor la repite en su mensaje, que se enseña y se guarda."""
@@ -135,6 +175,8 @@ def _refusal_of(name, error, model, tip, secret=""):
         detail = error.read(20_000).decode("utf-8", "replace") if error.fp else ""
     except (OSError, ValueError, http.client.HTTPException):
         detail = ""
+    if POLICY_DETAIL.search(detail):
+        return policy_error(name)
     detail = (detail.replace(secret, "…") if secret else detail)[:300]  # tapada antes de cortar: a medias no se reconocería
     if code in (401, 403):
         # 401 es solo la clave: el consejo (arrancar la pasarela) confunde; 403 puede ser Google que bloquea
@@ -184,8 +226,13 @@ def _request(name, call, tip="", model="", sent=(), secret=""):
         wait = None
         try:
             data = call()  # lo ya contestado se guarda aunque se pausara mientras tanto
+            blocked = bool(sent) and refusal(data)
             if door:
-                door.leave(ticket, data)
+                door.leave(ticket, data, fatal=blocked)
+            if blocked:
+                error = policy_error(name)
+                error.content = response_message(data)[1].get("content")
+                raise error
             return data
         except urllib.error.HTTPError as e:
             wait = retry_after(e.headers.get("Retry-After")) if e.headers and e.code in (429, 503) else None

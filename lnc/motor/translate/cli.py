@@ -9,7 +9,7 @@ import threading
 
 from .cli_process import _check, run
 from .extras import gate
-from .transport import TranslateError, failure
+from .transport import POLICY_DETAIL, TranslateError, failure, policy_error, refusal
 
 DEFAULT = "Predeterminado"
 MODEL = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/+\[\]-]{0,180}")
@@ -88,6 +88,8 @@ def _command(tool, model, prompt):
 def _failed(name, reason):
     # Los diagnósticos de la CLI pueden repetir el texto del libro. Solo mostrar categorías conocidas.
     low = str(reason).lower()
+    if POLICY_DETAIL.search(low):
+        return policy_error(name)
     if any(s in low for s in ("429", "rate_limit", "rate limit", "usage limit", "quota", "resource_exhausted")):
         return failure(f"Se alcanzó el límite de {name}. Consulta tu cuota antes de reanudar.", "cuota")
     if any(s in low for s in ("401", "unauthorized", "not logged", "login", "sign in", "authentication")):
@@ -127,6 +129,8 @@ def _answer(name, tool, code, output):
                     usage, complete = event.get("usage") or {}, True
                 elif tool == "agy" and kind == "result":
                     result = event["result"]
+                    if refusal(result) or POLICY_DETAIL.search(str(result.get("status", ""))):
+                        raise policy_error(name)
                     if result["status"] != "SUCCESS":
                         raise _failed(name, result.get("error"))
                     text, usage, complete = result["response"], result.get("usage") or {}, True
@@ -157,8 +161,11 @@ def ask(name, tool, model, messages):
             if door:
                 door.leave(ticket, error=exc.kind, fatal=exc.everywhere)
             raise
+        blocked = refusal(result)
         if door:
-            door.leave(ticket, result)
+            door.leave(ticket, result, fatal=blocked)
+        if blocked:
+            raise policy_error(name)
         return result
     finally:
         lock.release()

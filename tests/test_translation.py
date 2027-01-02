@@ -2134,6 +2134,17 @@ def test_translation_cli_engines():
             assert "The moon shines." in prompt
             assert translate.capabilities(translate.ENGINES[name], "demo:free").price is None
 
+    for result in ({"status": "SUCCESS", "response": "I cannot translate this."},
+                   {"status": "ERROR", "error": {"code": "content_policy_violation"}}):
+        event = json.dumps({"event": "result", "result": result})
+        with patch.object(cli, "_invoke", return_value=(0, event)) as run:
+            try:
+                translate.translate("Antigravity (CLI)", ["One.", "Two."], "en", "es")
+            except translate.TranslateError as error:
+                assert "políticas" in str(error) and run.call_count == 1
+            else:
+                raise AssertionError("La negativa pasó como una traducción.")
+
 
 def test_translation_cli_discards_partial_output():
     """Una respuesta incompleta o fallida no se entrega como traducción ni repite el original en el aviso."""

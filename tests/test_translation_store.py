@@ -455,3 +455,28 @@ def test_resume_reuses_only_matching_narrative_memory():
         assert plan.summaries == 0 and plan.contexts["1"].startswith("Chapter memory")
         book.text[ids[0]] = "A different beginning."
         assert jobs.plan_for(book, wanted, ids[1:]).summaries == 1
+
+
+def test_policy_block_stops_after_partial_reply_summary_review_or_http():
+    """La primera negativa corta el trabajo, incluidos los resúmenes, sin borrar una respuesta parcial."""
+    from tests.translation_tools import reply
+
+    def blocked(*args):
+        raise http_error(403, detail='{"error":{"code":"content_policy_violation"}}')
+
+    with place("rechazo") as pdf:
+        book = opened(pdf)
+        fake = FakeTransport(lambda *args: reply({"1": "Capítulo uno"}, finish="content_filter"))
+        job = translated(book, fake)
+        assert job.state == "bloqueado" and job.fatal and len(fake.calls) == 1, job.error
+        assert book.entries[book.places[0].id]["text"] == "Capítulo uno" and book.unfinished() is None
+        fake = FakeTransport(blocked)
+        job = translated(book, fake)
+        assert job.state == "bloqueado" and len(fake.calls) == 1 and "políticas" in job.error
+        fake = FakeTransport(lambda n, texts, body: None if n == 0 else reply("", finish="safety"), say=spanish)
+        job = translated(book, fake, wanted=order(profile="literario"), polish=False)
+        assert job.state == "bloqueado" and len(fake.calls) == 2 and len(book.entries) >= 3, job.error
+        book.place([("Long", ["The harbour. " * 70 + str(i) for i in range(80)])])
+        fake = FakeTransport(lambda *args: reply("I cannot assist with that."))
+        job = translated(book, fake)
+        assert job.state == "bloqueado" and len(fake.calls) == 1 and not fake.calls[0]["paragraphs"]

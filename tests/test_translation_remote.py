@@ -222,6 +222,12 @@ def test_series_queue_keeps_its_limits_and_pauses():
     """El tope de un tomo lo para a él; el de la serie, a todos, y nunca sale una petición de más. «Pausar» uno deja seguir a los
     otros si no se esperan; pausar la cola guarda lo que está en camino. La misma cola en otra aplicación no se abre."""
     volumes = {name: tome(name, 12) for name in ("Tomo A", "Tomo B", "Tomo C")}
+    with place("politicas") as pdf:
+        from tests.translation_tools import reply
+        fake = FakeTransport(lambda *args: reply("", finish="content_filter"))
+        queue, load = queued(pdf.parent, volumes, chain=False)
+        states = work_through(queue, load, fake, letters=500)
+        assert "políticas" in queue.error and len(fake.calls) == 1 and states[1] == series_queue.WAITING
     with place("topes") as pdf:
         fake = FakeTransport()
         queue, load = queued(pdf.parent, volumes, chain=False)
@@ -297,3 +303,27 @@ def test_series_queue_respects_what_happens_in_the_other_windows():
             assert len(fake.calls) > before
             queue._count(queue.volumes[1], second)
         assert queue.volumes[1].spent["requests"] == len(fake.calls), "gastado fuera del tope de la serie"
+
+
+def test_deferred_refusal_keeps_other_results_without_resume():
+    """Un rechazo remoto no pierde lo ya cobrado ni ofrece volver a enviar el lote."""
+    with place("rechazado") as pdf:
+        fake = FakeBatches(spanish)
+        lines = fake.lines
+
+        def blocked(url, headers):
+            answers = lines(url, headers)
+            row = json.loads(answers[0])
+            row["result"]["message"].update(stop_reason="refusal", content=[])
+            answers[0] = json.dumps(row)
+            return answers
+
+        fake.lines = blocked
+        with fake.service():
+            book = opened(pdf, LONG)
+            ids = [p.id for p in book.places]
+            remote.send(book, small(), ids, "k")
+            fake.finish()
+            result = remote.collect(book, remote.waiting(book)[0], "k")
+            assert result["state"] == "bloqueado" and 0 < len(book.entries) < len(ids), result
+            assert book.unfinished() is None and "políticas" in str(result["failed"])

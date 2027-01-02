@@ -212,7 +212,7 @@ def _check_free(name, key, base, events, stop, pending=()):
                 uncertain = scope == "unknown"
             else:
                 uncertain = False
-                if error and error.kind in ("saldo", "clave"):
+                if error and error.kind in ("saldo", "clave", "politica"):
                     events.put(("end", str(error)))
                     return
         events.put(("end", "" if free else "El catálogo no indica modelos con tarifa gratuita confirmada."))
